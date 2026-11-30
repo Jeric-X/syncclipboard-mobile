@@ -3,53 +3,49 @@ import ExpoModulesCore
 import Foundation
 
 public final class NativeUtilModule: Module {
-  private enum UploadJob {
-    case running(URLSessionUploadTask, Promise?)
+  private enum TransferJob {
+    case running(URLSessionTask, Promise?)
     case finished(Result<String, Exception>)
   }
 
-  private let uploadQueue = DispatchQueue(label: "syncclipboard.file-upload")
-  private var uploads: [String: UploadJob] = [:]
+  private let transferQueue = DispatchQueue(label: "syncclipboard.file-transfer")
+  private var jobs: [String: TransferJob] = [:]
 
   public func definition() -> ModuleDefinition {
     Name("NativeUtilModule")
-    Events("onUploadProgress")
+    Events("onUploadProgress", "onDownloadProgress")
 
     Function("startUploadFile") { (url: URL, headers: [String: String], file: URL) -> String in
-      let jobId = UUID().uuidString
-      self.uploadQueue.async {
-        do {
-          try self.startUpload(jobId, url: url, headers: headers, file: file)
-        } catch {
-          self.uploads[jobId] = .finished(.failure(UnexpectedException(error)))
-        }
-      }
-      return jobId
+      self.startTransfer(method: "PUT", url: url, headers: headers, file: file)
+    }
+
+    Function("startDownloadFile") { (url: URL, headers: [String: String], file: URL) -> String in
+      self.startTransfer(method: "GET", url: url, headers: headers, file: file)
     }
 
     AsyncFunction("waitForJob") { (jobId: String, promise: Promise) in
-      switch self.uploads[jobId] {
+      switch self.jobs[jobId] {
       case .running(let task, nil):
-        self.uploads[jobId] = .running(task, promise)
+        self.jobs[jobId] = .running(task, promise)
       case .finished(let result):
-        self.uploads.removeValue(forKey: jobId)
+        self.jobs.removeValue(forKey: jobId)
         promise.settle(with: result)
       default:
         promise.reject("JOB_NOT_FOUND", "No pending job for \(jobId)")
       }
-    }.runOnQueue(uploadQueue)
+    }.runOnQueue(transferQueue)
 
     AsyncFunction("cancelJob") { (jobId: String) in
-      if case .running(let task, _) = self.uploads[jobId] { task.cancel() }
-    }.runOnQueue(uploadQueue)
+      if case .running(let task, _) = self.jobs[jobId] { task.cancel() }
+    }.runOnQueue(transferQueue)
 
     OnDestroy {
-      self.uploadQueue.async {
-        for case .running(let task, let waiter) in self.uploads.values {
+      self.transferQueue.async {
+        for case .running(let task, let waiter) in self.jobs.values {
           task.cancel()
           waiter?.reject("CANCELLED", "Operation was cancelled")
         }
-        self.uploads.removeAll()
+        self.jobs.removeAll()
       }
     }
 
@@ -75,38 +71,64 @@ public final class NativeUtilModule: Module {
     }
   }
 
-  private func startUpload(_ jobId: String, url: URL, headers: [String: String], file: URL) throws {
-    guard file.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
-    let sourceFile = file.resolvingSymlinksInPath()
-    guard try sourceFile.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
-      throw POSIXError(.EINVAL)
+  private func startTransfer(method: String, url: URL, headers: [String: String], file: URL) -> String {
+    let jobId = UUID().uuidString
+    transferQueue.async {
+      do {
+        let (task, session) = try self.makeTransfer(jobId, method: method, url: url, headers: headers, file: file)
+        self.jobs[jobId] = .running(task, nil)
+        task.resume()
+        session.finishTasksAndInvalidate()
+      } catch {
+        self.jobs[jobId] = .finished(.failure(UnexpectedException(error)))
+      }
     }
+    return jobId
+  }
+
+  private func makeTransfer(_ jobId: String, method: String, url: URL,
+                            headers: [String: String], file: URL) throws -> (URLSessionTask, URLSession) {
+    guard file.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
     guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host != nil else {
       throw URLError(.badURL)
     }
     var request = URLRequest(url: url)
-    request.httpMethod = "PUT"
+    request.httpMethod = method
     request.allHTTPHeaderFields = headers
-    let delegate = FileUploadDelegate(progress: { [weak self] sent, total in
-      self?.sendEvent("onUploadProgress", [
-        "jobId": jobId, "bytesWritten": sent, "totalBytes": total,
-        "progress": total > 0 ? Double(sent) / Double(total) : -1
+
+    let isUpload = method == "PUT"
+    let progress: (Int64, Int64) -> Void = { [weak self] transferred, total in
+      self?.sendEvent(isUpload ? "onUploadProgress" : "onDownloadProgress", [
+        "jobId": jobId, isUpload ? "bytesWritten" : "bytesRead": transferred, "totalBytes": total,
+        "progress": total > 0 ? Double(transferred) / Double(total) : -1
       ])
-    }, finish: { [weak self] result in
-      self?.uploadQueue.async { [weak self] in
-        guard let self, case .running(_, let waiter) = self.uploads[jobId] else { return }
+    }
+    let finish: (Result<String, Exception>) -> Void = { [weak self] result in
+      self?.transferQueue.async { [weak self] in
+        guard let self, case .running(_, let waiter) = self.jobs[jobId] else { return }
         if let waiter {
-          self.uploads.removeValue(forKey: jobId)
+          self.jobs.removeValue(forKey: jobId)
           waiter.settle(with: result)
         } else {
-          self.uploads[jobId] = .finished(result)
+          self.jobs[jobId] = .finished(result)
         }
       }
-    })
-    let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
-    let task = session.uploadTask(with: request, fromFile: sourceFile)
-    uploads[jobId] = .running(task, nil)
-    task.resume()
-    session.finishTasksAndInvalidate()
+    }
+
+    if isUpload {
+      let source = file.resolvingSymlinksInPath()
+      guard try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+        throw POSIXError(.EINVAL)
+      }
+      let delegate = FileUploadDelegate(progress: progress, finish: finish)
+      let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
+      return (session.uploadTask(with: request, fromFile: source), session)
+    }
+
+    let delegate = FileDownloadDelegate(destination: file, progress: progress, finish: finish)
+    let configuration = URLSessionConfiguration.default
+    configuration.urlCache = nil
+    let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+    return (session.dataTask(with: request), session)
   }
 }

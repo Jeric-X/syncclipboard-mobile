@@ -115,7 +115,12 @@ export interface NativeUtilModuleType {
 type LoadedNativeUtilModule = Partial<NativeUtilModuleType> &
   Pick<
     NativeUtilModuleType,
-    'copyFile' | 'startUploadFile' | 'addListener' | 'waitForJob' | 'cancelJob'
+    | 'copyFile'
+    | 'startUploadFile'
+    | 'startDownloadFile'
+    | 'addListener'
+    | 'waitForJob'
+    | 'cancelJob'
   >;
 
 const NativeUtilModule: LoadedNativeUtilModule | null =
@@ -605,39 +610,33 @@ export async function nativeDownloadFile(
   signal?: AbortSignal,
   onProgress?: (info: ProgressInfo) => void
 ): Promise<void> {
-  if (!NativeUtilModule?.startDownloadFile) {
-    throw new Error('NativeUtilModule is not available on this platform');
-  }
+  const nativeModule = getNativeUtilModule();
 
   if (signal?.aborted) {
-    throw new DOMException('Download aborted', 'AbortError');
+    throw Object.assign(new Error('Download aborted'), { name: 'AbortError' });
   }
 
   let progressSub: EventSubscription | null = null;
   let resolvedJobId: string | null = null;
   if (onProgress) {
-    progressSub = NativeUtilModule.addListener(
-      'onDownloadProgress',
-      (event: DownloadProgressEvent) => {
-        if (resolvedJobId && event.jobId === resolvedJobId) {
-          onProgress({
-            progress: event.progress,
-            bytesTransferred: event.bytesRead,
-            totalBytes: event.totalBytes,
-          });
-        }
+    progressSub = nativeModule.addListener('onDownloadProgress', (event: DownloadProgressEvent) => {
+      if (!signal?.aborted && resolvedJobId && event.jobId === resolvedJobId) {
+        onProgress({
+          progress: event.progress,
+          bytesTransferred: event.bytesRead,
+          totalBytes: event.totalBytes,
+        });
       }
-    );
+    });
   }
 
-  const jobId = NativeUtilModule.startDownloadFile(url, headers, fileUri);
-  resolvedJobId = jobId;
-
-  const abortHandler = () => NativeUtilModule.cancelJob(jobId);
-  signal?.addEventListener('abort', abortHandler);
-
+  const abortHandler = () => {
+    if (resolvedJobId) void nativeModule.cancelJob(resolvedJobId).catch(() => undefined);
+  };
   try {
-    await NativeUtilModule.waitForJob(jobId);
+    resolvedJobId = nativeModule.startDownloadFile(url, headers, fileUri);
+    signal?.addEventListener('abort', abortHandler);
+    await nativeModule.waitForJob(resolvedJobId);
   } catch (error) {
     if (
       error instanceof Error &&
