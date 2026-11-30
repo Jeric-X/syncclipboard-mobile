@@ -19,7 +19,7 @@ jest.mock('../hooks/useTheme', () => ({
 jest.mock('../i18n', () => ({}));
 jest.mock('../navigation/AppNavigator', () => ({ AppNavigator: 'AppNavigator' }));
 jest.mock('../screens/QuickTileLoadingScreen', () => ({ QuickTileLoadingScreen: 'QuickTile' }));
-jest.mock('../screens/ShareReceiveScreen', () => ({ ShareReceiveScreen: 'ShareReceive' }));
+jest.mock('../utils/iosSharing', () => ({ readIosShareData: jest.fn() }));
 jest.mock('../screens/ProcessTextScreen', () => ({ ProcessTextScreen: 'ProcessText' }));
 jest.mock('../screens/DirectShareReceiveScreen', () => ({
   DirectShareReceiveScreen: 'DirectShare',

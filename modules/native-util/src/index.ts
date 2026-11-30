@@ -1,5 +1,9 @@
 import { Platform } from 'react-native';
-import { requireNativeModule, type EventSubscription } from 'expo-modules-core';
+import {
+  requireNativeModule,
+  requireOptionalNativeModule,
+  type EventSubscription,
+} from 'expo-modules-core';
 
 export interface HashProgressEvent {
   progress: number;
@@ -114,6 +118,11 @@ export interface NativeUtilModuleType {
 
 const NativeUtilModule =
   Platform.OS === 'android' ? requireNativeModule<NativeUtilModuleType>('NativeUtilModule') : null;
+
+const iosFileModule =
+  Platform.OS === 'ios'
+    ? requireOptionalNativeModule<Pick<NativeUtilModuleType, 'copyFile'>>('NativeUtilModule')
+    : null;
 
 export const isNativeModuleAvailable = NativeUtilModule !== null;
 export const isNativeHashModuleAvailable = isNativeModuleAvailable;
@@ -234,10 +243,11 @@ export async function nativeSetClipboardImageFromFile(fileUri: string): Promise<
 }
 
 export async function nativeCopyFile(srcUri: string, destUri: string): Promise<void> {
-  if (!NativeUtilModule) {
+  const fileCopyModule = iosFileModule ?? NativeUtilModule;
+  if (!fileCopyModule) {
     throw new Error('NativeUtilModule is not available on this platform');
   }
-  await NativeUtilModule.copyFile(srcUri, destUri);
+  await fileCopyModule.copyFile(srcUri, destUri);
 }
 
 export async function nativeCopyFileToDirectory(

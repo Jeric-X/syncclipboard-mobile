@@ -51,10 +51,12 @@ export async function createContentFromFile(
   const tempPath = prepareTempFilePath(fileName);
   const sourceFile = new File(sourceUri);
 
-  await nativeCopyFile(sourceFile.uri, tempPath);
+  if (sourceFile.uri !== tempPath) {
+    await nativeCopyFile(sourceFile.uri, tempPath);
+  }
 
   const profileHash = await calculateFileProfileHash(tempPath, fileName, options?.signal);
-  const resolvedSize = fileSize ?? sourceFile.size;
+  const resolvedSize = fileSize ?? new File(tempPath).size;
 
   return {
     type: contentType,

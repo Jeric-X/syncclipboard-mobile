@@ -1,12 +1,22 @@
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { StyleSheet, Linking, ToastAndroid, StatusBar, View, Platform } from 'react-native';
-import { useEffect, useState } from 'react';
+import {
+  AppState,
+  StyleSheet,
+  Linking,
+  ToastAndroid,
+  StatusBar,
+  View,
+  Platform,
+} from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
 import { ThemeProvider } from './src/contexts/ThemeContext';
 import { I18nProvider } from './src/contexts/I18nContext';
 import '@/i18n';
+import { readIosShareData } from './src/utils/iosSharing';
+import { DirectShareReceiveScreen } from './src/screens/DirectShareReceiveScreen';
+import type { ShareData } from './src/QuickActionApp';
 import { AppNavigator } from './src/navigation/AppNavigator';
 import { QuickTileLoadingScreen } from './src/screens/QuickTileLoadingScreen';
-import { ShareReceiveScreen } from './src/screens/ShareReceiveScreen';
 import { SyncDirection } from './src/types/sync';
 import { useSettingsStore } from './src/stores';
 import { initLogger } from './src/utils/Logger';
@@ -56,7 +66,7 @@ type AppMode = 'checking' | 'home';
 export default function App() {
   const [appMode, setAppMode] = useState<AppMode>('checking');
   // 快速操作覆盖层：始终以 overlay 形式显示，不卸载 AppNavigator/HomeScreen
-  const [shareReceiveOverlay, setShareReceiveOverlay] = useState(false);
+  const [shareRequest, setShareRequest] = useState<ShareData | null>(null);
   const [quickActionOverlay, setQuickActionOverlay] = useState<{
     direction: SyncDirection;
     exitAfterSync: boolean;
@@ -82,6 +92,19 @@ export default function App() {
     }
   }, [isLoaded, config?.hideFromRecents]);
 
+  const checkSharedContent = useCallback(async () => {
+    if (Platform.OS !== 'ios') return;
+    const shareData = readIosShareData();
+    if (!shareData) return;
+
+    await runOverlayNetworkPreflight();
+    setShareRequest(shareData);
+  }, []);
+
+  const closeSharedContent = useCallback(() => {
+    setShareRequest(null);
+  }, []);
+
   useEffect(() => {
     if (!isLoaded) return;
 
@@ -97,14 +120,8 @@ export default function App() {
     };
 
     getInitialUrlWithRetry().then(async (url) => {
-      if (config?.debugUrlScheme) {
+      if (Platform.OS === 'android' && config?.debugUrlScheme) {
         ToastAndroid.show(`getInitialURL: ${url ?? 'null'}`, ToastAndroid.LONG);
-      }
-      if (isShareIntentUrl(url)) {
-        setAppMode('home');
-        await runOverlayNetworkPreflight();
-        setShareReceiveOverlay(true);
-        return;
       }
       const { isQuickTile, fromForeground, direction } = parseQuickTileUrl(url);
       // 同步运行时由进程入口管理，此处只负责显示主界面。
@@ -118,11 +135,11 @@ export default function App() {
 
     // Hot start: app already running, receives URL deep link event
     const urlSub = Linking.addEventListener('url', ({ url }) => {
-      if (config?.debugUrlScheme) {
+      if (Platform.OS === 'android' && config?.debugUrlScheme) {
         ToastAndroid.show(`addEventListener url: ${url ?? 'null'}`, ToastAndroid.LONG);
       }
       if (isShareIntentUrl(url)) {
-        runOverlayNetworkPreflight().then(() => setShareReceiveOverlay(true));
+        void checkSharedContent();
         return;
       }
       const { isQuickTile, fromForeground, direction } = parseQuickTileUrl(url);
@@ -134,8 +151,19 @@ export default function App() {
       }
     });
 
-    return () => urlSub.remove();
-  }, [isLoaded, config?.debugUrlScheme]);
+    // 扩展先写 App Group 再唤起主 App。即使链接早于 RN 监听器，仍可恢复本次分享。
+    const resumeSub =
+      Platform.OS === 'ios'
+        ? AppState.addEventListener('change', (state) => {
+            if (state === 'active') void checkSharedContent();
+          })
+        : undefined;
+    if (Platform.OS === 'ios') void checkSharedContent();
+    return () => {
+      urlSub.remove();
+      resumeSub?.remove();
+    };
+  }, [isLoaded, config?.debugUrlScheme, checkSharedContent]);
 
   return (
     <GestureHandlerRootView style={styles.container}>
@@ -143,14 +171,12 @@ export default function App() {
         <I18nProvider>
           <ThemedStatusBar />
           {appMode === 'checking' ? null : <AppNavigator />}
-          {shareReceiveOverlay && (
+          {shareRequest && (
             <View style={StyleSheet.absoluteFill}>
-              <ShareReceiveScreen
-                onComplete={() => {
-                  setShareReceiveOverlay(false);
-                  // 将快捷操作任务移到后台，保留返回主界面的导航状态
-                  moveTaskToBack();
-                }}
+              <DirectShareReceiveScreen
+                key={shareRequest.uri ?? shareRequest.text}
+                shareData={shareRequest}
+                onComplete={closeSharedContent}
               />
             </View>
           )}

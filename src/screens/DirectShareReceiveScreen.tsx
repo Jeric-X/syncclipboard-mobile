@@ -1,6 +1,6 @@
 /**
  * Direct Share Receive Screen
- * 直接处理从 ShareActivity 传递的分享数据（不使用 expo-sharing）
+ * 处理系统分享入口传递的文字和文件
  */
 
 import React, { useCallback, useState } from 'react';
