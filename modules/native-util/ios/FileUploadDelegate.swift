@@ -27,7 +27,15 @@ final class FileUploadDelegate: NSObject, URLSessionDataDelegate, @unchecked Sen
   func urlSession(_ session: URLSession, task: URLSessionTask,
                   willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                   completionHandler: @escaping (URLRequest?) -> Void) {
-    completionHandler(response.statusCode != 303 && request.httpMethod == "PUT" ? request : nil)
+    guard response.statusCode != 303, request.httpMethod == "PUT",
+          let original = task.originalRequest?.url, let destination = request.url,
+          let scheme = original.scheme?.lowercased(), scheme == destination.scheme?.lowercased(),
+          original.host?.lowercased() == destination.host?.lowercased() else {
+      completionHandler(nil)
+      return
+    }
+    let defaultPort = scheme == "https" ? 443 : 80
+    completionHandler((original.port ?? defaultPort) == (destination.port ?? defaultPort) ? request : nil)
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
