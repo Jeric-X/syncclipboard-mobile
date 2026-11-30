@@ -8,16 +8,15 @@ import {
   View,
   Platform,
 } from 'react-native';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ThemeProvider } from './src/contexts/ThemeContext';
 import { I18nProvider } from './src/contexts/I18nContext';
 import '@/i18n';
-import { readIosShareData } from './src/utils/readIosShareData';
+import { readIosShareData } from './src/utils/iosSharing';
 import { DirectShareReceiveScreen } from './src/screens/DirectShareReceiveScreen';
 import type { ShareData } from './src/QuickActionApp';
 import { AppNavigator } from './src/navigation/AppNavigator';
 import { QuickTileLoadingScreen } from './src/screens/QuickTileLoadingScreen';
-import { ShareReceiveScreen } from './src/screens/ShareReceiveScreen';
 import { SyncDirection } from './src/types/sync';
 import { useSettingsStore } from './src/stores';
 import { initLogger } from './src/utils/Logger';
@@ -67,8 +66,7 @@ type AppMode = 'checking' | 'home';
 export default function App() {
   const [appMode, setAppMode] = useState<AppMode>('checking');
   // 快速操作覆盖层：始终以 overlay 形式显示，不卸载 AppNavigator/HomeScreen
-  const androidShareOpen = useRef(false);
-  const [shareRequest, setShareRequest] = useState<ShareData | 'android' | null>(null);
+  const [shareRequest, setShareRequest] = useState<ShareData | null>(null);
   const [quickActionOverlay, setQuickActionOverlay] = useState<{
     direction: SyncDirection;
     exitAfterSync: boolean;
@@ -95,26 +93,16 @@ export default function App() {
   }, [isLoaded, config?.hideFromRecents]);
 
   const openSharedContent = useCallback(async () => {
-    let shareData: ShareData | 'android' | undefined;
-    if (Platform.OS === 'ios') {
-      shareData = readIosShareData();
-      if (!shareData) return;
-    } else if (Platform.OS === 'android') {
-      if (androidShareOpen.current) return;
-      androidShareOpen.current = true;
-      shareData = 'android';
-    } else {
-      return;
-    }
+    if (Platform.OS !== 'ios') return;
+    const shareData = readIosShareData();
+    if (!shareData) return;
 
     await runOverlayNetworkPreflight();
     setShareRequest(shareData);
   }, []);
 
   const closeSharedContent = useCallback(() => {
-    androidShareOpen.current = false;
     setShareRequest(null);
-    if (Platform.OS === 'android') moveTaskToBack();
   }, []);
 
   useEffect(() => {
@@ -134,11 +122,6 @@ export default function App() {
     getInitialUrlWithRetry().then(async (url) => {
       if (Platform.OS === 'android' && config?.debugUrlScheme) {
         ToastAndroid.show(`getInitialURL: ${url ?? 'null'}`, ToastAndroid.LONG);
-      }
-      if (isShareIntentUrl(url)) {
-        setAppMode('home');
-        if (Platform.OS !== 'ios') await openSharedContent();
-        return;
       }
       const { isQuickTile, fromForeground, direction } = parseQuickTileUrl(url);
       // 同步运行时由进程入口管理，此处只负责显示主界面。
@@ -190,15 +173,11 @@ export default function App() {
           {appMode === 'checking' ? null : <AppNavigator />}
           {shareRequest && (
             <View style={StyleSheet.absoluteFill}>
-              {shareRequest === 'android' ? (
-                <ShareReceiveScreen onComplete={closeSharedContent} />
-              ) : (
-                <DirectShareReceiveScreen
-                  key={shareRequest.uri ?? shareRequest.text}
-                  shareData={shareRequest}
-                  onComplete={closeSharedContent}
-                />
-              )}
+              <DirectShareReceiveScreen
+                key={shareRequest.uri ?? shareRequest.text}
+                shareData={shareRequest}
+                onComplete={closeSharedContent}
+              />
             </View>
           )}
           {quickActionOverlay && (

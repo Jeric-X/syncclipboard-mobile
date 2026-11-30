@@ -240,18 +240,21 @@ it('iOS 热恢复即使没有 URL 事件也会处理待收图片', async () => {
   expect(clearSharedPayloads).toHaveBeenCalledTimes(1);
 });
 
-it('Android 重复的初始与热分享链接复用同一个上传页', async () => {
+it('Android 主页冷启动和热启动收到分享深链时跳过分享处理', async () => {
   const url = 'syncclipboard://expo-sharing';
   jest.mocked(Linking.getInitialURL).mockResolvedValue(url);
   const subscribe = jest.spyOn(Linking, 'addEventListener');
   await act(async () => {
     root = TestRenderer.create(<App />);
   });
-  const screen = root.root.findByType(ShareReceiveScreen);
+  expect(root.root.findAllByType(ShareReceiveScreen)).toHaveLength(0);
   const onUrl = subscribe.mock.calls.filter(([type]) => type === 'url').at(-1)![1];
   await act(async () => onUrl({ url }));
-  expect(root.root.findByType(ShareReceiveScreen)).toBe(screen);
-  expect(networkAutoSwitchService.ensureCurrentServer).toHaveBeenCalledTimes(1);
+  expect(root.root.findAllByType(ShareReceiveScreen)).toHaveLength(0);
+  expect(root.root.findAllByType(DirectShareReceiveScreen)).toHaveLength(0);
+  expect(root.root.findAllByType(AppNavigator)).toHaveLength(1);
+  expect(getSharedPayloads).not.toHaveBeenCalled();
+  expect(networkAutoSwitchService.ensureCurrentServer).not.toHaveBeenCalled();
 });
 
 it('Android 选区文字操作仍打开专用页面', async () => {
