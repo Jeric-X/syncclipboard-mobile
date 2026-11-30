@@ -138,16 +138,25 @@ it('iOS 冷启动接收网址，热启动时替换为新分享的原文，并忽
   await act(async () => {
     root = TestRenderer.create(<App />);
   });
-  expect(root.root.findByType(ProcessTextScreen).props.text).toBe(article);
+  expect(root.root.findByType(DirectShareReceiveScreen).props.shareData).toEqual({
+    type: 'text',
+    text: article,
+  });
 
   const onUrl = subscribe.mock.calls.filter(([type]) => type === 'url').at(-1)![1];
   await act(async () => onUrl({ url }));
-  expect(root.root.findByType(ProcessTextScreen).props.text).toBe(text);
+  expect(root.root.findByType(DirectShareReceiveScreen).props.shareData).toEqual({
+    type: 'text',
+    text,
+  });
   await act(async () => onUrl({ url }));
   expect(clearSharedPayloads).toHaveBeenCalledTimes(2);
-  expect(root.root.findByType(ProcessTextScreen).props.text).toBe(text);
-  await act(async () => root.root.findByType(ProcessTextScreen).props.onComplete());
-  expect(root.root.findAllByType(ProcessTextScreen)).toHaveLength(0);
+  expect(root.root.findByType(DirectShareReceiveScreen).props.shareData).toEqual({
+    type: 'text',
+    text,
+  });
+  await act(async () => root.root.findByType(DirectShareReceiveScreen).props.onComplete());
+  expect(root.root.findAllByType(DirectShareReceiveScreen)).toHaveLength(0);
   expect(root.root.findAllByType(AppNavigator)).toHaveLength(1);
 });
 
@@ -204,7 +213,9 @@ it('iOS 在普通启动加载配置期间收到分享，配置就绪后消费一
   });
   expect(getSharedPayloads).not.toHaveBeenCalled();
   await act(async () => mockSettingsStore.setState({ isLoaded: true }));
-  expect(root.root.findByType(ProcessTextScreen).props.text).toBe('https://example.org');
+  expect(root.root.findByType(DirectShareReceiveScreen).props.shareData.text).toBe(
+    'https://example.org'
+  );
   expect(clearSharedPayloads).toHaveBeenCalledTimes(1);
 });
 
@@ -241,4 +252,12 @@ it('Android 重复的初始与热分享链接复用同一个上传页', async ()
   await act(async () => onUrl({ url }));
   expect(root.root.findByType(ShareReceiveScreen)).toBe(screen);
   expect(networkAutoSwitchService.ensureCurrentServer).toHaveBeenCalledTimes(1);
+});
+
+it('Android 选区文字操作仍打开专用页面', async () => {
+  await act(async () => {
+    root = TestRenderer.create(<QuickActionApp text="选区文字" />);
+  });
+  expect(root.root.findByType(ProcessTextScreen).props.text).toBe('选区文字');
+  expect(root.root.findAllByType(DirectShareReceiveScreen)).toHaveLength(0);
 });

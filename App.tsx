@@ -18,7 +18,6 @@ import { DirectShareReceiveScreen } from './src/screens/DirectShareReceiveScreen
 import type { ShareData } from './src/QuickActionApp';
 import { AppNavigator } from './src/navigation/AppNavigator';
 import { QuickTileLoadingScreen } from './src/screens/QuickTileLoadingScreen';
-import { ProcessTextScreen } from './src/screens/ProcessTextScreen';
 import { ShareReceiveScreen } from './src/screens/ShareReceiveScreen';
 import { SyncDirection } from './src/types/sync';
 import { useSettingsStore } from './src/stores';
@@ -70,9 +69,7 @@ export default function App() {
   const [appMode, setAppMode] = useState<AppMode>('checking');
   // 快速操作覆盖层：始终以 overlay 形式显示，不卸载 AppNavigator/HomeScreen
   const androidShareOpen = useRef(false);
-  const [shareRequest, setShareRequest] = useState<{ text?: string; image?: ShareData } | null>(
-    null
-  );
+  const [shareRequest, setShareRequest] = useState<ShareData | 'android' | null>(null);
   const [quickActionOverlay, setQuickActionOverlay] = useState<{
     direction: SyncDirection;
     exitAfterSync: boolean;
@@ -103,53 +100,51 @@ export default function App() {
       if (androidShareOpen.current) return;
       androidShareOpen.current = true;
       await runOverlayNetworkPreflight();
-      setShareRequest({});
+      setShareRequest('android');
       return;
     }
-    let text: string | undefined;
-    let image: ShareData | undefined;
-    if (Platform.OS === 'ios') {
-      let payloads: ReturnType<typeof getSharedPayloads>;
+    if (Platform.OS !== 'ios') return;
+    let shareData: ShareData;
+    let payloads: ReturnType<typeof getSharedPayloads>;
+    try {
+      payloads = getSharedPayloads();
+      if (!payloads.length) return;
+      clearSharedPayloads();
+    } catch (error) {
+      console.warn('[App] Could not read incoming share:', error);
+      return;
+    }
+    // 附图的分享优先传图。只有文字和网址时保留来源顺序，例如网页选中文字。
+    const payload =
+      payloads.find((item) => item.shareType === 'image') ??
+      payloads.find(
+        (item) => (item.shareType === 'text' || item.shareType === 'url') && item.value.trim()
+      );
+    if (!payload) return;
+    if (payload.shareType === 'image') {
       try {
-        payloads = getSharedPayloads();
-        if (!payloads.length) return;
-        clearSharedPayloads();
-      } catch (error) {
-        console.warn('[App] Could not read incoming share:', error);
-        return;
-      }
-      // 附图的分享优先传图。只有文字和网址时保留来源顺序，例如网页选中文字。
-      const payload =
-        payloads.find((item) => item.shareType === 'image') ??
-        payloads.find(
-          (item) => (item.shareType === 'text' || item.shareType === 'url') && item.value.trim()
-        );
-      if (!payload) return;
-      if (payload.shareType === 'image') {
-        try {
-          const url = new URL(payload.value);
-          const fileName = decodeURIComponent(url.pathname.split('/').pop() ?? '');
-          if (url.protocol !== 'file:' || !fileName || fileName.includes('/')) {
-            throw new Error('Invalid shared image URI');
-          }
-          image = {
-            type: 'file',
-            uri: payload.value,
-            fileName,
-            mimeType: payload.mimeType?.startsWith('image/') ? payload.mimeType : 'image/*',
-          };
-        } catch (error) {
-          Alert.alert(i18n.t('shareReceive.failed'), String(error));
-          return;
+        const url = new URL(payload.value);
+        const fileName = decodeURIComponent(url.pathname.split('/').pop() ?? '');
+        if (url.protocol !== 'file:' || !fileName || fileName.includes('/')) {
+          throw new Error('Invalid shared image URI');
         }
-      } else if (payload.shareType === 'text' || payload.shareType === 'url') {
-        text = payload.value;
-      } else {
+        shareData = {
+          type: 'file',
+          uri: payload.value,
+          fileName,
+          mimeType: payload.mimeType?.startsWith('image/') ? payload.mimeType : 'image/*',
+        };
+      } catch (error) {
+        Alert.alert(i18n.t('shareReceive.failed'), String(error));
         return;
       }
+    } else if (payload.shareType === 'text' || payload.shareType === 'url') {
+      shareData = { type: 'text', text: payload.value };
+    } else {
+      return;
     }
     await runOverlayNetworkPreflight();
-    setShareRequest({ text, image });
+    setShareRequest(shareData);
   }, []);
 
   const closeSharedContent = useCallback(() => {
@@ -230,19 +225,15 @@ export default function App() {
           <ThemedStatusBar />
           {appMode === 'checking' ? null : <AppNavigator />}
           {shareRequest && (
-            <View
-              key={shareRequest.image?.uri ?? shareRequest.text}
-              style={StyleSheet.absoluteFill}
-            >
-              {shareRequest.image ? (
+            <View style={StyleSheet.absoluteFill}>
+              {shareRequest === 'android' ? (
+                <ShareReceiveScreen onComplete={closeSharedContent} />
+              ) : (
                 <DirectShareReceiveScreen
-                  shareData={shareRequest.image}
+                  key={shareRequest.uri ?? shareRequest.text}
+                  shareData={shareRequest}
                   onComplete={closeSharedContent}
                 />
-              ) : shareRequest.text !== undefined ? (
-                <ProcessTextScreen text={shareRequest.text} onComplete={closeSharedContent} />
-              ) : (
-                <ShareReceiveScreen onComplete={closeSharedContent} />
               )}
             </View>
           )}
