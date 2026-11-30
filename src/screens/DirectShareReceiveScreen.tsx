@@ -51,11 +51,15 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
         setLoadingText(t('shareReceive.uploadingFile'));
         setPreviewText(fileName);
 
-        if (mimeType.startsWith('image/')) setPreviewImage(shareData.uri);
+        // If it's an image, set preview
+        if (mimeType.startsWith('image/')) {
+          setPreviewImage(shareData.uri);
+        }
+
         const content = await createContentFromFile(shareData.uri, fileName, mimeType, undefined, {
           signal,
         });
-        if (signal.aborted) return;
+
         await setRemoteClipboard(content, signal, (info) => {
           setProgress(info ?? null);
         });
