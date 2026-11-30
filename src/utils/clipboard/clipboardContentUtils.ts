@@ -35,6 +35,8 @@ export async function createContentFromText(
 }
 
 export interface CreateContentFromFileOptions {
+  tempFileName?: string;
+  onCopied?: () => void;
   signal?: AbortSignal;
   /** 多文件处理时的文件级别进度回调 */
   onProgress?: (info: FileProgressInfo) => void;
@@ -47,20 +49,15 @@ export async function createContentFromFile(
   fileSize?: number,
   options?: CreateContentFromFileOptions
 ): Promise<ClipboardContent> {
-  const tempPath = prepareTempFilePath(fileName);
-  await nativeCopyFile(new File(sourceUri).uri, tempPath);
-  return createContentFromLocalFile(tempPath, fileName, mimeType, fileSize, options);
-}
-
-/** 从已复制到工作目录的文件构造剪贴板内容。 */
-export async function createContentFromLocalFile(
-  tempPath: string,
-  fileName: string,
-  mimeType?: string | null,
-  fileSize?: number,
-  options?: CreateContentFromFileOptions
-): Promise<ClipboardContent> {
   const contentType: ClipboardContentType = guessContentType(mimeType);
+  const tempPath = prepareTempFilePath(options?.tempFileName ?? fileName);
+  const sourceFile = new File(sourceUri);
+
+  if (sourceFile.uri !== tempPath) {
+    await nativeCopyFile(sourceFile.uri, tempPath);
+    options?.onCopied?.();
+  }
+
   const profileHash = await calculateFileProfileHash(tempPath, fileName, options?.signal);
   const resolvedSize = fileSize ?? new File(tempPath).size;
 

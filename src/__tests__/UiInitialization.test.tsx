@@ -165,8 +165,9 @@ it('iOS 将单张图片交给上传页，重复唤起不重复上传，关闭时
       mimeType: 'image/png',
     },
     matchesSource: (uri: string) => uri === 'file:///group/photo.png',
+    acknowledge: jest.fn(),
     markUploaded: jest.fn(),
-    prepare: jest.fn(async () => {}),
+    getContent: jest.fn(),
     dispose: jest.fn(),
   };
   jest.mocked(takeSharedImage).mockReturnValue(image);
@@ -190,6 +191,41 @@ it('iOS 将单张图片交给上传页，重复唤起不重复上传，关闭时
   expect(image.dispose).not.toHaveBeenCalled();
   await act(async () => root.root.findByType(DirectShareReceiveScreen).props.onComplete());
   expect(image.dispose).toHaveBeenCalledTimes(1);
+});
+
+it('复制尚未成功时关闭图片页会消费本次分享，回到前台时不再打开', async () => {
+  Platform.OS = 'ios';
+  const uri = 'file:///group/cancel.png';
+  jest
+    .mocked(getSharedPayloads)
+    .mockReturnValue([{ shareType: 'image', value: uri, mimeType: 'image/png' }]);
+  const acknowledge = jest.fn(() => {
+    jest.mocked(takeSharedImage).mockReturnValue(undefined);
+  });
+  jest.mocked(takeSharedImage).mockReturnValue({
+    data: {
+      type: 'file',
+      uri: 'file:///cache/work.png',
+      fileName: 'cancel.png',
+      mimeType: 'image/png',
+    },
+    matchesSource: (value) => value === uri,
+    getContent: jest.fn().mockRejectedValue(new Error('copy failed')),
+    acknowledge,
+    markUploaded: jest.fn(),
+    dispose: jest.fn(),
+  });
+  const subscribe = jest.spyOn(AppState, 'addEventListener');
+  await act(async () => {
+    root = TestRenderer.create(<App />);
+  });
+  expect(clearSharedPayloads).not.toHaveBeenCalled();
+  await act(async () => root.root.findByType(DirectShareReceiveScreen).props.onComplete());
+  expect(acknowledge).toHaveBeenCalledTimes(1);
+  expect(clearSharedPayloads).not.toHaveBeenCalled();
+  const resume = subscribe.mock.calls.find(([type]) => type === 'change')![1];
+  await act(async () => resume('active'));
+  expect(root.root.findAllByType(DirectShareReceiveScreen)).toHaveLength(0);
 });
 
 it('iOS 在普通启动加载配置期间收到分享，配置就绪后消费一次', async () => {
@@ -225,16 +261,12 @@ it('iOS 热恢复即使没有 URL 事件也会处理待收图片', async () => {
       mimeType: 'image/png',
     },
     matchesSource: (uri: string) => uri === 'file:///group/photo.png',
+    acknowledge: jest.fn(),
     markUploaded: jest.fn(),
-    prepare: jest.fn(async () => {}),
+    getContent: jest.fn(),
     dispose: jest.fn(),
   };
   jest.mocked(takeSharedImage).mockReturnValue(image);
-  jest
-    .mocked(getSharedPayloads)
-    .mockReturnValueOnce([
-      { shareType: 'image', value: 'file:///group/photo.png', mimeType: 'image/png' },
-    ]);
   jest
     .mocked(getSharedPayloads)
     .mockReturnValueOnce([
@@ -244,7 +276,9 @@ it('iOS 热恢复即使没有 URL 事件也会处理待收图片', async () => {
   await act(async () => resume('active'));
   await act(async () => resume('active'));
   expect(root.root.findByType(DirectShareReceiveScreen).props.shareData).toBe(image.data);
-  expect(clearSharedPayloads).toHaveBeenCalledTimes(1);
+  expect(image.getContent).not.toHaveBeenCalled();
+  expect(image.acknowledge).not.toHaveBeenCalled();
+  expect(clearSharedPayloads).not.toHaveBeenCalled();
 });
 
 it('Android 重复的初始与热分享链接复用同一个上传页', async () => {

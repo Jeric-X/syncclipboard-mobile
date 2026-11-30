@@ -1,7 +1,13 @@
 import { randomUUID } from 'expo-crypto';
 import { File } from 'expo-file-system';
-import { getIosFileIdentity, nativeCopyFile } from 'native-util';
-import { prepareTempFilePath } from '@/utils/fileStorage';
+import Storage from 'expo-sqlite/kv-store';
+import { getIosFileIdentity } from 'native-util';
+import { CLIPBOARD_TEMP_DIR } from '@/utils/fileStorage';
+import { createContentFromFile } from '@/utils/clipboard/clipboardContentUtils';
+import type { ClipboardContent } from '@/types/clipboard';
+
+const HANDLED_IMAGE_KEY = 'ios.lastHandledSharedImage';
+let lastHandledIdentity: string | null | undefined;
 
 /** 本次分享只有一个工作文件，重试复用它。 */
 export function takeSharedImage(uri: string, mimeType?: string) {
@@ -13,37 +19,79 @@ export function takeSharedImage(uri: string, mimeType?: string) {
   const source = new File(uri);
   const identity = getIosFileIdentity(uri);
   if (!identity) throw new Error('Shared image is unavailable');
-  const workingFile = new File(prepareTempFilePath(`share-${randomUUID()}${source.extension}`));
-  let copy: Promise<void> | undefined;
+  if (lastHandledIdentity === undefined) {
+    try {
+      lastHandledIdentity = Storage.getItemSync(HANDLED_IMAGE_KEY);
+    } catch (error) {
+      console.warn('[Share] Could not read the last handled image:', error);
+    }
+  }
+  if (lastHandledIdentity === identity) return;
+  const tempFileName = `share-${randomUUID()}${source.extension}`;
+  const imageType = mimeType?.startsWith('image/') ? mimeType : 'image/*';
+  let content: Promise<ClipboardContent> | undefined;
+  const workingFile = new File(CLIPBOARD_TEMP_DIR, tempFileName);
+  let copied = false;
   let uploaded = false;
+  let disposed = false;
 
-  function prepare() {
-    copy ??= nativeCopyFile(uri, workingFile.uri).catch((error) => {
-      copy = undefined;
-      throw error;
-    });
-    return copy;
+  function acknowledge() {
+    if (disposed || !identity || lastHandledIdentity === identity) return;
+    lastHandledIdentity = identity;
+    try {
+      Storage.setItemSync(HANDLED_IMAGE_KEY, identity);
+    } catch (error) {
+      console.warn('[Share] Could not persist the last handled image:', error);
+    }
+  }
+
+  function removeWorkFile() {
+    try {
+      if (workingFile.exists) workingFile.delete();
+    } catch (error) {
+      console.warn('[Share] Could not remove working file:', error);
+    }
   }
 
   return {
-    data: {
-      type: 'file' as const,
-      uri: workingFile.uri,
-      fileName,
-      mimeType: mimeType?.startsWith('image/') ? mimeType : 'image/*',
-    },
+    data: { type: 'file' as const, uri, fileName, mimeType: imageType },
     matchesSource: (value: string) => value === uri && getIosFileIdentity(uri) === identity,
-    prepare,
+    getContent(signal: AbortSignal) {
+      content ??= createContentFromFile(
+        copied ? workingFile.uri : uri,
+        fileName,
+        imageType,
+        undefined,
+        {
+          signal,
+          tempFileName,
+          onCopied: () => {
+            if (getIosFileIdentity(uri) !== identity) throw new Error('Shared image was replaced');
+            copied = true;
+            acknowledge();
+          },
+        }
+      ).catch((error) => {
+        content = undefined;
+        if (!copied || disposed) removeWorkFile();
+        throw error;
+      });
+      return content;
+    },
+    acknowledge,
     markUploaded: () => {
       uploaded = true;
     },
     dispose: () => {
-      // 成功时首页还会读取工作文件。取消和失败退出时，只清理本次分享的副本。
-      void copy
-        ?.then(() => {
-          if (!uploaded && workingFile.exists) workingFile.delete();
-        })
-        .catch((error) => console.warn('[Share] Could not finish working file cleanup:', error));
+      disposed = true;
+      // 失败页退出或取消时回收工作文件。成功上传后首页仍可能引用它。
+      if (!content && copied) removeWorkFile();
+      void content?.then(
+        () => {
+          if (!uploaded) removeWorkFile();
+        },
+        () => {}
+      );
     },
   };
 }
