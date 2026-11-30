@@ -14,31 +14,31 @@ export function readIosShareData(): ShareData | undefined {
     console.warn('[App] Could not read incoming share:', error);
     return;
   }
-  // 附图的分享优先传图。只有文字和网址时保留来源顺序，例如网页选中文字。
-  const payload =
-    payloads.find((item) => item.shareType === 'image') ??
-    payloads.find(
-      (item) => (item.shareType === 'text' || item.shareType === 'url') && item.value.trim()
-    );
-  if (!payload) return;
-  if (payload.shareType === 'image') {
-    try {
-      const url = new URL(payload.value);
-      const fileName = decodeURIComponent(url.pathname.split('/').pop() ?? '');
-      if (url.protocol !== 'file:' || !fileName || fileName.includes('/')) {
-        throw new Error('Invalid shared image URI');
-      }
-      return {
-        type: 'file',
-        uri: payload.value,
-        fileName,
-        mimeType: payload.mimeType?.startsWith('image/') ? payload.mimeType : 'image/*',
-      };
-    } catch (error) {
-      Alert.alert(i18n.t('shareReceive.failed'), String(error));
-      return;
+  const files = payloads.filter((item) => item.shareType !== 'text' && item.shareType !== 'url');
+  if (files.length > 1) return;
+  const file = files[0];
+  if (!file) {
+    const text = payloads.find((item) => item.value.trim());
+    if (text) return { type: 'text', text: text.value };
+    return;
+  }
+
+  try {
+    const url = new URL(file.value);
+    const fileName = decodeURIComponent(url.pathname.split('/').pop() ?? '');
+    if (url.protocol !== 'file:' || !fileName || fileName.includes('/')) {
+      throw new Error('Invalid shared file URI');
     }
-  } else if (payload.shareType === 'text' || payload.shareType === 'url') {
-    return { type: 'text', text: payload.value };
+    return {
+      type: 'file',
+      uri: file.value,
+      fileName,
+      mimeType:
+        file.shareType === 'image' && !file.mimeType?.startsWith('image/')
+          ? 'image/*'
+          : (file.mimeType ?? 'application/octet-stream'),
+    };
+  } catch (error) {
+    Alert.alert(i18n.t('shareReceive.failed'), String(error));
   }
 }
