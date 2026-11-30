@@ -126,7 +126,9 @@ public final class NativeUtilModule: Module {
     }
 
     let delegate = FileDownloadDelegate(destination: file, progress: progress, finish: finish)
-    let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
-    return (session.downloadTask(with: request), session)
+    let configuration = URLSessionConfiguration.default
+    configuration.urlCache = nil
+    let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+    return (session.dataTask(with: request), session)
   }
 }

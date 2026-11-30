@@ -5,6 +5,7 @@ class FileTransferDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
   let progress: (Int64, Int64) -> Void
   private let finish: (Result<String, Exception>) -> Void
   var errorBody = Data()
+  var localFailure: Exception?
 
   init(progress: @escaping (Int64, Int64) -> Void, finish: @escaping (Result<String, Exception>) -> Void) {
     self.progress = progress
@@ -13,6 +14,11 @@ class FileTransferDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
 
   func commitFile() throws {}
   func cleanUp() {}
+
+  func httpError(_ response: HTTPURLResponse) -> Exception {
+    let message = "HTTP \(response.statusCode): \(String(decoding: errorBody, as: UTF8.self))"
+    return Exception(name: "HTTPError", description: message, code: "HTTP_ERROR")
+  }
 
   func urlSession(_ session: URLSession, task: URLSessionTask,
                   willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
@@ -49,25 +55,31 @@ class FileTransferDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-    defer { cleanUp() }
-    if let error = error as? URLError, error.code == .cancelled {
-      finish(.failure(Exception(name: "Cancelled", description: "Operation was cancelled", code: "CANCELLED")))
+    let result = completionResult(task: task, error: error)
+    cleanUp()
+    finish(result)
+  }
+
+  private func completionResult(task: URLSessionTask, error: Error?) -> Result<String, Exception> {
+    if let localFailure {
+      return .failure(localFailure)
+    } else if let error = error as? URLError, error.code == .cancelled {
+      return .failure(Exception(name: "Cancelled", description: "Operation was cancelled", code: "CANCELLED"))
     } else if let error {
-      finish(.failure(UnexpectedException(error)))
+      return .failure(UnexpectedException(error))
     } else if let response = task.response as? HTTPURLResponse {
       if (200..<300).contains(response.statusCode) {
         do {
           try commitFile()
-          finish(.success("success"))
+          return .success("success")
         } catch {
-          finish(.failure(UnexpectedException(error)))
+          return .failure(UnexpectedException(error))
         }
       } else {
-        let message = "HTTP \(response.statusCode): \(String(decoding: errorBody, as: UTF8.self))"
-        finish(.failure(Exception(name: "HTTPError", description: message, code: "HTTP_ERROR")))
+        return .failure(httpError(response))
       }
     } else {
-      finish(.failure(UnexpectedException(URLError(.badServerResponse))))
+      return .failure(UnexpectedException(URLError(.badServerResponse)))
     }
   }
 }
