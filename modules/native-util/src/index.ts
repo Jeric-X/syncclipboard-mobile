@@ -1,5 +1,10 @@
 import { Platform } from 'react-native';
 import {
+  createUploadTask,
+  FileSystemSessionType,
+  FileSystemUploadType,
+} from 'expo-file-system/legacy';
+import {
   requireNativeModule,
   requireOptionalNativeModule,
   type EventSubscription,
@@ -404,6 +409,9 @@ export async function nativeUploadFile(
   signal?: AbortSignal,
   onProgress?: (info: ProgressInfo) => void
 ): Promise<void> {
+  if (Platform.OS === 'ios') {
+    return uploadFileOnIOS(url, headers, fileUri, signal, onProgress);
+  }
   if (!NativeUtilModule) {
     throw new Error('NativeUtilModule is not available on this platform');
   }
@@ -448,6 +456,54 @@ export async function nativeUploadFile(
   } finally {
     signal?.removeEventListener('abort', abortHandler);
     progressSub?.remove();
+  }
+}
+
+async function uploadFileOnIOS(
+  url: string,
+  headers: Record<string, string>,
+  fileUri: string,
+  signal?: AbortSignal,
+  onProgress?: (info: ProgressInfo) => void
+): Promise<void> {
+  const abortError = () => Object.assign(new Error('Upload aborted'), { name: 'AbortError' });
+  if (signal?.aborted) throw abortError();
+
+  const task = createUploadTask(
+    url,
+    fileUri,
+    {
+      headers,
+      httpMethod: 'PUT',
+      uploadType: FileSystemUploadType.BINARY_CONTENT,
+      sessionType: FileSystemSessionType.FOREGROUND,
+    },
+    ({ totalBytesSent, totalBytesExpectedToSend }) => {
+      if (!signal?.aborted) {
+        onProgress?.({
+          progress: totalBytesExpectedToSend > 0 ? totalBytesSent / totalBytesExpectedToSend : -1,
+          bytesTransferred: totalBytesSent,
+          totalBytes: totalBytesExpectedToSend,
+        });
+      }
+    }
+  );
+  const cancel = () => {
+    void task.cancelAsync().catch(() => undefined);
+  };
+  signal?.addEventListener('abort', cancel);
+  try {
+    const result = await task.uploadAsync().catch((error: unknown) => {
+      if (signal?.aborted) throw abortError();
+      cancel();
+      throw error;
+    });
+    if (signal?.aborted || !result) throw abortError();
+    if (result.status < 200 || result.status >= 300) {
+      throw new Error(`HTTP ${result.status}: ${result.body ?? ''}`);
+    }
+  } finally {
+    signal?.removeEventListener('abort', cancel);
   }
 }
 
