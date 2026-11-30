@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import { randomUUID } from 'expo-crypto';
 import {
   requireNativeModule,
   requireOptionalNativeModule,
@@ -128,7 +129,6 @@ type IOSFileModule = Pick<NativeUtilModuleType, 'copyFile' | 'addListener' | 'ca
   ): Promise<void>;
 };
 
-let nextUploadId = 0;
 const iosFileModule =
   Platform.OS === 'ios' ? requireOptionalNativeModule<IOSFileModule>('NativeUtilModule') : null;
 
@@ -445,7 +445,7 @@ export async function nativeUploadFile(
       signal?.addEventListener('abort', abortHandler);
       await NativeUtilModule.waitForJob(resolvedJobId);
     } else if (iosFileModule) {
-      resolvedJobId = String(++nextUploadId);
+      resolvedJobId = randomUUID();
       signal?.addEventListener('abort', abortHandler);
       await iosFileModule.uploadFile(resolvedJobId, url, headers, fileUri);
       if (signal?.aborted) throw Object.assign(new Error('Upload aborted'), { name: 'AbortError' });

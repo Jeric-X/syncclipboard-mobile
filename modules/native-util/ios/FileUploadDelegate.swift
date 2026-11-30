@@ -35,7 +35,15 @@ final class FileUploadDelegate: NSObject, URLSessionDataDelegate, @unchecked Sen
       return
     }
     let defaultPort = scheme == "https" ? 443 : 80
-    completionHandler((original.port ?? defaultPort) == (destination.port ?? defaultPort) ? request : nil)
+    guard (original.port ?? defaultPort) == (destination.port ?? defaultPort) else {
+      completionHandler(nil)
+      return
+    }
+    var redirected = request
+    if let authorization = task.originalRequest?.value(forHTTPHeaderField: "Authorization") {
+      redirected.setValue(authorization, forHTTPHeaderField: "Authorization")
+    }
+    completionHandler(redirected)
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
