@@ -1,4 +1,3 @@
-import { Platform } from 'react-native';
 import type { ClipboardContent } from '@/types/clipboard';
 import type { ProgressInfo } from '@/types/progress';
 import type { ProgressDetail } from '@/types/progress';
@@ -54,23 +53,12 @@ export async function setRemoteClipboard(
     const server = await configService.getActiveServer();
     if (!server) throw new Error(i18n.t('common.serverNotConfigured'));
 
-    const historyItem = await historyService.addLocalContent(content);
-    const uploadContent =
-      Platform.OS === 'ios' && content.hasData && historyItem.fileUri
-        ? { ...content, fileUri: historyItem.fileUri }
-        : content;
+    await historyService.addLocalContent(content);
 
-    const uploadedTo = await getClientService().setRemoteClipboard(uploadContent, notify, sig);
-    if (
-      uploadedTo &&
-      JSON.stringify(await configService.getActiveServer()) !== JSON.stringify(uploadedTo)
-    ) {
-      return true;
-    }
+    await getClientService().setRemoteClipboard(content, notify, sig);
 
     // 上传完成后，更新 remoteContent
-    if (sig.aborted) throw Object.assign(new Error('Upload aborted'), { name: 'AbortError' });
-    clipboardSyncState.setRemoteContent(uploadContent);
+    clipboardSyncState.setRemoteContent(content);
 
     return true;
   });

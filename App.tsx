@@ -15,7 +15,7 @@ import { ThemeProvider } from './src/contexts/ThemeContext';
 import { I18nProvider } from './src/contexts/I18nContext';
 import i18n from '@/i18n';
 import { DirectShareReceiveScreen } from './src/screens/DirectShareReceiveScreen';
-import { takeSharedImage } from './src/services/clipboard/incomingSharedImage';
+import { takeSharedImage } from './src/screens/incomingSharedImage';
 import { AppNavigator } from './src/navigation/AppNavigator';
 import { QuickTileLoadingScreen } from './src/screens/QuickTileLoadingScreen';
 import { ProcessTextScreen } from './src/screens/ProcessTextScreen';
@@ -71,11 +71,13 @@ export default function App() {
   // 快速操作覆盖层：始终以 overlay 形式显示，不卸载 AppNavigator/HomeScreen
   const shareSequence = useRef(0);
   const androidShareOpen = useRef(false);
+  const pendingImage = useRef<ReturnType<typeof takeSharedImage> | undefined>(undefined);
   const activeImage = useRef<ReturnType<typeof takeSharedImage> | undefined>(undefined);
   const [shareRequest, setShareRequest] = useState<{
     id: number;
     text?: string;
     image?: ReturnType<typeof takeSharedImage>;
+    prepareFile?: () => Promise<void>;
   } | null>(null);
 
   useEffect(
@@ -131,13 +133,15 @@ export default function App() {
       // 附图的分享优先传图。只有文字和网址时保留来源顺序，例如网页选中文字。
       const payload =
         payloads.find((item) => item.shareType === 'image') ??
-        payloads.find((item) => item.shareType === 'text' || item.shareType === 'url');
+        payloads.find(
+          (item) => (item.shareType === 'text' || item.shareType === 'url') && item.value.trim()
+        );
       if (!payload) return;
       if (payload.shareType === 'image') {
+        if (pendingImage.current?.matchesSource(payload.value)) return;
         try {
           image = takeSharedImage(payload.value, payload.mimeType);
         } catch (error) {
-          clearSharedPayloads();
           Alert.alert(i18n.t('shareReceive.failed'), String(error));
           return;
         }
@@ -146,14 +150,27 @@ export default function App() {
       } else {
         return;
       }
-      clearSharedPayloads();
+      if (!image) clearSharedPayloads();
     }
     const id = ++shareSequence.current;
     setShareRequest(null);
     activeImage.current?.dispose();
     activeImage.current = image;
+    pendingImage.current = image;
+    // 在网络预检前开始复制。若失败，接收页会重新尝试并显示错误。
+    const prepareFile =
+      image &&
+      (async () => {
+        await image.prepare();
+        if (pendingImage.current !== image) return;
+        pendingImage.current = undefined;
+        if (getSharedPayloads().some((payload) => image.matchesSource(payload.value))) {
+          clearSharedPayloads();
+        }
+      });
+    void prepareFile?.().catch(() => {});
     await runOverlayNetworkPreflight();
-    if (id === shareSequence.current) setShareRequest({ id, text, image });
+    if (id === shareSequence.current) setShareRequest({ id, text, image, prepareFile });
   }, []);
 
   const displayedShareId = shareRequest?.id;
@@ -161,6 +178,7 @@ export default function App() {
     if (Platform.OS === 'ios' && displayedShareId !== shareSequence.current) return;
     androidShareOpen.current = false;
     setShareRequest(null);
+    pendingImage.current = undefined;
     activeImage.current?.dispose();
     activeImage.current = undefined;
     if (Platform.OS === 'android') moveTaskToBack();
@@ -242,6 +260,8 @@ export default function App() {
               {shareRequest.image ? (
                 <DirectShareReceiveScreen
                   shareData={shareRequest.image.data}
+                  prepareFile={shareRequest.prepareFile}
+                  onFileUploaded={shareRequest.image.markUploaded}
                   onComplete={closeSharedContent}
                 />
               ) : shareRequest.text !== undefined ? (

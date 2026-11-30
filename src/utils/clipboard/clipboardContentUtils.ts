@@ -1,4 +1,3 @@
-import { Platform } from 'react-native';
 import { File, Directory } from 'expo-file-system';
 import { nativeCopyFile, nativeUnzipFile, nativeZipFiles } from 'native-util';
 import {
@@ -48,28 +47,32 @@ export async function createContentFromFile(
   fileSize?: number,
   options?: CreateContentFromFileOptions
 ): Promise<ClipboardContent> {
+  const tempPath = prepareTempFilePath(fileName);
+  await nativeCopyFile(new File(sourceUri).uri, tempPath);
+  return createContentFromLocalFile(tempPath, fileName, mimeType, fileSize, options);
+}
+
+/** 从已复制到工作目录的文件构造剪贴板内容。 */
+export async function createContentFromLocalFile(
+  tempPath: string,
+  fileName: string,
+  mimeType?: string | null,
+  fileSize?: number,
+  options?: CreateContentFromFileOptions
+): Promise<ClipboardContent> {
   const contentType: ClipboardContentType = guessContentType(mimeType);
-
-  const sourceFile = new File(sourceUri);
-
-  let fileUri = sourceFile.uri;
-  if (Platform.OS !== 'ios') {
-    fileUri = prepareTempFilePath(fileName);
-    await nativeCopyFile(sourceFile.uri, fileUri);
-  }
-
-  const profileHash = await calculateFileProfileHash(fileUri, fileName, options?.signal);
-  const resolvedSize = fileSize ?? sourceFile.size;
+  const profileHash = await calculateFileProfileHash(tempPath, fileName, options?.signal);
+  const resolvedSize = fileSize ?? new File(tempPath).size;
 
   return {
     type: contentType,
     text: fileName,
-    fileUri,
+    fileUri: tempPath,
     fileName,
     fileSize: resolvedSize,
     profileHash,
     localClipboardHash:
-      contentType === 'Image' ? await calculateFileHash(fileUri, options?.signal) : profileHash,
+      contentType === 'Image' ? await calculateFileHash(tempPath, options?.signal) : profileHash,
     hasData: true,
     timestamp: Date.now(),
   };

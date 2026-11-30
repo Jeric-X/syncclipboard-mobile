@@ -6,8 +6,8 @@ import { AppState, Linking, Platform } from 'react-native';
 import { clearSharedPayloads, getSharedPayloads } from 'expo-sharing';
 import App from '../../App';
 import { DirectShareReceiveScreen } from '../screens/DirectShareReceiveScreen';
-import { takeSharedImage } from '../services/clipboard/incomingSharedImage';
-jest.mock('../services/clipboard/incomingSharedImage', () => ({ takeSharedImage: jest.fn() }));
+import { takeSharedImage } from '../screens/incomingSharedImage';
+jest.mock('../screens/incomingSharedImage', () => ({ takeSharedImage: jest.fn() }));
 import { ShareReceiveScreen } from '../screens/ShareReceiveScreen';
 import { ProcessTextScreen } from '../screens/ProcessTextScreen';
 import QuickActionApp from '../QuickActionApp';
@@ -164,6 +164,9 @@ it('iOS 将单张图片交给上传页，重复唤起不重复上传，关闭时
       uri: 'file:///cache/snapshot.png',
       mimeType: 'image/png',
     },
+    matchesSource: (uri: string) => uri === 'file:///group/photo.png',
+    markUploaded: jest.fn(),
+    prepare: jest.fn(async () => {}),
     dispose: jest.fn(),
   };
   jest.mocked(takeSharedImage).mockReturnValue(image);
@@ -221,9 +224,17 @@ it('iOS 热恢复即使没有 URL 事件也会处理待收图片', async () => {
       fileName: 'photo.png',
       mimeType: 'image/png',
     },
+    matchesSource: (uri: string) => uri === 'file:///group/photo.png',
+    markUploaded: jest.fn(),
+    prepare: jest.fn(async () => {}),
     dispose: jest.fn(),
   };
   jest.mocked(takeSharedImage).mockReturnValue(image);
+  jest
+    .mocked(getSharedPayloads)
+    .mockReturnValueOnce([
+      { shareType: 'image', value: 'file:///group/photo.png', mimeType: 'image/png' },
+    ]);
   jest
     .mocked(getSharedPayloads)
     .mockReturnValueOnce([

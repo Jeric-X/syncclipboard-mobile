@@ -1,37 +1,39 @@
 /**
  * Direct Share Receive Screen
- * 处理系统分享入口已接收的文本和文件
+ * 处理系统分享入口传递的文字和文件
  */
 
 import React, { useCallback, useState } from 'react';
-import { Platform } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import {
   createContentFromFile,
+  createContentFromLocalFile,
   createContentFromText,
   createContentFromMultipleFiles,
 } from '@/utils/clipboard/clipboardContentUtils';
 import { setRemoteClipboard } from '@/services/sync/ClipboardSyncActions';
 import { QuickLoadingPage } from '@/components/QuickLoadingPage';
 import type { ProgressInfo } from 'native-util';
-import type { ClipboardContent } from '@/types/clipboard';
 import type { ShareData } from '@/QuickActionApp';
 
 interface DirectShareReceiveScreenProps {
   shareData: ShareData;
   onComplete: () => void;
   overlayMode?: boolean;
+  prepareFile?: () => Promise<void>;
+  onFileUploaded?: () => void;
 }
 
 export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> = ({
   shareData,
   onComplete,
   overlayMode = false,
+  prepareFile,
+  onFileUploaded,
 }) => {
   const { t } = useTranslation();
   const [loadingText, setLoadingText] = useState(() => t('shareReceive.processingFile'));
   const [progress, setProgress] = useState<ProgressInfo | null>(null);
-  const [successImage, setSuccessImage] = useState<ClipboardContent>();
   const [previewText, setPreviewText] = useState<string | undefined>(undefined);
   const [previewImage, setPreviewImage] = useState<string | undefined>(undefined);
 
@@ -51,23 +53,28 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
         const fileName = shareData.fileName || extractFileNameFromUri(shareData.uri);
         const mimeType = shareData.mimeType || 'application/octet-stream';
 
-        setProgress(null);
         setLoadingText(t('shareReceive.uploadingFile'));
         setPreviewText(fileName);
+
+        if (prepareFile) {
+          await prepareFile();
+          if (signal.aborted) return;
+        }
 
         // If it's an image, set preview
         if (mimeType.startsWith('image/')) {
           setPreviewImage(shareData.uri);
         }
 
-        const content = await createContentFromFile(shareData.uri, fileName, mimeType, undefined, {
+        const buildContent = prepareFile ? createContentFromLocalFile : createContentFromFile;
+        const content = await buildContent(shareData.uri, fileName, mimeType, undefined, {
           signal,
         });
 
         await setRemoteClipboard(content, signal, (info) => {
           setProgress(info ?? null);
         });
-        if (Platform.OS === 'ios' && content.type === 'Image') setSuccessImage(content);
+        onFileUploaded?.();
         return;
       }
 
@@ -97,7 +104,7 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
 
       throw new Error(t('shareReceive.noContent'));
     },
-    [shareData, t]
+    [shareData, prepareFile, onFileUploaded, t]
   );
 
   return (
@@ -107,8 +114,6 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
       successText={t('shareReceive.success')}
       failureText={t('shareReceive.failed')}
       onComplete={onComplete}
-      successContent={successImage}
-      autoCloseDelayMs={Platform.OS === 'ios' ? 1200 : undefined}
       progress={progress}
       previewText={previewText}
       previewImage={previewImage}

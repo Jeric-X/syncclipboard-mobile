@@ -1,6 +1,9 @@
 {
-  "platforms": ["android"],
+  "platforms": ["android", "apple"],
   "name": "native-util",
+  "apple": {
+    "modules": ["NativeUtilModule"]
+  },
   "android": {
     "modules": ["expo.modules.nativeutil.NativeUtilModule"]
   }
