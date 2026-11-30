@@ -8,6 +8,20 @@ public final class NativeUtilModule: Module {
     case finished(Result<String, Exception>)
   }
 
+  private enum Transfer {
+    case upload(URL)
+    case download(URL)
+    case multipart([String: String], URL?)
+
+    var method: String {
+      switch self {
+      case .upload: return "PUT"
+      case .download: return "GET"
+      case .multipart: return "POST"
+      }
+    }
+  }
+
   private let transferQueue = DispatchQueue(label: "syncclipboard.file-transfer")
   private var jobs: [String: TransferJob] = [:]
 
@@ -16,11 +30,15 @@ public final class NativeUtilModule: Module {
     Events("onUploadProgress", "onDownloadProgress")
 
     Function("startUploadFile") { (url: URL, headers: [String: String], file: URL) -> String in
-      self.startTransfer(method: "PUT", url: url, headers: headers, file: file)
+      self.startTransfer(.upload(file), url: url, headers: headers)
     }
 
     Function("startDownloadFile") { (url: URL, headers: [String: String], file: URL) -> String in
-      self.startTransfer(method: "GET", url: url, headers: headers, file: file)
+      self.startTransfer(.download(file), url: url, headers: headers)
+    }
+
+    Function("startUploadMultipart") { (url: URL, headers: [String: String], fields: [String: String], file: URL?) -> String in
+      self.startTransfer(.multipart(fields, file), url: url, headers: headers)
     }
 
     AsyncFunction("waitForJob") { (jobId: String, promise: Promise) in
@@ -71,11 +89,11 @@ public final class NativeUtilModule: Module {
     }
   }
 
-  private func startTransfer(method: String, url: URL, headers: [String: String], file: URL) -> String {
+  private func startTransfer(_ transfer: Transfer, url: URL, headers: [String: String]) -> String {
     let jobId = UUID().uuidString
     transferQueue.async {
       do {
-        let (task, session) = try self.makeTransfer(jobId, method: method, url: url, headers: headers, file: file)
+        let (task, session) = try self.makeTransfer(jobId, transfer: transfer, url: url, headers: headers)
         self.jobs[jobId] = .running(task, nil)
         task.resume()
         session.finishTasksAndInvalidate()
@@ -86,17 +104,16 @@ public final class NativeUtilModule: Module {
     return jobId
   }
 
-  private func makeTransfer(_ jobId: String, method: String, url: URL,
-                            headers: [String: String], file: URL) throws -> (URLSessionTask, URLSession) {
-    guard file.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
+  private func makeTransfer(_ jobId: String, transfer: Transfer, url: URL,
+                            headers: [String: String]) throws -> (URLSessionTask, URLSession) {
     guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host != nil else {
       throw URLError(.badURL)
     }
     var request = URLRequest(url: url)
-    request.httpMethod = method
+    request.httpMethod = transfer.method
     request.allHTTPHeaderFields = headers
 
-    let isUpload = method == "PUT"
+    let isUpload = transfer.method != "GET"
     let progress: (Int64, Int64) -> Void = { [weak self] transferred, total in
       self?.sendEvent(isUpload ? "onUploadProgress" : "onDownloadProgress", [
         "jobId": jobId, isUpload ? "bytesWritten" : "bytesRead": transferred, "totalBytes": total,
@@ -115,7 +132,9 @@ public final class NativeUtilModule: Module {
       }
     }
 
-    if isUpload {
+    switch transfer {
+    case .upload(let file):
+      guard file.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
       let source = file.resolvingSymlinksInPath()
       guard try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
         throw POSIXError(.EINVAL)
@@ -123,12 +142,22 @@ public final class NativeUtilModule: Module {
       let delegate = FileUploadDelegate(progress: progress, finish: finish)
       let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
       return (session.uploadTask(with: request, fromFile: source), session)
-    }
 
-    let delegate = FileDownloadDelegate(destination: file, progress: progress, finish: finish)
-    let configuration = URLSessionConfiguration.default
-    configuration.urlCache = nil
-    let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
-    return (session.dataTask(with: request), session)
+    case .download(let file):
+      guard file.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
+      let delegate = FileDownloadDelegate(destination: file, progress: progress, finish: finish)
+      let configuration = URLSessionConfiguration.default
+      configuration.urlCache = nil
+      let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+      return (session.dataTask(with: request), session)
+
+    case .multipart(let fields, let file):
+      let body = try MultipartBody(fields: fields, file: file)
+      request.setValue(body.contentType, forHTTPHeaderField: "Content-Type")
+      request.setValue(String(body.length), forHTTPHeaderField: "Content-Length")
+      let delegate = MultipartUploadDelegate(body: body, progress: progress, finish: finish)
+      let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
+      return (session.uploadTask(withStreamedRequest: request), session)
+    }
   }
 }

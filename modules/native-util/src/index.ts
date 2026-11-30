@@ -112,23 +112,13 @@ export interface NativeUtilModuleType {
   addListener(eventName: string, listener: (event: any) => void): EventSubscription;
 }
 
-type LoadedNativeUtilModule = Partial<NativeUtilModuleType> &
-  Pick<
-    NativeUtilModuleType,
-    | 'copyFile'
-    | 'startUploadFile'
-    | 'startDownloadFile'
-    | 'addListener'
-    | 'waitForJob'
-    | 'cancelJob'
-  >;
-
-const NativeUtilModule: LoadedNativeUtilModule | null =
+// The bridge contract is required on mobile. Probe individual methods only for an actual fallback.
+const NativeUtilModule: NativeUtilModuleType | null =
   Platform.OS === 'android' || Platform.OS === 'ios'
-    ? requireNativeModule<LoadedNativeUtilModule>('NativeUtilModule')
+    ? requireNativeModule<NativeUtilModuleType>('NativeUtilModule')
     : null;
 
-function getNativeUtilModule(): LoadedNativeUtilModule {
+function getNativeUtilModule(): NativeUtilModuleType {
   if (!NativeUtilModule) throw new Error('NativeUtilModule is not available on this platform');
   return NativeUtilModule;
 }
@@ -556,19 +546,17 @@ export async function nativeUploadMultipart(
   signal?: AbortSignal,
   onProgress?: (info: ProgressInfo) => void
 ): Promise<void> {
-  if (!NativeUtilModule?.startUploadMultipart) {
-    throw new Error('NativeUtilModule is not available on this platform');
-  }
+  const nativeModule = getNativeUtilModule();
 
   if (signal?.aborted) {
-    throw new DOMException('Upload aborted', 'AbortError');
+    throw Object.assign(new Error('Upload aborted'), { name: 'AbortError' });
   }
 
   let progressSub: EventSubscription | null = null;
   let resolvedJobId: string | null = null;
   if (onProgress) {
-    progressSub = NativeUtilModule.addListener('onUploadProgress', (event: UploadProgressEvent) => {
-      if (resolvedJobId && event.jobId === resolvedJobId) {
+    progressSub = nativeModule.addListener('onUploadProgress', (event: UploadProgressEvent) => {
+      if (!signal?.aborted && resolvedJobId && event.jobId === resolvedJobId) {
         onProgress({
           progress: event.progress,
           bytesTransferred: event.bytesWritten,
@@ -578,23 +566,34 @@ export async function nativeUploadMultipart(
     });
   }
 
-  const jobId = NativeUtilModule.startUploadMultipart(url, headers, formFields, fileUri ?? null);
-  resolvedJobId = jobId;
-
-  const abortHandler = () => NativeUtilModule.cancelJob(jobId);
-  signal?.addEventListener('abort', abortHandler);
-
+  const abortHandler = () => {
+    if (resolvedJobId) void nativeModule.cancelJob(resolvedJobId).catch(() => undefined);
+  };
   try {
-    await NativeUtilModule.waitForJob(jobId);
+    resolvedJobId = nativeModule.startUploadMultipart(url, headers, formFields, fileUri ?? null);
+    signal?.addEventListener('abort', abortHandler);
+    await nativeModule.waitForJob(resolvedJobId);
+    if (signal?.aborted) throw Object.assign(new Error('Upload aborted'), { name: 'AbortError' });
   } catch (error) {
     if (
-      error instanceof Error &&
-      ((error as { code?: string }).code === 'CANCELLED' ||
-        error.message === 'Operation was cancelled')
+      signal?.aborted ||
+      (error instanceof Error &&
+        ((error as { code?: string }).code === 'CANCELLED' ||
+          error.message === 'Operation was cancelled'))
     ) {
       const abortError = new Error('Operation was aborted');
       abortError.name = 'AbortError';
       throw abortError;
+    }
+    const conflictPrefix = 'HTTP 409: ';
+    if (error instanceof Error && error.message.startsWith(conflictPrefix)) {
+      let response: unknown;
+      try {
+        response = JSON.parse(error.message.slice(conflictPrefix.length));
+      } catch {
+        // A long conflict response can exceed the native error-body limit.
+      }
+      throw Object.assign(error, { statusCode: 409, response });
     }
     throw error;
   } finally {
