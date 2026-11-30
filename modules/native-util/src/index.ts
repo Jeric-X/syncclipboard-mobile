@@ -1,10 +1,5 @@
 import { Platform } from 'react-native';
 import {
-  createUploadTask,
-  FileSystemSessionType,
-  FileSystemUploadType,
-} from 'expo-file-system/legacy';
-import {
   requireNativeModule,
   requireOptionalNativeModule,
   type EventSubscription,
@@ -124,10 +119,18 @@ export interface NativeUtilModuleType {
 const NativeUtilModule =
   Platform.OS === 'android' ? requireNativeModule<NativeUtilModuleType>('NativeUtilModule') : null;
 
+type IOSFileModule = Pick<NativeUtilModuleType, 'copyFile' | 'addListener' | 'cancelJob'> & {
+  uploadFile(
+    jobId: string,
+    url: string,
+    headers: Record<string, string>,
+    fileUri: string
+  ): Promise<void>;
+};
+
+let nextUploadId = 0;
 const iosFileModule =
-  Platform.OS === 'ios'
-    ? requireOptionalNativeModule<Pick<NativeUtilModuleType, 'copyFile'>>('NativeUtilModule')
-    : null;
+  Platform.OS === 'ios' ? requireOptionalNativeModule<IOSFileModule>('NativeUtilModule') : null;
 
 export const isNativeModuleAvailable = NativeUtilModule !== null;
 export const isNativeHashModuleAvailable = isNativeModuleAvailable;
@@ -409,22 +412,21 @@ export async function nativeUploadFile(
   signal?: AbortSignal,
   onProgress?: (info: ProgressInfo) => void
 ): Promise<void> {
-  if (Platform.OS === 'ios') {
-    return uploadFileOnIOS(url, headers, fileUri, signal, onProgress);
-  }
-  if (!NativeUtilModule) {
+  const uploadModule =
+    NativeUtilModule ?? (typeof iosFileModule?.uploadFile === 'function' ? iosFileModule : null);
+  if (!uploadModule) {
     throw new Error('NativeUtilModule is not available on this platform');
   }
 
   if (signal?.aborted) {
-    throw new DOMException('Upload aborted', 'AbortError');
+    throw Object.assign(new Error('Upload aborted'), { name: 'AbortError' });
   }
 
   let progressSub: EventSubscription | null = null;
   let resolvedJobId: string | null = null;
   if (onProgress) {
-    progressSub = NativeUtilModule.addListener('onUploadProgress', (event: UploadProgressEvent) => {
-      if (resolvedJobId && event.jobId === resolvedJobId) {
+    progressSub = uploadModule.addListener('onUploadProgress', (event: UploadProgressEvent) => {
+      if (!signal?.aborted && resolvedJobId && event.jobId === resolvedJobId) {
         onProgress({
           progress: event.progress,
           bytesTransferred: event.bytesWritten,
@@ -434,19 +436,26 @@ export async function nativeUploadFile(
     });
   }
 
-  const jobId = NativeUtilModule.startUploadFile(url, headers, fileUri);
-  resolvedJobId = jobId;
-
-  const abortHandler = () => NativeUtilModule.cancelJob(jobId);
-  signal?.addEventListener('abort', abortHandler);
-
+  const abortHandler = () => {
+    if (resolvedJobId) void uploadModule.cancelJob(resolvedJobId).catch(() => undefined);
+  };
   try {
-    await NativeUtilModule.waitForJob(jobId);
+    if (NativeUtilModule) {
+      resolvedJobId = NativeUtilModule.startUploadFile(url, headers, fileUri);
+      signal?.addEventListener('abort', abortHandler);
+      await NativeUtilModule.waitForJob(resolvedJobId);
+    } else if (iosFileModule) {
+      resolvedJobId = String(++nextUploadId);
+      signal?.addEventListener('abort', abortHandler);
+      await iosFileModule.uploadFile(resolvedJobId, url, headers, fileUri);
+      if (signal?.aborted) throw Object.assign(new Error('Upload aborted'), { name: 'AbortError' });
+    }
   } catch (error) {
     if (
-      error instanceof Error &&
-      ((error as { code?: string }).code === 'CANCELLED' ||
-        error.message === 'Operation was cancelled')
+      signal?.aborted ||
+      (error instanceof Error &&
+        ((error as { code?: string }).code === 'CANCELLED' ||
+          error.message === 'Operation was cancelled'))
     ) {
       const abortError = new Error('Operation was aborted');
       abortError.name = 'AbortError';
@@ -456,54 +465,6 @@ export async function nativeUploadFile(
   } finally {
     signal?.removeEventListener('abort', abortHandler);
     progressSub?.remove();
-  }
-}
-
-async function uploadFileOnIOS(
-  url: string,
-  headers: Record<string, string>,
-  fileUri: string,
-  signal?: AbortSignal,
-  onProgress?: (info: ProgressInfo) => void
-): Promise<void> {
-  const abortError = () => Object.assign(new Error('Upload aborted'), { name: 'AbortError' });
-  if (signal?.aborted) throw abortError();
-
-  const task = createUploadTask(
-    url,
-    fileUri,
-    {
-      headers,
-      httpMethod: 'PUT',
-      uploadType: FileSystemUploadType.BINARY_CONTENT,
-      sessionType: FileSystemSessionType.FOREGROUND,
-    },
-    ({ totalBytesSent, totalBytesExpectedToSend }) => {
-      if (!signal?.aborted) {
-        onProgress?.({
-          progress: totalBytesExpectedToSend > 0 ? totalBytesSent / totalBytesExpectedToSend : -1,
-          bytesTransferred: totalBytesSent,
-          totalBytes: totalBytesExpectedToSend,
-        });
-      }
-    }
-  );
-  const cancel = () => {
-    void task.cancelAsync().catch(() => undefined);
-  };
-  signal?.addEventListener('abort', cancel);
-  try {
-    const result = await task.uploadAsync().catch((error: unknown) => {
-      if (signal?.aborted) throw abortError();
-      cancel();
-      throw error;
-    });
-    if (signal?.aborted || !result) throw abortError();
-    if (result.status < 200 || result.status >= 300) {
-      throw new Error(`HTTP ${result.status}: ${result.body ?? ''}`);
-    }
-  } finally {
-    signal?.removeEventListener('abort', cancel);
   }
 }
 
