@@ -396,63 +396,37 @@ export async function nativeUploadFile(
   signal?: AbortSignal,
   onProgress?: (info: ProgressInfo) => void
 ): Promise<void> {
-  return transferFile('upload', url, headers, fileUri, signal, onProgress);
-}
-
-export async function nativeDownloadFile(
-  url: string,
-  headers: Record<string, string>,
-  fileUri: string,
-  signal?: AbortSignal,
-  onProgress?: (info: ProgressInfo) => void
-): Promise<void> {
-  return transferFile('download', url, headers, fileUri, signal, onProgress);
-}
-
-async function transferFile(
-  direction: 'upload' | 'download',
-  url: string,
-  headers: Record<string, string>,
-  fileUri: string,
-  signal?: AbortSignal,
-  onProgress?: (info: ProgressInfo) => void
-): Promise<void> {
   const nativeModule = getNativeUtilModule();
 
   if (signal?.aborted) {
-    throw Object.assign(new Error('Operation was aborted'), { name: 'AbortError' });
+    throw Object.assign(new Error('Upload aborted'), { name: 'AbortError' });
   }
 
   let progressSub: EventSubscription | null = null;
   let resolvedJobId: string | null = null;
   if (onProgress) {
-    progressSub = nativeModule.addListener(
-      direction === 'upload' ? 'onUploadProgress' : 'onDownloadProgress',
-      (event: UploadProgressEvent | DownloadProgressEvent) => {
-        if (!signal?.aborted && resolvedJobId && event.jobId === resolvedJobId) {
-          onProgress({
-            progress: event.progress,
-            bytesTransferred: 'bytesWritten' in event ? event.bytesWritten : event.bytesRead,
-            totalBytes: event.totalBytes,
-          });
-        }
+    progressSub = nativeModule.addListener('onUploadProgress', (event: UploadProgressEvent) => {
+      if (!signal?.aborted && resolvedJobId && event.jobId === resolvedJobId) {
+        onProgress({
+          progress: event.progress,
+          bytesTransferred: event.bytesWritten,
+          totalBytes: event.totalBytes,
+        });
       }
-    );
+    });
   }
 
   const abortHandler = () => {
     if (resolvedJobId) void nativeModule.cancelJob(resolvedJobId).catch(() => undefined);
   };
   try {
-    resolvedJobId =
-      direction === 'upload'
-        ? nativeModule.startUploadFile(url, headers, fileUri)
-        : nativeModule.startDownloadFile(url, headers, fileUri);
+    resolvedJobId = nativeModule.startUploadFile(url, headers, fileUri);
     signal?.addEventListener('abort', abortHandler);
     await nativeModule.waitForJob(resolvedJobId);
+    if (signal?.aborted) throw Object.assign(new Error('Upload aborted'), { name: 'AbortError' });
   } catch (error) {
     if (
-      (direction === 'upload' && signal?.aborted) ||
+      signal?.aborted ||
       (error instanceof Error &&
         ((error as { code?: string }).code === 'CANCELLED' ||
           error.message === 'Operation was cancelled'))
@@ -465,9 +439,6 @@ async function transferFile(
   } finally {
     signal?.removeEventListener('abort', abortHandler);
     progressSub?.remove();
-  }
-  if (direction === 'upload' && signal?.aborted) {
-    throw Object.assign(new Error('Operation was aborted'), { name: 'AbortError' });
   }
 }
 
@@ -615,6 +586,57 @@ export async function nativeUploadMultipart(
 
   try {
     await NativeUtilModule.waitForJob(jobId);
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      ((error as { code?: string }).code === 'CANCELLED' ||
+        error.message === 'Operation was cancelled')
+    ) {
+      const abortError = new Error('Operation was aborted');
+      abortError.name = 'AbortError';
+      throw abortError;
+    }
+    throw error;
+  } finally {
+    signal?.removeEventListener('abort', abortHandler);
+    progressSub?.remove();
+  }
+}
+
+export async function nativeDownloadFile(
+  url: string,
+  headers: Record<string, string>,
+  fileUri: string,
+  signal?: AbortSignal,
+  onProgress?: (info: ProgressInfo) => void
+): Promise<void> {
+  const nativeModule = getNativeUtilModule();
+
+  if (signal?.aborted) {
+    throw Object.assign(new Error('Download aborted'), { name: 'AbortError' });
+  }
+
+  let progressSub: EventSubscription | null = null;
+  let resolvedJobId: string | null = null;
+  if (onProgress) {
+    progressSub = nativeModule.addListener('onDownloadProgress', (event: DownloadProgressEvent) => {
+      if (!signal?.aborted && resolvedJobId && event.jobId === resolvedJobId) {
+        onProgress({
+          progress: event.progress,
+          bytesTransferred: event.bytesRead,
+          totalBytes: event.totalBytes,
+        });
+      }
+    });
+  }
+
+  const abortHandler = () => {
+    if (resolvedJobId) void nativeModule.cancelJob(resolvedJobId).catch(() => undefined);
+  };
+  try {
+    resolvedJobId = nativeModule.startDownloadFile(url, headers, fileUri);
+    signal?.addEventListener('abort', abortHandler);
+    await nativeModule.waitForJob(resolvedJobId);
   } catch (error) {
     if (
       error instanceof Error &&
