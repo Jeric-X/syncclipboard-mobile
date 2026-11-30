@@ -1,9 +1,5 @@
 import { Platform } from 'react-native';
-import {
-  requireNativeModule,
-  requireOptionalNativeModule,
-  type EventSubscription,
-} from 'expo-modules-core';
+import { requireNativeModule, type EventSubscription } from 'expo-modules-core';
 
 export interface HashProgressEvent {
   progress: number;
@@ -117,14 +113,20 @@ export interface NativeUtilModuleType {
 }
 
 type LoadedNativeUtilModule = Partial<NativeUtilModuleType> &
-  Pick<NativeUtilModuleType, 'addListener' | 'waitForJob' | 'cancelJob'>;
+  Pick<
+    NativeUtilModuleType,
+    'copyFile' | 'startUploadFile' | 'addListener' | 'waitForJob' | 'cancelJob'
+  >;
 
 const NativeUtilModule: LoadedNativeUtilModule | null =
-  Platform.OS === 'android'
-    ? requireNativeModule<NativeUtilModuleType>('NativeUtilModule')
-    : Platform.OS === 'ios'
-      ? requireOptionalNativeModule<LoadedNativeUtilModule>('NativeUtilModule')
-      : null;
+  Platform.OS === 'android' || Platform.OS === 'ios'
+    ? requireNativeModule<LoadedNativeUtilModule>('NativeUtilModule')
+    : null;
+
+function getNativeUtilModule(): LoadedNativeUtilModule {
+  if (!NativeUtilModule) throw new Error('NativeUtilModule is not available on this platform');
+  return NativeUtilModule;
+}
 
 export const isNativeModuleAvailable = NativeUtilModule !== null;
 export const isNativeHashModuleAvailable =
@@ -232,10 +234,7 @@ export async function nativeSetClipboardImageFromFile(fileUri: string): Promise<
 }
 
 export async function nativeCopyFile(srcUri: string, destUri: string): Promise<void> {
-  if (!NativeUtilModule?.copyFile) {
-    throw new Error('NativeUtilModule is not available on this platform');
-  }
-  await NativeUtilModule.copyFile(srcUri, destUri);
+  await getNativeUtilModule().copyFile(srcUri, destUri);
 }
 
 export async function nativeCopyFileToDirectory(
@@ -392,9 +391,7 @@ export async function nativeUploadFile(
   signal?: AbortSignal,
   onProgress?: (info: ProgressInfo) => void
 ): Promise<void> {
-  if (!NativeUtilModule?.startUploadFile) {
-    throw new Error('NativeUtilModule is not available on this platform');
-  }
+  const nativeModule = getNativeUtilModule();
 
   if (signal?.aborted) {
     throw Object.assign(new Error('Upload aborted'), { name: 'AbortError' });
@@ -403,7 +400,7 @@ export async function nativeUploadFile(
   let progressSub: EventSubscription | null = null;
   let resolvedJobId: string | null = null;
   if (onProgress) {
-    progressSub = NativeUtilModule.addListener('onUploadProgress', (event: UploadProgressEvent) => {
+    progressSub = nativeModule.addListener('onUploadProgress', (event: UploadProgressEvent) => {
       if (!signal?.aborted && resolvedJobId && event.jobId === resolvedJobId) {
         onProgress({
           progress: event.progress,
@@ -415,12 +412,12 @@ export async function nativeUploadFile(
   }
 
   const abortHandler = () => {
-    if (resolvedJobId) void NativeUtilModule.cancelJob(resolvedJobId).catch(() => undefined);
+    if (resolvedJobId) void nativeModule.cancelJob(resolvedJobId).catch(() => undefined);
   };
   try {
-    resolvedJobId = NativeUtilModule.startUploadFile(url, headers, fileUri);
+    resolvedJobId = nativeModule.startUploadFile(url, headers, fileUri);
     signal?.addEventListener('abort', abortHandler);
-    await NativeUtilModule.waitForJob(resolvedJobId);
+    await nativeModule.waitForJob(resolvedJobId);
     if (signal?.aborted) throw Object.assign(new Error('Upload aborted'), { name: 'AbortError' });
   } catch (error) {
     if (
