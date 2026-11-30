@@ -92,7 +92,7 @@ export default function App() {
     }
   }, [isLoaded, config?.hideFromRecents]);
 
-  const check = useCallback(async () => {
+  const checkSharedContent = useCallback(async () => {
     if (Platform.OS !== 'ios') return;
     const shareData = readIosShareData();
     if (!shareData) return;
@@ -139,7 +139,7 @@ export default function App() {
         ToastAndroid.show(`addEventListener url: ${url ?? 'null'}`, ToastAndroid.LONG);
       }
       if (isShareIntentUrl(url)) {
-        void check();
+        void checkSharedContent();
         return;
       }
       const { isQuickTile, fromForeground, direction } = parseQuickTileUrl(url);
@@ -155,15 +155,15 @@ export default function App() {
     const resumeSub =
       Platform.OS === 'ios'
         ? AppState.addEventListener('change', (state) => {
-            if (state === 'active') void check();
+            if (state === 'active') void checkSharedContent();
           })
         : undefined;
-    if (Platform.OS === 'ios') void check();
+    if (Platform.OS === 'ios') void checkSharedContent();
     return () => {
       urlSub.remove();
       resumeSub?.remove();
     };
-  }, [isLoaded, config?.debugUrlScheme, check]);
+  }, [isLoaded, config?.debugUrlScheme, checkSharedContent]);
 
   return (
     <GestureHandlerRootView style={styles.container}>

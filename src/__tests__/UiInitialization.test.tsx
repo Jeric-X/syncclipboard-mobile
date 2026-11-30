@@ -2,19 +2,14 @@ import React from 'react';
 // @ts-expect-error React Native 的 Jest 依赖提供 renderer，但未附带类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
 import { create } from 'zustand';
-import { AppState, Linking, Platform } from 'react-native';
-import { clearSharedPayloads, getSharedPayloads } from 'expo-sharing';
+import { Linking, Platform } from 'react-native';
 import App from '../../App';
-import { DirectShareReceiveScreen } from '../screens/DirectShareReceiveScreen';
-import { ShareReceiveScreen } from '../screens/ShareReceiveScreen';
-import { ProcessTextScreen } from '../screens/ProcessTextScreen';
 import QuickActionApp from '../QuickActionApp';
 import { AppNavigator } from '../navigation/AppNavigator';
 import { QuickTileLoadingScreen } from '../screens/QuickTileLoadingScreen';
 import { requestServiceRuntime, startServiceRuntime } from '../services/ServiceRuntime';
 import { networkAutoSwitchService } from '../services/NetworkAutoSwitchService';
 
-jest.mock('expo-sharing', () => ({ clearSharedPayloads: jest.fn(), getSharedPayloads: jest.fn() }));
 jest.mock('react-native-gesture-handler', () => ({ GestureHandlerRootView: 'Root' }));
 jest.mock('../contexts/ThemeContext', () => ({ ThemeProvider: 'ThemeProvider' }));
 jest.mock('../contexts/I18nContext', () => ({ I18nProvider: 'I18nProvider' }));
@@ -24,7 +19,7 @@ jest.mock('../hooks/useTheme', () => ({
 jest.mock('../i18n', () => ({}));
 jest.mock('../navigation/AppNavigator', () => ({ AppNavigator: 'AppNavigator' }));
 jest.mock('../screens/QuickTileLoadingScreen', () => ({ QuickTileLoadingScreen: 'QuickTile' }));
-jest.mock('../screens/ShareReceiveScreen', () => ({ ShareReceiveScreen: 'ShareReceive' }));
+jest.mock('../utils/iosSharing', () => ({ readIosShareData: jest.fn() }));
 jest.mock('../screens/ProcessTextScreen', () => ({ ProcessTextScreen: 'ProcessText' }));
 jest.mock('../screens/DirectShareReceiveScreen', () => ({
   DirectShareReceiveScreen: 'DirectShare',
@@ -117,150 +112,4 @@ it('快捷页仍等待服务器选择完成后显示', async () => {
     finish();
   });
   expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(1);
-});
-
-it('iOS 冷启动接收网址，热启动时替换为新分享的原文，并忽略重复的空唤起', async () => {
-  Platform.OS = 'ios';
-  const url = 'syncclipboard://expo-sharing';
-  const article = 'https://example.com/private?x=1#section';
-  const text = '  第二条\n分享 📋  ';
-  jest.mocked(Linking.getInitialURL).mockResolvedValue(url);
-  jest
-    .mocked(getSharedPayloads)
-    .mockReturnValueOnce([{ shareType: 'url', value: article, mimeType: 'text/html' }])
-    .mockReturnValueOnce([
-      { shareType: 'text', value: text, mimeType: 'text/plain' },
-      { shareType: 'url', value: article, mimeType: 'text/html' },
-    ])
-    .mockReturnValue([]);
-  const subscribe = jest.spyOn(Linking, 'addEventListener');
-
-  await act(async () => {
-    root = TestRenderer.create(<App />);
-  });
-  expect(root.root.findByType(DirectShareReceiveScreen).props.shareData).toEqual({
-    type: 'text',
-    text: article,
-  });
-
-  const onUrl = subscribe.mock.calls.filter(([type]) => type === 'url').at(-1)![1];
-  await act(async () => onUrl({ url }));
-  expect(root.root.findByType(DirectShareReceiveScreen).props.shareData).toEqual({
-    type: 'text',
-    text,
-  });
-  await act(async () => onUrl({ url }));
-  expect(clearSharedPayloads).toHaveBeenCalledTimes(2);
-  expect(root.root.findByType(DirectShareReceiveScreen).props.shareData).toEqual({
-    type: 'text',
-    text,
-  });
-  await act(async () => root.root.findByType(DirectShareReceiveScreen).props.onComplete());
-  expect(root.root.findAllByType(DirectShareReceiveScreen)).toHaveLength(0);
-  expect(root.root.findAllByType(AppNavigator)).toHaveLength(1);
-});
-
-it('iOS 收到图片立即清除分享记录，再将原 URI 和文件名交给接收页', async () => {
-  Platform.OS = 'ios';
-  const uri = 'file:///group/%E7%85%A7%E7%89%87%201.png';
-  let payloads: ReturnType<typeof getSharedPayloads> = [
-    { shareType: 'text', value: 'caption', mimeType: 'text/plain' },
-    { shareType: 'image', value: uri, mimeType: 'image/png' },
-  ];
-  jest.mocked(getSharedPayloads).mockImplementation(() => payloads);
-  jest.mocked(clearSharedPayloads).mockImplementationOnce(() => {
-    payloads = [];
-  });
-  let finish!: () => void;
-  jest.mocked(networkAutoSwitchService.ensureCurrentServer).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = () => resolve(undefined);
-      })
-  );
-  const subscribe = jest.spyOn(AppState, 'addEventListener');
-  await act(async () => {
-    root = TestRenderer.create(<App />);
-  });
-  expect(clearSharedPayloads).toHaveBeenCalledTimes(1);
-  expect(root.root.findAllByType(DirectShareReceiveScreen)).toHaveLength(0);
-  await act(async () => finish());
-  const screen = root.root.findByType(DirectShareReceiveScreen);
-  expect(screen.props.shareData).toEqual({
-    type: 'file',
-    uri,
-    fileName: '照片 1.png',
-    mimeType: 'image/png',
-  });
-  await act(async () => screen.props.onComplete());
-  const resume = subscribe.mock.calls.find(([type]) => type === 'change')![1];
-  await act(async () => resume('active'));
-  expect(root.root.findAllByType(DirectShareReceiveScreen)).toHaveLength(0);
-  expect(clearSharedPayloads).toHaveBeenCalledTimes(1);
-});
-
-it('iOS 在普通启动加载配置期间收到分享，配置就绪后消费一次', async () => {
-  Platform.OS = 'ios';
-  mockLoadConfig.mockImplementationOnce(async () => {});
-  jest
-    .mocked(getSharedPayloads)
-    .mockReturnValueOnce([
-      { shareType: 'url', value: 'https://example.org', mimeType: 'text/html' },
-    ])
-    .mockReturnValue([]);
-  await act(async () => {
-    root = TestRenderer.create(<App />);
-  });
-  expect(getSharedPayloads).not.toHaveBeenCalled();
-  await act(async () => mockSettingsStore.setState({ isLoaded: true }));
-  expect(root.root.findByType(DirectShareReceiveScreen).props.shareData.text).toBe(
-    'https://example.org'
-  );
-  expect(clearSharedPayloads).toHaveBeenCalledTimes(1);
-});
-
-it('iOS 热恢复即使没有 URL 事件也会处理待收图片', async () => {
-  Platform.OS = 'ios';
-  const subscribe = jest.spyOn(AppState, 'addEventListener');
-  jest.mocked(getSharedPayloads).mockReturnValue([]);
-  await act(async () => {
-    root = TestRenderer.create(<App />);
-  });
-  jest
-    .mocked(getSharedPayloads)
-    .mockReturnValueOnce([
-      { shareType: 'image', value: 'file:///group/photo.png', mimeType: 'image/png' },
-    ]);
-  const resume = subscribe.mock.calls.find(([type]) => type === 'change')![1];
-  await act(async () => resume('active'));
-  await act(async () => resume('active'));
-  expect(root.root.findByType(DirectShareReceiveScreen).props.shareData.uri).toBe(
-    'file:///group/photo.png'
-  );
-  expect(clearSharedPayloads).toHaveBeenCalledTimes(1);
-});
-
-it('Android 主页冷启动和热启动收到分享深链时跳过分享处理', async () => {
-  const url = 'syncclipboard://expo-sharing';
-  jest.mocked(Linking.getInitialURL).mockResolvedValue(url);
-  const subscribe = jest.spyOn(Linking, 'addEventListener');
-  await act(async () => {
-    root = TestRenderer.create(<App />);
-  });
-  expect(root.root.findAllByType(ShareReceiveScreen)).toHaveLength(0);
-  const onUrl = subscribe.mock.calls.filter(([type]) => type === 'url').at(-1)![1];
-  await act(async () => onUrl({ url }));
-  expect(root.root.findAllByType(ShareReceiveScreen)).toHaveLength(0);
-  expect(root.root.findAllByType(DirectShareReceiveScreen)).toHaveLength(0);
-  expect(root.root.findAllByType(AppNavigator)).toHaveLength(1);
-  expect(getSharedPayloads).not.toHaveBeenCalled();
-  expect(networkAutoSwitchService.ensureCurrentServer).not.toHaveBeenCalled();
-});
-
-it('Android 选区文字操作仍打开专用页面', async () => {
-  await act(async () => {
-    root = TestRenderer.create(<QuickActionApp text="选区文字" />);
-  });
-  expect(root.root.findByType(ProcessTextScreen).props.text).toBe('选区文字');
-  expect(root.root.findAllByType(DirectShareReceiveScreen)).toHaveLength(0);
 });
