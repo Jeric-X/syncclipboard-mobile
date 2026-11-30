@@ -247,7 +247,7 @@ export default function App() {
               {shareRequest.image ? (
                 <DirectShareReceiveScreen
                   shareData={shareRequest.image.data}
-                  getFileContent={shareRequest.image.getContent}
+                  onFileCopied={shareRequest.image.onCopied}
                   onFileUploaded={shareRequest.image.markUploaded}
                   onComplete={closeSharedContent}
                 />

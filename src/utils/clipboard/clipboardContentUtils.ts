@@ -35,7 +35,6 @@ export async function createContentFromText(
 }
 
 export interface CreateContentFromFileOptions {
-  tempFileName?: string;
   onCopied?: () => void;
   signal?: AbortSignal;
   /** 多文件处理时的文件级别进度回调 */
@@ -50,7 +49,7 @@ export async function createContentFromFile(
   options?: CreateContentFromFileOptions
 ): Promise<ClipboardContent> {
   const contentType: ClipboardContentType = guessContentType(mimeType);
-  const tempPath = prepareTempFilePath(options?.tempFileName ?? fileName);
+  const tempPath = prepareTempFilePath(fileName);
   const sourceFile = new File(sourceUri);
 
   if (sourceFile.uri !== tempPath) {

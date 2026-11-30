@@ -167,7 +167,7 @@ it('iOS 将单张图片交给上传页，重复唤起不重复上传，关闭时
     matchesSource: (uri: string) => uri === 'file:///group/photo.png',
     acknowledge: jest.fn(),
     markUploaded: jest.fn(),
-    getContent: jest.fn(),
+    onCopied: jest.fn(),
     dispose: jest.fn(),
   };
   jest.mocked(takeSharedImage).mockReturnValue(image);
@@ -210,7 +210,7 @@ it('复制尚未成功时关闭图片页会消费本次分享，回到前台时�
       mimeType: 'image/png',
     },
     matchesSource: (value) => value === uri,
-    getContent: jest.fn().mockRejectedValue(new Error('copy failed')),
+    onCopied: jest.fn(),
     acknowledge,
     markUploaded: jest.fn(),
     dispose: jest.fn(),
@@ -263,7 +263,7 @@ it('iOS 热恢复即使没有 URL 事件也会处理待收图片', async () => {
     matchesSource: (uri: string) => uri === 'file:///group/photo.png',
     acknowledge: jest.fn(),
     markUploaded: jest.fn(),
-    getContent: jest.fn(),
+    onCopied: jest.fn(),
     dispose: jest.fn(),
   };
   jest.mocked(takeSharedImage).mockReturnValue(image);
@@ -276,7 +276,7 @@ it('iOS 热恢复即使没有 URL 事件也会处理待收图片', async () => {
   await act(async () => resume('active'));
   await act(async () => resume('active'));
   expect(root.root.findByType(DirectShareReceiveScreen).props.shareData).toBe(image.data);
-  expect(image.getContent).not.toHaveBeenCalled();
+  expect(image.onCopied).not.toHaveBeenCalled();
   expect(image.acknowledge).not.toHaveBeenCalled();
   expect(clearSharedPayloads).not.toHaveBeenCalled();
 });

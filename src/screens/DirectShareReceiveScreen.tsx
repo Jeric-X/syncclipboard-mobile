@@ -12,7 +12,6 @@ import {
 } from '@/utils/clipboard/clipboardContentUtils';
 import { setRemoteClipboard } from '@/services/sync/ClipboardSyncActions';
 import { QuickLoadingPage } from '@/components/QuickLoadingPage';
-import type { ClipboardContent } from '@/types/clipboard';
 import type { ProgressInfo } from 'native-util';
 import type { ShareData } from '@/QuickActionApp';
 
@@ -20,7 +19,7 @@ interface DirectShareReceiveScreenProps {
   shareData: ShareData;
   onComplete: () => void;
   overlayMode?: boolean;
-  getFileContent?: (signal: AbortSignal) => Promise<ClipboardContent>;
+  onFileCopied?: () => void;
   onFileUploaded?: () => void;
 }
 
@@ -28,7 +27,7 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
   shareData,
   onComplete,
   overlayMode = false,
-  getFileContent,
+  onFileCopied,
   onFileUploaded,
 }) => {
   const { t } = useTranslation();
@@ -56,12 +55,13 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
         setLoadingText(t('shareReceive.uploadingFile'));
         setPreviewText(fileName);
 
-        if (!getFileContent && mimeType.startsWith('image/')) setPreviewImage(shareData.uri);
-        const content = getFileContent
-          ? await getFileContent(signal)
-          : await createContentFromFile(shareData.uri, fileName, mimeType, undefined, { signal });
+        if (mimeType.startsWith('image/')) setPreviewImage(shareData.uri);
+        const content = await createContentFromFile(shareData.uri, fileName, mimeType, undefined, {
+          signal,
+          onCopied: onFileCopied,
+        });
         if (signal.aborted) return;
-        if (getFileContent) setPreviewImage(content.fileUri);
+        if (onFileCopied) setPreviewImage(content.fileUri);
         await setRemoteClipboard(content, signal, (info) => {
           setProgress(info ?? null);
         });
@@ -95,7 +95,7 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
 
       throw new Error(t('shareReceive.noContent'));
     },
-    [shareData, getFileContent, onFileUploaded, t]
+    [shareData, onFileCopied, onFileUploaded, t]
   );
 
   return (
