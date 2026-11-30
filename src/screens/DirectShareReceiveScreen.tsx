@@ -19,16 +19,12 @@ interface DirectShareReceiveScreenProps {
   shareData: ShareData;
   onComplete: () => void;
   overlayMode?: boolean;
-  onFileCopied?: () => void;
-  onFileUploaded?: () => void;
 }
 
 export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> = ({
   shareData,
   onComplete,
   overlayMode = false,
-  onFileCopied,
-  onFileUploaded,
 }) => {
   const { t } = useTranslation();
   const [loadingText, setLoadingText] = useState(() => t('shareReceive.processingFile'));
@@ -58,14 +54,11 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
         if (mimeType.startsWith('image/')) setPreviewImage(shareData.uri);
         const content = await createContentFromFile(shareData.uri, fileName, mimeType, undefined, {
           signal,
-          onCopied: onFileCopied,
         });
         if (signal.aborted) return;
-        if (onFileCopied) setPreviewImage(content.fileUri);
         await setRemoteClipboard(content, signal, (info) => {
           setProgress(info ?? null);
         });
-        onFileUploaded?.();
         return;
       }
 
@@ -95,7 +88,7 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
 
       throw new Error(t('shareReceive.noContent'));
     },
-    [shareData, onFileCopied, onFileUploaded, t]
+    [shareData, t]
   );
 
   return (

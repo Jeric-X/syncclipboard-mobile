@@ -35,7 +35,6 @@ export async function createContentFromText(
 }
 
 export interface CreateContentFromFileOptions {
-  onCopied?: () => void;
   signal?: AbortSignal;
   /** 多文件处理时的文件级别进度回调 */
   onProgress?: (info: FileProgressInfo) => void;
@@ -54,7 +53,6 @@ export async function createContentFromFile(
 
   if (sourceFile.uri !== tempPath) {
     await nativeCopyFile(sourceFile.uri, tempPath);
-    options?.onCopied?.();
   }
 
   const profileHash = await calculateFileProfileHash(tempPath, fileName, options?.signal);

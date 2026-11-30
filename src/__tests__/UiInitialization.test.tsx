@@ -6,8 +6,6 @@ import { AppState, Linking, Platform } from 'react-native';
 import { clearSharedPayloads, getSharedPayloads } from 'expo-sharing';
 import App from '../../App';
 import { DirectShareReceiveScreen } from '../screens/DirectShareReceiveScreen';
-import { takeSharedImage } from '../screens/incomingSharedImage';
-jest.mock('../screens/incomingSharedImage', () => ({ takeSharedImage: jest.fn() }));
 import { ShareReceiveScreen } from '../screens/ShareReceiveScreen';
 import { ProcessTextScreen } from '../screens/ProcessTextScreen';
 import QuickActionApp from '../QuickActionApp';
@@ -153,79 +151,43 @@ it('iOS 冷启动接收网址，热启动时替换为新分享的原文，并忽
   expect(root.root.findAllByType(AppNavigator)).toHaveLength(1);
 });
 
-it('iOS 将单张图片交给上传页，重复唤起不重复上传，关闭时释放缓存', async () => {
+it('iOS 收到图片立即清除分享记录，再将原 URI 和文件名交给接收页', async () => {
   Platform.OS = 'ios';
-  const url = 'syncclipboard://expo-sharing';
-  const uri = 'file:///group/photo.png';
-  const image = {
-    data: {
-      type: 'file' as const,
-      fileName: 'photo.png',
-      uri: 'file:///cache/snapshot.png',
-      mimeType: 'image/png',
-    },
-    matchesSource: (uri: string) => uri === 'file:///group/photo.png',
-    acknowledge: jest.fn(),
-    markUploaded: jest.fn(),
-    onCopied: jest.fn(),
-    dispose: jest.fn(),
-  };
-  jest.mocked(takeSharedImage).mockReturnValue(image);
-  jest.mocked(Linking.getInitialURL).mockResolvedValue(url);
-  jest
-    .mocked(getSharedPayloads)
-    .mockReturnValueOnce([
-      { shareType: 'text', value: 'caption', mimeType: 'text/plain' },
-      { shareType: 'image', value: uri, mimeType: 'image/png' },
-    ])
-    .mockReturnValue([]);
-  const subscribe = jest.spyOn(Linking, 'addEventListener');
-  await act(async () => {
-    root = TestRenderer.create(<App />);
+  const uri = 'file:///group/%E7%85%A7%E7%89%87%201.png';
+  let payloads: ReturnType<typeof getSharedPayloads> = [
+    { shareType: 'text', value: 'caption', mimeType: 'text/plain' },
+    { shareType: 'image', value: uri, mimeType: 'image/png' },
+  ];
+  jest.mocked(getSharedPayloads).mockImplementation(() => payloads);
+  jest.mocked(clearSharedPayloads).mockImplementationOnce(() => {
+    payloads = [];
   });
-  expect(takeSharedImage).toHaveBeenCalledWith(uri, 'image/png');
-  expect(root.root.findByType(DirectShareReceiveScreen).props.shareData).toEqual(image.data);
-  const onUrl = subscribe.mock.calls.filter(([type]) => type === 'url').at(-1)![1];
-  await act(async () => onUrl({ url }));
-  expect(takeSharedImage).toHaveBeenCalledTimes(1);
-  expect(image.dispose).not.toHaveBeenCalled();
-  await act(async () => root.root.findByType(DirectShareReceiveScreen).props.onComplete());
-  expect(image.dispose).toHaveBeenCalledTimes(1);
-});
-
-it('复制尚未成功时关闭图片页会消费本次分享，回到前台时不再打开', async () => {
-  Platform.OS = 'ios';
-  const uri = 'file:///group/cancel.png';
-  jest
-    .mocked(getSharedPayloads)
-    .mockReturnValue([{ shareType: 'image', value: uri, mimeType: 'image/png' }]);
-  const acknowledge = jest.fn(() => {
-    jest.mocked(takeSharedImage).mockReturnValue(undefined);
-  });
-  jest.mocked(takeSharedImage).mockReturnValue({
-    data: {
-      type: 'file',
-      uri: 'file:///cache/work.png',
-      fileName: 'cancel.png',
-      mimeType: 'image/png',
-    },
-    matchesSource: (value) => value === uri,
-    onCopied: jest.fn(),
-    acknowledge,
-    markUploaded: jest.fn(),
-    dispose: jest.fn(),
-  });
+  let finish!: () => void;
+  jest.mocked(networkAutoSwitchService.ensureCurrentServer).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve(undefined);
+      })
+  );
   const subscribe = jest.spyOn(AppState, 'addEventListener');
   await act(async () => {
     root = TestRenderer.create(<App />);
   });
-  expect(clearSharedPayloads).not.toHaveBeenCalled();
-  await act(async () => root.root.findByType(DirectShareReceiveScreen).props.onComplete());
-  expect(acknowledge).toHaveBeenCalledTimes(1);
-  expect(clearSharedPayloads).not.toHaveBeenCalled();
+  expect(clearSharedPayloads).toHaveBeenCalledTimes(1);
+  expect(root.root.findAllByType(DirectShareReceiveScreen)).toHaveLength(0);
+  await act(async () => finish());
+  const screen = root.root.findByType(DirectShareReceiveScreen);
+  expect(screen.props.shareData).toEqual({
+    type: 'file',
+    uri,
+    fileName: '照片 1.png',
+    mimeType: 'image/png',
+  });
+  await act(async () => screen.props.onComplete());
   const resume = subscribe.mock.calls.find(([type]) => type === 'change')![1];
   await act(async () => resume('active'));
   expect(root.root.findAllByType(DirectShareReceiveScreen)).toHaveLength(0);
+  expect(clearSharedPayloads).toHaveBeenCalledTimes(1);
 });
 
 it('iOS 在普通启动加载配置期间收到分享，配置就绪后消费一次', async () => {
@@ -253,20 +215,6 @@ it('iOS 热恢复即使没有 URL 事件也会处理待收图片', async () => {
   await act(async () => {
     root = TestRenderer.create(<App />);
   });
-  const image = {
-    data: {
-      type: 'file' as const,
-      uri: 'file:///cache/item',
-      fileName: 'photo.png',
-      mimeType: 'image/png',
-    },
-    matchesSource: (uri: string) => uri === 'file:///group/photo.png',
-    acknowledge: jest.fn(),
-    markUploaded: jest.fn(),
-    onCopied: jest.fn(),
-    dispose: jest.fn(),
-  };
-  jest.mocked(takeSharedImage).mockReturnValue(image);
   jest
     .mocked(getSharedPayloads)
     .mockReturnValueOnce([
@@ -275,10 +223,10 @@ it('iOS 热恢复即使没有 URL 事件也会处理待收图片', async () => {
   const resume = subscribe.mock.calls.find(([type]) => type === 'change')![1];
   await act(async () => resume('active'));
   await act(async () => resume('active'));
-  expect(root.root.findByType(DirectShareReceiveScreen).props.shareData).toBe(image.data);
-  expect(image.onCopied).not.toHaveBeenCalled();
-  expect(image.acknowledge).not.toHaveBeenCalled();
-  expect(clearSharedPayloads).not.toHaveBeenCalled();
+  expect(root.root.findByType(DirectShareReceiveScreen).props.shareData.uri).toBe(
+    'file:///group/photo.png'
+  );
+  expect(clearSharedPayloads).toHaveBeenCalledTimes(1);
 });
 
 it('Android 重复的初始与热分享链接复用同一个上传页', async () => {

@@ -15,7 +15,7 @@ import { ThemeProvider } from './src/contexts/ThemeContext';
 import { I18nProvider } from './src/contexts/I18nContext';
 import i18n from '@/i18n';
 import { DirectShareReceiveScreen } from './src/screens/DirectShareReceiveScreen';
-import { takeSharedImage } from './src/screens/incomingSharedImage';
+import type { ShareData } from './src/QuickActionApp';
 import { AppNavigator } from './src/navigation/AppNavigator';
 import { QuickTileLoadingScreen } from './src/screens/QuickTileLoadingScreen';
 import { ProcessTextScreen } from './src/screens/ProcessTextScreen';
@@ -69,21 +69,9 @@ type AppMode = 'checking' | 'home';
 export default function App() {
   const [appMode, setAppMode] = useState<AppMode>('checking');
   // 快速操作覆盖层：始终以 overlay 形式显示，不卸载 AppNavigator/HomeScreen
-  const shareSequence = useRef(0);
   const androidShareOpen = useRef(false);
-  const activeImage = useRef<ReturnType<typeof takeSharedImage> | undefined>(undefined);
-  const [shareRequest, setShareRequest] = useState<{
-    id: number;
-    text?: string;
-    image?: ReturnType<typeof takeSharedImage>;
-  } | null>(null);
-
-  useEffect(
-    () => () => {
-      ++shareSequence.current;
-      activeImage.current?.dispose();
-    },
-    []
+  const [shareRequest, setShareRequest] = useState<{ text?: string; image?: ShareData } | null>(
+    null
   );
   const [quickActionOverlay, setQuickActionOverlay] = useState<{
     direction: SyncDirection;
@@ -115,15 +103,17 @@ export default function App() {
       if (androidShareOpen.current) return;
       androidShareOpen.current = true;
       await runOverlayNetworkPreflight();
-      setShareRequest({ id: 0 });
+      setShareRequest({});
       return;
     }
     let text: string | undefined;
-    let image: ReturnType<typeof takeSharedImage> | undefined;
+    let image: ShareData | undefined;
     if (Platform.OS === 'ios') {
       let payloads: ReturnType<typeof getSharedPayloads>;
       try {
         payloads = getSharedPayloads();
+        if (!payloads.length) return;
+        clearSharedPayloads();
       } catch (error) {
         console.warn('[App] Could not read incoming share:', error);
         return;
@@ -136,10 +126,18 @@ export default function App() {
         );
       if (!payload) return;
       if (payload.shareType === 'image') {
-        if (activeImage.current?.matchesSource(payload.value)) return;
         try {
-          image = takeSharedImage(payload.value, payload.mimeType);
-          if (!image) return;
+          const url = new URL(payload.value);
+          const fileName = decodeURIComponent(url.pathname.split('/').pop() ?? '');
+          if (url.protocol !== 'file:' || !fileName || fileName.includes('/')) {
+            throw new Error('Invalid shared image URI');
+          }
+          image = {
+            type: 'file',
+            uri: payload.value,
+            fileName,
+            mimeType: payload.mimeType?.startsWith('image/') ? payload.mimeType : 'image/*',
+          };
         } catch (error) {
           Alert.alert(i18n.t('shareReceive.failed'), String(error));
           return;
@@ -149,27 +147,16 @@ export default function App() {
       } else {
         return;
       }
-      if (!image) clearSharedPayloads();
     }
-    const id = ++shareSequence.current;
-    setShareRequest(null);
-    activeImage.current?.dispose();
-    activeImage.current = image;
     await runOverlayNetworkPreflight();
-    if (id === shareSequence.current) setShareRequest({ id, text, image });
+    setShareRequest({ text, image });
   }, []);
 
-  const displayedShareId = shareRequest?.id;
   const closeSharedContent = useCallback(() => {
-    if (Platform.OS === 'ios' && displayedShareId !== shareSequence.current) return;
     androidShareOpen.current = false;
     setShareRequest(null);
-    // 用户明确取消时消费自己的请求；普通复制失败仍保留给重试。
-    activeImage.current?.acknowledge();
-    activeImage.current?.dispose();
-    activeImage.current = undefined;
     if (Platform.OS === 'android') moveTaskToBack();
-  }, [displayedShareId]);
+  }, []);
 
   useEffect(() => {
     if (!isLoaded) return;
@@ -243,12 +230,13 @@ export default function App() {
           <ThemedStatusBar />
           {appMode === 'checking' ? null : <AppNavigator />}
           {shareRequest && (
-            <View key={shareRequest.id} style={StyleSheet.absoluteFill}>
+            <View
+              key={shareRequest.image?.uri ?? shareRequest.text}
+              style={StyleSheet.absoluteFill}
+            >
               {shareRequest.image ? (
                 <DirectShareReceiveScreen
-                  shareData={shareRequest.image.data}
-                  onFileCopied={shareRequest.image.onCopied}
-                  onFileUploaded={shareRequest.image.markUploaded}
+                  shareData={shareRequest.image}
                   onComplete={closeSharedContent}
                 />
               ) : shareRequest.text !== undefined ? (

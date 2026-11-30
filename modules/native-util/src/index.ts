@@ -121,17 +121,8 @@ const NativeUtilModule =
 
 const iosFileModule =
   Platform.OS === 'ios'
-    ? requireOptionalNativeModule<
-        Pick<NativeUtilModuleType, 'copyFile'> & {
-          getFileIdentity(uri: string): string | null;
-        }
-      >('NativeUtilModule')
+    ? requireOptionalNativeModule<Pick<NativeUtilModuleType, 'copyFile'>>('NativeUtilModule')
     : null;
-
-/** 获取 iOS 本地文件的标识，用于识别被相同名称替换的文件。 */
-export function getIosFileIdentity(uri: string): string | null {
-  return iosFileModule?.getFileIdentity(uri) ?? null;
-}
 
 export const isNativeModuleAvailable = NativeUtilModule !== null;
 export const isNativeHashModuleAvailable = isNativeModuleAvailable;
