@@ -2,18 +2,17 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import {
   AppState,
   StyleSheet,
-  Alert,
   Linking,
   ToastAndroid,
   StatusBar,
   View,
   Platform,
 } from 'react-native';
-import { clearSharedPayloads, getSharedPayloads } from 'expo-sharing';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ThemeProvider } from './src/contexts/ThemeContext';
 import { I18nProvider } from './src/contexts/I18nContext';
-import i18n from '@/i18n';
+import '@/i18n';
+import { readIosShareData } from './src/utils/readIosShareData';
 import { DirectShareReceiveScreen } from './src/screens/DirectShareReceiveScreen';
 import type { ShareData } from './src/QuickActionApp';
 import { AppNavigator } from './src/navigation/AppNavigator';
@@ -96,53 +95,18 @@ export default function App() {
   }, [isLoaded, config?.hideFromRecents]);
 
   const openSharedContent = useCallback(async () => {
-    if (Platform.OS === 'android') {
+    let shareData: ShareData | 'android' | undefined;
+    if (Platform.OS === 'ios') {
+      shareData = readIosShareData();
+      if (!shareData) return;
+    } else if (Platform.OS === 'android') {
       if (androidShareOpen.current) return;
       androidShareOpen.current = true;
-      await runOverlayNetworkPreflight();
-      setShareRequest('android');
-      return;
-    }
-    if (Platform.OS !== 'ios') return;
-    let shareData: ShareData;
-    let payloads: ReturnType<typeof getSharedPayloads>;
-    try {
-      payloads = getSharedPayloads();
-      if (!payloads.length) return;
-      clearSharedPayloads();
-    } catch (error) {
-      console.warn('[App] Could not read incoming share:', error);
-      return;
-    }
-    // 附图的分享优先传图。只有文字和网址时保留来源顺序，例如网页选中文字。
-    const payload =
-      payloads.find((item) => item.shareType === 'image') ??
-      payloads.find(
-        (item) => (item.shareType === 'text' || item.shareType === 'url') && item.value.trim()
-      );
-    if (!payload) return;
-    if (payload.shareType === 'image') {
-      try {
-        const url = new URL(payload.value);
-        const fileName = decodeURIComponent(url.pathname.split('/').pop() ?? '');
-        if (url.protocol !== 'file:' || !fileName || fileName.includes('/')) {
-          throw new Error('Invalid shared image URI');
-        }
-        shareData = {
-          type: 'file',
-          uri: payload.value,
-          fileName,
-          mimeType: payload.mimeType?.startsWith('image/') ? payload.mimeType : 'image/*',
-        };
-      } catch (error) {
-        Alert.alert(i18n.t('shareReceive.failed'), String(error));
-        return;
-      }
-    } else if (payload.shareType === 'text' || payload.shareType === 'url') {
-      shareData = { type: 'text', text: payload.value };
+      shareData = 'android';
     } else {
       return;
     }
+
     await runOverlayNetworkPreflight();
     setShareRequest(shareData);
   }, []);
