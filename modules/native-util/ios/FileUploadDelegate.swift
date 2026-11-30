@@ -24,6 +24,12 @@ final class FileUploadDelegate: NSObject, URLSessionDataDelegate, @unchecked Sen
     }
   }
 
+  func urlSession(_ session: URLSession, task: URLSessionTask,
+                  willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                  completionHandler: @escaping (URLRequest?) -> Void) {
+    completionHandler(response.statusCode != 303 && request.httpMethod == "PUT" ? request : nil)
+  }
+
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     defer { finish() }
     if let error = error as? URLError, error.code == .cancelled {
