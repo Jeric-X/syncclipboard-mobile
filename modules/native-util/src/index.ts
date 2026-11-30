@@ -1,5 +1,4 @@
 import { Platform } from 'react-native';
-import { randomUUID } from 'expo-crypto';
 import {
   requireNativeModule,
   requireOptionalNativeModule,
@@ -117,72 +116,61 @@ export interface NativeUtilModuleType {
   addListener(eventName: string, listener: (event: any) => void): EventSubscription;
 }
 
-const NativeUtilModule =
-  Platform.OS === 'android' ? requireNativeModule<NativeUtilModuleType>('NativeUtilModule') : null;
+type LoadedNativeUtilModule = Partial<NativeUtilModuleType> &
+  Pick<NativeUtilModuleType, 'addListener' | 'waitForJob' | 'cancelJob'>;
 
-type IOSFileModule = Pick<NativeUtilModuleType, 'copyFile' | 'addListener' | 'cancelJob'> & {
-  uploadFile(
-    jobId: string,
-    url: string,
-    headers: Record<string, string>,
-    fileUri: string
-  ): Promise<void>;
-};
-
-const iosFileModule =
-  Platform.OS === 'ios' ? requireOptionalNativeModule<IOSFileModule>('NativeUtilModule') : null;
+const NativeUtilModule: LoadedNativeUtilModule | null =
+  Platform.OS === 'android'
+    ? requireNativeModule<NativeUtilModuleType>('NativeUtilModule')
+    : Platform.OS === 'ios'
+      ? requireOptionalNativeModule<LoadedNativeUtilModule>('NativeUtilModule')
+      : null;
 
 export const isNativeModuleAvailable = NativeUtilModule !== null;
-export const isNativeHashModuleAvailable = isNativeModuleAvailable;
+export const isNativeHashModuleAvailable =
+  typeof NativeUtilModule?.startCalculateFileHash === 'function';
 
 /** 返回 Android 旧版 AsyncStorage 数据库的位置，仅供历史迁移读取。 */
 export function getLegacyHistoryDatabasePath(): string | null {
-  if (!NativeUtilModule) return null;
-  return NativeUtilModule.getLegacyHistoryDatabasePath();
+  return NativeUtilModule?.getLegacyHistoryDatabasePath?.() ?? null;
 }
 
 /**
  * 将应用移到后台，保持 Activity 存活（不同于 BackHandler.exitApp 可能终止 Activity）
  */
 export function moveTaskToBack(): boolean {
-  if (!NativeUtilModule) return false;
-  return NativeUtilModule.moveTaskToBack();
+  return NativeUtilModule?.moveTaskToBack?.() ?? false;
 }
 
 /** 读取 Android 当前默认网络及其 LinkProperties。 */
 export function getCurrentNetworkInfo(): NativeCurrentNetworkInfo | null {
-  if (!NativeUtilModule) return null;
-  return NativeUtilModule.getCurrentNetworkInfo();
+  return NativeUtilModule?.getCurrentNetworkInfo?.() ?? null;
 }
 
 /** Subscribe to Android default-network invalidation events. */
 export function addNetworkChangeListener(
   listener: (event: NativeNetworkChangedEvent) => void
 ): EventSubscription | null {
-  if (!NativeUtilModule) return null;
+  if (!NativeUtilModule?.getCurrentNetworkInfo) return null;
   return NativeUtilModule.addListener('onNetworkChanged', listener);
 }
 
 export function isLocationServicesEnabled(): boolean {
-  if (!NativeUtilModule) return true;
-  return NativeUtilModule.isLocationServicesEnabled();
+  return NativeUtilModule?.isLocationServicesEnabled?.() ?? true;
 }
 
 export function openLocationSettings(): boolean {
-  if (!NativeUtilModule) return false;
-  return NativeUtilModule.openLocationSettings();
+  return NativeUtilModule?.openLocationSettings?.() ?? false;
 }
 
 /** Show an Android system notification through the shared native-util implementation. */
 export function showNotification(options: NativeNotificationOptions): boolean {
-  if (!NativeUtilModule) return false;
-  return NativeUtilModule.showNotification(options);
+  return NativeUtilModule?.showNotification?.(options) ?? false;
 }
 
 /** Cancel a system notification previously shown through native-util. */
 export function cancelNotification(id: number): boolean {
-  if (!NativeUtilModule) return false;
-  return NativeUtilModule.cancelNotification(id);
+  return NativeUtilModule?.cancelNotification?.(id) ?? false;
 }
 
 /**
@@ -191,40 +179,35 @@ export function cancelNotification(id: number): boolean {
  * pendingPromise 不会被清除，导致后续分享请求被拒绝。
  */
 export function resetSharingState(): boolean {
-  if (!NativeUtilModule) return false;
-  return NativeUtilModule.resetSharingState();
+  return NativeUtilModule?.resetSharingState?.() ?? false;
 }
 
 /**
  * 检查应用是否已加入电池优化白名单
  */
 export function isIgnoringBatteryOptimizations(): boolean {
-  if (!NativeUtilModule) return true;
-  return NativeUtilModule.isIgnoringBatteryOptimizations();
+  return NativeUtilModule?.isIgnoringBatteryOptimizations?.() ?? true;
 }
 
 /**
  * 请求加入电池优化白名单（弹出系统对话框）
  */
 export function requestIgnoreBatteryOptimizations(): boolean {
-  if (!NativeUtilModule) return false;
-  return NativeUtilModule.requestIgnoreBatteryOptimizations();
+  return NativeUtilModule?.requestIgnoreBatteryOptimizations?.() ?? false;
 }
 
 /**
  * 设置是否从最近任务列表中隐藏应用
  */
 export function setExcludeFromRecents(exclude: boolean): boolean {
-  if (!NativeUtilModule) return false;
-  return NativeUtilModule.setExcludeFromRecents(exclude);
+  return NativeUtilModule?.setExcludeFromRecents?.(exclude) ?? false;
 }
 
 /**
  * 获取设备支持的 ABI 列表（按优先级排序）
  */
 export function getSupportedAbis(): string[] {
-  if (!NativeUtilModule) return [];
-  return NativeUtilModule.getSupportedAbis();
+  return NativeUtilModule?.getSupportedAbis?.() ?? [];
 }
 
 /**
@@ -236,8 +219,7 @@ export function getSupportedAbis(): string[] {
 export async function nativeSaveClipboardImageToFile(
   destDirPath: string
 ): Promise<{ width: number; height: number; filePath: string; mimeType: string } | null> {
-  if (!NativeUtilModule) return null;
-  return NativeUtilModule.saveClipboardImageToFile(destDirPath);
+  return NativeUtilModule?.saveClipboardImageToFile?.(destDirPath) ?? null;
 }
 
 /**
@@ -246,16 +228,14 @@ export async function nativeSaveClipboardImageToFile(
  * @returns 是否成功
  */
 export async function nativeSetClipboardImageFromFile(fileUri: string): Promise<boolean> {
-  if (!NativeUtilModule) return false;
-  return NativeUtilModule.setClipboardImageFromFile(fileUri);
+  return NativeUtilModule?.setClipboardImageFromFile?.(fileUri) ?? false;
 }
 
 export async function nativeCopyFile(srcUri: string, destUri: string): Promise<void> {
-  const fileCopyModule = iosFileModule ?? NativeUtilModule;
-  if (!fileCopyModule) {
+  if (!NativeUtilModule?.copyFile) {
     throw new Error('NativeUtilModule is not available on this platform');
   }
-  await fileCopyModule.copyFile(srcUri, destUri);
+  await NativeUtilModule.copyFile(srcUri, destUri);
 }
 
 export async function nativeCopyFileToDirectory(
@@ -266,7 +246,7 @@ export async function nativeCopyFileToDirectory(
   signal?: AbortSignal,
   onProgress?: (info: ProgressInfo) => void
 ): Promise<void> {
-  if (!NativeUtilModule) {
+  if (!NativeUtilModule?.startCopyFileToDirectory) {
     throw new Error('NativeUtilModule is not available on this platform');
   }
 
@@ -323,7 +303,7 @@ export async function nativeCalculateFileHash(
   signal?: AbortSignal,
   onProgress?: (progress: number) => void
 ): Promise<string> {
-  if (!NativeUtilModule) {
+  if (!NativeUtilModule?.startCalculateFileHash) {
     throw new Error('NativeUtilModule is not available on this platform');
   }
 
@@ -363,7 +343,7 @@ export async function nativeCalculateFileHash(
  * 计算字符串内容的 MD5 并返回 Base64 编码（用于 Content-MD5 header）
  */
 export function nativeCalculateStringMD5Base64(data: string): string {
-  if (!NativeUtilModule) {
+  if (!NativeUtilModule?.calculateStringMD5Base64) {
     throw new Error('NativeUtilModule is not available on this platform');
   }
   return NativeUtilModule.calculateStringMD5Base64(data);
@@ -377,7 +357,7 @@ export async function nativeCalculateFileMD5Base64(
   fileUri: string,
   signal?: AbortSignal
 ): Promise<string> {
-  if (!NativeUtilModule) {
+  if (!NativeUtilModule?.startCalculateFileMD5Base64) {
     throw new Error('NativeUtilModule is not available on this platform');
   }
 
@@ -412,9 +392,7 @@ export async function nativeUploadFile(
   signal?: AbortSignal,
   onProgress?: (info: ProgressInfo) => void
 ): Promise<void> {
-  const uploadModule =
-    NativeUtilModule ?? (typeof iosFileModule?.uploadFile === 'function' ? iosFileModule : null);
-  if (!uploadModule) {
+  if (!NativeUtilModule?.startUploadFile) {
     throw new Error('NativeUtilModule is not available on this platform');
   }
 
@@ -425,7 +403,7 @@ export async function nativeUploadFile(
   let progressSub: EventSubscription | null = null;
   let resolvedJobId: string | null = null;
   if (onProgress) {
-    progressSub = uploadModule.addListener('onUploadProgress', (event: UploadProgressEvent) => {
+    progressSub = NativeUtilModule.addListener('onUploadProgress', (event: UploadProgressEvent) => {
       if (!signal?.aborted && resolvedJobId && event.jobId === resolvedJobId) {
         onProgress({
           progress: event.progress,
@@ -437,19 +415,13 @@ export async function nativeUploadFile(
   }
 
   const abortHandler = () => {
-    if (resolvedJobId) void uploadModule.cancelJob(resolvedJobId).catch(() => undefined);
+    if (resolvedJobId) void NativeUtilModule.cancelJob(resolvedJobId).catch(() => undefined);
   };
   try {
-    if (NativeUtilModule) {
-      resolvedJobId = NativeUtilModule.startUploadFile(url, headers, fileUri);
-      signal?.addEventListener('abort', abortHandler);
-      await NativeUtilModule.waitForJob(resolvedJobId);
-    } else if (iosFileModule) {
-      resolvedJobId = randomUUID();
-      signal?.addEventListener('abort', abortHandler);
-      await iosFileModule.uploadFile(resolvedJobId, url, headers, fileUri);
-      if (signal?.aborted) throw Object.assign(new Error('Upload aborted'), { name: 'AbortError' });
-    }
+    resolvedJobId = NativeUtilModule.startUploadFile(url, headers, fileUri);
+    signal?.addEventListener('abort', abortHandler);
+    await NativeUtilModule.waitForJob(resolvedJobId);
+    if (signal?.aborted) throw Object.assign(new Error('Upload aborted'), { name: 'AbortError' });
   } catch (error) {
     if (
       signal?.aborted ||
@@ -474,7 +446,7 @@ export async function nativeZipFiles(
   signal?: AbortSignal,
   onProgress?: (info: ProgressInfo) => void
 ): Promise<void> {
-  if (!NativeUtilModule) {
+  if (!NativeUtilModule?.startZipFiles) {
     throw new Error('NativeUtilModule is not available on this platform');
   }
 
@@ -527,7 +499,7 @@ export async function nativeUnzipFile(
   signal?: AbortSignal,
   onProgress?: (info: ProgressInfo) => void
 ): Promise<void> {
-  if (!NativeUtilModule) {
+  if (!NativeUtilModule?.startUnzipFile) {
     throw new Error('NativeUtilModule is not available on this platform');
   }
 
@@ -582,7 +554,7 @@ export async function nativeUploadMultipart(
   signal?: AbortSignal,
   onProgress?: (info: ProgressInfo) => void
 ): Promise<void> {
-  if (!NativeUtilModule) {
+  if (!NativeUtilModule?.startUploadMultipart) {
     throw new Error('NativeUtilModule is not available on this platform');
   }
 
@@ -636,7 +608,7 @@ export async function nativeDownloadFile(
   signal?: AbortSignal,
   onProgress?: (info: ProgressInfo) => void
 ): Promise<void> {
-  if (!NativeUtilModule) {
+  if (!NativeUtilModule?.startDownloadFile) {
     throw new Error('NativeUtilModule is not available on this platform');
   }
 

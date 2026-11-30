@@ -2,13 +2,11 @@ import ExpoModulesCore
 import Foundation
 
 final class FileUploadDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-  private let promise: Promise
   private let progress: (Int64, Int64) -> Void
-  private let finish: () -> Void
+  private let finish: (Result<String, Exception>) -> Void
   private var errorBody = Data()
 
-  init(promise: Promise, progress: @escaping (Int64, Int64) -> Void, finish: @escaping () -> Void) {
-    self.promise = promise
+  init(progress: @escaping (Int64, Int64) -> Void, finish: @escaping (Result<String, Exception>) -> Void) {
     self.progress = progress
     self.finish = finish
   }
@@ -47,19 +45,19 @@ final class FileUploadDelegate: NSObject, URLSessionDataDelegate, @unchecked Sen
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-    defer { finish() }
     if let error = error as? URLError, error.code == .cancelled {
-      promise.reject("CANCELLED", "Operation was cancelled")
+      finish(.failure(Exception(name: "Cancelled", description: "Operation was cancelled", code: "CANCELLED")))
     } else if let error {
-      promise.reject(error)
+      finish(.failure(UnexpectedException(error)))
     } else if let response = task.response as? HTTPURLResponse {
       if (200..<300).contains(response.statusCode) {
-        promise.resolve()
+        finish(.success("success"))
       } else {
-        promise.reject("HTTP_ERROR", "HTTP \(response.statusCode): \(String(decoding: errorBody, as: UTF8.self))")
+        let message = "HTTP \(response.statusCode): \(String(decoding: errorBody, as: UTF8.self))"
+        finish(.failure(Exception(name: "HTTPError", description: message, code: "HTTP_ERROR")))
       }
     } else {
-      promise.reject(URLError(.badServerResponse))
+      finish(.failure(UnexpectedException(URLError(.badServerResponse))))
     }
   }
 }
