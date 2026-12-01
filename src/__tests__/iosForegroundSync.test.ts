@@ -2,6 +2,11 @@ import { AppState, type AppStateStatus } from 'react-native';
 import { clipboardMonitor } from '../services/clipboard/ClipboardMonitor';
 import { setTimer } from 'native-timer';
 import { longRunningTaskManager } from '../longRunningTask/LongRunningTaskManager';
+import {
+  getHistorySyncService,
+  resetHistorySyncService,
+} from '../services/history/HistorySyncService';
+import { remoteClipboardMonitor } from '../services/sync/RemoteClipboardMonitor';
 import { configService } from '../services/ConfigService';
 import { getAPIClient } from '../services/ClientFactory';
 import { localClipboard } from '../services/clipboard/LocalClipboard';
@@ -54,7 +59,10 @@ jest.mock('../longRunningTask/NetworkAutoSwitchTask', () => ({}));
 jest.mock('../longRunningTask/ShizukuRecoveryTask', () => ({}));
 jest.mock('../longRunningTask/ForegroundServiceTask', () => ({}));
 jest.mock('../longRunningTask/SmsForwardingTask', () => ({}));
-jest.mock('../longRunningTask/HistorySyncTask', () => ({}));
+jest.mock('../services/history/HistorySyncService', () => {
+  const service = { ensureInitialized: jest.fn().mockResolvedValue(true) };
+  return { getHistorySyncService: () => service, resetHistorySyncService: jest.fn() };
+});
 jest.mock('../services/sync/historyChangedHandler', () => ({
   createHistoryChangedHandler: jest.fn(),
 }));
@@ -88,6 +96,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await longRunningTaskManager.stopAll();
+  jest.restoreAllMocks();
 });
 
 it('粘贴授权、调整设置和 App 内复制都不重复读板，手动刷新可以重读', async () => {
@@ -113,4 +122,21 @@ it('粘贴授权、调整设置和 App 内复制都不重复读板，手动刷�
   await longRunningTaskManager.refresh();
   await clipboardMonitor.triggerCheck();
   expect(localClipboard.getClipboardContent).toHaveBeenCalledTimes(2);
+});
+
+it('按现有开关启停 iOS 的 SyncClipboard 历史同步', async () => {
+  jest.spyOn(remoteClipboardMonitor, 'connect').mockResolvedValue(undefined);
+  const activeServer: ServerConfig = { id: 'sync', type: 'syncclipboard', url: 'http://localhost' };
+  jest.mocked(configService.getActiveServer).mockResolvedValue(activeServer);
+  jest
+    .mocked(configService.getConfig)
+    .mockResolvedValue({ ...DEFAULT_APP_CONFIG, enableHistorySync: true });
+  await longRunningTaskManager.startAll();
+  expect(getHistorySyncService().ensureInitialized).toHaveBeenCalledWith(activeServer);
+
+  jest
+    .mocked(configService.getConfig)
+    .mockResolvedValue({ ...DEFAULT_APP_CONFIG, enableHistorySync: false });
+  await longRunningTaskManager.refresh(true);
+  expect(resetHistorySyncService).toHaveBeenCalled();
 });

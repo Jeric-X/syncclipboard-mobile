@@ -1,12 +1,8 @@
 import { File, Directory } from 'expo-file-system';
 import { nativeCopyFile, nativeUnzipFile, nativeZipFiles } from 'native-util';
-import {
-  calculateFileHash,
-  calculateFileProfileHash,
-  calculateTextHash,
-  calculateGroupHash,
-} from '@/utils/hash';
+import { calculateFileHash, calculateFileProfileHash, calculateGroupHash } from '@/utils/hash';
 import type { GroupEntry } from '@/utils/hash';
+import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { prepareTempFilePath } from '@/utils/fileStorage';
 import { copyFileToDirectory } from '@/utils/fileActions';
 import type { ClipboardContent } from '@/types/clipboard';
@@ -23,15 +19,7 @@ export async function createContentFromText(
   text: string,
   options?: { signal?: AbortSignal }
 ): Promise<ClipboardContent> {
-  const profileHash = await calculateTextHash(text, options?.signal);
-  return {
-    type: 'Text',
-    text,
-    profileHash,
-    localClipboardHash: profileHash,
-    hasData: false,
-    timestamp: Date.now(),
-  };
+  return localClipboard.getTextContentFromString(text, options?.signal);
 }
 
 export interface CreateContentFromFileOptions {
