@@ -24,6 +24,7 @@ jest.mock('../utils/Logger', () => ({ initLogger: jest.fn() }));
 jest.mock('../utils/clipboardProxy', () => ({ dismissOverlay: jest.fn() }));
 jest.mock('../services/AppFoundation', () => ({ prepareAppFoundation: jest.fn() }));
 
+import { appRuntimeStartup } from '../longRunningTask/appTaskCoordinator';
 import { headlessRuntimeInitialization } from '../services/headless/headlessRuntimeInitialization';
 import { AppState, Platform } from 'react-native';
 import * as ForegroundService from 'foreground-service';
@@ -297,6 +298,14 @@ describe('service runtime bootstrap', () => {
     } finally {
       Platform.OS = originalPlatform;
     }
+  });
+  it('exposes the installed runtime request even after the tasks stopped', async () => {
+    installServiceRuntime();
+    await requestServiceRuntime();
+    await stopServiceRuntimeIfIdle();
+    expect(appRuntimeStartup.request).toBe(requestServiceRuntime);
+    await appRuntimeStartup.request!();
+    expect(ForegroundService.startHeadlessRuntime).toHaveBeenCalledTimes(2);
   });
 });
 

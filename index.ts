@@ -11,7 +11,6 @@ import SmsUploadTask from './src/tasks/SmsUploadTask';
 import ServiceRuntimeHeadlessTask from './src/services/headless/ServiceRuntimeHeadlessTask';
 import { installServiceRuntime } from './src/services/ServiceRuntime';
 import { notifyColdStart } from './src/services/ColdStartNotification';
-import './src/longRunningTask/registerTasks';
 
 // registerRootComponent calls AppRegistry.registerComponent('main', () => App);
 // It also ensures that whether you load the app in Expo Go or in a native build,

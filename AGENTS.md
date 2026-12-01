@@ -99,7 +99,7 @@ Key singletons, typically accessed via `getInstance()` or module-level exports:
 - `onConfigChanged()` — react to config changes while running
 - `onBackground()` / `onForeground()` — react to app state transitions
 
-The shared entry point `index.ts` loads `src/longRunningTask/registerTasks.ts` to register the following tasks.
+**Registered tasks** (in `LongRunningTaskManager.ts`, at module level):
 
 | Task                         | keepAlive? | Purpose                                         |
 | ---------------------------- | ---------- | ----------------------------------------------- |

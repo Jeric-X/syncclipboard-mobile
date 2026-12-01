@@ -60,7 +60,10 @@ async function download(
     return uri;
   });
   const queue = new HistoryTransferQueue();
-  queue.setHistoryAPI({ downloadData } as unknown as IHistoryAPI);
+  queue.setHistoryAPI({ downloadData } as unknown as IHistoryAPI, {
+    type: 'syncclipboard',
+    url: 'https://test',
+  });
   const snapshots: TransferTask[] = [];
   queue.onTaskStatusChanged((task) => snapshots.push({ ...task }));
   const report = jest.fn();
@@ -162,7 +165,10 @@ it('keeps early image downloads pending until the history API is bound, then dra
     expect(task.failureCount).toBe(0);
     expect(states).not.toContain('failed');
     const downloadData = jest.fn().mockResolvedValue('file://history/image.png');
-    queue.setHistoryAPI({ downloadData } as unknown as IHistoryAPI);
+    queue.setHistoryAPI({ downloadData } as unknown as IHistoryAPI, {
+      type: 'syncclipboard',
+      url: 'https://test',
+    });
     await jest.advanceTimersByTimeAsync(0);
     await expect(task.awaiter).resolves.toMatchObject({ fileUri: 'file://history/image.png' });
     expect(downloadData).toHaveBeenCalledTimes(1);

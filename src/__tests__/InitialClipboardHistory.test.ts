@@ -1,4 +1,3 @@
-import '../longRunningTask/registerTasks';
 import { longRunningTaskManager } from '../longRunningTask/LongRunningTaskManager';
 import type { ILongRunningTask } from '../longRunningTask/LongRunningTask';
 

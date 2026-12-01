@@ -7,6 +7,7 @@ import { headlessRuntimeInitialization } from './headless/headlessRuntimeInitial
 import * as ForegroundService from 'foreground-service';
 import { configService } from './ConfigService';
 import { backgroundRuntimeState } from './BackgroundRuntimeState';
+import { appRuntimeStartup } from '../longRunningTask/appTaskCoordinator';
 import { longRunningTaskManager } from '../longRunningTask/LongRunningTaskManager';
 import { useSettingsStore } from '../stores/settingsStore';
 import { initLogger } from '../utils/Logger';
@@ -112,6 +113,7 @@ export async function requestServiceRuntime(foregroundEntry = false): Promise<vo
 export function installServiceRuntime(): void {
   if (installed) return;
   installed = true;
+  appRuntimeStartup.request = requestServiceRuntime;
   const onForeground = (): void => {
     if (AppState.currentState !== 'active') return;
     requestServiceRuntime(true).catch((error) =>

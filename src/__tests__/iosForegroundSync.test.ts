@@ -1,4 +1,3 @@
-import '../longRunningTask/registerTasks';
 import { AppState, type AppStateStatus } from 'react-native';
 import { clipboardMonitor } from '../services/clipboard/ClipboardMonitor';
 import { setTimer } from 'native-timer';

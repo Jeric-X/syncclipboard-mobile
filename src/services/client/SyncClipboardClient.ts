@@ -1,5 +1,4 @@
 import type { ServerConfig } from '@/types/api';
-import { waitForHistoryUpload } from '../history/historySyncReadiness';
 import type { ClipboardContent } from '@/types/clipboard';
 import { getHistoryTransferQueue, type ProgressCallback } from '../history/HistoryTransferQueue';
 import { historyService } from '../history/HistoryService';
@@ -39,6 +38,5 @@ export async function uploadForSyncClipboard(
     throw new Error('No profileHash in content');
   }
 
-  await waitForHistoryUpload(server, signal);
-  return await getHistoryTransferQueue().executeImmediateUpload(content, progress, signal);
+  return await getHistoryTransferQueue().executeImmediateUpload(content, progress, signal, server);
 }
