@@ -180,10 +180,16 @@ export async function calculateFileProfileHash(
   }
 
   // 3. 按照服务器规则计算 profileHash = SHA256(fileName + "|" + fileHash)
-  const combinedString = `${fileHashName}|${fileHash.toUpperCase()}`;
-  const profileHash = await calculateTextHash(combinedString, signal);
+  return fileProfileHashFromBytesHash(fileHashName, fileHash, signal);
+}
 
-  return profileHash;
+/** 文件协议身份包含原始文件名和文件字节的 SHA-256。 */
+export function fileProfileHashFromBytesHash(
+  fileName: string,
+  bytesHash: string,
+  signal?: AbortSignal
+): Promise<string> {
+  return calculateTextHash(`${fileName}|${bytesHash.toUpperCase()}`, signal);
 }
 
 /**

@@ -2,7 +2,7 @@ import { File } from 'expo-file-system';
 import { nativeSetClipboardImageFromFile } from 'native-util';
 import { LocalClipboard } from '@/services/clipboard/LocalClipboard';
 import { historyStorage } from '@/storage/HistoryStorage';
-import { calculateFileHash, calculateTextHash } from '@/utils/hash';
+import { calculateFileHash, calculateTextHash, fileProfileHashFromBytesHash } from '@/utils/hash';
 import { getHistoryFileUri } from '@/utils/fileStorage';
 import * as clipboardProxy from '@/utils/clipboardProxy';
 import { clipboardContentToItem, historyItemToContent } from '@/utils/clipboard/convert';
@@ -22,7 +22,7 @@ jest.mock('@/storage/HistoryStorage', () => ({
 jest.mock('@/utils/hash', () => ({
   calculateFileHash: jest.fn(),
   calculateTextHash: jest.fn(),
-  calculateFileProfileHash: jest.fn().mockResolvedValue('original-profile'),
+  fileProfileHashFromBytesHash: jest.fn().mockResolvedValue('original-profile'),
 }));
 jest.mock('@/utils/fileActions', () => ({ copyFileToDirectory: jest.fn() }));
 jest.mock('@/utils/fileStorage', () => ({
@@ -173,7 +173,7 @@ test('a different system image is not mistaken for the last copied record', asyn
   const clipboard = new LocalClipboard();
   await clipboard.setClipboardContent(content, true);
   jest.mocked(calculateFileHash).mockResolvedValue('B'.repeat(64));
-  jest.mocked(calculateTextHash).mockResolvedValue('new-profile');
+  jest.mocked(fileProfileHashFromBytesHash).mockResolvedValue('new-profile');
   jest
     .mocked(clipboardProxy.saveImageToFileAsync)
     .mockResolvedValue({ filePath: 'file:///temp/random.png', mimeType: 'image/png' });

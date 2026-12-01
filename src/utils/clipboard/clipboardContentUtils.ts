@@ -1,7 +1,12 @@
 import { File, Directory } from 'expo-file-system';
 import { nativeCopyFile, nativeUnzipFile, nativeZipFiles } from 'native-util';
-import { calculateFileHash, calculateFileProfileHash, calculateGroupHash } from '@/utils/hash';
+import { calculateFileHash, fileProfileHashFromBytesHash, calculateGroupHash } from '@/utils/hash';
 import type { GroupEntry } from '@/utils/hash';
+import { historyStorage } from '@/storage/HistoryStorage';
+import {
+  historyAttachmentName,
+  reuseHistoryContent,
+} from '@/services/clipboard/reuseHistoryContent';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { prepareTempFilePath } from '@/utils/fileStorage';
 import { copyFileToDirectory } from '@/utils/fileActions';
@@ -43,7 +48,19 @@ export async function createContentFromFile(
     await nativeCopyFile(sourceFile.uri, tempPath);
   }
 
-  const profileHash = await calculateFileProfileHash(tempPath, fileName, options?.signal);
+  const bytesHash = await calculateFileHash(tempPath, options?.signal);
+  const profileHash = await fileProfileHashFromBytesHash(
+    fileName || sourceFile.name,
+    bytesHash,
+    options?.signal
+  );
+  const previous = await reuseHistoryContent(
+    await historyStorage.getItem(profileHash),
+    contentType,
+    options?.signal
+  );
+  const localClipboardHash = contentType === 'Image' ? bytesHash : profileHash;
+  if (previous) return { ...previous, text: previous.text || fileName, localClipboardHash };
   const resolvedSize = fileSize ?? new File(tempPath).size;
 
   return {
@@ -53,8 +70,7 @@ export async function createContentFromFile(
     fileName,
     fileSize: resolvedSize,
     profileHash,
-    localClipboardHash:
-      contentType === 'Image' ? await calculateFileHash(tempPath, options?.signal) : profileHash,
+    localClipboardHash,
     hasData: true,
     timestamp: Date.now(),
   };
@@ -113,6 +129,10 @@ export async function createContentFromMultipleFiles(
   // Step 2: 计算 Group hash
   const groupHash = calculateGroupHash(groupEntries);
 
+  const historyItem = await historyStorage.getItem(groupHash);
+  const previous = await reuseHistoryContent(historyItem, 'Group', signal);
+  if (previous) return { ...previous, localClipboardHash: groupHash };
+
   // Step 3: 直接从源文件创建 zip（支持取消）
   const timestamp = Date.now();
   const randomPart = Math.random().toString(36).substring(2, 8);
@@ -133,7 +153,7 @@ export async function createContentFromMultipleFiles(
     type: 'Group',
     text,
     fileUri: zipPath,
-    fileName: zipFileName,
+    fileName: historyAttachmentName(historyItem, 'Group') || zipFileName,
     fileSize: zipSize,
     profileHash: groupHash,
     localClipboardHash: groupHash,

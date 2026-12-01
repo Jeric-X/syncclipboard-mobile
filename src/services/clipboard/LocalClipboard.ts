@@ -7,11 +7,11 @@ import * as Clipboard from 'expo-clipboard';
 import * as ClipboardProxy from '@/utils/clipboardProxy';
 import * as FileSystem from 'expo-file-system';
 import { ClipboardContent } from '@/types';
-import { isLocalFileReady } from '@/types/clipboard';
-import { calculateTextHash, calculateFileHash } from '@/utils/hash';
+import { historyAttachmentName, reuseHistoryContent } from './reuseHistoryContent';
+import { calculateTextHash, calculateFileHash, fileProfileHashFromBytesHash } from '@/utils/hash';
 import { isTextInvalid } from '@/utils/index';
 import { historyStorage } from '../../storage/HistoryStorage';
-import { prepareTempFilePath, CLIPBOARD_TEMP_DIR, getHistoryFileUri } from '@/utils/fileStorage';
+import { prepareTempFilePath, CLIPBOARD_TEMP_DIR } from '@/utils/fileStorage';
 import { nativeSetClipboardImageFromFile } from 'native-util';
 import i18n from '@/i18n';
 import { measureStartup } from '@/services/StartupTiming';
@@ -94,77 +94,30 @@ export class LocalClipboard {
     const historyItem = await measureStartup('local.historyLookup', () =>
       historyStorage.getItem(profileHash)
     );
-    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-
-    if (historyItem?.type === 'Text' && isLocalFileReady(historyItem)) {
-      // 如果历史记录有外部文件，验证文件是否存在
-      if (historyItem.hasData && historyItem.dataName) {
-        const historyFileUri = await getHistoryFileUri(
-          'Text',
-          historyItem.profileHash,
-          historyItem.dataName
-        );
-
-        if (historyFileUri) {
-          const { File } = FileSystem;
-          const historyFile = new File(historyFileUri);
-
-          if (historyFile.exists) {
-            // 生成预览文本：如果有历史文本则使用，否则从当前文本取前200字符
-            let previewText = historyItem.text;
-            if (!previewText) {
-              previewText = text.length > 200 ? text.substring(0, 200) + '...' : text;
-            }
-
-            // 使用历史记录中的文件信息
-            return {
-              type: 'Text',
-              text: previewText,
-              fileUri: historyFile.uri,
-              fileName: historyItem.dataName,
-              fileSize: historyItem.size || text.length,
-              profileHash: historyItem.profileHash,
-              localClipboardHash: historyItem.profileHash, // 文本类型，两者相同
-              hasData: true,
-              timestamp,
-            };
-          }
-        }
-      } else if (!historyItem.hasData) {
-        // 直接沿用历史记录中的内联文本
-        return {
-          type: 'Text',
-          text: historyItem.text || text,
-          fileSize: historyItem.size || text.length,
-          profileHash: historyItem.profileHash,
-          localClipboardHash: historyItem.profileHash,
-          hasData: false,
-          timestamp,
-        };
-      }
+    const previous = await reuseHistoryContent(historyItem, 'Text', signal);
+    if (previous) {
+      return {
+        ...previous,
+        text:
+          previous.text ||
+          (previous.hasData && text.length > 200 ? text.slice(0, 200) + '...' : text),
+        localClipboardHash: profileHash,
+        fileSize: previous.fileSize || text.length,
+      };
     }
 
     // 历史记录中没有找到或文件不存在，继续处理
     const TEXT_PREVIEW_MAX_LENGTH = 200;
 
     // 如果文本长度超过阈值，保存为文件
-    if (text.length > TEXT_STORAGE_THRESHOLD) {
+    const oldAttachmentName = historyAttachmentName(historyItem, 'Text');
+    if (text.length > TEXT_STORAGE_THRESHOLD || oldAttachmentName) {
       try {
         // 生成文件名
         const fileName = `${profileHash}.txt`;
         const tempFile = new FileSystem.File(prepareTempFilePath(fileName));
 
-        // 检查文件是否已存在
-        if (!tempFile.exists) {
-          // 文件不存在，保存完整文本到文件
-          tempFile.write(new TextEncoder().encode(text));
-          console.log(`[ClipboardManager] Text saved to file: ${fileName}, length: ${text.length}`);
-        } else {
-          // 文件已存在，直接使用
-          console.debug(
-            `[ClipboardManager] Text file already exists: ${fileName}, length: ${text.length}`
-          );
-        }
+        if (!tempFile.exists) tempFile.write(new TextEncoder().encode(text));
 
         // 生成预览文本
         const previewText =
@@ -176,7 +129,7 @@ export class LocalClipboard {
           type: 'Text',
           text: previewText, // 只保存预览文本在内存中
           fileUri: tempFile.uri, // 文件路径
-          fileName: fileName,
+          fileName: oldAttachmentName || fileName,
           fileSize: text.length,
           profileHash,
           localClipboardHash: profileHash, // 文本类型，profileHash 和 localClipboardHash 相同
@@ -263,31 +216,9 @@ export class LocalClipboard {
         historyItem = await historyStorage.getItemByLocalHash(localClipboardHash);
       }
 
-      if (historyItem && historyItem.hasData && historyItem.dataName) {
-        // 从历史记录中获取文件路径
-        const historyFileUri = await getHistoryFileUri(
-          'Image',
-          historyItem.profileHash,
-          historyItem.dataName
-        );
-
-        if (historyFileUri) {
-          const historyFile = new File(historyFileUri);
-          if (historyFile.exists) {
-            return {
-              type: 'Image',
-              text: historyItem.dataName,
-              fileUri: historyFile.uri,
-              fileName: historyItem.dataName,
-              fileSize: historyFile.size,
-              profileHash: historyItem.profileHash,
-              localClipboardHash,
-              hasData: true,
-              timestamp,
-            };
-          }
-        }
-      }
+      const previous = await reuseHistoryContent(historyItem, 'Image');
+      if (previous)
+        return { ...previous, text: previous.text || previous.fileName!, localClipboardHash };
 
       // 历史记录中没有找到，使用临时文件
       const tempFile = new File(tempFilePath);
@@ -295,8 +226,7 @@ export class LocalClipboard {
       const fileSize = tempFile.size;
 
       // 根据服务器规则计算 profileHash
-      const combinedString = `${tempFile.name}|${localClipboardHash.toUpperCase()}`;
-      const profileHash = await calculateTextHash(combinedString);
+      const profileHash = await fileProfileHashFromBytesHash(tempFile.name, localClipboardHash);
 
       return {
         type: 'Image',

@@ -8,6 +8,10 @@ This file provides guidance to coding agents when working with code in this repo
 agents. Any change to repository guidance must update both files in the same change and keep
 their instructions semantically equivalent. Do not modify only one of these files.
 
+## Pull Request Merges
+
+Only the user may merge a PR or MR. Agents must never execute the merge or enable auto-merge. “先合入” sets the order of PRs and allows a dependency to be deferred. After the checks and reviews finish, give the user the PR link for manual merge.
+
 ## Common Commands
 
 ```bash
