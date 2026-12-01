@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import { requireNativeModule, type EventSubscription } from 'expo-modules-core';
 
 export interface HashProgressEvent {
+  jobId?: string;
   progress: number;
   bytesRead: number;
   totalBytes: number;
@@ -124,8 +125,6 @@ function getNativeUtilModule(): NativeUtilModuleType {
 }
 
 export const isNativeModuleAvailable = NativeUtilModule !== null;
-export const isNativeHashModuleAvailable =
-  typeof NativeUtilModule?.startCalculateFileHash === 'function';
 
 /** 返回 Android 旧版 AsyncStorage 数据库的位置，仅供历史迁移读取。 */
 export function getLegacyHistoryDatabasePath(): string | null {
@@ -297,24 +296,20 @@ export async function nativeCalculateFileHash(
   signal?: AbortSignal,
   onProgress?: (progress: number) => void
 ): Promise<string> {
-  if (!NativeUtilModule?.startCalculateFileHash) {
-    throw new Error('NativeUtilModule is not available on this platform');
-  }
-
+  const nativeModule = getNativeUtilModule();
+  let jobId: string;
   let progressSub: EventSubscription | null = null;
-  if (onProgress) {
-    progressSub = NativeUtilModule.addListener('onHashProgress', (event: HashProgressEvent) => {
-      onProgress(event.progress);
-    });
-  }
-
-  const jobId = NativeUtilModule.startCalculateFileHash(fileUri);
-
-  const abortHandler = () => NativeUtilModule.cancelJob(jobId);
-  signal?.addEventListener('abort', abortHandler);
+  const abortHandler = () => nativeModule.cancelJob(jobId);
 
   try {
-    const result = await NativeUtilModule.waitForJob(jobId);
+    if (onProgress) {
+      progressSub = nativeModule.addListener('onHashProgress', (event: HashProgressEvent) => {
+        if (event.jobId === undefined || event.jobId === jobId) onProgress(event.progress);
+      });
+    }
+    jobId = nativeModule.startCalculateFileHash(fileUri);
+    signal?.addEventListener('abort', abortHandler);
+    const result = await nativeModule.waitForJob(jobId);
     return result;
   } catch (error) {
     if (
@@ -337,10 +332,7 @@ export async function nativeCalculateFileHash(
  * 计算字符串内容的 MD5 并返回 Base64 编码（用于 Content-MD5 header）
  */
 export function nativeCalculateStringMD5Base64(data: string): string {
-  if (!NativeUtilModule?.calculateStringMD5Base64) {
-    throw new Error('NativeUtilModule is not available on this platform');
-  }
-  return NativeUtilModule.calculateStringMD5Base64(data);
+  return getNativeUtilModule().calculateStringMD5Base64(data);
 }
 
 /**
@@ -351,17 +343,14 @@ export async function nativeCalculateFileMD5Base64(
   fileUri: string,
   signal?: AbortSignal
 ): Promise<string> {
-  if (!NativeUtilModule?.startCalculateFileMD5Base64) {
-    throw new Error('NativeUtilModule is not available on this platform');
-  }
+  const nativeModule = getNativeUtilModule();
+  const jobId = nativeModule.startCalculateFileMD5Base64(fileUri);
 
-  const jobId = NativeUtilModule.startCalculateFileMD5Base64(fileUri);
-
-  const abortHandler = () => NativeUtilModule.cancelJob(jobId);
+  const abortHandler = () => nativeModule.cancelJob(jobId);
   signal?.addEventListener('abort', abortHandler);
 
   try {
-    const result = await NativeUtilModule.waitForJob(jobId);
+    const result = await nativeModule.waitForJob(jobId);
     return result;
   } catch (error) {
     if (
