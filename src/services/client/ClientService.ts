@@ -1,6 +1,5 @@
 import type { ClipboardContent } from '@/types/clipboard';
 import type { ProgressCallback } from '../history/HistoryTransferQueue';
-import { waitForHistoryUpload } from '../history/historySyncReadiness';
 import { configService } from '../ConfigService';
 import { getAPIClient } from '../ClientFactory';
 import { contentToProfileDto } from '@/utils/clipboard/convert';
@@ -54,8 +53,7 @@ export class ClientService {
       if (!config.enableHistorySync) {
         return uploadForStorage(content, progress, signal);
       }
-      await waitForHistoryUpload(server, signal);
-      return uploadForSyncClipboard(content, progress, signal);
+      return uploadForSyncClipboard(content, server, progress, signal);
     }
     return uploadForStorage(content, progress, signal);
   }
