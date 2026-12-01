@@ -10,14 +10,12 @@ import ServiceRestartApp from './src/ServiceRestartApp';
 import SmsUploadTask from './src/tasks/SmsUploadTask';
 import ServiceRuntimeHeadlessTask from './src/services/headless/ServiceRuntimeHeadlessTask';
 import { installServiceRuntime } from './src/services/ServiceRuntime';
-import { getClientService } from './src/services/client/ClientService';
-import { waitForHistoryUpload } from './src/services/history/historySyncReadiness';
 import { notifyColdStart } from './src/services/ColdStartNotification';
+import './src/longRunningTask/registerTasks';
 
 // registerRootComponent calls AppRegistry.registerComponent('main', () => App);
 // It also ensures that whether you load the app in Expo Go or in a native build,
 // the environment is set up appropriately
-getClientService().setHistoryUploadReadiness(waitForHistoryUpload);
 registerRootComponent(App);
 
 if (Platform.OS === 'android') {
