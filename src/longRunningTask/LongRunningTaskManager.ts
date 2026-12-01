@@ -66,6 +66,7 @@ if (Platform.OS === 'android') {
 } else if (Platform.OS === 'ios') {
   // 退后台时同步服务退订；两个 monitor 根据注册的后台运行条件暂停或恢复监听。
   longRunningTaskManager.register(clipboardSyncTask);
+  longRunningTaskManager.register(historySyncTask, true);
   longRunningTaskManager.register(clipboardMonitorTask, true);
   longRunningTaskManager.register(remoteClipboardMonitorTask, true);
 }

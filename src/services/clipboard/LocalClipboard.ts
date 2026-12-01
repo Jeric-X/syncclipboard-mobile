@@ -7,6 +7,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as ClipboardProxy from '@/utils/clipboardProxy';
 import * as FileSystem from 'expo-file-system';
 import { ClipboardContent } from '@/types';
+import { isLocalFileReady } from '@/types/clipboard';
 import { calculateTextHash, calculateFileHash } from '@/utils/hash';
 import { isTextInvalid } from '@/utils/index';
 import { historyStorage } from '../../storage/HistoryStorage';
@@ -83,16 +84,19 @@ export class LocalClipboard {
   /**
    * 获取文本内容（从已获取的文本字符串构建）
    */
-  private async getTextContentFromString(text: string): Promise<ClipboardContent> {
-    const profileHash = await measureStartup('local.textHash', () => calculateTextHash(text));
+  async getTextContentFromString(text: string, signal?: AbortSignal): Promise<ClipboardContent> {
+    const profileHash = await measureStartup('local.textHash', () =>
+      calculateTextHash(text, signal)
+    );
     const timestamp = Date.now();
 
     // 步骤1: 根据 profileHash 查询历史记录
-    let historyItem = await measureStartup('local.historyLookup', () =>
-      historyStorage.getItemByLocalHash(profileHash)
+    const historyItem = await measureStartup('local.historyLookup', () =>
+      historyStorage.getItem(profileHash)
     );
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
 
-    if (historyItem && historyItem.type === 'Text') {
+    if (historyItem?.type === 'Text' && isLocalFileReady(historyItem)) {
       // 如果历史记录有外部文件，验证文件是否存在
       if (historyItem.hasData && historyItem.dataName) {
         const historyFileUri = await getHistoryFileUri(
@@ -126,8 +130,8 @@ export class LocalClipboard {
             };
           }
         }
-      } else {
-        // 历史记录中的短文本，直接返回
+      } else if (!historyItem.hasData) {
+        // 直接沿用历史记录中的内联文本
         return {
           type: 'Text',
           text: historyItem.text || text,
