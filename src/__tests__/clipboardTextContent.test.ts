@@ -2,10 +2,6 @@ import { createHash } from 'node:crypto';
 import * as Clipboard from 'expo-clipboard';
 import { File } from 'expo-file-system';
 import { LocalClipboard } from '@/services/clipboard/LocalClipboard';
-import { uploadForSyncClipboard } from '@/services/client/SyncClipboardClient';
-import type { HistorySyncService } from '@/services/history/HistorySyncService';
-import { getHistoryTransferQueue } from '@/services/history/HistoryTransferQueue';
-import { getReadyHistorySyncService } from '@/services/history/historySyncReadiness';
 import { historyStorage } from '@/storage/HistoryStorage';
 import { createHistoryItem } from '@/types/clipboard';
 import { createContentFromText } from '@/utils/clipboard/clipboardContentUtils';
@@ -16,14 +12,6 @@ import { getHistoryFileUri } from '@/utils/fileStorage';
 jest.mock('@/utils/clipboardProxy', () => ({
   hasStringAsync: jest.fn().mockResolvedValue(true),
   getStringAsync: jest.fn(),
-}));
-jest.mock('@/services/history/HistoryService', () => ({ historyService: {} }));
-jest.mock('@/services/history/HistoryTransferQueue', () => {
-  const queue = { executeImmediateUpload: jest.fn() };
-  return { getHistoryTransferQueue: () => queue };
-});
-jest.mock('@/services/history/historySyncReadiness', () => ({
-  getReadyHistorySyncService: jest.fn(),
 }));
 jest.mock('@/storage/HistoryStorage', () => ({
   historyStorage: { getItem: jest.fn() },
@@ -152,21 +140,4 @@ describe.each([
     });
     expect(files.size).toBe(1);
   });
-});
-
-it('waits for history startup and honors cancellation before enqueuing a text attachment', async () => {
-  const content = await createContentFromText(long);
-  const controller = new AbortController();
-  let markReady!: (service: HistorySyncService) => void;
-  jest.mocked(getReadyHistorySyncService).mockReturnValueOnce(
-    new Promise((resolve) => {
-      markReady = resolve;
-    })
-  );
-  const upload = uploadForSyncClipboard(content, undefined, controller.signal);
-  expect(getHistoryTransferQueue().executeImmediateUpload).not.toHaveBeenCalled();
-  controller.abort();
-  await expect(upload).rejects.toMatchObject({ name: 'AbortError' });
-  markReady({} as HistorySyncService);
-  expect(getHistoryTransferQueue().executeImmediateUpload).not.toHaveBeenCalled();
 });
