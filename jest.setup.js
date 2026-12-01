@@ -80,7 +80,6 @@ jest.mock('native-util', () => ({
   requestIgnoreBatteryOptimizations: jest.fn(() => true),
   setExcludeFromRecents: jest.fn(() => true),
   getSupportedAbis: jest.fn(() => []),
-  isNativeHashModuleAvailable: jest.fn().mockReturnValue(false),
   nativeCalculateFileHash: jest.fn(),
   nativeCopyFile: jest.fn().mockResolvedValue(undefined),
 }));

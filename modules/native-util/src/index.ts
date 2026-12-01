@@ -125,7 +125,6 @@ function getNativeUtilModule(): NativeUtilModuleType {
 }
 
 export const isNativeModuleAvailable = NativeUtilModule !== null;
-export const isNativeHashModuleAvailable = isNativeModuleAvailable;
 
 /** 返回 Android 旧版 AsyncStorage 数据库的位置，仅供历史迁移读取。 */
 export function getLegacyHistoryDatabasePath(): string | null {
