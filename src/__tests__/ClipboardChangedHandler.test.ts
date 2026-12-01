@@ -134,6 +134,19 @@ describe('ClipboardChangedHandler 启动基线窗口', () => {
     expect(uploadLocalClipboard).toHaveBeenCalledWith(content);
   });
 
+  it('自动上传等待被取消时跳过失败日志', async () => {
+    jest.spyOn(performance, 'now').mockReturnValue(SYSTEM_START_TIME_MS + 2_000);
+    const logError = jest.spyOn(console, 'error').mockImplementation(() => {});
+    jest
+      .mocked(uploadLocalClipboard)
+      .mockRejectedValueOnce(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+
+    await handler.handleAutoUpload(content);
+
+    expect(uploadLocalClipboard).toHaveBeenCalledWith(content);
+    expect(logError).not.toHaveBeenCalled();
+  });
+
   it('两秒内首次远程内容仅建立基线', async () => {
     jest.spyOn(performance, 'now').mockReturnValue(SYSTEM_START_TIME_MS + 1_999);
 

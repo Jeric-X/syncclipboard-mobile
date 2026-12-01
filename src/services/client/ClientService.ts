@@ -33,7 +33,7 @@ export class ClientService {
       if (!config.enableHistorySync) {
         return downloadForStorage(content, progress, signal);
       }
-      return downloadForSyncClipboard(content, progress, signal);
+      return downloadForSyncClipboard(content, server, progress, signal);
     }
     return downloadForStorage(content, progress, signal);
   }
@@ -53,7 +53,7 @@ export class ClientService {
       if (!config.enableHistorySync) {
         return uploadForStorage(content, progress, signal);
       }
-      return uploadForSyncClipboard(content, progress, signal);
+      return uploadForSyncClipboard(content, server, progress, signal);
     }
     return uploadForStorage(content, progress, signal);
   }
