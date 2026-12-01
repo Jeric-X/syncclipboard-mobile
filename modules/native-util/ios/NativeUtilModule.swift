@@ -1,4 +1,3 @@
-import CryptoKit
 import Darwin
 import ExpoModulesCore
 import Foundation
@@ -25,18 +24,17 @@ public final class NativeUtilModule: Module {
 
   private let transferQueue = DispatchQueue(label: "syncclipboard.file-transfer")
   private var jobs: [String: Job] = [:]
+  let hashProgress = HashProgressObserver()
 
   public func definition() -> ModuleDefinition {
     Name("NativeUtilModule")
-    Events("onUploadProgress", "onDownloadProgress")
+    Events("onUploadProgress", "onDownloadProgress", "onHashProgress")
 
-    Function("calculateStringMD5Base64") { (data: String) -> String in
-      Data(Insecure.MD5.hash(data: Data(data.utf8))).base64EncodedString()
-    }
-
-    Function("startCalculateFileMD5Base64") { (file: URL) -> String in
-      self.startFileMD5(file)
-    }
+    OnStartObserving("onHashProgress") { self.hashProgress.setObserved(true) }
+    OnStopObserving("onHashProgress") { self.hashProgress.setObserved(false) }
+    Function("calculateStringMD5Base64", NativeHash.stringMD5)
+    Function("startCalculateFileMD5Base64", startFileMD5)
+    Function("startCalculateFileHash", startFileSHA256)
 
     Function("startUploadFile") { (url: URL, headers: [String: String], file: URL) -> String in
       self.startTransfer(.upload(file), url: url, headers: headers)
@@ -98,13 +96,13 @@ public final class NativeUtilModule: Module {
     }
   }
 
-  private func startFileMD5(_ file: URL) -> String {
+  func startJob(_ work: @escaping (String) throws -> String) -> String {
     let jobId = UUID().uuidString
     transferQueue.async {
       let task = Task.detached(priority: .utility) { [weak self] in
         let result: Result<String, Exception>
         do {
-          result = .success(try Self.fileMD5(file))
+          result = .success(try work(jobId))
         } catch is CancellationError {
           result = .failure(Exception(name: "Cancelled", description: "Operation was cancelled", code: "CANCELLED"))
         } catch {
@@ -115,27 +113,6 @@ public final class NativeUtilModule: Module {
       self.jobs[jobId] = .running(cancel: task.cancel, waiter: nil)
     }
     return jobId
-  }
-
-  private static func fileMD5(_ file: URL) throws -> String {
-    try Task.checkCancellation()
-    guard file.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
-    let source = file.resolvingSymlinksInPath()
-    guard try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
-      throw POSIXError(.EINVAL)
-    }
-    let handle = try FileHandle(forReadingFrom: source)
-    defer { try? handle.close() }
-
-    var hash = Insecure.MD5()
-    while true {
-      try Task.checkCancellation()
-      let chunk = try autoreleasepool { try handle.read(upToCount: 1024 * 1024) }
-      guard let chunk, !chunk.isEmpty else { break }
-      hash.update(data: chunk)
-    }
-    try Task.checkCancellation()
-    return Data(hash.finalize()).base64EncodedString()
   }
 
   private func finishJob(_ jobId: String, with result: Result<String, Exception>) {

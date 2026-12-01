@@ -173,8 +173,7 @@ async function calculateFileHashJS(fileUri: string, signal?: AbortSignal): Promi
 
 /**
  * 计算文件的 SHA256 hash
- * 在 Android 上优先使用原生模块（异步 IO 线程，不阻塞 JS），
- * 其他平台或原生模块不可用时自动降级为 JS 实现。
+ * Android 和 iOS 在原生线程分块读取，其他平台使用 JS 分块读取。
  *
  * @param fileUri 文件 URI（支持 file:// 格式）
  * @param signal  可选的 AbortSignal，用于取消计算
@@ -195,7 +194,6 @@ export async function calculateFileHash(
 
     let hash: string;
     if (isNativeHashModuleAvailable) {
-      // Android：使用原生模块，IO 线程异步执行，不阻塞 JS
       hash = await nativeCalculateFileHash(fileUri, signal, onProgress);
     } else {
       // 降级：JS 实现（expo-file-system 分块读取）
