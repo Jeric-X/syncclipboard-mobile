@@ -23,7 +23,11 @@ export type HistoryChangeAction = 'add' | 'update' | 'delete' | 'clear';
 /**
  * 历史记录存储服务
  */
-export type HistoryChangeCallback = (items: HistoryItem[], action: HistoryChangeAction) => void;
+export type HistoryChangeCallback = (
+  items: HistoryItem[],
+  action: HistoryChangeAction,
+  source?: AbortSignal
+) => void;
 
 export class HistoryStorage {
   private static instance: HistoryStorage | null = null;
@@ -191,7 +195,13 @@ export class HistoryStorage {
     this.onChangeCallback = callback;
   }
 
-  private notifyChange(item: HistoryItem, action: HistoryChangeAction): void {
+  private notifyChange(item: HistoryItem, action: HistoryChangeAction, source?: AbortSignal): void {
+    // 账号绑定写入可能在存储期间失效；单独分发以保留来源。
+    if (source) {
+      this.flushPendingChanges();
+      this.notifyChangeBatch([item], action, source);
+      return;
+    }
     if (!this.onChangeCallback) {
       return;
     }
@@ -214,12 +224,17 @@ export class HistoryStorage {
   /**
    * 立即批量通知变更
    */
-  private notifyChangeBatch(items: HistoryItem[], action: HistoryChangeAction): void {
+  private notifyChangeBatch(
+    items: HistoryItem[],
+    action: HistoryChangeAction,
+    source?: AbortSignal
+  ): void {
     if (!this.onChangeCallback) return;
     // 浅拷贝，避免 store 中的旧引用和新通知指向同一对象导致比较失效
     const copied = items.map((item) => ({ ...item }));
     try {
-      this.onChangeCallback(copied, action);
+      if (source) this.onChangeCallback(copied, action, source);
+      else this.onChangeCallback(copied, action);
     } catch (error) {
       console.error('[HistoryStorage] Error in change callback:', error);
     }
@@ -316,11 +331,12 @@ export class HistoryStorage {
   /**
    * 添加历史记录
    */
-  public async addItem(item: HistoryItem): Promise<HistoryItem> {
+  public async addItem(item: HistoryItem, source?: AbortSignal): Promise<HistoryItem> {
     if (!this.initialized) {
       await this.initialize();
     }
 
+    if (source?.aborted) throw new DOMException('Aborted', 'AbortError');
     // 处理文件复制逻辑
     let processedItem = { ...item };
 
@@ -416,7 +432,7 @@ export class HistoryStorage {
     }
 
     await this.saveHistory();
-    this.notifyChange(resultItem, action);
+    this.notifyChange(resultItem, action, source);
     return resultItem;
   }
 
@@ -653,11 +669,16 @@ export class HistoryStorage {
   /**
    * 更新历史记录项
    */
-  public async updateItem(profileHash: string, updates: Partial<HistoryItem>): Promise<void> {
+  public async updateItem(
+    profileHash: string,
+    updates: Partial<HistoryItem>,
+    source?: AbortSignal
+  ): Promise<void> {
     if (!this.initialized) {
       await this.initialize();
     }
 
+    if (source?.aborted) throw new DOMException('Aborted', 'AbortError');
     const index = this.history.findIndex(
       (item) => item.profileHash.toLowerCase() === profileHash.toLowerCase()
     );
@@ -682,7 +703,8 @@ export class HistoryStorage {
       await this.saveHistory();
       this.notifyChange(
         this.history.find((item) => item.profileHash.toLowerCase() === profileHash.toLowerCase())!,
-        'update'
+        'update',
+        source
       );
     } else {
       throw new Error(`History item not found: ${profileHash}`);

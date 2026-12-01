@@ -15,7 +15,8 @@ jest.mock('../longRunningTask/LongRunningTaskManager', () => ({
 }));
 const mockRefresh = jest.fn();
 
-const mockService = { isInitialized: jest.fn() };
+const mockBoundAPI = {};
+const mockService = { getBoundAPI: jest.fn() };
 const mockRequestRuntime = jest.fn();
 let mockConfig: {
   enableHistorySync: boolean;
@@ -25,7 +26,8 @@ let mockConfig: {
 
 beforeEach(() => {
   jest.resetAllMocks();
-  mockService.isInitialized.mockReturnValue(false);
+  mockRefresh.mockResolvedValue(undefined);
+  mockService.getBoundAPI.mockReturnValue(false);
   mockConfig = {
     enableHistorySync: true,
     activeServerIndex: 0,
@@ -48,7 +50,7 @@ test('enabled sync waits for runtime startup instead of reporting disabled', asy
   for (let i = 0; i < 10; i++) await Promise.resolve();
   expect(settled).toBe(false);
   expect(mockRequestRuntime).toHaveBeenCalledTimes(1);
-  mockService.isInitialized.mockReturnValue(true);
+  mockService.getBoundAPI.mockReturnValue(mockBoundAPI);
   resolve();
   expect(await waiting).toBe(mockService);
 });
@@ -61,7 +63,7 @@ test('startup failure is propagated rather than mislabeled as sync disabled', as
 test('disabling sync while waiting prevents a late transfer', async () => {
   mockRequestRuntime.mockImplementation(async () => {
     mockConfig.enableHistorySync = false;
-    mockService.isInitialized.mockReturnValue(true);
+    mockService.getBoundAPI.mockReturnValue(mockBoundAPI);
   });
   expect(await getReadyHistorySyncService()).toBeNull();
   expect(mockRequestRuntime).toHaveBeenCalledTimes(1);
@@ -69,7 +71,7 @@ test('disabling sync while waiting prevents a late transfer', async () => {
 
 test('disabled sync does not start the runtime even if an old service is still ready', async () => {
   mockConfig.enableHistorySync = false;
-  mockService.isInitialized.mockReturnValue(true);
+  mockService.getBoundAPI.mockReturnValue(mockBoundAPI);
   expect(await getReadyHistorySyncService()).toBeNull();
   expect(mockRequestRuntime).not.toHaveBeenCalled();
 });
@@ -80,7 +82,22 @@ test('runtime success without a ready history API remains an initialization erro
 });
 
 test('a ready service is reused without starting another runtime session', async () => {
-  mockService.isInitialized.mockReturnValue(true);
+  mockService.getBoundAPI.mockReturnValue(mockBoundAPI);
   expect(await getReadyHistorySyncService()).toBe(mockService);
   expect(mockRequestRuntime).not.toHaveBeenCalled();
+});
+
+test('visible rows share the coordinator refresh for the same server', async () => {
+  let finish!: () => void;
+  mockRefresh.mockReturnValue(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    })
+  );
+  const rows = Promise.all([getReadyHistorySyncService(), getReadyHistorySyncService()]);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(mockRefresh).toHaveBeenCalledTimes(1);
+  mockService.getBoundAPI.mockReturnValue(mockBoundAPI);
+  finish();
+  await expect(rows).resolves.toEqual([mockService, mockService]);
 });

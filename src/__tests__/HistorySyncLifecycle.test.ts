@@ -1,4 +1,9 @@
-import { getReadyHistorySyncService } from '../services/history/historySyncReadiness';
+import { historyService } from '../services/history/HistoryService';
+import { createHistoryItem } from '../types/clipboard';
+import {
+  waitForHistoryTransfer,
+  getReadyHistorySyncService,
+} from '../services/history/historySyncReadiness';
 import { historySyncTask } from '../longRunningTask/HistorySyncTask';
 import {
   getHistorySyncService,
@@ -10,7 +15,10 @@ import type { ServerConfig } from '../types/api';
 jest.mock('../storage/HistoryStorage', () => ({
   HistoryStorage: { getInstance: () => mockStorage },
 }));
-jest.mock('../utils/clipboard/convert', () => ({ dtoToHistoryItem: jest.fn() }));
+jest.mock('../utils/clipboard/convert', () => ({
+  dtoToHistoryItem: jest.fn(),
+  historyItemToDto: jest.fn(),
+}));
 jest.mock('../services/history/HistoryService', () => ({
   historyService: { addChangeCallback: jest.fn(), removeChangeCallback: jest.fn() },
 }));
@@ -23,7 +31,15 @@ jest.mock('../services/ConfigService', () => ({
     getConfig: () => ({ enableHistorySync: true, servers: [mockServer], activeServerIndex: 0 }),
   },
 }));
-jest.mock('../api/history/HistoryAPIFactory', () => ({ createHistoryAPI: () => mockAPI }));
+jest.mock('../api/history/HistoryAPIFactory', () => ({
+  createHistoryAPI: (server: ServerConfig) =>
+    server.type === 'syncclipboard'
+      ? {
+          ...mockAPI,
+          uploadRecord: server.url === 'https://first.test' ? mockUploadA : mockUploadB,
+        }
+      : null,
+}));
 jest.mock('../services/history/HistoryTransferQueue', () => ({
   getHistoryTransferQueue: () => mockQueue,
 }));
@@ -41,6 +57,7 @@ jest.mock('../longRunningTask/LongRunningTaskManager', () => ({
 const mockRefresh = jest.fn();
 
 const mockStorage = {
+  updateItem: jest.fn(),
   getLastSyncTime: jest.fn().mockResolvedValue(null),
   setLastSyncTime: jest.fn().mockResolvedValue(undefined),
   getAllItemsIncludingDeleted: jest.fn().mockResolvedValue([]),
@@ -50,6 +67,8 @@ const mockStorage = {
 };
 const mockQueue = { start: jest.fn(), stop: jest.fn(), setHistoryAPI: jest.fn() };
 const mockGetConfig = jest.fn();
+const mockUploadA = jest.fn();
+const mockUploadB = jest.fn();
 const mockAPI = { queryRecords: jest.fn() };
 let mockServer: ServerConfig;
 
@@ -71,7 +90,11 @@ beforeEach(() => {
   mockStorage.getLastSyncTime.mockResolvedValue(null);
   mockStorage.setLastSyncTime.mockResolvedValue(undefined);
   mockServer = { type: 'syncclipboard', url: 'https://first.test' };
-  mockGetConfig.mockResolvedValue({ enableHistorySync: true });
+  mockGetConfig.mockImplementation(async () => ({
+    enableHistorySync: true,
+    servers: [mockServer],
+    activeServerIndex: 0,
+  }));
   mockAPI.queryRecords.mockResolvedValue([]);
   jest.spyOn(console, 'log').mockImplementation(() => {});
   jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -123,7 +146,7 @@ test('destroy during migration prevents late initialization from restarting the 
 });
 afterEach(async () => {
   await historySyncTask.stop();
-  resetHistorySyncService();
+  await resetHistorySyncService();
   jest.restoreAllMocks();
 });
 
@@ -163,11 +186,15 @@ test('configuration refresh returns while history network sync is pending, allow
 
 test('stopping during the async sync-enabled check prevents any later network request', async () => {
   await historySyncTask.start();
-  const config = deferred<{ enableHistorySync: boolean }>();
+  const config = deferred<{
+    enableHistorySync: boolean;
+    servers: ServerConfig[];
+    activeServerIndex: number;
+  }>();
   mockGetConfig.mockReturnValueOnce(config.promise);
   const syncing = getHistorySyncService().syncAll();
   await historySyncTask.stop();
-  config.resolve({ enableHistorySync: true });
+  config.resolve({ enableHistorySync: true, servers: [mockServer], activeServerIndex: 0 });
   await syncing;
   expect(mockAPI.queryRecords).not.toHaveBeenCalled();
 });
@@ -202,7 +229,7 @@ test('rapid server changes cancel the old request and sync only the latest serve
   network.resolve([]);
   await flush();
   expect(mockAPI.queryRecords).toHaveBeenCalledTimes(2);
-  expect(mockQueue.setHistoryAPI).toHaveBeenCalledTimes(4);
+  expect(mockQueue.setHistoryAPI.mock.calls.filter(([api]) => api)).toHaveLength(4);
   expect(mockStorage.cleanupExpiredSoftDeletes).toHaveBeenCalledTimes(1);
 });
 
@@ -238,4 +265,104 @@ test('history-page retry recovers sync through the coordinator after storage sta
   expect(mockRefresh).toHaveBeenCalledWith(true);
   expect(mockQueue.start).toHaveBeenCalledTimes(1);
   await coordinator.stopAll();
+});
+
+test('a transfer for B waits while switching from A is saving the cursor', async () => {
+  const coordinator = new LongRunningTaskCoordinator(
+    async () => ({ foreground: true, backgroundEnabled: true }),
+    jest.fn()
+  );
+  coordinator.register(historySyncTask, true);
+  mockRefresh.mockImplementation((changed: boolean) => coordinator.refresh(changed));
+  await coordinator.startAll();
+  const cursor = deferred<void>();
+  mockStorage.setLastSyncTime.mockReturnValueOnce(cursor.promise);
+  mockServer = { ...mockServer, url: 'https://second.test' };
+  const switching = coordinator.refresh(true);
+  await flush();
+  const transfer = waitForHistoryTransfer(mockServer).then(({ api }) =>
+    api.uploadRecord(
+      {
+        hash: 'new',
+        type: 'File',
+        text: 'new',
+        hasData: true,
+      },
+      'file:///new'
+    )
+  );
+  await flush();
+  try {
+    expect(mockUploadA).not.toHaveBeenCalled();
+    expect(mockUploadB).not.toHaveBeenCalled();
+  } finally {
+    cursor.resolve();
+    await switching;
+    await transfer;
+    await coordinator.stopAll();
+  }
+  expect(mockUploadA).not.toHaveBeenCalled();
+  expect(mockUploadB).toHaveBeenCalledTimes(1);
+});
+
+test.each(['webdav', 's3'] as const)(
+  'switching to %s detaches the old history service',
+  async (type) => {
+    await historySyncTask.start();
+    const previous = getHistorySyncService();
+    const onLocalChange = jest.mocked(historyService.addChangeCallback).mock.calls[0][0];
+    const item = createHistoryItem({
+      profileHash: 'new',
+      type: 'Text',
+      hasData: false,
+      text: 'new',
+      timestamp: 1,
+    });
+    mockUploadA.mockResolvedValue({ version: 1 });
+    await onLocalChange([item], 'add');
+    expect(mockUploadA).toHaveBeenCalledTimes(1);
+    mockUploadA.mockClear();
+    mockServer = { ...mockServer, type };
+    await onLocalChange([item], 'add');
+    expect(mockUploadA).not.toHaveBeenCalled();
+    await historySyncTask.onConfigChanged();
+    expect(previous.isInitialized()).toBe(false);
+    expect(historyService.removeChangeCallback).toHaveBeenCalledWith(onLocalChange);
+    expect(mockQueue.stop).toHaveBeenCalled();
+    expect(mockStorage.setLastSyncTime).toHaveBeenCalledWith(null);
+    mockServer = { type: 'syncclipboard', url: 'https://second.test' };
+    await historySyncTask.onConfigChanged();
+    await flush();
+    expect(mockStorage.getAllItemsIncludingDeleted).toHaveBeenCalled();
+    expect(mockAPI.queryRecords.mock.calls[0][0]).not.toHaveProperty('modifiedAfter');
+  }
+);
+
+test('changing only credentials replaces the API bound to the account', async () => {
+  await historySyncTask.start();
+  const service = getHistorySyncService();
+  const oldServer = mockServer;
+  const oldAPI = service.getBoundAPI(oldServer);
+  mockServer = { ...oldServer, password: 'new password' };
+  await historySyncTask.onConfigChanged();
+  expect(service.getBoundAPI(oldServer)).toBeNull();
+  expect(service.getBoundAPI(mockServer)).toBeTruthy();
+  expect(service.getBoundAPI(mockServer)).not.toBe(oldAPI);
+});
+
+test('a delayed notification belonging to A cannot update B after a switch', async () => {
+  await historySyncTask.start();
+  const oldBinding = getHistorySyncService().bindingSignal;
+  mockServer = { ...mockServer, url: 'https://second.test' };
+  await historySyncTask.onConfigChanged();
+  const onLocalChange = jest.mocked(historyService.addChangeCallback).mock.calls[0][0];
+  const item = createHistoryItem({
+    profileHash: 'old',
+    type: 'Text',
+    text: 'old',
+    hasData: false,
+    timestamp: 0,
+  });
+  await onLocalChange([item], 'add', oldBinding);
+  expect(mockUploadB).not.toHaveBeenCalled();
 });

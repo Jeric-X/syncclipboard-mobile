@@ -16,17 +16,22 @@ export async function downloadForSyncClipboard(
     throw new Error('No profileHash in remoteContent');
   }
 
+  const binding = await waitForHistoryTransfer(server, signal);
   try {
     const historyItem = clipboardContentToItem(remoteContent, {
       syncStatus: HistorySyncStatus.NeedSync,
     });
-    await historyService.addItem(historyItem);
+    await historyService.addItem(historyItem, binding.signal);
   } catch (e) {
     console.error('[ClientService] Failed to add history item before download:', e);
   }
 
-  await waitForHistoryTransfer(server, signal);
-  return await getHistoryTransferQueue().executeImmediateDownload(remoteContent, progress, signal);
+  return await getHistoryTransferQueue().executeImmediateDownload(
+    remoteContent,
+    progress,
+    signal,
+    binding.api
+  );
 }
 
 export async function uploadForSyncClipboard(
@@ -39,6 +44,6 @@ export async function uploadForSyncClipboard(
     throw new Error('No profileHash in content');
   }
 
-  await waitForHistoryTransfer(server, signal);
-  return await getHistoryTransferQueue().executeImmediateUpload(content, progress, signal);
+  const { api } = await waitForHistoryTransfer(server, signal);
+  return await getHistoryTransferQueue().executeImmediateUpload(content, progress, signal, api);
 }

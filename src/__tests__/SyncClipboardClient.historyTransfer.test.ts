@@ -2,11 +2,15 @@ import { requestServiceRuntime } from '@/services/ServiceRuntime';
 import { DEFAULT_APP_CONFIG } from '@/types/storage';
 import type { ClipboardContent } from '@/types/clipboard';
 
-const mockIsInitialized = jest.fn();
+const mockBoundAPI = {};
+const mockGetBoundAPI = jest.fn();
 
 jest.mock('@/services/ServiceRuntime', () => ({ requestServiceRuntime: jest.fn() }));
 jest.mock('@/services/history/HistorySyncService', () => ({
-  getHistorySyncService: () => ({ isInitialized: mockIsInitialized }),
+  getHistorySyncService: () => ({
+    getBoundAPI: mockGetBoundAPI,
+    bindingSignal: new AbortController().signal,
+  }),
 }));
 jest.mock('@/longRunningTask/LongRunningTaskManager', () => ({
   longRunningTaskManager: { refresh: jest.fn() },
@@ -20,7 +24,9 @@ jest.mock('@/services/ConfigService', () => ({
 }));
 
 jest.mock('@/services/history/HistoryService', () => ({ historyService: { addItem: jest.fn() } }));
-jest.mock('@/utils/clipboard/convert', () => ({ clipboardContentToItem: jest.fn() }));
+jest.mock('@/utils/clipboard/convert', () => ({
+  clipboardContentToItem: (content: ClipboardContent) => content,
+}));
 const mockDownload = jest.fn();
 const mockEnqueue = jest.fn();
 jest.mock('@/services/history/HistoryTransferQueue', () => ({
@@ -31,6 +37,7 @@ jest.mock('@/services/history/HistoryTransferQueue', () => ({
 }));
 
 import { configService } from '@/services/ConfigService';
+import { historyService } from '@/services/history/HistoryService';
 import {
   downloadForSyncClipboard,
   uploadForSyncClipboard,
@@ -58,20 +65,20 @@ describe('SyncClipboard attachment transfers', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     jest.mocked(configService.getConfig).mockResolvedValue(config);
-    mockIsInitialized.mockReturnValue(true);
+    mockGetBoundAPI.mockReturnValue(mockBoundAPI);
     mockEnqueue.mockResolvedValue(content);
     mockDownload.mockResolvedValue(content);
   });
 
   function pauseStartup() {
-    mockIsInitialized.mockReturnValue(false);
+    mockGetBoundAPI.mockReturnValue(false);
     let finish!: () => void;
     const pending = new Promise<void>((resolve) => {
       finish = resolve;
     });
     jest.mocked(requestServiceRuntime).mockReturnValue(pending);
     return () => {
-      mockIsInitialized.mockReturnValue(true);
+      mockGetBoundAPI.mockReturnValue(mockBoundAPI);
       finish();
     };
   }
@@ -90,7 +97,12 @@ describe('SyncClipboard attachment transfers', () => {
       finish();
       await upload;
       expect(mockEnqueue).toHaveBeenCalledTimes(1);
-      expect(mockEnqueue).toHaveBeenCalledWith(attachment, progress, controller.signal);
+      expect(mockEnqueue).toHaveBeenCalledWith(
+        attachment,
+        progress,
+        controller.signal,
+        mockBoundAPI
+      );
     }
   );
 
@@ -125,10 +137,12 @@ describe('SyncClipboard attachment transfers', () => {
     const download = downloadForSyncClipboard(content, server, progress, controller.signal);
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(mockDownload).not.toHaveBeenCalled();
+    expect(historyService.addItem).not.toHaveBeenCalled();
     finish();
     await expect(download).resolves.toBe(content);
+    expect(historyService.addItem).toHaveBeenCalledWith(expect.anything(), expect.any(AbortSignal));
     expect(mockDownload).toHaveBeenCalledTimes(1);
-    expect(mockDownload).toHaveBeenCalledWith(content, progress, controller.signal);
+    expect(mockDownload).toHaveBeenCalledWith(content, progress, controller.signal, mockBoundAPI);
   });
 
   it('does not download after cancellation during startup', async () => {
@@ -151,6 +165,7 @@ describe('SyncClipboard attachment transfers', () => {
       .mockResolvedValue({ ...config, servers: [{ ...server, url: 'https://other.example.com' }] });
     finish();
     await expect(download).rejects.toMatchObject({ name: 'AbortError' });
+    expect(historyService.addItem).not.toHaveBeenCalled();
     expect(mockDownload).not.toHaveBeenCalled();
   });
 });

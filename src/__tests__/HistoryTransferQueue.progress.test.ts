@@ -24,8 +24,19 @@ jest.mock('../utils/clipboard/convert', () => ({
   }),
   historyItemToDto: jest.fn(),
 }));
+let mockNextId = 0;
+const mockMove = jest.fn();
+jest.mock('native-util', () => ({ nativeReplaceFile: (...args: string[]) => mockMove(...args) }));
+jest.mock('expo-crypto', () => ({ randomUUID: () => String(++mockNextId) }));
 jest.mock('expo-file-system', () => ({
-  File: jest.fn((dir: { uri: string }, name: string) => ({ uri: `${dir.uri}/${name}` })),
+  Paths: { document: { uri: 'file://documents' } },
+  Directory: jest.fn((dir: { uri: string }, name: string) => ({
+    uri: `${dir.uri}/${name}`,
+    create: jest.fn(),
+  })),
+  File: jest.fn((dir: { uri: string } | string, name?: string) => ({
+    uri: typeof dir === 'string' ? dir : `${dir.uri}/${name}`,
+  })),
 }));
 
 const mockStorage = { getItem: jest.fn(), updateItem: jest.fn().mockResolvedValue(undefined) };
@@ -174,10 +185,149 @@ it('keeps early image downloads pending until the history API is bound, then dra
 
 it('downloaded images retain a byte hash in storage and returned content', async () => {
   const { result } = await download(12, { bytesTransferred: 12, totalBytes: 12, progress: 1 });
-  expect(calculateFileHash).toHaveBeenCalledWith('file://history/data', expect.any(AbortSignal));
-  expect(mockStorage.updateItem).toHaveBeenCalledWith('hash', {
-    fileUri: 'file://history/data',
-    localClipboardHash: 'image-bytes',
-  });
+  expect(calculateFileHash).toHaveBeenCalledWith(
+    expect.stringContaining('file://documents/.history-downloads/'),
+    expect.any(AbortSignal)
+  );
+  expect(mockStorage.updateItem).toHaveBeenCalledWith(
+    'hash',
+    {
+      fileUri: 'file://history/data',
+      localClipboardHash: 'image-bytes',
+    },
+    expect.any(AbortSignal)
+  );
   expect(result.localClipboardHash).toBe('image-bytes');
+});
+
+it('cancels queued attachments when the account changes', async () => {
+  const queue = new HistoryTransferQueue();
+  const api = () => ({ downloadData: jest.fn() }) as unknown as IHistoryAPI;
+  queue.setHistoryAPI(api());
+  const task = await queue.addDownloadTask('Image-old');
+  void task.awaiter.catch(() => {});
+  queue.setHistoryAPI(api());
+  expect(task.abortController.signal.aborted).toBe(true);
+  await expect(task.awaiter).rejects.toMatchObject({ name: 'AbortError' });
+  expect(queue.getPendingCount()).toBe(0);
+});
+
+it('a late result from A cannot complete the same attachment on B or update storage', async () => {
+  const content: ClipboardContent = {
+    type: 'File',
+    profileHash: 'hash',
+    text: 'attachment',
+    hasData: true,
+  };
+  mockStorage.getItem.mockResolvedValue(content);
+  let finishOld!: (record: { version: number }) => void;
+  let finishNew!: (record: { version: number }) => void;
+  const oldAPI = {
+    getRecord: jest.fn(
+      () =>
+        new Promise((resolve) => {
+          finishOld = resolve;
+        })
+    ),
+  };
+  const newAPI = {
+    getRecord: jest.fn(
+      () =>
+        new Promise((resolve) => {
+          finishNew = resolve;
+        })
+    ),
+  };
+  const queue = new HistoryTransferQueue();
+  queue.setHistoryAPI(oldAPI as unknown as IHistoryAPI);
+  const oldUpload = queue.executeImmediateUpload(content);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(oldAPI.getRecord).toHaveBeenCalledTimes(1);
+  queue.setHistoryAPI(newAPI as unknown as IHistoryAPI);
+  await expect(oldUpload).rejects.toMatchObject({ name: 'AbortError' });
+  const newUpload = queue.executeImmediateUpload(content);
+  await new Promise((resolve) => setImmediate(resolve));
+  finishOld({ version: 1 });
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(mockStorage.updateItem).not.toHaveBeenCalled();
+  expect(queue.getActiveCount()).toBe(1);
+  finishNew({ version: 2 });
+  await expect(newUpload).resolves.toMatchObject({ profileHash: 'hash' });
+  expect(mockStorage.updateItem).toHaveBeenCalledWith(
+    'hash',
+    expect.objectContaining({ version: 2 })
+  );
+});
+
+it('rejects a stale API obtained before enqueue even after switching back to the same account', async () => {
+  const api = { getRecord: jest.fn() };
+  const queue = new HistoryTransferQueue();
+  queue.setHistoryAPI(api as unknown as IHistoryAPI);
+  queue.setHistoryAPI(null);
+  queue.setHistoryAPI({ getRecord: jest.fn() } as unknown as IHistoryAPI);
+  await expect(
+    queue.addUploadTask('File-hash', api as unknown as IHistoryAPI)
+  ).rejects.toMatchObject({ name: 'AbortError' });
+  expect(queue.getPendingCount()).toBe(0);
+});
+
+it('publishes a replacement while the cancelled native writer is stalled', async () => {
+  const content: ClipboardContent = { type: 'File', profileHash: 'hash', text: 'd', hasData: true };
+  mockStorage.getItem.mockResolvedValue(content);
+  const queue = new HistoryTransferQueue();
+  let finish!: () => void;
+  const first = {
+    downloadData: jest.fn(
+      (_id: string, _uri: string) =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        })
+    ),
+  };
+  const second = { downloadData: jest.fn().mockResolvedValue('file://history/data') };
+  queue.setHistoryAPI(first as unknown as IHistoryAPI);
+  const old = queue.executeImmediateDownload(content);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(first.downloadData).toHaveBeenCalledTimes(1);
+  queue.setHistoryAPI(second as unknown as IHistoryAPI);
+  await expect(old).rejects.toMatchObject({ name: 'AbortError' });
+  const current = queue.executeImmediateDownload(content);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(second.downloadData).toHaveBeenCalledTimes(1);
+  expect(second.downloadData.mock.calls[0][1]).not.toBe(first.downloadData.mock.calls[0][1]);
+  await expect(current).resolves.toMatchObject({ fileUri: 'file://history/data' });
+  finish();
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(mockMove).toHaveBeenCalledTimes(1);
+  expect(mockStorage.updateItem).toHaveBeenCalledTimes(1);
+});
+
+it('lets a joining download stop waiting without interrupting the original transfer', async () => {
+  const content: ClipboardContent = { type: 'File', profileHash: 'hash', text: 'd', hasData: true };
+  mockStorage.getItem.mockResolvedValue(content);
+  const queue = new HistoryTransferQueue();
+  let finish!: () => void;
+  const downloadData = jest.fn(
+    (_id: string, _uri: string, _signal: AbortSignal, _progress: (info: ProgressDetail) => void) =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      })
+  );
+  queue.setHistoryAPI({ downloadData } as unknown as IHistoryAPI);
+  const first = queue.executeImmediateDownload(content);
+  await new Promise((resolve) => setImmediate(resolve));
+  const reads = mockStorage.getItem.mock.calls.length;
+  const controller = new AbortController();
+  const report = jest.fn();
+  const join = queue.executeImmediateDownload(content, report, controller.signal);
+  await new Promise((resolve) => setImmediate(resolve));
+  controller.abort();
+  await expect(join).rejects.toMatchObject({ name: 'AbortError' });
+  const [, , signal, progress] = downloadData.mock.calls[0];
+  expect(signal.aborted).toBe(false);
+  progress({ bytesTransferred: 1, totalBytes: 1, progress: 1 });
+  expect(report).not.toHaveBeenCalled();
+  expect(mockStorage.getItem).toHaveBeenCalledTimes(reads);
+  finish();
+  await expect(first).resolves.toMatchObject({ profileHash: 'hash' });
 });

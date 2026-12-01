@@ -3,10 +3,7 @@ import { AppState, type AppStateStatus } from 'react-native';
 import { clipboardMonitor } from '../services/clipboard/ClipboardMonitor';
 import { setTimer } from 'native-timer';
 import { longRunningTaskManager } from '../longRunningTask/LongRunningTaskManager';
-import {
-  getHistorySyncService,
-  resetHistorySyncService,
-} from '../services/history/HistorySyncService';
+import { getHistorySyncService } from '../services/history/HistorySyncService';
 import { remoteClipboardMonitor } from '../services/sync/RemoteClipboardMonitor';
 import { configService } from '../services/ConfigService';
 import { getAPIClient } from '../services/ClientFactory';
@@ -129,9 +126,12 @@ it('按现有开关启停 iOS 的 SyncClipboard 历史同步', async () => {
   jest.spyOn(remoteClipboardMonitor, 'connect').mockResolvedValue(undefined);
   const activeServer: ServerConfig = { id: 'sync', type: 'syncclipboard', url: 'http://localhost' };
   jest.mocked(configService.getActiveServer).mockResolvedValue(activeServer);
-  jest
-    .mocked(configService.getConfig)
-    .mockResolvedValue({ ...DEFAULT_APP_CONFIG, enableHistorySync: true });
+  jest.mocked(configService.getConfig).mockResolvedValue({
+    ...DEFAULT_APP_CONFIG,
+    servers: [activeServer],
+    activeServerIndex: 0,
+    enableHistorySync: true,
+  });
   await longRunningTaskManager.startAll();
   expect(getHistorySyncService().ensureInitialized).toHaveBeenCalledWith(activeServer);
 
@@ -139,5 +139,5 @@ it('按现有开关启停 iOS 的 SyncClipboard 历史同步', async () => {
     .mocked(configService.getConfig)
     .mockResolvedValue({ ...DEFAULT_APP_CONFIG, enableHistorySync: false });
   await longRunningTaskManager.refresh(true);
-  expect(resetHistorySyncService).toHaveBeenCalled();
+  expect(getHistorySyncService().ensureInitialized).toHaveBeenLastCalledWith(undefined);
 });

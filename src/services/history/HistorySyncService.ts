@@ -13,6 +13,7 @@ import { ClipboardContentType, ServerConfig } from '@/types/api';
 import { getSignalRClient, type HistoryChangedEvent } from 'signalr-client';
 import { historyService } from './HistoryService';
 import type { HistoryChangeAction } from '@/storage/HistoryStorage';
+import { sameHistoryServer } from './historyServer';
 import { configStorage } from '../../storage/ConfigStorage';
 import { getHistoryTransferQueue } from './HistoryTransferQueue';
 import { createHistoryAPI } from '../../api/history/HistoryAPIFactory';
@@ -40,8 +41,19 @@ export class HistorySyncService {
   private historyStorage: HistoryStorage;
   private historyAPI: IHistoryAPI | null = null;
   private serverConfig: ServerConfig | null = null;
+  private localChangesController = new AbortController();
   private lastSyncTime: number | null = null;
   private isSyncing = false;
+  private needsFullSync = false;
+  private reconciliationListeners = new Set<() => void>();
+
+  onHistoryReconciled(listener: () => void): () => void {
+    this.reconciliationListeners.add(listener);
+    return () => this.reconciliationListeners.delete(listener);
+  }
+  get bindingSignal(): AbortSignal {
+    return this.localChangesController.signal;
+  }
   private syncOperation: Promise<void> | null = null;
   private syncVersion = 0;
   private syncAbortController: AbortController | null = null;
@@ -60,7 +72,8 @@ export class HistorySyncService {
    */
   private async isHistorySyncEnabled(): Promise<boolean> {
     const config = await configStorage.getConfig();
-    return config?.enableHistorySync ?? false;
+    const active = config?.servers[config.activeServerIndex];
+    return !!(config?.enableHistorySync && active && this.getBoundAPI(active));
   }
 
   /**
@@ -73,22 +86,28 @@ export class HistorySyncService {
     if (version !== this.syncVersion) return;
 
     try {
-      this.historyAPI = config.historyAPI;
-      this.serverConfig = config.serverConfig;
       this.lastSyncTime = lastSyncTime;
-
-      const client = getSignalRClient();
-      client.onRemoteHistoryChanged(this.handleNativeHistoryChanged);
-      this.storageChangeCallback = this.handleLocalHistoryChanged;
-      historyService.addChangeCallback(this.storageChangeCallback);
-
-      const transferQueue = getHistoryTransferQueue();
-      transferQueue.setHistoryAPI(config.historyAPI);
-      await transferQueue.start();
+      this.needsFullSync = lastSyncTime === null;
+      await this.bind(config);
     } catch (error) {
       await this.destroy();
       throw error;
     }
+  }
+
+  private async bind(config: HistorySyncConfig): Promise<void> {
+    this.cancelReorganize();
+    this.localChangesController = new AbortController();
+    this.historyAPI = config.historyAPI;
+    this.serverConfig = { ...config.serverConfig };
+    if (!this.storageChangeCallback) {
+      getSignalRClient().onRemoteHistoryChanged(this.handleNativeHistoryChanged);
+      this.storageChangeCallback = this.handleLocalHistoryChanged;
+      historyService.addChangeCallback(this.storageChangeCallback);
+    }
+    const queue = getHistoryTransferQueue();
+    queue.setHistoryAPI(config.historyAPI);
+    await queue.start();
   }
 
   /**
@@ -98,10 +117,23 @@ export class HistorySyncService {
     return this.historyAPI !== null;
   }
 
+  getBoundAPI(server: ServerConfig): IHistoryAPI | null {
+    return this.serverConfig && sameHistoryServer(this.serverConfig, server)
+      ? this.historyAPI
+      : null;
+  }
+
   /**
    * 销毁同步服务
    */
   async destroy(): Promise<void> {
+    this.cancelReorganize();
+    this.serverConfig = null;
+    await this.detach();
+  }
+
+  private async detach(): Promise<void> {
+    this.localChangesController.abort();
     // 移除 SignalR 历史变化回调
     const client = getSignalRClient();
     client.offRemoteHistoryChanged(this.handleNativeHistoryChanged);
@@ -113,7 +145,6 @@ export class HistorySyncService {
     }
 
     this.historyAPI = null;
-    this.serverConfig = null;
     this.lastSyncTime = null;
     this.cancelSync();
 
@@ -131,27 +162,38 @@ export class HistorySyncService {
 
     const version = this.syncVersion;
 
+    this.localChangesController.abort();
+    const controller = new AbortController();
+    this.localChangesController = controller;
+    this.historyAPI = null;
+    const transferQueue = getHistoryTransferQueue();
+    transferQueue.setHistoryAPI(null);
     // 重置同步时间，触发全量同步
     this.lastSyncTime = null;
     await this.saveLastSyncTime();
 
-    // 更新配置
-    this.historyAPI = config.historyAPI;
-    this.serverConfig = config.serverConfig;
-
-    // 更新传输队列 API
-    const transferQueue = getHistoryTransferQueue();
-    transferQueue.setHistoryAPI(config.historyAPI);
+    if (controller.signal.aborted) return;
+    this.needsFullSync = true;
+    const binding = this.bind(config);
 
     // 生命周期只等待本地配置；旧同步退出后在后台同步最新服务器。
     const previous = this.syncOperation;
     void (async () => {
+      await binding;
       await previous?.catch(() => {});
       if (version !== this.syncVersion || this.historyAPI !== config.historyAPI) return;
       await this.syncAll();
     })().catch((error) => {
       console.error('[HistorySyncService] Background server sync failed:', error);
     });
+    await binding;
+  }
+
+  /** 自动下载只能使用当前账号核对后仍存在的远端附件。 */
+  async canAutoDownload(api: IHistoryAPI, hash: string): Promise<boolean> {
+    if (this.historyAPI !== api || this.needsFullSync) return false;
+    const item = await this.historyStorage.getItem(hash);
+    return this.historyAPI === api && !!item && !item.isDeleted && !isLocalFileReady(item);
   }
 
   /**
@@ -200,7 +242,8 @@ export class HistorySyncService {
       // 等待迁移和所有历史写入，再读取对应游标。
       await this.loadLastSyncTime();
       this.throwIfSyncAborted(controller.signal);
-      const lastSyncTime = isFullSync ? undefined : (this.lastSyncTime ?? undefined);
+      const reconcile = isFullSync || this.needsFullSync;
+      const lastSyncTime = reconcile ? undefined : (this.lastSyncTime ?? undefined);
       const syncStartedAt = Date.now();
       await this.notifyProgress({ phase: 'fetching', message: '校验服务器时间...' });
       await this.validateServerTime(controller.signal);
@@ -219,10 +262,13 @@ export class HistorySyncService {
         await this.mergeRemoteRecords(remoteRecords, controller.signal);
       }
 
-      if (isFullSync) {
+      if (reconcile) {
         this.throwIfSyncAborted(controller.signal);
         await this.notifyProgress({ phase: 'merging', message: '检测孤儿数据...' });
         await this.detectOrphanData(remoteRecords, controller.signal);
+        this.throwIfSyncAborted(controller.signal);
+        this.needsFullSync = false;
+        for (const listener of this.reconciliationListeners) listener();
       }
 
       this.throwIfSyncAborted(controller.signal);
@@ -751,16 +797,20 @@ export class HistorySyncService {
    */
   private handleLocalHistoryChanged = async (
     items: HistoryItem[],
-    action: HistoryChangeAction
+    action: HistoryChangeAction,
+    source?: AbortSignal
   ): Promise<void> => {
+    if (source?.aborted) return;
+    const { signal } = this.localChangesController;
     if (!this.historyAPI || !(await this.isHistorySyncEnabled())) return;
 
     for (const item of items) {
+      if (signal.aborted || source?.aborted) return;
       try {
         if (item.syncStatus === HistorySyncStatus.NeedSync) {
-          await this.syncOneRecord(item);
+          await this.pushRecordUpdate(item, signal);
         } else if (action === 'add' && item.syncStatus === HistorySyncStatus.LocalOnly) {
-          await this.uploadNewRecord(item);
+          await this.uploadNewRecord(item, signal);
         }
       } catch (error) {
         console.error(`[HistorySyncService] Failed to sync record ${item.profileHash}:`, error);
@@ -773,7 +823,7 @@ export class HistorySyncService {
    * - hasData === true: 不上传（有数据文件，移动端不支持上传大文件）
    * - hasData === false: 上传元数据（纯文本，不需要数据文件）
    */
-  private async uploadNewRecord(item: HistoryItem): Promise<void> {
+  private async uploadNewRecord(item: HistoryItem, signal: AbortSignal): Promise<void> {
     if (!this.historyAPI) return;
 
     if (item.hasData) {
@@ -786,7 +836,8 @@ export class HistorySyncService {
     try {
       const dto = historyItemToDto(item);
 
-      const createdRecord = await this.historyAPI.uploadRecord(dto);
+      const createdRecord = await this.historyAPI.uploadRecord(dto, undefined, signal);
+      this.throwIfSyncAborted(signal);
 
       await this.historyStorage.updateItem(item.profileHash, {
         version: createdRecord.version,
@@ -798,6 +849,7 @@ export class HistorySyncService {
 
       console.log(`[HistorySyncService] New record uploaded: ${item.profileHash}`);
     } catch (error) {
+      if (signal?.aborted) throw error;
       if (error instanceof SyncConflictError) {
         await this.handleSyncConflict(item, error.serverRecord);
       } else {
@@ -837,6 +889,7 @@ export class HistorySyncService {
         signal
       );
 
+      if (signal) this.throwIfSyncAborted(signal);
       await this.historyStorage.updateItem(item.profileHash, {
         version: updatedRecord.version,
         lastModified: updatedRecord.lastModified
@@ -846,6 +899,7 @@ export class HistorySyncService {
       });
       return 'synced';
     } catch (error) {
+      if (signal?.aborted) throw error;
       if (error instanceof SyncConflictError) {
         await this.handleSyncConflict(item, error.serverRecord);
         return 'conflict';
@@ -856,19 +910,6 @@ export class HistorySyncService {
         return 'notFound';
       }
       throw error;
-    }
-  }
-
-  /**
-   * 同步单条记录
-   */
-  private async syncOneRecord(item: HistoryItem): Promise<void> {
-    if (!this.historyAPI) return;
-
-    try {
-      await this.pushRecordUpdate(item);
-    } catch (error) {
-      console.error(`[HistorySyncService] Failed to sync record ${item.profileHash}:`, error);
     }
   }
 
@@ -1087,6 +1128,7 @@ export class HistorySyncService {
       await this.historyStorage.physicalDeleteItems(toDeleteHashes);
     }
 
+    if (signal) this.throwIfSyncAborted(signal);
     if (toMarkAsLocalOnly.length > 0) {
       console.log(
         `[HistorySyncService] Marking ${toMarkAsLocalOnly.length} records as LocalOnly...`
@@ -1104,26 +1146,20 @@ export class HistorySyncService {
     );
   }
 
-  async ensureInitialized(serverConfig: ServerConfig): Promise<boolean> {
-    const historyAPI = createHistoryAPI(serverConfig);
-
-    if (!historyAPI) {
-      console.log(
-        `[HistorySyncService] Server type "${serverConfig.type}" does not support history sync`
-      );
+  async ensureInitialized(serverConfig?: ServerConfig): Promise<boolean> {
+    if (serverConfig && this.getBoundAPI(serverConfig)) return true;
+    const historyAPI = serverConfig && createHistoryAPI(serverConfig);
+    if (!serverConfig || !historyAPI) {
+      if (this.isInitialized()) {
+        // 保留上次账号，让再次绑定运行完整对账。
+        await this.detach();
+        await this.resetSyncCursor();
+      }
       return false;
     }
-
-    if (this.isInitialized()) {
-      const serverChanged =
-        this.serverConfig?.url !== serverConfig.url ||
-        this.serverConfig?.username !== serverConfig.username;
-
-      if (serverChanged) {
-        console.log('[HistorySyncService] Server changed, switching...');
-        await this.switchServer({ serverConfig, historyAPI });
-      }
-      return true;
+    if (this.serverConfig) {
+      await this.switchServer({ serverConfig, historyAPI });
+      return !!this.getBoundAPI(serverConfig);
     }
 
     await this.initialize({ serverConfig, historyAPI });
@@ -1141,9 +1177,8 @@ export function getHistorySyncService(): HistorySyncService {
   return historySyncServiceInstance;
 }
 
-export function resetHistorySyncService(): void {
-  if (historySyncServiceInstance) {
-    historySyncServiceInstance.destroy();
-    historySyncServiceInstance = null;
-  }
+export async function resetHistorySyncService(): Promise<void> {
+  const previous = historySyncServiceInstance;
+  historySyncServiceInstance = null;
+  await previous?.destroy();
 }

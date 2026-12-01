@@ -33,7 +33,7 @@ class HistorySyncTask extends LongRunningTask {
     if (!this._running) return;
     this._running = false;
 
-    resetHistorySyncService();
+    await resetHistorySyncService();
   }
 
   isRunning(): boolean {
@@ -48,16 +48,12 @@ class HistorySyncTask extends LongRunningTask {
 
   private async _applyConfig(): Promise<void> {
     try {
-      const [activeServer, config] = await Promise.all([
-        configService.getActiveServer(),
-        configService.getConfig(),
-      ]);
+      const config = await configService.getConfig();
+      const activeServer = config?.servers[config.activeServerIndex];
 
-      if (activeServer && config?.enableHistorySync) {
-        await getHistorySyncService().ensureInitialized(activeServer);
-      } else {
-        resetHistorySyncService();
-      }
+      await getHistorySyncService().ensureInitialized(
+        config?.enableHistorySync ? activeServer : undefined
+      );
     } catch (e) {
       console.error('[HistorySyncTask] Failed to apply config:', e);
     }

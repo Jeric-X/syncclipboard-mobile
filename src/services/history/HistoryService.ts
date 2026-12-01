@@ -24,11 +24,12 @@ export class HistoryService {
 
   constructor() {
     // 注册为 HistoryStorage 的唯一通知接收方，再由本服务向订阅者分发
-    historyStorage.setOnChangeCallback((items, action) => {
+    historyStorage.setOnChangeCallback((items, action, source) => {
       if (this.silentMode) return;
       for (const cb of this.changeCallbacks) {
         try {
-          cb(items, action);
+          if (source) cb(items, action, source);
+          else cb(items, action);
         } catch (error) {
           console.error('[HistoryService] Error in change callback:', error);
         }
@@ -48,8 +49,8 @@ export class HistoryService {
     return historyStorage.getItem(profileHash);
   }
 
-  addItem(item: HistoryItem): Promise<HistoryItem> {
-    return historyStorage.addItem(item);
+  addItem(item: HistoryItem, source?: AbortSignal): Promise<HistoryItem> {
+    return historyStorage.addItem(item, source);
   }
 
   addRemoteContent(content: ClipboardContent): Promise<HistoryItem> {
