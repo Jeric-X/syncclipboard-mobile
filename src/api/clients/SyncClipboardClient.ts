@@ -498,7 +498,11 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
       if (error && typeof error === 'object' && 'statusCode' in error) {
         const errorObj = error as { statusCode: number; response?: unknown };
         if (errorObj.statusCode === 409) {
-          const serverRecord = errorObj.response as HistoryRecordDto;
+          const response = errorObj.response as HistoryRecordDto | undefined;
+          const serverRecord =
+            response?.type === record.type && response.hash === record.hash
+              ? response
+              : await this.getRecord(`${record.type}-${record.hash}`, signal);
           throw new SyncConflictError('History record already exists', serverRecord);
         }
       }

@@ -1,6 +1,6 @@
 import Foundation
 
-final class FileUploadDelegate: FileTransferDelegate, URLSessionDataDelegate, @unchecked Sendable {
+class FileUploadDelegate: FileTransferDelegate, URLSessionDataDelegate, @unchecked Sendable {
   func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
                   totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
     progress(totalBytesSent, totalBytesExpectedToSend)
