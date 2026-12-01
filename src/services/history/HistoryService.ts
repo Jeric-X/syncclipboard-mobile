@@ -76,15 +76,7 @@ export class HistoryService {
         content.fileName
       );
 
-      const record =
-        existingUri && existingUri !== content.fileUri
-          ? await historyStorage.getItem(content.profileHash)
-          : null;
-      if (
-        existingUri &&
-        (existingUri === content.fileUri ||
-          (record?.type === content.type && record.dataName === content.fileName && record.fileUri))
-      ) {
+      if (existingUri) {
         fileUri = existingUri;
       } else if (content.fileUri) {
         const destUri = await prepareHistoryFileUri(
