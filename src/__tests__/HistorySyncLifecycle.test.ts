@@ -8,6 +8,7 @@ import { historySyncTask } from '../longRunningTask/HistorySyncTask';
 import {
   getHistorySyncService,
   resetHistorySyncService,
+  onHistoryDownloadsReady,
 } from '../services/history/HistorySyncService';
 import { LongRunningTaskCoordinator } from '../longRunningTask/LongRunningTaskCoordinator';
 import type { ServerConfig } from '../types/api';
@@ -365,4 +366,26 @@ test('a delayed notification belonging to A cannot update B after a switch', asy
   });
   await onLocalChange([item], 'add', oldBinding);
   expect(mockUploadB).not.toHaveBeenCalled();
+});
+
+test('download readiness survives failed initialization and only notifies after reconciliation', async () => {
+  const listener = jest.fn();
+  const unsubscribe = onHistoryDownloadsReady(listener);
+  try {
+    mockStorage.getLastSyncTime.mockRejectedValueOnce(new Error('migration'));
+    await expect(getHistorySyncService().ensureInitialized(mockServer)).rejects.toThrow(
+      'migration'
+    );
+    await resetHistorySyncService();
+    const replacement = getHistorySyncService();
+    await replacement.ensureInitialized(mockServer);
+    expect(listener).not.toHaveBeenCalled();
+    await replacement.syncIncremental();
+    expect(listener.mock.calls).toEqual([[replacement]]);
+    unsubscribe();
+    await replacement.syncAll();
+    expect(listener).toHaveBeenCalledTimes(1);
+  } finally {
+    unsubscribe();
+  }
 });

@@ -37,6 +37,16 @@ export interface HistorySyncConfig {
   historyAPI: IHistoryAPI;
 }
 
+const downloadReadyListeners = new Set<(service: HistorySyncService) => void>();
+
+/** 订阅当前账号的历史记录已可用于自动下载，包括首次初始化失败后的恢复。 */
+export function onHistoryDownloadsReady(
+  listener: (service: HistorySyncService) => void
+): () => void {
+  downloadReadyListeners.add(listener);
+  return () => downloadReadyListeners.delete(listener);
+}
+
 export class HistorySyncService {
   private historyStorage: HistoryStorage;
   private historyAPI: IHistoryAPI | null = null;
@@ -45,15 +55,6 @@ export class HistorySyncService {
   private lastSyncTime: number | null = null;
   private isSyncing = false;
   private needsFullSync = false;
-  private reconciliationListeners = new Set<() => void>();
-
-  onHistoryReconciled(listener: () => void): () => void {
-    this.reconciliationListeners.add(listener);
-    return () => this.reconciliationListeners.delete(listener);
-  }
-  get bindingSignal(): AbortSignal {
-    return this.localChangesController.signal;
-  }
   private syncOperation: Promise<void> | null = null;
   private syncVersion = 0;
   private syncAbortController: AbortController | null = null;
@@ -65,6 +66,14 @@ export class HistorySyncService {
 
   constructor() {
     this.historyStorage = HistoryStorage.getInstance();
+  }
+
+  get bindingSignal(): AbortSignal {
+    return this.localChangesController.signal;
+  }
+
+  private notifyDownloadsReady(): void {
+    for (const listener of downloadReadyListeners) listener(this);
   }
 
   /**
@@ -108,6 +117,7 @@ export class HistorySyncService {
     const queue = getHistoryTransferQueue();
     queue.setHistoryAPI(config.historyAPI);
     await queue.start();
+    if (!this.needsFullSync && this.historyAPI === config.historyAPI) this.notifyDownloadsReady();
   }
 
   /**
@@ -268,7 +278,7 @@ export class HistorySyncService {
         await this.detectOrphanData(remoteRecords, controller.signal);
         this.throwIfSyncAborted(controller.signal);
         this.needsFullSync = false;
-        for (const listener of this.reconciliationListeners) listener();
+        this.notifyDownloadsReady();
       }
 
       this.throwIfSyncAborted(controller.signal);

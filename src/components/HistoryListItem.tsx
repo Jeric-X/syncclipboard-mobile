@@ -13,7 +13,11 @@ import { ClipboardTypeIcon } from './ClipboardTypeIcon';
 import { useTheme } from '@/hooks/useTheme';
 import { HistoryItem, isLocalFileReady } from '@/types/clipboard';
 import { useTransferQueueStore } from '@/stores/transferQueueStore';
-import { getReadyHistoryBinding } from '@/services/history/historySyncReadiness';
+import {
+  onHistoryDownloadsReady,
+  type HistorySyncService,
+} from '@/services/history/HistorySyncService';
+import { getReadyHistorySyncService } from '@/services/history/historySyncReadiness';
 import { getHistoryTransferQueue } from '@/services/history/HistoryTransferQueue';
 import { getProfileId, formatSizeWithType, formatFileSize } from '@/utils';
 import { useSettingsStore } from '@/stores';
@@ -95,37 +99,35 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
       )
         return;
       let active = true;
-      let unsubscribe: (() => void) | undefined;
-      const download = async () => {
-        const binding = await getReadyHistoryBinding(activeServer);
-        if (!active || !binding) return;
-        let submitted = false;
-        const enqueue = async () => {
-          if (!(await binding.service.canAutoDownload(binding.api, item.profileHash))) return;
-          if (imageAutoDownload === 'wifi' && (await NetInfo.fetch()).type !== 'wifi') return;
-          if (active && !submitted) {
-            submitted = true;
-            try {
-              await getHistoryTransferQueue().addDownloadTask(
-                getProfileId(item.type, item.profileHash),
-                binding.api
-              );
-              unsubscribe?.();
-            } catch (error) {
-              submitted = false;
-              throw error;
-            }
-          }
-        };
-        unsubscribe = binding.service.onHistoryReconciled(() => {
-          void enqueue().catch(() => {});
-        });
-        await enqueue();
+      let submitted = false;
+      const enqueue = async (service: HistorySyncService) => {
+        const api = service.getBoundAPI(activeServer);
+        if (!api || !(await service.canAutoDownload(api, item.profileHash))) return;
+        if (imageAutoDownload === 'wifi' && (await NetInfo.fetch()).type !== 'wifi') return;
+        if (!active || submitted) return;
+        submitted = true;
+        try {
+          await getHistoryTransferQueue().addDownloadTask(
+            getProfileId(item.type, item.profileHash),
+            api
+          );
+          unsubscribe();
+        } catch {
+          submitted = false;
+        }
       };
-      void download().catch(() => {});
+      const check = (service: HistorySyncService) => {
+        void enqueue(service).catch(() => {});
+      };
+      const unsubscribe = onHistoryDownloadsReady(check);
+      void getReadyHistorySyncService(activeServer)
+        .then((service) => {
+          if (service && active) check(service);
+        })
+        .catch(() => {});
       return () => {
         active = false;
-        unsubscribe?.();
+        unsubscribe();
       };
     }, [
       activeServer,
