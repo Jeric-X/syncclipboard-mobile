@@ -256,7 +256,7 @@ class ClipboardChangedHandler {
         remoteClipboardMonitor.refresh().catch(() => {});
       }
     } catch (e: unknown) {
-      if (!(e instanceof DOMException && e.name === 'AbortError')) {
+      if ((e as { name?: string } | null)?.name !== 'AbortError') {
         console.error('[ClipboardChangedHandler] Auto-upload failed:', e);
       }
     }

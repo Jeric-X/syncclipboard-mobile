@@ -1,3 +1,4 @@
+import { waitForHistoryUpload } from '@/services/history/historySyncReadiness';
 import { requestServiceRuntime } from '@/services/ServiceRuntime';
 import { DEFAULT_APP_CONFIG } from '@/types/storage';
 import type { ClipboardContent } from '@/types/clipboard';
@@ -76,6 +77,7 @@ describe('ClientService.uploadData', () => {
     jest.clearAllMocks();
     mockConfigService.getActiveServer.mockResolvedValue(server);
     mockConfigService.getConfig.mockResolvedValue(config);
+    getClientService().setHistoryUploadReadiness(waitForHistoryUpload);
     mockIsInitialized.mockReturnValue(true);
     mockDownloadForStorage.mockResolvedValue(content);
     mockUploadForStorage.mockResolvedValue(undefined);

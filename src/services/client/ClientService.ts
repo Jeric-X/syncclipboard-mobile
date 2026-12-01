@@ -1,6 +1,6 @@
 import type { ClipboardContent } from '@/types/clipboard';
 import type { ProgressCallback } from '../history/HistoryTransferQueue';
-import { waitForHistoryUpload } from '../history/historySyncReadiness';
+import type { waitForHistoryUpload } from '../history/historySyncReadiness';
 import { configService } from '../ConfigService';
 import { getAPIClient } from '../ClientFactory';
 import { contentToProfileDto } from '@/utils/clipboard/convert';
@@ -10,7 +10,14 @@ import { downloadForSyncClipboard, uploadForSyncClipboard } from './SyncClipboar
 export class ClientService {
   private static instance: ClientService;
 
+  private waitForHistoryUpload?: typeof waitForHistoryUpload;
+
   private constructor() {}
+
+  /** 由进程入口接入历史运行时，避免客户端反向加载任务管理器。 */
+  setHistoryUploadReadiness(wait: typeof waitForHistoryUpload): void {
+    this.waitForHistoryUpload = wait;
+  }
 
   static getInstance(): ClientService {
     if (!ClientService.instance) {
@@ -54,7 +61,8 @@ export class ClientService {
       if (!config.enableHistorySync) {
         return uploadForStorage(content, progress, signal);
       }
-      await waitForHistoryUpload(server, signal);
+      if (!this.waitForHistoryUpload) throw new Error('History upload readiness is not configured');
+      await this.waitForHistoryUpload(server, signal);
       return uploadForSyncClipboard(content, progress, signal);
     }
     return uploadForStorage(content, progress, signal);

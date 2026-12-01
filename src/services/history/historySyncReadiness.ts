@@ -38,7 +38,7 @@ export async function waitForHistoryUpload(
   server: ServerConfig,
   signal?: AbortSignal
 ): Promise<void> {
-  const aborted = () => new DOMException('Aborted', 'AbortError');
+  const aborted = () => Object.assign(new Error('Aborted'), { name: 'AbortError' });
   if (signal?.aborted) throw aborted();
 
   const ready = getReadyHistorySyncService(server);
