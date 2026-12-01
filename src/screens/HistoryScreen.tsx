@@ -861,6 +861,8 @@ export function HistoryScreen() {
       console.log(`[HistoryScreen] Item isLocalFileReady: ${isLocalFileReady(item)}`);
       console.log(`[HistoryScreen] Item syncStatus: ${item.syncStatus}`);
 
+      if (!(await prepareTransfer())) return;
+
       // 验证本地文件是否存在
       if (item.fileUri) {
         const file = new File(item.fileUri);
@@ -874,17 +876,11 @@ export function HistoryScreen() {
       const profileId = getProfileId(item.type, item.profileHash);
       console.log(`[HistoryScreen] Generated profileId: ${profileId}`);
 
-      try {
-        await getHistoryTransferQueue().addUploadTask(profileId);
-      } catch (error) {
-        if (error instanceof Error && error.name === 'AbortError') return;
-        showMessage(
-          error instanceof Error ? error.message : t('history.syncNotInitialized'),
-          'error'
-        );
-      }
+      const queue = getHistoryTransferQueue();
+      queue.start();
+      await queue.addUploadTask(profileId);
     },
-    [showMessage, t]
+    [prepareTransfer, showMessage, t]
   );
 
   const renderItem = useCallback(

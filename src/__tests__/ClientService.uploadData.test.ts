@@ -129,6 +129,7 @@ describe('ClientService.downloadData', () => {
     typeof downloadForSyncClipboard
   >;
 
+  const server = { type: 'syncclipboard', url: 'https://sync.example.com' } as const;
   const remoteContent: ClipboardContent = {
     type: 'Image',
     text: 'remote.png',
@@ -155,7 +156,7 @@ describe('ClientService.downloadData', () => {
     // Simulate pre-fix behavior in ClientService.downloadData:
     // if (server.type === 'syncclipboard') return downloadForSyncClipboard(...)
     const oldDownloadData = async () => {
-      return await downloadForSyncClipboard(remoteContent, undefined, undefined);
+      return await downloadForSyncClipboard(remoteContent, server, undefined, undefined);
     };
 
     await expect(oldDownloadData()).rejects.toThrow(HistoryAPINotInitializedError);
@@ -166,10 +167,7 @@ describe('ClientService.downloadData', () => {
     mockDownloadForSyncClipboard.mockRejectedValue(historyApiError);
     mockDownloadForStorage.mockResolvedValue(downloadedContent);
 
-    mockConfigService.getActiveServer.mockResolvedValue({
-      type: 'syncclipboard',
-      url: 'https://sync.example.com',
-    });
+    mockConfigService.getActiveServer.mockResolvedValue(server);
     mockConfigService.getConfig.mockResolvedValue({ enableHistorySync: false } as never);
 
     await expect(getClientService().downloadData(remoteContent)).resolves.toEqual(
@@ -180,10 +178,7 @@ describe('ClientService.downloadData', () => {
   });
 
   it('should use downloadForStorage when server is syncclipboard and history sync is disabled', async () => {
-    mockConfigService.getActiveServer.mockResolvedValue({
-      type: 'syncclipboard',
-      url: 'https://sync.example.com',
-    });
+    mockConfigService.getActiveServer.mockResolvedValue(server);
     mockConfigService.getConfig.mockResolvedValue({ enableHistorySync: false } as never);
 
     await getClientService().downloadData(remoteContent);
@@ -194,16 +189,18 @@ describe('ClientService.downloadData', () => {
   });
 
   it('should use downloadForSyncClipboard when server is syncclipboard and history sync is enabled', async () => {
-    mockConfigService.getActiveServer.mockResolvedValue({
-      type: 'syncclipboard',
-      url: 'https://sync.example.com',
-    });
+    mockConfigService.getActiveServer.mockResolvedValue(server);
     mockConfigService.getConfig.mockResolvedValue({ enableHistorySync: true } as never);
 
     await getClientService().downloadData(remoteContent);
 
     expect(mockDownloadForSyncClipboard).toHaveBeenCalledTimes(1);
-    expect(mockDownloadForSyncClipboard).toHaveBeenCalledWith(remoteContent, undefined, undefined);
+    expect(mockDownloadForSyncClipboard).toHaveBeenCalledWith(
+      remoteContent,
+      server,
+      undefined,
+      undefined
+    );
     expect(mockDownloadForStorage).not.toHaveBeenCalled();
   });
 });

@@ -3,10 +3,6 @@
  * 历史记录传输队列 - 管理数据上传/下载任务
  */
 
-import { configService } from '../ConfigService';
-import { isHistorySyncEnabled } from '@/utils/config';
-import { getAppTaskCoordinator, appRuntimeStartup } from '../../longRunningTask/appTaskCoordinator';
-import type { ServerConfig } from '@/types/api';
 import type { IHistoryAPI } from '@/api/history';
 import { HistoryAPINotInitializedError, RecordNotFoundError } from '@/errors';
 import { HistoryStorage } from '../../storage/HistoryStorage';
@@ -65,37 +61,17 @@ const DEFAULT_CONFIG: TransferQueueConfig = {
   retryDelayMs: 3000,
 };
 
-/** 判断两个历史 API 是否指向同一服务器和账号。 */
-export function sameHistoryServer(a: ServerConfig | null, b: ServerConfig): boolean {
-  return (
-    a?.type === b.type &&
-    a.id === b.id &&
-    a.url === b.url &&
-    a.username === b.username &&
-    a.password === b.password
-  );
-}
-
-function transferAborted(): Error {
-  return Object.assign(new Error('Transfer cancelled'), { name: 'AbortError' });
-}
-
 export class HistoryTransferQueue {
   private historyStorage: HistoryStorage;
   private historyAPI: IHistoryAPI | null = null;
 
-  private bindingRefresh?: { server: ServerConfig; completion: Promise<boolean> };
-  private boundServer: ServerConfig | null = null;
-  private uploadWaiters = new Set<(error?: Error) => void>();
-  private uploadAPIs = new WeakMap<TransferTask, IHistoryAPI>();
-
   private pendingTasks: TransferTask[] = [];
   private activeTasks: Map<string, TransferTask> = new Map();
   private taskStatusCallbacks: Set<TaskStatusChangedCallback> = new Set();
-  private taskCompletionResolvers = new WeakMap<
-    TransferTask,
+  private taskCompletionResolvers: Map<
+    string,
     { resolve: (content: ClipboardContent) => void; reject: (error: Error) => void }
-  >();
+  > = new Map();
 
   private config: TransferQueueConfig;
   private isRunning = false;
@@ -111,91 +87,9 @@ export class HistoryTransferQueue {
   /**
    * 设置 History API
    */
-  setHistoryAPI(api: IHistoryAPI, server: ServerConfig): void {
-    if (this.historyAPI && this.historyAPI !== api) {
-      for (const [key, task] of this.activeTasks) {
-        if (task.type === 'upload') {
-          task.abortController.abort();
-          task.status = 'cancelled';
-          this.notifyStatusChanged(task);
-          this.activeTasks.delete(key);
-        }
-      }
-      this.pendingTasks = this.pendingTasks.filter((task) => {
-        if (task.type !== 'upload') return true;
-        task.status = 'cancelled';
-        this.taskCompletionResolvers.get(task)?.reject(transferAborted());
-        this.notifyStatusChanged(task);
-        return false;
-      });
-    }
+  setHistoryAPI(api: IHistoryAPI): void {
     this.historyAPI = api;
-    this.boundServer = server;
-    for (const notify of this.uploadWaiters) notify();
     this.signalQueue();
-  }
-
-  /** 上传只等待队列绑定目标 API。调用方可独立取消本次等待。 */
-  private async waitForUploadAPI(
-    expectedServer?: ServerConfig,
-    signal?: AbortSignal
-  ): Promise<IHistoryAPI> {
-    if (signal?.aborted) throw transferAborted();
-    return new Promise<IHistoryAPI>((resolve, reject) => {
-      let target: ServerConfig | undefined;
-      let unsubscribe: (() => void) | undefined;
-      const onAbort = () => finish(transferAborted());
-      const finish = (error?: Error) => {
-        if (!error && (!target || !this.historyAPI || !sameHistoryServer(this.boundServer, target)))
-          return;
-        this.uploadWaiters.delete(finish);
-        signal?.removeEventListener('abort', onAbort);
-        unsubscribe?.();
-        if (error) reject(error);
-        else resolve(this.historyAPI!);
-      };
-
-      this.uploadWaiters.add(finish);
-      signal?.addEventListener('abort', onAbort);
-      void configService
-        .getConfig()
-        .then((config) => {
-          if (!this.uploadWaiters.has(finish)) return;
-          const active = config.servers[config.activeServerIndex];
-          target = expectedServer ?? active;
-          if (!isHistorySyncEnabled(config) || !sameHistoryServer(active, target)) return onAbort();
-          if (this.historyAPI && sameHistoryServer(this.boundServer, target)) return finish();
-          const expected = target;
-          unsubscribe = configService.subscribe((next) => {
-            if (
-              !isHistorySyncEnabled(next) ||
-              !sameHistoryServer(next.servers[next.activeServerIndex], expected)
-            )
-              onAbort();
-          });
-          // 正常启动由任务注册顺序完成。启动失败时，共用一次恢复操作。
-          if (!this.bindingRefresh || !sameHistoryServer(this.bindingRefresh.server, expected)) {
-            const completion = (async () => {
-              const requestRuntime = appRuntimeStartup.request;
-              await requestRuntime?.();
-              const coordinator = getAppTaskCoordinator();
-              if (this.uploadWaiters.size && coordinator.isRunning('historySync')) {
-                await coordinator.refresh(true);
-                return true;
-              }
-              return !!requestRuntime;
-            })().finally(() => {
-              if (this.bindingRefresh?.completion === completion) this.bindingRefresh = undefined;
-            });
-            this.bindingRefresh = { server: expected, completion };
-          }
-          void this.bindingRefresh.completion.then((startupFinished) => {
-            if (startupFinished && this.uploadWaiters.has(finish))
-              finish(new HistoryAPINotInitializedError());
-          }, finish);
-        })
-        .catch(finish);
-    });
   }
 
   /**
@@ -213,9 +107,6 @@ export class HistoryTransferQueue {
    * 停止队列
    */
   async stop(): Promise<void> {
-    this.historyAPI = null;
-    this.boundServer = null;
-    for (const notify of this.uploadWaiters) notify(transferAborted());
     this.isRunning = false;
 
     // 取消所有任务
@@ -229,7 +120,6 @@ export class HistoryTransferQueue {
     for (const task of this.pendingTasks) {
       task.abortController.abort();
       task.status = 'cancelled';
-      if (task.type === 'upload') this.taskCompletionResolvers.get(task)?.reject(transferAborted());
       this.notifyStatusChanged(task);
     }
 
@@ -286,6 +176,7 @@ export class HistoryTransferQueue {
     const item = parsed ? await this.historyStorage.getItem(parsed.hash) : null;
     const displayName = item?.text || profileId;
 
+    const key = this.getTaskKey(profileId, 'download');
     let resolveAwaiter: (content: ClipboardContent) => void;
     let rejectAwaiter: (error: Error) => void;
     const awaiter = new Promise<ClipboardContent>((resolve, reject) => {
@@ -306,7 +197,7 @@ export class HistoryTransferQueue {
       awaiter,
     };
 
-    this.taskCompletionResolvers.set(task, { resolve: resolveAwaiter!, reject: rejectAwaiter! });
+    this.taskCompletionResolvers.set(key, { resolve: resolveAwaiter!, reject: rejectAwaiter! });
     this.pendingTasks.push(task);
     this.notifyStatusChanged(task);
     this.signalQueue();
@@ -319,32 +210,13 @@ export class HistoryTransferQueue {
    * 添加上传任务
    */
   async addUploadTask(profileId: string): Promise<TransferTask> {
-    return this.submitUpload(profileId);
-  }
-
-  private async submitUpload(
-    profileId: string,
-    immediate?: { server?: ServerConfig; progress?: ProgressCallback; signal?: AbortSignal }
-  ): Promise<TransferTask> {
-    const api = await this.waitForUploadAPI(immediate?.server, immediate?.signal);
-    const parsed = parseProfileId(profileId);
-    const item = parsed ? await this.historyStorage.getItem(parsed.hash) : null;
-    const config = await configService.getConfig();
-    if (
-      api !== this.historyAPI ||
-      immediate?.signal?.aborted ||
-      !isHistorySyncEnabled(config) ||
-      !sameHistoryServer(this.boundServer, config.servers[config.activeServerIndex])
-    )
-      throw transferAborted();
     const existingTask = this.findTask(profileId, 'upload');
-    if (existingTask && this.uploadAPIs.get(existingTask) === api) {
-      if (immediate) {
-        existingTask.isImmediateTask = true;
-        if (immediate.progress) existingTask.externalProgressReporter = immediate.progress;
-      }
+    if (existingTask) {
       return existingTask;
     }
+
+    const parsed = parseProfileId(profileId);
+    const item = parsed ? await this.historyStorage.getItem(parsed.hash) : null;
     const displayName = item?.text || profileId;
 
     const key = this.getTaskKey(profileId, 'upload');
@@ -355,8 +227,6 @@ export class HistoryTransferQueue {
       rejectAwaiter = reject;
     });
 
-    // 历史页只观察任务状态，其他上传方也可以等待同一任务的结果。
-    void awaiter.catch(() => {});
     const task: TransferTask = {
       profileId,
       displayName,
@@ -367,27 +237,15 @@ export class HistoryTransferQueue {
       createdTime: Date.now(),
       failureCount: 0,
       abortController: new AbortController(),
-      isImmediateTask: !!immediate,
-      externalProgressReporter: immediate?.progress,
       awaiter,
     };
 
-    this.uploadAPIs.set(task, api);
-    this.taskCompletionResolvers.set(task, { resolve: resolveAwaiter!, reject: rejectAwaiter! });
-    if (immediate) {
-      const abort = () => task.abortController.abort();
-      immediate.signal?.addEventListener('abort', abort);
-      this.activeTasks.set(key, task);
-      this.notifyStatusChanged(task);
-      // executeTask 将结果交给 awaiter，所有提交者共用同一份结果。
-      void this.executeTask(task)
-        .catch(() => {})
-        .finally(() => immediate.signal?.removeEventListener('abort', abort));
-    } else {
-      this.pendingTasks.push(task);
-      this.notifyStatusChanged(task);
-      this.signalQueue();
-    }
+    this.taskCompletionResolvers.set(key, { resolve: resolveAwaiter!, reject: rejectAwaiter! });
+    this.pendingTasks.push(task);
+    this.notifyStatusChanged(task);
+    this.signalQueue();
+
+    console.log(`[HistoryTransferQueue] Added upload task: ${profileId}`);
     return task;
   }
 
@@ -447,7 +305,7 @@ export class HistoryTransferQueue {
       awaiter,
     };
 
-    this.taskCompletionResolvers.set(task, { resolve: resolveAwaiter!, reject: rejectAwaiter! });
+    this.taskCompletionResolvers.set(key, { resolve: resolveAwaiter!, reject: rejectAwaiter! });
     this.activeTasks.set(key, task);
     this.notifyStatusChanged(task);
 
@@ -468,12 +326,69 @@ export class HistoryTransferQueue {
   async executeImmediateUpload(
     content: ClipboardContent,
     progress?: ProgressCallback,
-    signal?: AbortSignal,
-    server?: ServerConfig
+    signal?: AbortSignal
   ): Promise<ClipboardContent> {
     const profileId = getProfileId(content.type, content.profileHash!);
-    const task = await this.submitUpload(profileId, { server, progress, signal });
-    return task.awaiter;
+
+    const existingTask = this.findTask(profileId, 'upload');
+
+    if (existingTask) {
+      existingTask.isImmediateTask = true;
+      if (progress) {
+        existingTask.externalProgressReporter = progress;
+      }
+      return existingTask.awaiter;
+    }
+
+    const parsed = parseProfileId(profileId);
+    const item = parsed ? await this.historyStorage.getItem(parsed.hash) : null;
+    const displayName = item?.text || profileId;
+
+    const key = this.getTaskKey(profileId, 'upload');
+    let resolveAwaiter: (content: ClipboardContent) => void;
+    let rejectAwaiter: (error: Error) => void;
+    const awaiter = new Promise<ClipboardContent>((resolve, reject) => {
+      resolveAwaiter = resolve;
+      rejectAwaiter = reject;
+    });
+
+    const abortController = new AbortController();
+    if (signal) {
+      if (signal.aborted) {
+        abortController.abort();
+      } else {
+        signal.addEventListener('abort', () => abortController.abort());
+      }
+    }
+
+    const task: TransferTask = {
+      profileId,
+      displayName,
+      type: 'upload',
+      status: 'pending',
+      progress: -1,
+      bytesTransferred: 0,
+      createdTime: Date.now(),
+      failureCount: 0,
+      abortController,
+      isImmediateTask: true,
+      externalProgressReporter: progress,
+      awaiter,
+    };
+
+    this.taskCompletionResolvers.set(key, { resolve: resolveAwaiter!, reject: rejectAwaiter! });
+    this.activeTasks.set(key, task);
+    this.notifyStatusChanged(task);
+
+    console.log(`[HistoryTransferQueue] Executing immediate upload task: ${profileId}`);
+
+    const result = await this.executeTask(task);
+
+    if (task.status !== 'completed') {
+      throw new Error(task.errorMessage || 'Upload failed');
+    }
+
+    return result;
   }
 
   /**
@@ -601,7 +516,6 @@ export class HistoryTransferQueue {
     this.notifyStatusChanged(task);
 
     let resultContent: ClipboardContent | undefined;
-    let failure: unknown;
 
     try {
       if (task.type === 'download') {
@@ -617,8 +531,7 @@ export class HistoryTransferQueue {
 
       return resultContent;
     } catch (error) {
-      failure = task.abortController.signal.aborted ? transferAborted() : error;
-      if (failure instanceof Error && failure.name === 'AbortError') {
+      if (error instanceof Error && error.name === 'AbortError') {
         task.status = 'cancelled';
       } else if (task.userCancelled) {
         task.status = 'cancelled';
@@ -641,11 +554,6 @@ export class HistoryTransferQueue {
           task.status = 'waitForRetry';
           setTimeout(() => {
             if (task.status === 'waitForRetry') {
-              if (task.type === 'upload' && this.uploadAPIs.get(task) !== this.historyAPI) {
-                task.status = 'cancelled';
-                if (!this.findTask(task.profileId, task.type)) this.notifyStatusChanged(task);
-                return;
-              }
               task.status = 'pending';
               task.abortController = new AbortController();
               this.pendingTasks.push(task);
@@ -654,21 +562,17 @@ export class HistoryTransferQueue {
           }, this.config.retryDelayMs);
         }
       }
-      throw failure;
+      throw error;
     } finally {
+      this.notifyStatusChanged(task);
       const key = this.getTaskKey(task.profileId, task.type);
-      if (this.activeTasks.get(key) === task) {
-        this.notifyStatusChanged(task);
-        this.activeTasks.delete(key);
-      }
+      this.activeTasks.delete(key);
 
-      const resolver = this.taskCompletionResolvers.get(task);
+      const resolver = this.taskCompletionResolvers.get(key);
       if (resolver) {
-        this.taskCompletionResolvers.delete(task);
+        this.taskCompletionResolvers.delete(key);
         if (task.status === 'completed' && resultContent) {
           resolver.resolve(resultContent);
-        } else if (task.type === 'upload' && failure instanceof Error) {
-          resolver.reject(failure);
         } else if (task.status === 'failed') {
           resolver.reject(new Error(task.errorMessage || 'Task failed'));
         } else {
@@ -722,7 +626,6 @@ export class HistoryTransferQueue {
     console.log(`[HistoryTransferQueue] Destination directory: ${historyDir.uri}`);
     console.log(`[HistoryTransferQueue] Destination file: ${destinationUri}`);
 
-    if (!this.historyAPI) throw new HistoryAPINotInitializedError();
     await this.historyAPI.downloadData(
       task.profileId,
       destinationUri,
@@ -780,19 +683,10 @@ export class HistoryTransferQueue {
    * 3. 如果不存在，执行上传
    */
   private async executeUploadTask(task: TransferTask): Promise<ClipboardContent> {
-    const api = this.uploadAPIs.get(task);
-    if (!api || api !== this.historyAPI) throw transferAborted();
+    if (!this.historyAPI) {
+      throw new HistoryAPINotInitializedError();
+    }
 
-    const checkBinding = async () => {
-      const config = await configService.getConfig();
-      if (
-        api !== this.historyAPI ||
-        task.abortController.signal.aborted ||
-        !isHistorySyncEnabled(config) ||
-        !sameHistoryServer(this.boundServer, config.servers[config.activeServerIndex])
-      )
-        throw transferAborted();
-    };
     const parsed = parseProfileId(task.profileId);
     if (!parsed) {
       throw new Error(`Invalid profileId format: ${task.profileId}`);
@@ -805,9 +699,10 @@ export class HistoryTransferQueue {
 
     // 先检查服务器上是否已存在该记录
     try {
-      await checkBinding();
-      const existingRecord = await api.getRecord(task.profileId, task.abortController.signal);
-      await checkBinding();
+      const existingRecord = await this.historyAPI.getRecord(
+        task.profileId,
+        task.abortController.signal
+      );
       // 如果服务器记录已删除，视为不存在，继续上传
       if (existingRecord.isDeleted) {
         console.log(
@@ -843,10 +738,9 @@ export class HistoryTransferQueue {
       throw new Error(`No file to upload: ${task.profileId}`);
     }
 
-    await checkBinding();
     const dto = historyItemToDto(item);
 
-    await api.uploadRecord(dto, item.fileUri, task.abortController.signal, (info) => {
+    await this.historyAPI.uploadRecord(dto, item.fileUri, task.abortController.signal, (info) => {
       task.bytesTransferred = info.bytesTransferred;
       task.totalBytes = info.totalBytes;
       if (info.progress >= 0) {
@@ -865,7 +759,6 @@ export class HistoryTransferQueue {
       }
     });
 
-    await checkBinding();
     await this.historyStorage.updateSyncStatus(parsed.hash, HistorySyncStatus.Synced);
 
     return historyItemToContent(item);

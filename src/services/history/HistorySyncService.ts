@@ -14,7 +14,7 @@ import { getSignalRClient, type HistoryChangedEvent } from 'signalr-client';
 import { historyService } from './HistoryService';
 import type { HistoryChangeAction } from '@/storage/HistoryStorage';
 import { configStorage } from '../../storage/ConfigStorage';
-import { getHistoryTransferQueue, sameHistoryServer } from './HistoryTransferQueue';
+import { getHistoryTransferQueue } from './HistoryTransferQueue';
 import { createHistoryAPI } from '../../api/history/HistoryAPIFactory';
 
 const MAX_TIME_DIFFERENCE_MS = 5 * 60 * 1000; // 5 分钟
@@ -83,7 +83,7 @@ export class HistorySyncService {
       historyService.addChangeCallback(this.storageChangeCallback);
 
       const transferQueue = getHistoryTransferQueue();
-      transferQueue.setHistoryAPI(config.historyAPI, config.serverConfig);
+      transferQueue.setHistoryAPI(config.historyAPI);
       await transferQueue.start();
     } catch (error) {
       await this.destroy();
@@ -141,7 +141,7 @@ export class HistorySyncService {
 
     // 更新传输队列 API
     const transferQueue = getHistoryTransferQueue();
-    transferQueue.setHistoryAPI(config.historyAPI, config.serverConfig);
+    transferQueue.setHistoryAPI(config.historyAPI);
 
     // 生命周期只等待本地配置；旧同步退出后在后台同步最新服务器。
     const previous = this.syncOperation;
@@ -1115,7 +1115,11 @@ export class HistorySyncService {
     }
 
     if (this.isInitialized()) {
-      if (!sameHistoryServer(this.serverConfig, serverConfig)) {
+      const serverChanged =
+        this.serverConfig?.url !== serverConfig.url ||
+        this.serverConfig?.username !== serverConfig.username;
+
+      if (serverChanged) {
         console.log('[HistorySyncService] Server changed, switching...');
         await this.switchServer({ serverConfig, historyAPI });
       }

@@ -25,8 +25,6 @@ jest.mock('../services/ConfigService', () => ({
 }));
 jest.mock('../api/history/HistoryAPIFactory', () => ({ createHistoryAPI: () => mockAPI }));
 jest.mock('../services/history/HistoryTransferQueue', () => ({
-  sameHistoryServer: jest.requireActual('../services/history/HistoryTransferQueue')
-    .sameHistoryServer,
   getHistoryTransferQueue: () => mockQueue,
 }));
 jest.mock('signalr-client', () => ({
