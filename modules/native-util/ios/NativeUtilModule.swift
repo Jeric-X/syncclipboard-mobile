@@ -1,10 +1,11 @@
+import CryptoKit
 import Darwin
 import ExpoModulesCore
 import Foundation
 
 public final class NativeUtilModule: Module {
-  private enum TransferJob {
-    case running(URLSessionTask, Promise?)
+  private enum Job {
+    case running(cancel: () -> Void, waiter: Promise?)
     case finished(Result<String, Exception>)
   }
 
@@ -23,11 +24,19 @@ public final class NativeUtilModule: Module {
   }
 
   private let transferQueue = DispatchQueue(label: "syncclipboard.file-transfer")
-  private var jobs: [String: TransferJob] = [:]
+  private var jobs: [String: Job] = [:]
 
   public func definition() -> ModuleDefinition {
     Name("NativeUtilModule")
     Events("onUploadProgress", "onDownloadProgress")
+
+    Function("calculateStringMD5Base64") { (data: String) -> String in
+      Data(Insecure.MD5.hash(data: Data(data.utf8))).base64EncodedString()
+    }
+
+    Function("startCalculateFileMD5Base64") { (file: URL) -> String in
+      self.startFileMD5(file)
+    }
 
     Function("startUploadFile") { (url: URL, headers: [String: String], file: URL) -> String in
       self.startTransfer(.upload(file), url: url, headers: headers)
@@ -43,8 +52,8 @@ public final class NativeUtilModule: Module {
 
     AsyncFunction("waitForJob") { (jobId: String, promise: Promise) in
       switch self.jobs[jobId] {
-      case .running(let task, nil):
-        self.jobs[jobId] = .running(task, promise)
+      case .running(let cancel, nil):
+        self.jobs[jobId] = .running(cancel: cancel, waiter: promise)
       case .finished(let result):
         self.jobs.removeValue(forKey: jobId)
         promise.settle(with: result)
@@ -54,13 +63,13 @@ public final class NativeUtilModule: Module {
     }.runOnQueue(transferQueue)
 
     AsyncFunction("cancelJob") { (jobId: String) in
-      if case .running(let task, _) = self.jobs[jobId] { task.cancel() }
+      if case .running(let cancel, _) = self.jobs[jobId] { cancel() }
     }.runOnQueue(transferQueue)
 
     OnDestroy {
       self.transferQueue.async {
-        for case .running(let task, let waiter) in self.jobs.values {
-          task.cancel()
+        for case .running(let cancel, let waiter) in self.jobs.values {
+          cancel()
           waiter?.reject("CANCELLED", "Operation was cancelled")
         }
         self.jobs.removeAll()
@@ -89,12 +98,64 @@ public final class NativeUtilModule: Module {
     }
   }
 
+  private func startFileMD5(_ file: URL) -> String {
+    let jobId = UUID().uuidString
+    transferQueue.async {
+      let task = Task.detached(priority: .utility) { [weak self] in
+        let result: Result<String, Exception>
+        do {
+          result = .success(try Self.fileMD5(file))
+        } catch is CancellationError {
+          result = .failure(Exception(name: "Cancelled", description: "Operation was cancelled", code: "CANCELLED"))
+        } catch {
+          result = .failure(UnexpectedException(error))
+        }
+        self?.finishJob(jobId, with: result)
+      }
+      self.jobs[jobId] = .running(cancel: task.cancel, waiter: nil)
+    }
+    return jobId
+  }
+
+  private static func fileMD5(_ file: URL) throws -> String {
+    try Task.checkCancellation()
+    guard file.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
+    let source = file.resolvingSymlinksInPath()
+    guard try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+      throw POSIXError(.EINVAL)
+    }
+    let handle = try FileHandle(forReadingFrom: source)
+    defer { try? handle.close() }
+
+    var hash = Insecure.MD5()
+    while true {
+      try Task.checkCancellation()
+      let chunk = try autoreleasepool { try handle.read(upToCount: 1024 * 1024) }
+      guard let chunk, !chunk.isEmpty else { break }
+      hash.update(data: chunk)
+    }
+    try Task.checkCancellation()
+    return Data(hash.finalize()).base64EncodedString()
+  }
+
+  private func finishJob(_ jobId: String, with result: Result<String, Exception>) {
+    transferQueue.async {
+      guard case .running(_, let waiter) = self.jobs[jobId] else { return }
+      if let waiter {
+        self.jobs.removeValue(forKey: jobId)
+        waiter.settle(with: result)
+      } else {
+        self.jobs[jobId] = .finished(result)
+      }
+    }
+  }
+
   private func startTransfer(_ transfer: Transfer, url: URL, headers: [String: String]) -> String {
     let jobId = UUID().uuidString
     transferQueue.async {
       do {
         let (task, session) = try self.makeTransfer(jobId, transfer: transfer, url: url, headers: headers)
-        self.jobs[jobId] = .running(task, nil)
+        self.jobs[jobId] = .running(cancel: task.cancel, waiter: nil)
         task.resume()
         session.finishTasksAndInvalidate()
       } catch {
@@ -121,15 +182,7 @@ public final class NativeUtilModule: Module {
       ])
     }
     let finish: (Result<String, Exception>) -> Void = { [weak self] result in
-      self?.transferQueue.async { [weak self] in
-        guard let self, case .running(_, let waiter) = self.jobs[jobId] else { return }
-        if let waiter {
-          self.jobs.removeValue(forKey: jobId)
-          waiter.settle(with: result)
-        } else {
-          self.jobs[jobId] = .finished(result)
-        }
-      }
+      self?.finishJob(jobId, with: result)
     }
 
     switch transfer {

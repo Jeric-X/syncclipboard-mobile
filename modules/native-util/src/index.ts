@@ -337,10 +337,7 @@ export async function nativeCalculateFileHash(
  * 计算字符串内容的 MD5 并返回 Base64 编码（用于 Content-MD5 header）
  */
 export function nativeCalculateStringMD5Base64(data: string): string {
-  if (!NativeUtilModule?.calculateStringMD5Base64) {
-    throw new Error('NativeUtilModule is not available on this platform');
-  }
-  return NativeUtilModule.calculateStringMD5Base64(data);
+  return getNativeUtilModule().calculateStringMD5Base64(data);
 }
 
 /**
@@ -351,17 +348,14 @@ export async function nativeCalculateFileMD5Base64(
   fileUri: string,
   signal?: AbortSignal
 ): Promise<string> {
-  if (!NativeUtilModule?.startCalculateFileMD5Base64) {
-    throw new Error('NativeUtilModule is not available on this platform');
-  }
+  const nativeModule = getNativeUtilModule();
+  const jobId = nativeModule.startCalculateFileMD5Base64(fileUri);
 
-  const jobId = NativeUtilModule.startCalculateFileMD5Base64(fileUri);
-
-  const abortHandler = () => NativeUtilModule.cancelJob(jobId);
+  const abortHandler = () => nativeModule.cancelJob(jobId);
   signal?.addEventListener('abort', abortHandler);
 
   try {
-    const result = await NativeUtilModule.waitForJob(jobId);
+    const result = await nativeModule.waitForJob(jobId);
     return result;
   } catch (error) {
     if (
