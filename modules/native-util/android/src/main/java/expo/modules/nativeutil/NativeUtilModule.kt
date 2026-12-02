@@ -81,7 +81,6 @@ class NativeUtilModule : Module() {
     private val executor = Executors.newCachedThreadPool()
     private val cancelFlags = ConcurrentHashMap<String, AtomicBoolean>()
     private val transfers = AttachmentCalls()
-    private val downloadWriters = mutableMapOf<File, String>()
     private val pendingJobs = ConcurrentHashMap<String, CompletableFuture<Any>>()
     private val currentNetworkObserver = CurrentNetworkObserver {
         sendEvent(EVENT_NETWORK_CHANGED, mapOf("capturedAt" to System.currentTimeMillis().toDouble()))
@@ -836,7 +835,7 @@ class NativeUtilModule : Module() {
                 var partialFile: File? = null
                 try {
                     val path = resolveFilePath(fileUri)
-                    val file = File(path).canonicalFile
+                    val file = File(path)
                     val parentDir = file.parentFile
 
                     if (parentDir != null && !parentDir.exists()) {
@@ -847,21 +846,9 @@ class NativeUtilModule : Module() {
                         requireSuccess(response)
                         val body = checkNotNull(response.body)
                         val input = body.byteStream()
-                        val stream = synchronized(downloadWriters) {
-                            if (cancelFlag.get()) throw CancelledException()
-                            // 重用路径时让旧流继续引用其原文件，避免旧任务写入或删除新任务的结果。
-                            if (file in downloadWriters && file.exists() && !file.delete()) {
-                                throw IOException("Cannot replace active download")
-                            }
-                            file.outputStream().also {
-                                downloadWriters.put(file, jobId)?.let { previous ->
-                                    cancelFlags[previous]?.set(true)
-                                    transfers.cancel(previous)
-                                }
-                                partialFile = file
-                            }
-                        }
-                        stream.use { output ->
+                        if (cancelFlag.get()) throw CancelledException()
+                        file.outputStream().use { output ->
+                            partialFile = file
                             val buffer = ByteArray(UPLOAD_BUFFER_SIZE)
                             var read: Int
                             var bytesRead = 0L
@@ -902,23 +889,12 @@ class NativeUtilModule : Module() {
                         }
                     }
 
-                    synchronized(downloadWriters) {
-                        if (cancelFlag.get() || downloadWriters[file] != jobId) throw CancelledException()
-                        downloadWriters.remove(file)
-                    }
+                    if (cancelFlag.get()) throw CancelledException()
                     future.complete("success")
                 } catch (e: Exception) {
-                    synchronized(downloadWriters) {
-                        partialFile?.let { file ->
-                            if (downloadWriters[file] == jobId) {
-                                // 普通网络错误保留调用方的目标路径，和原有语义一致。
-                                if (cancelFlag.get()) file.delete()
-                                downloadWriters.remove(file)
-                            }
-                        }
-                    }
+                    if (cancelFlag.get()) partialFile?.delete()
                     future.complete(when {
-                        cancelFlag.get() || e is CancelledException -> CancelledException()
+                        cancelFlag.get() -> CancelledException()
                         e is HttpErrorException -> e
                         else -> DownloadErrorException(e.message ?: "Unknown error", e)
                     })
