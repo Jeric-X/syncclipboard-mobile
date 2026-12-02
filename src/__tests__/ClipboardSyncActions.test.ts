@@ -1,4 +1,5 @@
-import type { ClipboardContent } from '../types/clipboard';
+import { File } from 'expo-file-system';
+import { createHistoryItem, type ClipboardContent } from '../types/clipboard';
 import type { ProgressDetail } from '../types/progress';
 
 const mockDownloadData = jest.fn();
@@ -319,6 +320,66 @@ describe('当前剪贴板下载被新内容取代', () => {
       await download;
     }
   });
+
+  it.each([undefined, ''])(
+    '历史附件清除后，首页可以重新下载服务器上的无哈希附件（%p）',
+    async (profileHash) => {
+      const remote = { ...image, profileHash };
+      const downloaded = { ...image, profileHash: 'locally-calculated', fileUri: 'file:///a.png' };
+      remoteClipboardMonitor.publish(remote);
+      mockDownloadData.mockResolvedValue(downloaded);
+      await expect(downloadRemoteClipboard(remote)).resolves.toEqual(downloaded);
+
+      jest.mocked(clipboardSyncState.getState).mockReturnValueOnce({
+        ...clipboardSyncState.getState(),
+        remoteContent: { ...downloaded, fileUri: undefined },
+      });
+      await expect(downloadRemoteClipboard()).resolves.toEqual(downloaded);
+      expect(mockDownloadData).toHaveBeenCalledTimes(2);
+      expect(mockDownloadData.mock.calls[1][0]).toEqual(remote);
+      expect(historyService.getItem).toHaveBeenCalledWith(downloaded.profileHash);
+    }
+  );
+
+  it.each([false, true])(
+    '首页缓存命中时检查查找期间是否重新读取过无哈希附件（%p）',
+    async (readAgain) => {
+      const remote = { ...image, profileHash: undefined };
+      const cached = { ...image, fileUri: 'file:///cached.png', profileHash: 'old-file' };
+      remoteClipboardMonitor.publish(remote);
+      mockDownloadData.mockResolvedValueOnce(cached);
+      await downloadRemoteClipboard(remote);
+
+      const started = deferred<void>();
+      const release = deferred<void>();
+      jest.mocked(historyService.getItem).mockImplementationOnce(async () => {
+        started.resolve();
+        await release.promise;
+        return createHistoryItem({ ...cached, timestamp: 1 });
+      });
+      jest.mocked(clipboardSyncState.getState).mockReturnValueOnce({
+        ...clipboardSyncState.getState(),
+        remoteContent: { ...cached, fileUri: undefined },
+      });
+      const retry = downloadRemoteClipboard();
+      await started.promise;
+      if (readAgain) {
+        remoteClipboardMonitor.publish({ ...remote });
+        mockDownloadData.mockResolvedValueOnce({ ...image, profileHash: 'new-file' });
+      } else {
+        jest.mocked(File).mockImplementationOnce(() => ({ exists: true }) as File);
+      }
+      release.resolve();
+      if (readAgain) {
+        await expect(retry).resolves.toMatchObject({ profileHash: 'new-file' });
+        expect(mockDownloadData).toHaveBeenCalledTimes(2);
+      } else {
+        await expect(retry).resolves.toEqual(cached);
+        expect(clipboardSyncState.setRemoteContent).toHaveBeenLastCalledWith(cached);
+        expect(mockDownloadData).toHaveBeenCalledTimes(1);
+      }
+    }
+  );
 
   it('快捷下载新收到的无哈希附件不会借用上一项的哈希', async () => {
     mockGetClipboard.mockResolvedValueOnce({

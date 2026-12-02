@@ -113,7 +113,8 @@ class RemoteClipboardMonitor {
     if (!this.latest || changed) {
       this.latest?.controller.abort();
       this.latest = { content, controller: new AbortController() };
-    } else if (content.profileHash && !this.latest.content.profileHash) {
+    } else if (!this.latest.content.profileHash) {
+      // 无哈希时，保留本次读取的对象，不能用上次读取后本地算出的哈希证明文件相同。
       this.latest.content = content;
     }
     cancelDownloadIfChanged(content);

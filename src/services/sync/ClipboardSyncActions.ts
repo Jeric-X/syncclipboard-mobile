@@ -21,6 +21,9 @@ import {
   runRemoteDownload,
 } from './RemoteClipboardDownload';
 
+// 无哈希附件下载后的本地哈希仅对当时的远端内容有效。
+let localDownloadHash: { remote: ClipboardContent; hash: string } | undefined;
+
 const _uploadOp = new DedupedOperation<ClipboardContent, boolean, ProgressInfo>(isSameContent);
 
 /**
@@ -114,17 +117,32 @@ export async function downloadRemoteClipboard(
   const requested = content ?? clipboardSyncState.getState().remoteContent;
   if (!requested) return null;
 
+  // 首页卡片可能带有下载后本地计算的哈希，重下当前项时使用服务器发布的描述。
+  const latest = remoteClipboardMonitor.currentContent;
+  const target = !content && latest && matchesLatestRemote(latest, requested) ? latest : requested;
   return runRemoteDownload(
-    requested,
-    remoteClipboardMonitor.currentContent,
+    target,
+    latest,
     onProgress,
     signal,
     async (actualContent, sig, notify) => {
-      if (actualContent.profileHash) {
-        const item = await historyService.getItem(actualContent.profileHash);
+      const currentRead = () => latest === remoteClipboardMonitor.currentContent;
+      const cacheHash =
+        actualContent.profileHash ||
+        (currentRead() && localDownloadHash?.remote === latest
+          ? localDownloadHash?.hash
+          : undefined);
+      if (cacheHash) {
+        const item = await historyService.getItem(cacheHash);
         throwIfAborted(sig);
-        if (item?.fileUri && new File(item.fileUri).exists) {
-          return { ...actualContent, fileUri: item.fileUri };
+        if (
+          (actualContent.profileHash || currentRead()) &&
+          item?.fileUri &&
+          new File(item.fileUri).exists
+        ) {
+          const cached = { ...actualContent, profileHash: cacheHash, fileUri: item.fileUri };
+          clipboardSyncState.setRemoteContent(cached);
+          return cached;
         }
       }
 
@@ -141,6 +159,9 @@ export async function downloadRemoteClipboard(
           sig
         );
         throwIfAborted(sig);
+        if (!actualContent.profileHash && result.profileHash && latest && currentRead()) {
+          localDownloadHash = { remote: latest, hash: result.profileHash };
+        }
         clipboardSyncState.setState({ remoteContent: result });
 
         return result;
