@@ -25,6 +25,7 @@ import { updateForegroundNotification } from '../notification/ForegroundNotifica
 import { historyService } from '../history/HistoryService';
 import { localClipboard } from '../clipboard/LocalClipboard';
 import { calculateTextHash } from '../../utils/hash';
+import { SingletonTask, waitAsync } from '@/utils/async';
 import i18n from '@/i18n';
 import { logStartupPoint, getStartupElapsedMs } from '../StartupTiming';
 
@@ -32,16 +33,16 @@ const STARTUP_BASELINE_WINDOW_MS = 2_000;
 
 /** 判断下一次剪贴板内容是否应仅作为应用启动基线。 */
 function shouldUseStartupBaseline(
-  previousHash: string | null,
+  hadPreviousContent: boolean,
   direction: 'local' | 'remote'
 ): boolean {
   const appUptimeMs = getStartupElapsedMs();
   const useBaseline =
-    previousHash === null && appUptimeMs >= 0 && appUptimeMs < STARTUP_BASELINE_WINDOW_MS;
+    !hadPreviousContent && appUptimeMs >= 0 && appUptimeMs < STARTUP_BASELINE_WINDOW_MS;
   logStartupPoint(`${direction}.firstBaselineDecision`, {
     decisionUptimeMs: Math.round(appUptimeMs),
     windowMs: STARTUP_BASELINE_WINDOW_MS,
-    hadPreviousHash: previousHash !== null,
+    hadPreviousHash: hadPreviousContent,
     useBaseline,
     appState: AppState.currentState,
   });
@@ -50,8 +51,10 @@ function shouldUseStartupBaseline(
 
 class ClipboardChangedHandler {
   private static instance: ClipboardChangedHandler | null = null;
-  private lastRemoteProfileHash: string | null = null;
-  private lastHandledRemote: AbortSignal | undefined;
+  private readonly remoteChanges = new SingletonTask();
+  // undefined 表示尚未收到通知，null 表示启动基线已经结束。
+  private startupBaseline?: ClipboardContent | null;
+  private lastRemoteContent: ClipboardContent | null = null;
   private lastLocalProfileHash: string | null = null;
 
   private constructor() {}
@@ -64,7 +67,9 @@ class ClipboardChangedHandler {
   }
 
   resetLastRemoteProfileHash(): void {
-    this.lastRemoteProfileHash = null;
+    this.remoteChanges.cancel();
+    this.startupBaseline = undefined;
+    this.lastRemoteContent = null;
   }
 
   resetLastLocalProfileHash(): void {
@@ -72,12 +77,8 @@ class ClipboardChangedHandler {
   }
 
   resetHashes(): void {
-    this.lastRemoteProfileHash = null;
+    this.resetLastRemoteProfileHash();
     this.lastLocalProfileHash = null;
-  }
-
-  setLastRemoteProfileHash(hash: string): void {
-    this.lastRemoteProfileHash = hash;
   }
 
   setLastLocalProfileHash(hash: string): void {
@@ -85,56 +86,72 @@ class ClipboardChangedHandler {
   }
 
   async processRemoteClipboardContent(content: ClipboardContent): Promise<void> {
-    const signal = observeRemoteClipboard(content);
-    const isStartupBaseline = shouldUseStartupBaseline(this.lastRemoteProfileHash, 'remote');
-
-    if (!content.hasData && content.type === 'Text' && !content.profileHash && content.text) {
-      content.profileHash = await calculateTextHash(content.text);
-      if (signal.aborted) {
-        await historyService.addRemoteContent(content);
-        return;
-      }
+    const observed = observeRemoteClipboard(content);
+    if (this.startupBaseline === undefined) {
+      this.startupBaseline = shouldUseStartupBaseline(false, 'remote') ? content : null;
+    } else if (this.startupBaseline && !matchesLatestRemote(this.startupBaseline, content)) {
+      this.startupBaseline = null;
+    }
+    const baseline = this.startupBaseline !== null;
+    const needsHash =
+      !content.hasData && content.type === 'Text' && !content.profileHash && !!content.text;
+    const displayed = clipboardSyncState.getState().remoteContent;
+    const previewChanged = !displayed || !matchesLatestRemote(displayed, content);
+    if (
+      (displayed && previewChanged) ||
+      (this.lastRemoteContent && !matchesLatestRemote(this.lastRemoteContent, content))
+    ) {
+      this.lastRemoteContent = null;
     }
 
-    const currentHash = content.profileHash || content.text;
-
-    // 如果匹配刚上传的 hash，跳过处理
-    if (currentHash && currentHash === getJustUploadedHash()) {
-      console.log('[ClipboardChangedHandler] Ignoring remote content with hash:', currentHash);
-      // 清除刚上传 hash（只忽略一次）
-      clearJustUploadedHash();
-      // 更新 lastRemoteProfileHash，防止后续重复处理
-      this.lastHandledRemote = signal;
-      this.lastRemoteProfileHash = currentHash;
-      return;
-    }
-    clearJustUploadedHash();
-
-    // 仅在 hash 变化时更新 state，避免覆盖已下载的 fileUri 等状态
-    const stateRemote = clipboardSyncState.getState().remoteContent;
-    if (!stateRemote || !matchesLatestRemote(stateRemote, content)) {
+    // 捕获通知到达时的上传标记；缺少哈希时等内容身份确定后再消费。
+    const uploadedHash = getJustUploadedHash();
+    if (!needsHash) clearJustUploadedHash();
+    if (previewChanged && (content.profileHash || content.text) !== uploadedHash) {
       clipboardSyncState.setRemoteContent(content);
     }
 
-    if (currentHash === this.lastRemoteProfileHash && !this.lastHandledRemote?.aborted) return;
-    this.lastHandledRemote = signal;
-    this.lastRemoteProfileHash = currentHash;
+    try {
+      await this.remoteChanges.run(async (signal) => {
+        if (needsHash) {
+          const profileHash = await calculateTextHash(content.text);
+          if (signal.aborted) return;
+          content = { ...content, profileHash };
+          if (getJustUploadedHash() === uploadedHash) clearJustUploadedHash();
+        }
+        const currentHash = content.profileHash || content.text;
+        if (!currentHash || currentHash !== uploadedHash) {
+          if (this.lastRemoteContent && matchesLatestRemote(this.lastRemoteContent, content))
+            return;
+          await this.handleRemoteContent(content, signal, baseline);
+        }
+        if (!signal.aborted) this.lastRemoteContent = content;
+      }, observed);
+    } catch (error) {
+      if (!observed.aborted) throw error;
+    }
+  }
 
+  private async handleRemoteContent(
+    content: ClipboardContent,
+    signal: AbortSignal,
+    isStartupBaseline: boolean
+  ): Promise<void> {
     let fileUri: string | undefined;
 
     if (content.profileHash) {
       const addedItem = await historyService.addRemoteContent(content);
-      if (signal.aborted) return;
       fileUri = addedItem.fileUri;
     }
 
+    if (signal.aborted) return;
     const config = await configService.getConfig();
     if (signal.aborted) return;
     if (fileUri && !content.fileUri) {
       console.log('[ClipboardChangedHandler] Found existing file in history');
       content = { ...content, fileUri };
     } else if (content.hasData && content.fileName && content.fileSize !== undefined) {
-      const downloadedContent = await this.tryAutoDownload(content, config);
+      const downloadedContent = await this.tryAutoDownload(content, config, signal);
       if (signal.aborted || !downloadedContent) {
         return;
       }
@@ -150,7 +167,8 @@ class ClipboardChangedHandler {
 
   private async tryAutoDownload(
     content: ClipboardContent,
-    config: AppConfig
+    config: AppConfig,
+    signal: AbortSignal
   ): Promise<ClipboardContent | null> {
     const autoDownloadMaxSize = config?.autoDownloadMaxSize ?? 5 * 1024 * 1024;
 
@@ -162,7 +180,7 @@ class ClipboardChangedHandler {
     }
 
     try {
-      const result = await downloadRemoteClipboard(content);
+      const result = await waitAsync(downloadRemoteClipboard(content), signal);
       console.log('[ClipboardChangedHandler] Auto-download completed');
       return result;
     } catch (error) {
@@ -202,12 +220,14 @@ class ClipboardChangedHandler {
     }
 
     try {
-      const copied = await remoteClipboardWrites.run([signal], async () => {
-        if (remoteHash === this.lastLocalProfileHash) return false;
+      await remoteClipboardWrites.acquire(signal);
+      try {
+        if (signal.aborted || remoteHash === this.lastLocalProfileHash) return;
         await this.copyToLocalClipboard(content);
-        return true;
-      });
-      if (!copied || signal.aborted) return;
+      } finally {
+        remoteClipboardWrites.release();
+      }
+      if (signal.aborted) return;
       if (Platform.OS === 'android') {
         const preview = this.getContentPreview(content);
         updateForegroundNotification(false, preview);
@@ -234,7 +254,7 @@ class ClipboardChangedHandler {
   }
 
   async handleAutoUpload(content: ClipboardContent): Promise<void> {
-    const isStartupBaseline = shouldUseStartupBaseline(this.lastLocalProfileHash, 'local');
+    const isStartupBaseline = shouldUseStartupBaseline(this.lastLocalProfileHash !== null, 'local');
     const config = await configService.getConfig();
 
     const autoSync = config?.autoSync ?? false;

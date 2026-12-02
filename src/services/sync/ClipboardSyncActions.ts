@@ -202,9 +202,14 @@ export async function setLocalClipboardFromRemote(
     : content;
   throwIfAborted(current);
   if (finalContent && finalContent.type === 'Text') {
-    await remoteClipboardWrites.run(signal ? [current, signal] : [current], () =>
-      localClipboard.setClipboardContent(finalContent, true)
-    );
+    await remoteClipboardWrites.acquire(...(signal ? [current, signal] : [current]));
+    try {
+      throwIfAborted(current);
+      if (signal) throwIfAborted(signal);
+      await localClipboard.setClipboardContent(finalContent, true);
+    } finally {
+      remoteClipboardWrites.release();
+    }
     throwIfAborted(current);
     // 设置刚设置到本地剪贴板的 hash，防止 ClipboardMonitor 触发自动上传
     const hash = finalContent.profileHash || finalContent.text;

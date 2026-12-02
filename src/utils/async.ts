@@ -22,45 +22,91 @@ export function throwIfAborted(signal: AbortSignal): void {
   if (signal.aborted) throw abortError();
 }
 
-/** 可取消等待的异步信号量。操作完成后归还许可，或直接移交给下一个等待者。 */
+/** 等待并取得一个许可。持有者负责在 finally 中归还。 */
 export class AsyncSemaphore {
-  constructor(private available: number) {
-    if (!Number.isSafeInteger(available) || available < 1)
-      throw new RangeError('Expected a positive permit count');
-  }
   private readonly waiting = new Set<() => void>();
+  private available: number;
 
-  async run<T>(signals: readonly AbortSignal[], operation: () => Promise<T>): Promise<T> {
+  constructor(private readonly capacity: number) {
+    if (!Number.isSafeInteger(capacity) || capacity < 1)
+      throw new RangeError('Expected a positive permit count');
+    this.available = capacity;
+  }
+
+  async acquire(...signals: AbortSignal[]): Promise<void> {
     signals.forEach(throwIfAborted);
-    if (this.available === 0) {
-      await new Promise<void>((resolve, reject) => {
-        const enter = () => {
-          removeListeners();
-          resolve();
-        };
-        const cancel = () => {
-          removeListeners();
-          this.waiting.delete(enter);
-          reject(abortError());
-        };
-        const removeListeners = () =>
-          signals.forEach((s) => s.removeEventListener('abort', cancel));
-        this.waiting.add(enter);
-        signals.forEach((s) => s.addEventListener('abort', cancel));
-      });
-    } else {
+    if (this.available > 0) {
       this.available--;
+      return;
     }
+
+    await new Promise<void>((resolve, reject) => {
+      const removeListeners = () => signals.forEach((s) => s.removeEventListener('abort', cancel));
+      const enter = () => {
+        removeListeners();
+        resolve();
+      };
+      const cancel = () => {
+        this.waiting.delete(enter);
+        removeListeners();
+        reject(abortError());
+      };
+      this.waiting.add(enter);
+      signals.forEach((s) => s.addEventListener('abort', cancel));
+    });
+  }
+
+  release(): void {
+    const next = this.waiting.values().next();
+    if (!next.done) {
+      this.waiting.delete(next.value);
+      next.value();
+      return;
+    }
+    if (this.available === this.capacity) throw new Error('No permit to release');
+    this.available++;
+  }
+}
+
+/** 新调用取消上一轮。等待旧任务退出后，仅执行仍有效的调用。 */
+export class SingletonTask {
+  private readonly permit = new AsyncSemaphore(1);
+  private current?: AbortController;
+
+  cancel(): void {
+    const previous = this.current;
+    this.current = undefined;
+    previous?.abort();
+  }
+
+  /** 被取代时返回 undefined，调用方主动取消或任务失败时向上传递异常。 */
+  async run<T>(
+    operation: (signal: AbortSignal) => Promise<T>,
+    signal?: AbortSignal
+  ): Promise<T | undefined> {
+    if (signal) throwIfAborted(signal);
+    const previous = this.current;
+    const controller = new AbortController();
+    this.current = controller;
+    previous?.abort();
+    const cancel = () => controller.abort();
+    signal?.addEventListener('abort', cancel);
     try {
-      signals.forEach(throwIfAborted);
-      return await operation();
-    } finally {
-      const next = this.waiting.values().next();
-      if (next.done) this.available++;
-      else {
-        this.waiting.delete(next.value);
-        next.value();
+      await this.permit.acquire(controller.signal);
+      try {
+        throwIfAborted(controller.signal);
+        const result = await operation(controller.signal);
+        throwIfAborted(controller.signal);
+        return result;
+      } finally {
+        this.permit.release();
       }
+    } catch (error) {
+      if (signal?.aborted) throw abortError();
+      if (this.current === controller) throw error;
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+      if (this.current === controller) this.current = undefined;
     }
   }
 }

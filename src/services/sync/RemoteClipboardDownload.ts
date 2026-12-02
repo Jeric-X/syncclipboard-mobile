@@ -1,7 +1,6 @@
 import type { ClipboardContent } from '@/types/clipboard';
 import type { ProgressDetail } from '@/types/progress';
-import { DedupedOperation } from '@/utils/DedupedOperation';
-import { AsyncSemaphore, throwIfAborted } from '@/utils/async';
+import { AsyncSemaphore, SingletonTask, throwIfAborted } from '@/utils/async';
 
 /** 比较两个 ClipboardContent 是否代表相同内容（用于去重继承判断） */
 export function isSameContent(a: ClipboardContent, b: ClipboardContent): boolean {
@@ -20,7 +19,7 @@ function isSameRemoteContent(a: ClipboardContent, b: ClipboardContent): boolean 
   );
 }
 
-const downloadPermit = new AsyncSemaphore(1);
+const downloadTask = new SingletonTask();
 // 已提交的系统剪贴板写入不能撤回，新内容等待它结束后再写。
 export const remoteClipboardWrites = new AsyncSemaphore(1);
 
@@ -31,7 +30,8 @@ export interface RemoteClipboardSnapshot {
 
 interface ActiveDownload {
   content: ClipboardContent;
-  operation: DedupedOperation<true, ClipboardContent | null, ProgressDetail>;
+  progress: Set<(info: ProgressDetail) => void>;
+  result: Promise<ClipboardContent | undefined>;
 }
 
 let activeDownload: ActiveDownload | undefined;
@@ -68,9 +68,8 @@ export function observeRemoteClipboard(content: ClipboardContent): AbortSignal {
 }
 
 export function cancelRemoteDownload(): void {
-  const previous = activeDownload;
   activeDownload = undefined;
-  previous?.operation.abort();
+  downloadTask.cancel();
 }
 
 export async function runRemoteDownload(
@@ -88,18 +87,29 @@ export async function runRemoteDownload(
   const currentContent =
     !content.profileHash && observed?.content.profileHash ? observed.content : content;
   cancelDownloadIfChanged(currentContent);
-  const download = (activeDownload ??= {
-    content: currentContent,
-    operation: new DedupedOperation<true, ClipboardContent | null, ProgressDetail>(() => true),
-  });
-  return download.operation.execute(true, onProgress, signal, async (active, notify) => {
+  if (!activeDownload) {
+    const progress = new Set<(info: ProgressDetail) => void>();
+    const download: ActiveDownload = {
+      content: currentContent,
+      progress,
+      result: downloadTask.run(
+        (active) =>
+          run(download.content, active, (info) => {
+            progress.forEach((callback) => callback(info));
+          }),
+        signal
+      ),
+    };
+    activeDownload = download;
+    // 任务结束前，同内容调用者共用结果与进度。旧任务收尾不能清掉新任务。
     try {
-      return await downloadPermit.run([active], () => run(download.content, active, notify));
-    } catch (error) {
-      if (active.aborted && !signal?.aborted) return null;
-      throw error;
+      if (onProgress) progress.add(onProgress);
+      return (await download.result) ?? null;
     } finally {
       if (activeDownload === download) activeDownload = undefined;
     }
-  });
+  }
+
+  if (onProgress) activeDownload.progress.add(onProgress);
+  return (await activeDownload.result) ?? null;
 }

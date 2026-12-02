@@ -72,9 +72,11 @@ import {
 } from '../services/sync/ClipboardSyncActions';
 import { getClipboardChangedHandler } from '../services/sync/ClipboardChangedHandler';
 import { observeRemoteClipboard } from '../services/sync/RemoteClipboardDownload';
-import { waitAsync } from '../utils/async';
+import { AsyncSemaphore, waitAsync } from '../utils/async';
 import { clipboardSyncState } from '../services/sync/SyncState';
 import { localClipboard } from '../services/clipboard/LocalClipboard';
+import { historyService } from '../services/history/HistoryService';
+import * as startupClock from '../services/StartupTiming';
 import { DEFAULT_APP_CONFIG } from '../types/storage';
 import { configService } from '../services/ConfigService';
 import { networkAutoSwitchService } from '../services/NetworkAutoSwitchService';
@@ -160,13 +162,15 @@ describe('当前剪贴板下载被新内容取代', () => {
     jest.clearAllMocks();
     observeRemoteClipboard(image);
     handler.resetHashes();
-    handler.setLastRemoteProfileHash('previous');
+    jest.spyOn(startupClock, 'getStartupElapsedMs').mockReturnValue(3000);
     jest.mocked(configService.getActiveServer).mockResolvedValue({
       id: 'server',
       type: 'syncclipboard',
       url: 'https://example.com',
     });
   });
+
+  afterEach(() => jest.restoreAllMocks());
 
   it.each([true, false])(
     '文本到达立即取消图片，迟到结果不能覆盖文本（自动复制 %s）',
@@ -308,6 +312,52 @@ describe('当前剪贴板下载被新内容取代', () => {
     expect(mockDownloadData).toHaveBeenCalledTimes(1);
   });
 
+  it('A 收尾时 B 被 C 取代，立即显示 C，只执行 A 和 C', async () => {
+    jest
+      .mocked(configService.getConfig)
+      .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
+    const started = deferred<void>();
+    const release = deferred<void>();
+    const recorded: string[] = [];
+    const history = jest.spyOn(historyService, 'addRemoteContent');
+    const add = history.getMockImplementation()!;
+    history.mockImplementation(async (item) => {
+      recorded.push(item.text);
+      if (item.text === 'A') {
+        started.resolve();
+        await release.promise;
+      }
+      return add(item);
+    });
+    const handle = (value: string) =>
+      handler.processRemoteClipboardContent({
+        ...text,
+        text: value,
+        profileHash: value,
+      });
+    const first = handle('A');
+    await started.promise;
+    const middle = handle('B');
+    const latest = handle('C');
+    try {
+      await new Promise<void>((done) => setImmediate(done));
+      expect(recorded).toEqual(['A']);
+      expect(clipboardSyncState.setRemoteContent).toHaveBeenLastCalledWith(
+        expect.objectContaining({ text: 'C' })
+      );
+    } finally {
+      release.resolve();
+      await Promise.all([first, middle, latest]);
+      history.mockImplementation(add);
+    }
+    expect(recorded).toEqual(['A', 'C']);
+    expect(localClipboard.setClipboardContent).toHaveBeenCalledTimes(1);
+    expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(
+      expect.objectContaining({ text: 'C' }),
+      true
+    );
+  });
+
   it('已开始写剪贴板的旧操作先收尾，新文本最后写入', async () => {
     jest
       .mocked(configService.getConfig)
@@ -399,5 +449,29 @@ describe('waitAsync', () => {
       name: 'AbortError',
     });
     task.resolve();
+  });
+});
+
+describe('AsyncSemaphore', () => {
+  it('两个许可可同时持有，主动取消一个等待者后，其余等待者均可取得许可', async () => {
+    const semaphore = new AsyncSemaphore(2);
+    await semaphore.acquire();
+    await semaphore.acquire();
+    const controller = new AbortController();
+    const cancelled = semaphore.acquire(controller.signal);
+    const entered: string[] = [];
+    const b = semaphore.acquire().then(() => entered.push('B'));
+    const c = semaphore.acquire().then(() => entered.push('C'));
+    controller.abort();
+    await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+    expect(entered).toEqual([]);
+    semaphore.release();
+    await b;
+    expect(entered).toEqual(['B']);
+    semaphore.release();
+    await c;
+    expect(entered).toEqual(['B', 'C']);
+    semaphore.release();
+    semaphore.release();
   });
 });
