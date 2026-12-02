@@ -66,10 +66,7 @@ jest.mock('../services/clipboard/LocalClipboard', () => ({
 
 import { downloadRemoteClipboard, setRemoteClipboard } from '../services/sync/ClipboardSyncActions';
 import { getClipboardChangedHandler } from '../services/sync/ClipboardChangedHandler';
-import {
-  observeRemoteClipboard,
-  getHistoryDownloadSignals,
-} from '../services/sync/RemoteClipboardDownload';
+import { observeRemoteClipboard } from '../services/sync/RemoteClipboardDownload';
 import { waitAsync } from '../utils/async';
 import { clipboardSyncState } from '../services/sync/SyncState';
 import { localClipboard } from '../services/clipboard/LocalClipboard';
@@ -218,31 +215,6 @@ describe('当前剪贴板下载被新内容取代', () => {
     await expect(downloadRemoteClipboard({ ...attachment })).resolves.toBeNull();
     finished.resolve(attachment);
     await expect(download).resolves.toBeNull();
-  });
-
-  it('复用已有历史附件传输时，远端变更立即释放剪贴板下载许可', async () => {
-    const started = deferred<AbortSignal>();
-    const finished = deferred<ClipboardContent>();
-    mockDownloadData
-      .mockImplementationOnce((_content, _progress, signal) => {
-        const { transfer, superseded } = getHistoryDownloadSignals(signal);
-        started.resolve(transfer!);
-        return waitAsync(finished.promise, superseded);
-      })
-      .mockImplementationOnce(async (content) => content);
-    const first = downloadRemoteClipboard(image);
-    const historySignal = await started.promise;
-    try {
-      observeRemoteClipboard(text);
-      await expect(first).resolves.toBeNull();
-      expect(historySignal.aborted).toBe(false);
-      const latest = { ...image, profileHash: 'new-image' };
-      observeRemoteClipboard(latest);
-      await expect(downloadRemoteClipboard(latest)).resolves.toEqual(latest);
-    } finally {
-      finished.resolve(image);
-      await expect(finished.promise).resolves.toBe(image);
-    }
   });
 
   it('已开始写剪贴板的旧操作先收尾，新文本最后写入', async () => {

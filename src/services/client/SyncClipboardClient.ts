@@ -1,6 +1,4 @@
 import type { ServerConfig } from '@/types/api';
-import { waitAsync, throwIfAborted } from '@/utils/async';
-import { getHistoryDownloadSignals } from '../sync/RemoteClipboardDownload';
 import { waitForHistoryTransfer } from '../history/historySyncReadiness';
 import type { ClipboardContent } from '@/types/clipboard';
 import { getHistoryTransferQueue, type ProgressCallback } from '../history/HistoryTransferQueue';
@@ -28,14 +26,7 @@ export async function downloadForSyncClipboard(
   }
 
   await waitForHistoryTransfer(server, signal);
-  if (signal) throwIfAborted(signal);
-  const { transfer, superseded } = getHistoryDownloadSignals(signal);
-  const download = getHistoryTransferQueue().executeImmediateDownload(
-    remoteContent,
-    progress,
-    transfer
-  );
-  return waitAsync(download, superseded);
+  return await getHistoryTransferQueue().executeImmediateDownload(remoteContent, progress, signal);
 }
 
 export async function uploadForSyncClipboard(

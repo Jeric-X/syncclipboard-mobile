@@ -1,7 +1,6 @@
 import type { ClipboardContent } from '@/types/clipboard';
 import type { ProgressDetail } from '@/types/progress';
 import { DedupedOperation } from '@/utils/DedupedOperation';
-
 import { AsyncSemaphore, throwIfAborted } from '@/utils/async';
 
 /** 比较两个 ClipboardContent 是否代表相同内容（用于去重继承判断） */
@@ -19,18 +18,6 @@ export function isSameRemoteContent(a: ClipboardContent, b: ClipboardContent): b
     a.hasData === b.hasData &&
     (!a.hasData || (a.fileName === b.fileName && a.fileSize === b.fileSize))
   );
-}
-
-interface HistoryDownloadSignals {
-  transfer?: AbortSignal;
-  superseded?: AbortSignal;
-}
-
-const historyDownloadSignals = new WeakMap<AbortSignal, HistoryDownloadSignals>();
-
-/** 用户取消可中止传输，远端换项只结束当前剪贴板对历史附件的等待。 */
-export function getHistoryDownloadSignals(signal?: AbortSignal): HistoryDownloadSignals {
-  return (signal && historyDownloadSignals.get(signal)) ?? { transfer: signal };
 }
 
 const downloadPermit = new AsyncSemaphore(1);
@@ -91,20 +78,11 @@ export async function runRemoteDownload(
   const current = getRemoteSnapshotSignal(content);
   if (current.aborted) return null;
   return downloads.execute(content, onProgress, signal, async (active, notify) => {
-    const historyTransfer = new AbortController();
-    const cancelHistoryTransfer = () => {
-      if (!current.aborted) historyTransfer.abort();
-    };
-    active.addEventListener('abort', cancelHistoryTransfer);
-    historyDownloadSignals.set(active, { transfer: historyTransfer.signal, superseded: current });
     try {
       return await downloadPermit.run([active], () => run(active, notify));
     } catch (error) {
       if (active.aborted && !signal?.aborted) return null;
       throw error;
-    } finally {
-      active.removeEventListener('abort', cancelHistoryTransfer);
-      historyDownloadSignals.delete(active);
     }
   });
 }
