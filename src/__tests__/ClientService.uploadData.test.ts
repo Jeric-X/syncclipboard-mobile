@@ -8,7 +8,7 @@ jest.mock('@/services/ConfigService', () => ({
 }));
 
 jest.mock('@/services/ClientFactory', () => ({
-  getAPIClient: jest.fn(),
+  createClientFromConfig: () => mockAPI,
 }));
 
 jest.mock('@/services/client/StorageClient', () => ({
@@ -21,13 +21,16 @@ jest.mock('@/services/client/SyncClipboardClient', () => ({
   uploadForSyncClipboard: jest.fn(),
 }));
 
-import { getClientService } from '@/services/client/ClientService';
+import { ClientService } from '@/services/client/ClientService';
+import { ClipboardSyncSession } from '@/services/sync/ClipboardSyncSession';
 import { configService } from '@/services/ConfigService';
 import { HistoryAPINotInitializedError } from '@/errors';
 import { downloadForStorage } from '@/services/client/StorageClient';
 import { uploadForStorage } from '@/services/client/StorageClient';
 import { downloadForSyncClipboard } from '@/services/client/SyncClipboardClient';
 import { uploadForSyncClipboard } from '@/services/client/SyncClipboardClient';
+
+const mockAPI = { putClipboard: jest.fn() };
 
 describe('ClientService.uploadData', () => {
   const mockConfigService = configService as jest.Mocked<typeof configService>;
@@ -80,39 +83,40 @@ describe('ClientService.uploadData', () => {
     mockUploadForSyncClipboard.mockRejectedValue(historyApiError);
     mockUploadForStorage.mockResolvedValue(undefined);
 
-    mockConfigService.getActiveServer.mockResolvedValue({
-      type: 'syncclipboard',
-      url: 'https://sync.example.com',
-    });
     mockConfigService.getConfig.mockResolvedValue({ enableHistorySync: false } as never);
 
-    await expect(getClientService().uploadData(content)).resolves.not.toThrow();
+    await expect(
+      new ClientService(new ClipboardSyncSession(server)).uploadData(content)
+    ).resolves.not.toThrow();
     expect(mockUploadForStorage).toHaveBeenCalledTimes(1);
     expect(mockUploadForSyncClipboard).not.toHaveBeenCalled();
   });
 
-  it('should use uploadForStorage when server is syncclipboard and history sync is disabled', async () => {
-    mockConfigService.getActiveServer.mockResolvedValue({
-      type: 'syncclipboard',
-      url: 'https://sync.example.com',
+  it('切服发生在附件上传期间时，迟到的上传不能发布剪贴板元数据', async () => {
+    const session = new ClipboardSyncSession({ type: 'webdav', url: 'https://a.example' });
+    mockUploadForStorage.mockImplementationOnce(async () => {
+      session.cancel();
     });
+    await expect(new ClientService(session).setRemoteClipboard(content)).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(mockAPI.putClipboard).not.toHaveBeenCalled();
+  });
+
+  it('should use uploadForStorage when server is syncclipboard and history sync is disabled', async () => {
     mockConfigService.getConfig.mockResolvedValue({ enableHistorySync: false } as never);
 
-    await getClientService().uploadData(content);
+    await new ClientService(new ClipboardSyncSession(server)).uploadData(content);
 
     expect(mockUploadForStorage).toHaveBeenCalledTimes(1);
-    expect(mockUploadForStorage).toHaveBeenCalledWith(content, undefined, undefined);
+    expect(mockUploadForStorage).toHaveBeenCalledWith(content, mockAPI, undefined, undefined);
     expect(mockUploadForSyncClipboard).not.toHaveBeenCalled();
   });
 
   it('should use uploadForSyncClipboard when server is syncclipboard and history sync is enabled', async () => {
-    mockConfigService.getActiveServer.mockResolvedValue({
-      type: 'syncclipboard',
-      url: 'https://sync.example.com',
-    });
     mockConfigService.getConfig.mockResolvedValue({ enableHistorySync: true } as never);
 
-    await getClientService().uploadData(content);
+    await new ClientService(new ClipboardSyncSession(server)).uploadData(content);
 
     expect(mockUploadForSyncClipboard).toHaveBeenCalledTimes(1);
     expect(mockUploadForSyncClipboard).toHaveBeenCalledWith(content, server, undefined, undefined);
@@ -167,32 +171,34 @@ describe('ClientService.downloadData', () => {
     mockDownloadForSyncClipboard.mockRejectedValue(historyApiError);
     mockDownloadForStorage.mockResolvedValue(downloadedContent);
 
-    mockConfigService.getActiveServer.mockResolvedValue(server);
     mockConfigService.getConfig.mockResolvedValue({ enableHistorySync: false } as never);
 
-    await expect(getClientService().downloadData(remoteContent)).resolves.toEqual(
-      downloadedContent
-    );
+    await expect(
+      new ClientService(new ClipboardSyncSession(server)).downloadData(remoteContent)
+    ).resolves.toEqual(downloadedContent);
     expect(mockDownloadForStorage).toHaveBeenCalledTimes(1);
     expect(mockDownloadForSyncClipboard).not.toHaveBeenCalled();
   });
 
   it('should use downloadForStorage when server is syncclipboard and history sync is disabled', async () => {
-    mockConfigService.getActiveServer.mockResolvedValue(server);
     mockConfigService.getConfig.mockResolvedValue({ enableHistorySync: false } as never);
 
-    await getClientService().downloadData(remoteContent);
+    await new ClientService(new ClipboardSyncSession(server)).downloadData(remoteContent);
 
     expect(mockDownloadForStorage).toHaveBeenCalledTimes(1);
-    expect(mockDownloadForStorage).toHaveBeenCalledWith(remoteContent, undefined, undefined);
+    expect(mockDownloadForStorage).toHaveBeenCalledWith(
+      remoteContent,
+      mockAPI,
+      undefined,
+      undefined
+    );
     expect(mockDownloadForSyncClipboard).not.toHaveBeenCalled();
   });
 
   it('should use downloadForSyncClipboard when server is syncclipboard and history sync is enabled', async () => {
-    mockConfigService.getActiveServer.mockResolvedValue(server);
     mockConfigService.getConfig.mockResolvedValue({ enableHistorySync: true } as never);
 
-    await getClientService().downloadData(remoteContent);
+    await new ClientService(new ClipboardSyncSession(server)).downloadData(remoteContent);
 
     expect(mockDownloadForSyncClipboard).toHaveBeenCalledTimes(1);
     expect(mockDownloadForSyncClipboard).toHaveBeenCalledWith(

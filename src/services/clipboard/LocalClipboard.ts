@@ -3,6 +3,8 @@
  * 剪贴板管理器 - 处理剪贴板读写操作
  */
 
+import { throwIfAborted } from '@/utils/abort';
+
 import * as Clipboard from 'expo-clipboard';
 import * as ClipboardProxy from '@/utils/clipboardProxy';
 import * as FileSystem from 'expo-file-system';
@@ -335,7 +337,10 @@ export class LocalClipboard {
     await this.setClipboardContent({ type: 'Text', text, hasData: false });
   }
 
-  async setTextContent(content: ClipboardContent): Promise<ClipboardContent | undefined> {
+  async setTextContent(
+    content: ClipboardContent,
+    signal?: AbortSignal
+  ): Promise<ClipboardContent | undefined> {
     try {
       let text = content.text;
       let readFullText = false;
@@ -357,6 +362,7 @@ export class LocalClipboard {
       if (isTextInvalid(text)) {
         return;
       }
+      throwIfAborted(signal);
       if ((await Clipboard.setStringAsync(text!)) === false)
         throw new Error(i18n.t('clipboard.copyFailed'));
       if (content.profileHash && (!content.hasData || readFullText)) return content;
@@ -413,25 +419,31 @@ export class LocalClipboard {
    * 设置剪贴板内容。写入期间自动暂停剪贴板监听，完成后恢复并立即触发一次检查。
    * 写入失败时直接抛出异常，由调用方处理。
    */
-  async setClipboardContent(content: ClipboardContent, isFromRemote = false): Promise<void> {
+  async setClipboardContent(
+    content: ClipboardContent,
+    isFromRemote = false,
+    signal?: AbortSignal
+  ): Promise<void> {
     let written: ClipboardContent | undefined;
     await this.copyLifecycleCallbacks?.onBeforeCopy();
     try {
+      throwIfAborted(signal);
       switch (content.type) {
         case 'Text':
-          written = await this.setTextContent(content);
+          written = await this.setTextContent(content, signal);
           break;
 
         case 'Image':
           if (content.fileUri) {
             // 旧记录可能没有文件字节哈希；恢复监听前补齐，使读回图片能沿用原记录身份。
-            const localClipboardHash = await calculateFileHash(content.fileUri);
+            const localClipboardHash = await calculateFileHash(content.fileUri, signal);
             if (content.profileHash) {
               const item = await historyStorage.getItem(content.profileHash);
               if (item && item.localClipboardHash !== localClipboardHash) {
                 await historyStorage.updateItem(content.profileHash, { localClipboardHash });
               }
             }
+            throwIfAborted(signal);
             await this.setImageContent(content.fileUri);
             this.lastCopiedImage = content.profileHash
               ? { profileHash: content.profileHash, localClipboardHash }

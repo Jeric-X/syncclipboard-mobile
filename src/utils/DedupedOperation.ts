@@ -63,7 +63,7 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
     this._promise = (async () => {
       try {
         return await run(controller.signal, (info: TProgress) => {
-          this._callbacks.forEach((cb) => cb(info));
+          if (!controller.signal.aborted) this._callbacks.forEach((cb) => cb(info));
         });
       } finally {
         if (onExternalAbort && externalSignal) {

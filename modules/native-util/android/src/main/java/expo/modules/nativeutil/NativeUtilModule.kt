@@ -10,7 +10,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
-import android.system.Os
 import android.webkit.MimeTypeMap
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
@@ -430,10 +429,6 @@ class NativeUtilModule : Module() {
             }
 
             return@Function jobId
-        }
-
-        Function("replaceFile") { srcUri: String, destUri: String ->
-            Os.rename(resolveFilePath(srcUri), resolveFilePath(destUri))
         }
 
         AsyncFunction("copyFile") { srcUri: String, destUri: String, promise: Promise ->

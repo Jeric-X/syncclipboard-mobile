@@ -24,18 +24,15 @@ jest.mock('../utils/clipboard/convert', () => ({
   }),
   historyItemToDto: jest.fn(),
 }));
-let mockNextId = 0;
-const mockMove = jest.fn();
-jest.mock('native-util', () => ({ nativeReplaceFile: (...args: string[]) => mockMove(...args) }));
-jest.mock('expo-crypto', () => ({ randomUUID: () => String(++mockNextId) }));
 jest.mock('expo-file-system', () => ({
-  Paths: { document: { uri: 'file://documents' } },
+  Paths: { cache: { uri: 'file://cache' } },
   Directory: jest.fn((dir: { uri: string }, name: string) => ({
     uri: `${dir.uri}/${name}`,
     create: jest.fn(),
   })),
   File: jest.fn((dir: { uri: string } | string, name?: string) => ({
     uri: typeof dir === 'string' ? dir : `${dir.uri}/${name}`,
+    move: jest.fn(),
   })),
 }));
 
@@ -186,7 +183,7 @@ it('keeps early image downloads pending until the history API is bound, then dra
 it('downloaded images retain a byte hash in storage and returned content', async () => {
   const { result } = await download(12, { bytesTransferred: 12, totalBytes: 12, progress: 1 });
   expect(calculateFileHash).toHaveBeenCalledWith(
-    expect.stringContaining('file://documents/.history-downloads/'),
+    'file://cache/syncclipboard-download.part',
     expect.any(AbortSignal)
   );
   expect(mockStorage.updateItem).toHaveBeenCalledWith(
@@ -271,7 +268,7 @@ it('rejects a stale API obtained before enqueue even after switching back to the
   expect(queue.getPendingCount()).toBe(0);
 });
 
-it('publishes a replacement while the cancelled native writer is stalled', async () => {
+it('同一路径的替换下载等旧写入退出后再开始', async () => {
   const content: ClipboardContent = { type: 'File', profileHash: 'hash', text: 'd', hasData: true };
   mockStorage.getItem.mockResolvedValue(content);
   const queue = new HistoryTransferQueue();
@@ -291,14 +288,21 @@ it('publishes a replacement while the cancelled native writer is stalled', async
   expect(first.downloadData).toHaveBeenCalledTimes(1);
   queue.setHistoryAPI(second as unknown as IHistoryAPI);
   await expect(old).rejects.toMatchObject({ name: 'AbortError' });
+  const waitingController = new AbortController();
+  const cancelledWaiter = queue.executeImmediateDownload(
+    content,
+    undefined,
+    waitingController.signal
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  waitingController.abort();
+  await expect(cancelledWaiter).rejects.toMatchObject({ name: 'AbortError' });
   const current = queue.executeImmediateDownload(content);
   await new Promise((resolve) => setImmediate(resolve));
-  expect(second.downloadData).toHaveBeenCalledTimes(1);
-  expect(second.downloadData.mock.calls[0][1]).not.toBe(first.downloadData.mock.calls[0][1]);
-  await expect(current).resolves.toMatchObject({ fileUri: 'file://history/data' });
+  expect(second.downloadData).not.toHaveBeenCalled();
   finish();
-  await new Promise((resolve) => setImmediate(resolve));
-  expect(mockMove).toHaveBeenCalledTimes(1);
+  await expect(current).resolves.toMatchObject({ fileUri: 'file://history/data' });
+  expect(second.downloadData.mock.calls[0][1]).toBe(first.downloadData.mock.calls[0][1]);
   expect(mockStorage.updateItem).toHaveBeenCalledTimes(1);
 });
 

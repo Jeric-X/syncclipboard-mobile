@@ -1,3 +1,4 @@
+import { configService } from '../services/ConfigService';
 import { historyService } from '../services/history/HistoryService';
 import { createHistoryItem } from '../types/clipboard';
 import {
@@ -28,6 +29,7 @@ jest.mock('../storage/ConfigStorage', () => ({
 }));
 jest.mock('../services/ConfigService', () => ({
   configService: {
+    subscribe: jest.fn(() => jest.fn()),
     getActiveServer: () => mockServer,
     getConfig: () => ({ enableHistorySync: true, servers: [mockServer], activeServerIndex: 0 }),
   },
@@ -388,4 +390,16 @@ test('download readiness survives failed initialization and only notifies after 
   } finally {
     unsubscribe();
   }
+});
+
+test('配置切服立即取消旧的历史绑定，无需等任务协调器重新运行', async () => {
+  const service = getHistorySyncService();
+  await service.ensureInitialized(mockServer);
+  const old = service.bindingSignal;
+  const changed = jest.mocked(configService.subscribe).mock.lastCall![0];
+  const next = { ...mockServer, id: 'new', url: 'https://new.test' };
+  changed({ servers: [next], activeServerIndex: 0, enableHistorySync: true } as never);
+  expect(old.aborted).toBe(true);
+  expect(service.getBoundAPI(mockServer)).toBeNull();
+  expect(mockQueue.setHistoryAPI).toHaveBeenLastCalledWith(null);
 });

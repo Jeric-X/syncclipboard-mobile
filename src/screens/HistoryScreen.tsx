@@ -3,6 +3,8 @@
  * 历史记录页面 - 显示剪贴板历史记录
  */
 
+import { submitHistoryTransfer } from '@/services/history/historyTransferRequests';
+
 import React, { useEffect, useState, useCallback, useMemo, useRef, useLayoutEffect } from 'react';
 import {
   View,
@@ -52,11 +54,7 @@ import { createContentFromFile } from '@/utils/clipboard/clipboardContentUtils';
 import { isHistorySyncEnabled } from '@/utils/config';
 import { updateScopedSelection } from '@/utils/historySelection';
 import { getHistorySyncService } from '@/services/history/HistorySyncService';
-import {
-  getReadyHistorySyncService,
-  getReadyHistoryBinding,
-} from '@/services/history/historySyncReadiness';
-import { getHistoryTransferQueue } from '@/services/history/HistoryTransferQueue';
+import { getReadyHistorySyncService } from '@/services/history/historySyncReadiness';
 import { getProfileId } from '@/utils/clipboard/profileId';
 import { File } from 'expo-file-system';
 
@@ -821,19 +819,13 @@ export function HistoryScreen() {
   const submitTransfer = useCallback(
     async (item: HistoryItem, direction: 'upload' | 'download') => {
       try {
-        const binding = await getReadyHistoryBinding();
-        if (!binding) {
-          showMessage(t('history.syncNotEnabled'), 'error');
-          return;
-        }
         if (direction === 'upload' && item.fileUri && !new File(item.fileUri).exists) {
           showMessage(t('history.localFileNotFound'), 'error');
           return;
         }
-        const queue = getHistoryTransferQueue();
         const profileId = getProfileId(item.type, item.profileHash);
-        if (direction === 'upload') await queue.addUploadTask(profileId, binding.api);
-        else await queue.addDownloadTask(profileId, binding.api);
+        if (!(await submitHistoryTransfer(profileId, direction)))
+          showMessage(t('history.syncNotEnabled'), 'error');
       } catch (error) {
         if (error instanceof Error && error.name === 'AbortError') return;
         showMessage(

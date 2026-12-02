@@ -9,9 +9,8 @@ import { HistoryStorage } from '../../storage/HistoryStorage';
 import { HistorySyncStatus, type ClipboardContent, isLocalFileReady } from '@/types/clipboard';
 import { getHistoryFileDir } from '@/utils/fileStorage';
 import { historyItemToContent, historyItemToDto } from '@/utils/clipboard/convert';
-import { Directory, File, Paths } from 'expo-file-system';
-import { randomUUID } from 'expo-crypto';
-import { nativeReplaceFile } from 'native-util';
+import { File } from 'expo-file-system';
+import { publishDownloadedAttachment, withDownloadedAttachment } from '../sync/attachmentDownload';
 import { calculateFileHash } from '@/utils/hash';
 import type { ProgressDetail } from '@/types/progress';
 import { getProfileId, parseProfileId } from '@/utils/clipboard/profileId';
@@ -22,17 +21,6 @@ function transferAborted() {
 
 function checkTransfer(signal: AbortSignal) {
   if (signal.aborted) throw transferAborted();
-}
-
-let downloadStagingDirectory: Directory | undefined;
-
-/** 历史附件与暂存区同在应用文档卷；冷启动后清理未发布的文件。 */
-function createDownloadStagingFile(): File {
-  const directory = downloadStagingDirectory ?? new Directory(Paths.document, '.history-downloads');
-  if (!downloadStagingDirectory && directory.exists) directory.delete();
-  if (!directory.exists) directory.create();
-  downloadStagingDirectory = directory;
-  return new File(directory, randomUUID());
 }
 
 export type TransferType = 'upload' | 'download';
@@ -517,61 +505,67 @@ export class HistoryTransferQueue {
     console.log(`[HistoryTransferQueue] Destination directory: ${historyDir.uri}`);
     console.log(`[HistoryTransferQueue] Destination file: ${destinationUri}`);
 
-    const staged = createDownloadStagingFile();
-    const stagedUri = staged.uri;
-    let localClipboardHash = item.localClipboardHash;
-    try {
-      checkTransfer(task.abortController.signal);
-      await api.downloadData(task.profileId, stagedUri, task.abortController.signal, (info) => {
-        if (task.abortController.signal.aborted) return;
-        task.bytesTransferred = info.bytesTransferred;
-        // 优先使用响应长度；未提供有效长度时，用历史记录的文件大小兜底。
-        const totalBytes =
-          Number.isFinite(info.totalBytes) && info.totalBytes > 0
-            ? info.totalBytes
-            : (item.size ?? 0);
-        task.totalBytes = Number.isFinite(totalBytes) && totalBytes > 0 ? totalBytes : 0;
-        task.progress =
-          task.totalBytes > 0
-            ? Math.min(
-                100,
-                Math.max(0, Math.round((info.bytesTransferred / task.totalBytes) * 100))
-              )
-            : -1;
-        this.notifyStatusChanged(task);
+    const signal = task.abortController.signal;
+    return withDownloadedAttachment(
+      signal,
+      (uri) =>
+        api.downloadData(task.profileId, uri, signal, (info) => {
+          if (task.abortController.signal.aborted) return;
+          task.bytesTransferred = info.bytesTransferred;
+          // 优先使用响应长度；未提供有效长度时，用历史记录的文件大小兜底。
+          const totalBytes =
+            Number.isFinite(info.totalBytes) && info.totalBytes > 0
+              ? info.totalBytes
+              : (item.size ?? 0);
+          task.totalBytes = Number.isFinite(totalBytes) && totalBytes > 0 ? totalBytes : 0;
+          task.progress =
+            task.totalBytes > 0
+              ? Math.min(
+                  100,
+                  Math.max(0, Math.round((info.bytesTransferred / task.totalBytes) * 100))
+                )
+              : -1;
+          this.notifyStatusChanged(task);
 
-        if (task.externalProgressReporter) {
-          task.externalProgressReporter({
-            progress: task.progress >= 0 ? task.progress / 100 : -1,
-            bytesTransferred: task.bytesTransferred,
-            totalBytes: task.totalBytes || 0,
-          });
-        }
-      });
-      checkTransfer(task.abortController.signal);
-      if (item.type === 'Image')
-        localClipboardHash = await calculateFileHash(stagedUri, task.abortController.signal);
-      checkTransfer(task.abortController.signal);
-      nativeReplaceFile(stagedUri, destinationUri);
-    } finally {
-      if (staged.exists) staged.delete();
-    }
-    await this.historyStorage.updateItem(
-      parsed.hash,
-      {
-        fileUri: destinationUri,
-        localClipboardHash,
-      },
-      task.abortController.signal
+          if (task.externalProgressReporter) {
+            task.externalProgressReporter({
+              progress: task.progress >= 0 ? task.progress / 100 : -1,
+              bytesTransferred: task.bytesTransferred,
+              totalBytes: task.totalBytes || 0,
+            });
+          }
+        }),
+      async (file) => {
+        const localClipboardHash =
+          item.type === 'Image'
+            ? await calculateFileHash(file.uri, signal)
+            : item.localClipboardHash;
+        checkTransfer(signal);
+        // 目标由内容标识确定，已有的完整文件可复用。
+        await publishDownloadedAttachment(
+          file,
+          destinationFile,
+          signal,
+          item.type === 'Image' ? localClipboardHash : undefined
+        );
+        await this.historyStorage.updateItem(
+          parsed.hash,
+          {
+            fileUri: destinationUri,
+            localClipboardHash,
+          },
+          task.abortController.signal
+        );
+
+        console.log(`[HistoryTransferQueue] Download task completed: ${task.profileId}`);
+
+        return {
+          ...historyItemToContent(item),
+          fileUri: destinationUri,
+          localClipboardHash,
+        };
+      }
     );
-
-    console.log(`[HistoryTransferQueue] Download task completed: ${task.profileId}`);
-
-    return {
-      ...historyItemToContent(item),
-      fileUri: destinationUri,
-      localClipboardHash,
-    };
   }
 
   /**

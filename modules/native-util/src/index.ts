@@ -85,7 +85,6 @@ export interface NativeUtilModuleType {
   waitForJob(jobId: string): Promise<string>;
   cancelJob(jobId: string): Promise<void>;
   copyFile(srcUri: string, destUri: string): Promise<void>;
-  replaceFile(srcUri: string, destUri: string): void;
   startUploadFile(url: string, headers: Record<string, string>, fileUri: string): string;
   startDownloadFile(url: string, headers: Record<string, string>, fileUri: string): string;
   startUploadMultipart(
@@ -230,11 +229,6 @@ export async function nativeSetClipboardImageFromFile(fileUri: string): Promise<
 
 export async function nativeCopyFile(srcUri: string, destUri: string): Promise<void> {
   await getNativeUtilModule().copyFile(srcUri, destUri);
-}
-
-/** 通过同一文件系统内的原子重命名发布已完成的文件。 */
-export function nativeReplaceFile(srcUri: string, destUri: string): void {
-  getNativeUtilModule().replaceFile(srcUri, destUri);
 }
 
 export async function nativeCopyFileToDirectory(

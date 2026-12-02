@@ -3,24 +3,14 @@
  * 提供 SHA256 等哈希计算功能
  */
 
+import { throwIfAborted } from './abort';
+
 import * as Crypto from 'expo-crypto';
 import { sha256 } from 'js-sha256';
 import type { ClipboardContent } from '@/types';
 import { nativeCalculateFileHash } from 'native-util';
 
 import { isTextInvalid } from './textUtils';
-
-function createAbortError(): Error {
-  const error = new Error('Operation was aborted');
-  error.name = 'AbortError';
-  return error;
-}
-
-function throwIfAborted(signal?: AbortSignal): void {
-  if (signal?.aborted) {
-    throw createAbortError();
-  }
-}
 
 /**
  * 计算字符串的 SHA256 hash

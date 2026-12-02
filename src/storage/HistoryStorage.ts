@@ -336,7 +336,9 @@ export class HistoryStorage {
       await this.initialize();
     }
 
-    if (source?.aborted) throw new DOMException('Aborted', 'AbortError');
+    // 本地采集的文件与记录一起保留。取消信号仍随变更通知传递，阻止旧上传。
+    if (source?.aborted && item.syncStatus !== HistorySyncStatus.LocalOnly)
+      throw new DOMException('Aborted', 'AbortError');
     // 处理文件复制逻辑
     let processedItem = { ...item };
 
@@ -750,13 +752,13 @@ export class HistoryStorage {
    * @param profileHash 记录hash
    * @returns 是否成功删除（文件存在且删除成功）
    */
-  public static async deleteHistoryFile(type: string, profileHash: string): Promise<boolean> {
+  public static deleteHistoryFile(type: string, profileHash: string): boolean {
     if (!type || !profileHash) {
       return false;
     }
 
     try {
-      await deleteHistoryFileDir(type, profileHash);
+      deleteHistoryFileDir(type, profileHash);
       console.log('[HistoryStorage] History file deleted:', type, profileHash);
       return true;
     } catch (error) {

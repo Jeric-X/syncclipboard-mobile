@@ -1,16 +1,15 @@
 import type { ServerConfig } from '../../types/api';
-import { sameHistoryServer } from './historyServer';
 import { getHistorySyncService, type HistorySyncService } from './HistorySyncService';
 import { requestServiceRuntime } from '../ServiceRuntime';
 import { configService } from '../ConfigService';
-import { isHistorySyncEnabled } from '../../utils/config';
+import { sameServerConnection, isHistorySyncEnabled } from '../../utils/config';
 import { longRunningTaskManager } from '../../longRunningTask/LongRunningTaskManager';
 import { HistoryAPINotInitializedError } from '../../errors';
 
 let refreshing: { server: ServerConfig; promise: Promise<void> } | undefined;
 
 function refreshHistoryBinding(server: ServerConfig): Promise<void> {
-  if (refreshing && sameHistoryServer(refreshing.server, server)) return refreshing.promise;
+  if (refreshing && sameServerConnection(refreshing.server, server)) return refreshing.promise;
   const promise = longRunningTaskManager.refresh(true).finally(() => {
     if (refreshing?.promise === promise) refreshing = undefined;
   });
@@ -23,7 +22,7 @@ export async function getReadyHistoryBinding(expectedServer?: ServerConfig) {
   const initial = await configService.getConfig();
   if (!isHistorySyncEnabled(initial)) return null;
   const server = expectedServer ?? initial.servers[initial.activeServerIndex];
-  if (!sameHistoryServer(server, initial.servers[initial.activeServerIndex])) return null;
+  if (!sameServerConnection(server, initial.servers[initial.activeServerIndex])) return null;
   if (!getHistorySyncService().getBoundAPI(server)) {
     await requestServiceRuntime();
     // 运行时可在个别任务启动失败后就绪；通过协调器重试，避免在 UI 另建生命周期。
@@ -33,7 +32,7 @@ export async function getReadyHistoryBinding(expectedServer?: ServerConfig) {
   const config = await configService.getConfig();
   if (!isHistorySyncEnabled(config)) return null;
   const activeServer = config.servers[config.activeServerIndex];
-  if (!sameHistoryServer(server, activeServer)) return null;
+  if (!sameServerConnection(server, activeServer)) return null;
   const service = getHistorySyncService();
   const api = service.getBoundAPI(server);
   if (!api) throw new HistoryAPINotInitializedError();

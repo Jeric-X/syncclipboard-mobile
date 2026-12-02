@@ -1,19 +1,26 @@
+import { fetchRemoteClipboard } from '../services/sync/RemoteClipboardSync';
 import { RemoteClipboardMonitorTask } from '../longRunningTask/RemoteClipboardMonitorTask';
 import { remoteClipboardMonitor } from '../services/sync/RemoteClipboardMonitor';
 import { configService } from '../services/ConfigService';
-import { getAPIClient } from '../services/ClientFactory';
+import { createClientFromConfig } from '../services/ClientFactory';
 import { getSignalRClient } from 'signalr-client';
 import { clipboardSyncState } from '../services/sync/SyncState';
 
 jest.mock('../services/ConfigService', () => ({
-  configService: { getConfig: jest.fn(), getActiveServer: jest.fn() },
+  configService: {
+    getConfig: jest.fn(),
+    subscribe: (fn: (config: unknown) => void) => {
+      mockNotify = fn;
+    },
+  },
 }));
-jest.mock('../services/ClientFactory', () => ({ getAPIClient: jest.fn() }));
+jest.mock('../services/ClientFactory', () => ({ createClientFromConfig: jest.fn() }));
 jest.mock('../services/sync/SyncState', () => ({
   clipboardSyncState: {
     setRemoteContent: jest.fn(),
     setSyncError: jest.fn(),
     clearSyncError: jest.fn(),
+    setState: jest.fn(),
   },
 }));
 jest.mock('native-timer', () => ({ setTimer: jest.fn(), clearTimer: jest.fn() }));
@@ -30,6 +37,13 @@ const client = {
   onConnectionStateChanged: jest.fn(),
   offConnectionStateChanged: jest.fn(),
 };
+let mockNotify: ((config: unknown) => void) | undefined;
+function setServer(active: typeof server) {
+  const config = { servers: [active], activeServerIndex: 0, remotePollingInterval: 3000 };
+  jest.mocked(configService.getConfig).mockResolvedValue(config as never);
+  mockNotify?.(config);
+}
+let sequence = 0;
 let task: RemoteClipboardMonitorTask;
 let getClipboard: jest.Mock;
 
@@ -39,10 +53,9 @@ beforeEach(() => {
   client.disconnect.mockResolvedValue(undefined);
   client.isConnected.mockReturnValue(true);
   jest.mocked(getSignalRClient).mockReturnValue(client as never);
-  jest.mocked(configService.getConfig).mockResolvedValue({ remotePollingInterval: 3000 } as never);
-  jest.mocked(configService.getActiveServer).mockResolvedValue(server);
+  setServer({ ...server, id: String(++sequence) });
   getClipboard = jest.fn().mockResolvedValue({ type: 'Text', text: 'ready', hash: 'ready' });
-  jest.mocked(getAPIClient).mockResolvedValue({ getClipboard } as never);
+  jest.mocked(createClientFromConfig).mockReturnValue({ getClipboard } as never);
   task = new RemoteClipboardMonitorTask();
 });
 afterEach(async () => {
@@ -102,9 +115,7 @@ it('服务器切换后忽略旧请求的迟到结果，仅发布新服务器内�
   );
   void task.start();
   await flush();
-  jest
-    .mocked(configService.getActiveServer)
-    .mockResolvedValue({ ...server, id: 'b', url: 'https://b.example' });
+  setServer({ ...server, id: 'b', url: 'https://b.example' });
   await task.onConfigChanged();
   await flush();
   oldResult({ type: 'Text', text: 'stale', hash: 'stale' });
@@ -133,5 +144,25 @@ it('SignalR 断线但 HTTP 仍可用时，回到前台仍拉取最新内容', as
   client.isConnected.mockReturnValue(false);
   await task.onForeground();
   await flush();
+  expect(getClipboard).toHaveBeenCalledTimes(2);
+});
+
+it('断开 A 的监听时保留 B 已开始的手动读取', async () => {
+  await task.start();
+  await flush();
+  setServer({ ...server, id: 'new', url: 'https://new.example' });
+  let finish!: (value: unknown) => void;
+  getClipboard.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+  );
+  const manual = fetchRemoteClipboard();
+  await flush();
+  await task.onConfigChanged();
+  await flush();
+  finish({ type: 'Text', text: 'new', hash: 'new' });
+  await expect(manual).resolves.toMatchObject({ text: 'new' });
   expect(getClipboard).toHaveBeenCalledTimes(2);
 });

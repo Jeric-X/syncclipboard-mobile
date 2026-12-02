@@ -4,7 +4,6 @@
  */
 
 import React, { useState, forwardRef, useMemo, useEffect } from 'react';
-import NetInfo from '@react-native-community/netinfo';
 import { View, Text, StyleSheet, Pressable, Image, TouchableOpacity, Linking } from 'react-native';
 import { Copy, Download, Share, Link2, Scissors } from 'react-native-feather';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -13,11 +12,7 @@ import { ClipboardTypeIcon } from './ClipboardTypeIcon';
 import { useTheme } from '@/hooks/useTheme';
 import { HistoryItem, isLocalFileReady } from '@/types/clipboard';
 import { useTransferQueueStore } from '@/stores/transferQueueStore';
-import {
-  onHistoryDownloadsReady,
-  type HistorySyncService,
-} from '@/services/history/HistorySyncService';
-import { getReadyHistorySyncService } from '@/services/history/historySyncReadiness';
+import { requestVisibleHistoryImage } from '@/services/history/historyTransferRequests';
 import { getHistoryTransferQueue } from '@/services/history/HistoryTransferQueue';
 import { getProfileId, formatSizeWithType, formatFileSize } from '@/utils';
 import { useSettingsStore } from '@/stores';
@@ -88,55 +83,16 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
       (state) => state.config?.historyImageAutoDownload ?? 'wifi'
     );
 
-    const activeServer = useSettingsStore((state) => state.getActiveServer());
     useEffect(() => {
       if (
-        !activeServer ||
-        item.type !== 'Image' ||
-        localFileReady ||
-        !enableHistorySync ||
-        imageAutoDownload === 'off'
-      )
-        return;
-      let active = true;
-      let submitted = false;
-      const enqueue = async (service: HistorySyncService) => {
-        const api = service.getBoundAPI(activeServer);
-        if (!api || !(await service.canAutoDownload(api, item.profileHash))) return;
-        if (imageAutoDownload === 'wifi' && (await NetInfo.fetch()).type !== 'wifi') return;
-        if (!active || submitted) return;
-        submitted = true;
-        try {
-          await getHistoryTransferQueue().addDownloadTask(
-            getProfileId(item.type, item.profileHash),
-            api
-          );
-          unsubscribe();
-        } catch {
-          submitted = false;
-        }
-      };
-      const check = (service: HistorySyncService) => {
-        void enqueue(service).catch(() => {});
-      };
-      const unsubscribe = onHistoryDownloadsReady(check);
-      void getReadyHistorySyncService(activeServer)
-        .then((service) => {
-          if (service && active) check(service);
-        })
-        .catch(() => {});
-      return () => {
-        active = false;
-        unsubscribe();
-      };
-    }, [
-      activeServer,
-      item.profileHash,
-      localFileReady,
-      item.type,
-      enableHistorySync,
-      imageAutoDownload,
-    ]);
+        item.type === 'Image' &&
+        !localFileReady &&
+        enableHistorySync &&
+        imageAutoDownload !== 'off'
+      ) {
+        return requestVisibleHistoryImage(item.profileHash, imageAutoDownload);
+      }
+    }, [item.type, item.profileHash, localFileReady, enableHistorySync, imageAutoDownload]);
 
     const profileId = getProfileId(item.type, item.profileHash);
     const activeTask = tasks.find(

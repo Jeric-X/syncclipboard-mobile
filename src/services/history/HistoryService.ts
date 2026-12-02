@@ -53,15 +53,15 @@ export class HistoryService {
     return historyStorage.addItem(item, source);
   }
 
-  addRemoteContent(content: ClipboardContent): Promise<HistoryItem> {
+  addRemoteContent(content: ClipboardContent, signal?: AbortSignal): Promise<HistoryItem> {
     const historyItem = clipboardContentToItem(content, {
       syncStatus: HistorySyncStatus.Synced,
     });
 
-    return historyStorage.addItem(historyItem);
+    return historyStorage.addItem(historyItem, signal);
   }
 
-  async addLocalContent(content: ClipboardContent): Promise<HistoryItem> {
+  async addLocalContent(content: ClipboardContent, signal?: AbortSignal): Promise<HistoryItem> {
     let fileUri: string | undefined;
 
     if (content.hasData) {
@@ -99,7 +99,7 @@ export class HistoryService {
       syncStatus: HistorySyncStatus.LocalOnly,
     });
 
-    return historyStorage.addItem(historyItem);
+    return historyStorage.addItem(historyItem, signal);
   }
 
   addItems(items: HistoryItem[]): Promise<void> {

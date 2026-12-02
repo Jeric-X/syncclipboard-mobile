@@ -3,6 +3,8 @@
  * 历史记录同步服务 - 核心同步逻辑
  */
 
+import { getProfileId } from '@/utils/clipboard/profileId';
+
 import type { IHistoryAPI } from '@/api/history';
 import { HistoryRecordDto, HistoryRecordUpdateDto, ProfileTypeFilter } from '@/types/history';
 import { dtoToHistoryItem, historyItemToDto } from '@/utils/clipboard/convert';
@@ -13,7 +15,8 @@ import { ClipboardContentType, ServerConfig } from '@/types/api';
 import { getSignalRClient, type HistoryChangedEvent } from 'signalr-client';
 import { historyService } from './HistoryService';
 import type { HistoryChangeAction } from '@/storage/HistoryStorage';
-import { sameHistoryServer } from './historyServer';
+import { sameServerConnection } from '@/utils/config';
+import { configService } from '../ConfigService';
 import { configStorage } from '../../storage/ConfigStorage';
 import { getHistoryTransferQueue } from './HistoryTransferQueue';
 import { createHistoryAPI } from '../../api/history/HistoryAPIFactory';
@@ -60,6 +63,8 @@ export class HistorySyncService {
   private syncAbortController: AbortController | null = null;
   private reorganizeAbortController: AbortController | null = null;
   private progressCallbacks: Set<SyncProgressCallback> = new Set();
+  private unsubscribeRemote?: () => void;
+  private unsubscribeConfig?: () => void;
   private storageChangeCallback:
     | ((items: HistoryItem[], action: HistoryChangeAction) => void)
     | null = null;
@@ -92,7 +97,13 @@ export class HistorySyncService {
     const version = this.syncVersion;
     // 迁移可能失败或耗时；存储就绪前不能发布已初始化状态或注册监听。
     const lastSyncTime = await this.historyStorage.getLastSyncTime();
-    if (version !== this.syncVersion) return;
+    const active = await configService.getConfig();
+    if (
+      version !== this.syncVersion ||
+      !active.enableHistorySync ||
+      !sameServerConnection(config.serverConfig, active.servers[active.activeServerIndex])
+    )
+      return;
 
     try {
       this.lastSyncTime = lastSyncTime;
@@ -109,12 +120,30 @@ export class HistorySyncService {
     this.localChangesController = new AbortController();
     this.historyAPI = config.historyAPI;
     this.serverConfig = { ...config.serverConfig };
+    const signal = this.bindingSignal;
+    const client = getSignalRClient();
+    const onRemote = (event: HistoryChangedEvent) => {
+      if (!signal.aborted)
+        void this.handleNativeHistoryChanged(event, signal).catch((error) => {
+          if (!signal.aborted)
+            console.error('[HistorySyncService] Remote history change failed:', error);
+        });
+    };
+    client.onRemoteHistoryChanged(onRemote);
+    this.unsubscribeRemote = () => client.offRemoteHistoryChanged(onRemote);
     if (!this.storageChangeCallback) {
-      getSignalRClient().onRemoteHistoryChanged(this.handleNativeHistoryChanged);
       this.storageChangeCallback = this.handleLocalHistoryChanged;
       historyService.addChangeCallback(this.storageChangeCallback);
     }
     const queue = getHistoryTransferQueue();
+    this.unsubscribeConfig = configService.subscribe((updated) => {
+      const active = updated.servers[updated.activeServerIndex];
+      if (updated.enableHistorySync && active && sameServerConnection(config.serverConfig, active))
+        return;
+      this.localChangesController.abort();
+      queue.setHistoryAPI(null);
+      this.cancelSync();
+    });
     queue.setHistoryAPI(config.historyAPI);
     await queue.start();
     if (!this.needsFullSync && this.historyAPI === config.historyAPI) this.notifyDownloadsReady();
@@ -128,7 +157,9 @@ export class HistorySyncService {
   }
 
   getBoundAPI(server: ServerConfig): IHistoryAPI | null {
-    return this.serverConfig && sameHistoryServer(this.serverConfig, server)
+    return !this.bindingSignal.aborted &&
+      this.serverConfig &&
+      sameServerConnection(this.serverConfig, server)
       ? this.historyAPI
       : null;
   }
@@ -143,10 +174,12 @@ export class HistorySyncService {
   }
 
   private async detach(): Promise<void> {
+    this.unsubscribeConfig?.();
+    this.unsubscribeConfig = undefined;
     this.localChangesController.abort();
     // 移除 SignalR 历史变化回调
-    const client = getSignalRClient();
-    client.offRemoteHistoryChanged(this.handleNativeHistoryChanged);
+    this.unsubscribeRemote?.();
+    this.unsubscribeRemote = undefined;
 
     // 移除本地存储变更回调
     if (this.storageChangeCallback) {
@@ -167,6 +200,10 @@ export class HistorySyncService {
    * 切换服务器
    */
   async switchServer(config: HistorySyncConfig): Promise<void> {
+    this.unsubscribeRemote?.();
+    this.unsubscribeRemote = undefined;
+    this.unsubscribeConfig?.();
+    this.unsubscribeConfig = undefined;
     // 取消当前同步
     this.cancelSync();
 
@@ -182,7 +219,13 @@ export class HistorySyncService {
     this.lastSyncTime = null;
     await this.saveLastSyncTime();
 
-    if (controller.signal.aborted) return;
+    const current = await configService.getConfig();
+    if (
+      controller.signal.aborted ||
+      !current.enableHistorySync ||
+      !sameServerConnection(config.serverConfig, current.servers[current.activeServerIndex])
+    )
+      return;
     this.needsFullSync = true;
     const binding = this.bind(config);
 
@@ -200,10 +243,23 @@ export class HistorySyncService {
   }
 
   /** 自动下载只能使用当前账号核对后仍存在的远端附件。 */
-  async canAutoDownload(api: IHistoryAPI, hash: string): Promise<boolean> {
-    if (this.historyAPI !== api || this.needsFullSync) return false;
+  async downloadMissingImage(hash: string, stillVisible: () => boolean): Promise<boolean> {
+    const api = this.historyAPI;
+    if (!api || this.needsFullSync) return false;
     const item = await this.historyStorage.getItem(hash);
-    return this.historyAPI === api && !!item && !item.isDeleted && !isLocalFileReady(item);
+    if (!(await this.isHistorySyncEnabled())) return false;
+    if (
+      this.historyAPI !== api ||
+      this.needsFullSync ||
+      !stillVisible() ||
+      !item ||
+      item.type !== 'Image' ||
+      item.isDeleted ||
+      isLocalFileReady(item)
+    )
+      return false;
+    await getHistoryTransferQueue().addDownloadTask(getProfileId(item.type, hash), api);
+    return true;
   }
 
   /**
@@ -929,7 +985,10 @@ export class HistorySyncService {
   /**
    * 处理 native SignalR 历史变化事件，转换为 HistoryRecordDto 并处理
    */
-  private handleNativeHistoryChanged = async (event: HistoryChangedEvent): Promise<void> => {
+  private handleNativeHistoryChanged = async (
+    event: HistoryChangedEvent,
+    signal: AbortSignal
+  ): Promise<void> => {
     const record: HistoryRecordDto = {
       hash: event.hash,
       text: event.text,
@@ -944,38 +1003,48 @@ export class HistorySyncService {
       lastModified: event.lastModified,
       lastAccessed: event.lastAccessed,
     };
-    await this.handleRemoteHistoryChanged(record);
+    await this.handleRemoteHistoryChanged(record, signal);
   };
 
-  private handleRemoteHistoryChanged = async (record: HistoryRecordDto): Promise<void> => {
+  private handleRemoteHistoryChanged = async (
+    record: HistoryRecordDto,
+    signal: AbortSignal
+  ): Promise<void> => {
     console.log('[HistorySyncService] Remote history changed:', record.hash);
 
     // 如果服务器标记为已删除
     if (record.isDeleted) {
       const localItem = await this.historyStorage.getItem(record.hash);
+      if (signal.aborted) return;
       if (localItem) {
         // 删除本地物理文件
-        await HistoryStorage.deleteHistoryFile(localItem.type, localItem.profileHash);
-
+        HistoryStorage.deleteHistoryFile(localItem.type, localItem.profileHash);
         // 标记本地为软删除，清空 fileUri
-        await this.historyStorage.updateItem(localItem.profileHash, {
-          isDeleted: true,
-          version: record.version || 0,
-          lastModified: record.lastModified ? new Date(record.lastModified).getTime() : Date.now(),
-          syncStatus: HistorySyncStatus.Synced,
-          fileUri: undefined,
-        });
+        await this.historyStorage.updateItem(
+          localItem.profileHash,
+          {
+            isDeleted: true,
+            version: record.version || 0,
+            lastModified: record.lastModified
+              ? new Date(record.lastModified).getTime()
+              : Date.now(),
+            syncStatus: HistorySyncStatus.Synced,
+            fileUri: undefined,
+          },
+          signal
+        );
         console.log(`[HistorySyncService] Remote record deleted: ${record.hash}`);
       }
       return;
     }
 
     const localItem = await this.historyStorage.getItem(record.hash);
+    if (signal.aborted) return;
 
     if (!localItem) {
       // 新记录，添加到本地
       const item = dtoToHistoryItem(record);
-      await this.historyStorage.addItem(item);
+      await this.historyStorage.addItem(item, signal);
     } else {
       // 已存在，合并
       const remoteVersion = record.version || 0;
@@ -986,16 +1055,20 @@ export class HistorySyncService {
         const localModified = localItem.lastModified || 0;
 
         if (remoteModified > localModified) {
-          await this.historyStorage.updateItem(localItem.profileHash, {
-            text: record.text || localItem.text,
-            starred: record.starred,
-            pinned: record.pinned,
-            version: remoteVersion,
-            lastModified: remoteModified,
-            syncStatus: HistorySyncStatus.Synced,
-            fileUri: localItem.fileUri,
-            isDeleted: false,
-          });
+          await this.historyStorage.updateItem(
+            localItem.profileHash,
+            {
+              text: record.text || localItem.text,
+              starred: record.starred,
+              pinned: record.pinned,
+              version: remoteVersion,
+              lastModified: remoteModified,
+              syncStatus: HistorySyncStatus.Synced,
+              fileUri: localItem.fileUri,
+              isDeleted: false,
+            },
+            signal
+          );
         }
       }
     }

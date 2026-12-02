@@ -179,7 +179,7 @@ export async function prepareHistoryFileUri(
  * @param type 文件类型
  * @param profileHash profileHash值
  */
-export async function deleteHistoryFileDir(type: string, profileHash: string): Promise<void> {
+export function deleteHistoryFileDir(type: string, profileHash: string): void {
   try {
     const historyDir = getHistoryFileDir(type, profileHash);
 

@@ -61,7 +61,6 @@ public final class NativeUtilModule: Module {
       }
     }
 
-    Function("replaceFile", NativeFile.replace)
     AsyncFunction("copyFile", NativeFile.copy)
   }
 
