@@ -34,7 +34,6 @@ test('storage downloads persist and return an image byte hash without changing p
     expect.objectContaining({
       profileHash: 'remote-profile',
       localClipboardHash: 'image-bytes',
-    }),
-    undefined
+    })
   );
 });

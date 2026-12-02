@@ -206,6 +206,204 @@ test.each(['-1', '0.5', '2', 'invalid'])(
   }
 );
 
+test('整理落盘期间的本地收藏等待同一把存储锁，随后正常通知', async () => {
+  const db = new HistoryDatabase(async () => connection);
+  const storage = new HistoryStorage(db);
+  await storage.addItem(item('overlap'));
+  jest.runOnlyPendingTimers();
+  const notify = jest.fn();
+  storage.setOnChangeCallback(notify);
+
+  let started!: () => void;
+  const writing = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  let release!: () => void;
+  const pause = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const save = db.save.bind(db);
+  jest.spyOn(db, 'save').mockImplementationOnce(async (...args) => {
+    started();
+    await pause;
+    return save(...args);
+  });
+
+  const organizing = storage.convertToLocalRecords();
+  await writing;
+  const editing = storage.toggleStar('overlap');
+  try {
+    await Promise.resolve();
+    expect(db.save).toHaveBeenCalledTimes(1);
+    expect(notify).not.toHaveBeenCalled();
+  } finally {
+    release();
+    await Promise.all([organizing, editing]);
+  }
+  jest.runOnlyPendingTimers();
+  expect(await storage.getItem('overlap')).toMatchObject({
+    starred: true,
+    syncStatus: HistorySyncStatus.LocalOnly,
+  });
+  expect(notify).toHaveBeenCalledWith([expect.objectContaining({ starred: true })], 'update');
+});
+
+test('整理已取消时保留原本会被数量清理的本地记录', async () => {
+  const db = new HistoryDatabase(async () => connection);
+  const storage = new HistoryStorage(db);
+  await storage.addItems(Array.from({ length: 12 }, (_, index) => item(String(index))));
+  storage.setMaxHistorySize(10);
+  const controller = new AbortController();
+  const save = db.save.bind(db);
+  jest.spyOn(db, 'save').mockImplementationOnce(async (...args) => {
+    await save(...args);
+    controller.abort();
+  });
+  await expect(storage.convertToLocalRecords(controller.signal)).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  expect(await storage.getCount()).toBe(12);
+});
+
+test('批量合并从读取到保存使用同一个许可，期间的收藏随后提交', async () => {
+  const storage = restart();
+  await storage.addItem(item('same'));
+  let started!: () => void;
+  const reading = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  let release!: () => void;
+  const pause = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const merging = storage.applyHistoryChanges(async ([snapshot]) => {
+    started();
+    await pause;
+    return {
+      additions: [],
+      updates: [
+        {
+          profileHash: snapshot.profileHash,
+          updates: { version: 7, syncStatus: HistorySyncStatus.Synced },
+        },
+      ],
+    };
+  });
+  await reading;
+  const editing = storage.toggleStar('same');
+  release();
+  await Promise.all([merging, editing]);
+  expect(await storage.getItem('same')).toMatchObject({
+    version: 8,
+    starred: true,
+    syncStatus: HistorySyncStatus.NeedSync,
+  });
+});
+
+test('一次合并将新增记录和软删除作为同一次数据库提交', async () => {
+  const db = new HistoryDatabase(async () => connection);
+  const storage = new HistoryStorage(db);
+  const previous = await storage.addItem(item('old'));
+  const save = jest.spyOn(db, 'save');
+  await storage.applyHistoryChanges(async () => ({
+    additions: [item('new')],
+    updates: [{ profileHash: previous.profileHash, updates: { isDeleted: true } }],
+  }));
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(await restart().getItem('old')).toMatchObject({ isDeleted: true });
+  expect(await restart().getItem('new')).toMatchObject({ text: 'new' });
+});
+
+test('等待存储锁时取消的删除不会提交或清理附件', async () => {
+  const storage = restart();
+  await storage.addItem(item('retained'));
+  const controller = new AbortController();
+  let release!: () => void;
+  const pause = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const holding = storage.applyHistoryChanges(async () => {
+    await pause;
+    return { additions: [], updates: [] };
+  });
+  const remove = jest.spyOn(HistoryStorage, 'deleteHistoryFile');
+  const plan = jest.fn(async () => ({
+    additions: [],
+    updates: [{ profileHash: 'retained', removeFile: true, updates: { isDeleted: true } }],
+  }));
+  const pending = storage.applyHistoryChanges(plan, controller.signal);
+  controller.abort();
+  release();
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  await holding;
+  expect(plan).not.toHaveBeenCalled();
+  expect(remove).not.toHaveBeenCalled();
+  expect(await storage.getItem('retained')).toMatchObject({ isDeleted: false });
+});
+
+test('软删除保存失败时保留附件', async () => {
+  const db = new HistoryDatabase(async () => connection);
+  const storage = new HistoryStorage(db);
+  const expected = await storage.addItem(item('disk-error'));
+  const remove = jest.spyOn(HistoryStorage, 'deleteHistoryFile');
+  jest.spyOn(db, 'save').mockRejectedValueOnce(new Error('disk full'));
+  await expect(
+    storage.updateItems([
+      {
+        profileHash: expected.profileHash,
+        expected,
+        removeFile: true,
+        updates: { isDeleted: true, fileUri: undefined },
+      },
+    ])
+  ).rejects.toThrow('disk full');
+  expect(remove).not.toHaveBeenCalled();
+  expect((await storage.getItem(expected.profileHash))?.isDeleted).toBe(false);
+});
+
+test('按旧快照合并远端删除时保留已编辑的记录和附件', async () => {
+  const storage = restart();
+  const before = await storage.addItem(item('merge-race'));
+  const remove = jest.spyOn(HistoryStorage, 'deleteHistoryFile');
+  await storage.toggleStar(before.profileHash);
+  await storage.updateItems([
+    {
+      profileHash: before.profileHash,
+      expected: before,
+      removeFile: true,
+      updates: { isDeleted: true, syncStatus: HistorySyncStatus.Synced },
+    },
+  ]);
+  expect(remove).not.toHaveBeenCalled();
+  expect(await storage.getItem(before.profileHash)).toMatchObject({
+    isDeleted: false,
+    starred: true,
+    syncStatus: HistorySyncStatus.NeedSync,
+  });
+});
+
+test('条件更新保留请求期间产生的本地修改和通知', async () => {
+  const storage = restart();
+  const saved = await storage.addItem(item('concurrent-edit'));
+  const notify = jest.fn();
+  storage.setOnChangeCallback(notify);
+  await storage.toggleStar(saved.profileHash);
+  await storage.updateItem(
+    saved.profileHash,
+    { starred: false, syncStatus: HistorySyncStatus.Synced },
+    saved
+  );
+  jest.runOnlyPendingTimers();
+  expect(await storage.getItem(saved.profileHash)).toMatchObject({
+    starred: true,
+    syncStatus: HistorySyncStatus.NeedSync,
+  });
+  expect(notify).toHaveBeenCalledWith(
+    [expect.objectContaining({ starred: true, syncStatus: HistorySyncStatus.NeedSync })],
+    'update'
+  );
+});
+
 test('image local hash survives add/update merging and restart', async () => {
   const storage = restart();
   const image = { ...item('image'), type: 'Image' as const, hasData: true };

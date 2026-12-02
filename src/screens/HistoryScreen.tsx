@@ -654,33 +654,20 @@ export function HistoryScreen() {
             setIsReorganizing(true);
             console.log('[HistoryScreen] Starting history reorganization...');
 
-            const { HistoryStorage } = await import('@/storage/HistoryStorage');
-            const { historyService } = await import('@/services/history');
-            const historyStorage = HistoryStorage.getInstance();
-            const syncService = getHistorySyncService();
-
-            const abortController = new AbortController();
-            syncService.setReorganizeAbortController(abortController);
-
-            historyService.beginSilentMode();
-
             try {
-              await syncService.cleanupRemoteHistorys(abortController.signal);
-              await historyStorage.cleanupByCount();
+              await getHistorySyncService().reorganizeHistory();
               console.log('[HistoryScreen] History reorganization completed');
               await useSettingsStore
                 .getState()
                 .updateModule('history', { needsHistoryReorganize: false });
             } catch (error) {
-              if (error instanceof DOMException && error.name === 'AbortError') {
+              if (error instanceof Error && error.name === 'AbortError') {
                 console.log('[HistoryScreen] History reorganization cancelled');
               } else {
                 console.error('[HistoryScreen] History reorganization failed:', error);
               }
             } finally {
-              syncService.setReorganizeAbortController(null);
               setIsReorganizing(false);
-              historyService.endSilentMode();
               await useHistoryStore.getState().refresh();
             }
           }

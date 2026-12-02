@@ -20,16 +20,13 @@ import { historyStorage } from '@/storage';
  */
 export class HistoryService {
   private changeCallbacks = new Set<HistoryChangeCallback>();
-  private silentMode = false;
 
   constructor() {
     // 注册为 HistoryStorage 的唯一通知接收方，再由本服务向订阅者分发
-    historyStorage.setOnChangeCallback((items, action, source) => {
-      if (this.silentMode) return;
+    historyStorage.setOnChangeCallback((items, action) => {
       for (const cb of this.changeCallbacks) {
         try {
-          if (source) cb(items, action, source);
-          else cb(items, action);
+          cb(items, action);
         } catch (error) {
           console.error('[HistoryService] Error in change callback:', error);
         }
@@ -49,19 +46,19 @@ export class HistoryService {
     return historyStorage.getItem(profileHash);
   }
 
-  addItem(item: HistoryItem, source?: AbortSignal): Promise<HistoryItem> {
-    return historyStorage.addItem(item, source);
+  addItem(item: HistoryItem): Promise<HistoryItem> {
+    return historyStorage.addItem(item);
   }
 
-  addRemoteContent(content: ClipboardContent, signal?: AbortSignal): Promise<HistoryItem> {
+  addRemoteContent(content: ClipboardContent): Promise<HistoryItem> {
     const historyItem = clipboardContentToItem(content, {
       syncStatus: HistorySyncStatus.Synced,
     });
 
-    return historyStorage.addItem(historyItem, signal);
+    return historyStorage.addItem(historyItem);
   }
 
-  async addLocalContent(content: ClipboardContent, signal?: AbortSignal): Promise<HistoryItem> {
+  async addLocalContent(content: ClipboardContent): Promise<HistoryItem> {
     let fileUri: string | undefined;
 
     if (content.hasData) {
@@ -99,7 +96,7 @@ export class HistoryService {
       syncStatus: HistorySyncStatus.LocalOnly,
     });
 
-    return historyStorage.addItem(historyItem, signal);
+    return historyStorage.addItem(historyItem);
   }
 
   addItems(items: HistoryItem[]): Promise<void> {
@@ -133,13 +130,11 @@ export class HistoryService {
   clear(): Promise<void> {
     return historyStorage.clear().then(() => {
       // 向订阅者发送 clear 事件
-      if (!this.silentMode) {
-        for (const cb of this.changeCallbacks) {
-          try {
-            cb([], 'clear');
-          } catch (error) {
-            console.error('[HistoryService] Error in clear callback:', error);
-          }
+      for (const cb of this.changeCallbacks) {
+        try {
+          cb([], 'clear');
+        } catch (error) {
+          console.error('[HistoryService] Error in clear callback:', error);
         }
       }
     });
@@ -157,16 +152,6 @@ export class HistoryService {
 
   removeChangeCallback(callback: HistoryChangeCallback): void {
     this.changeCallbacks.delete(callback);
-  }
-
-  /** 进入静默模式：暂停向订阅者分发通知 */
-  beginSilentMode(): void {
-    this.silentMode = true;
-  }
-
-  /** 退出静默模式：恢复通知分发 */
-  endSilentMode(): void {
-    this.silentMode = false;
   }
 }
 

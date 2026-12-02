@@ -14,7 +14,7 @@ export { fetchRemoteClipboard } from './RemoteClipboardSync';
 import { clipboardSyncState } from './SyncState';
 import { clipboardMonitor } from '../clipboard/ClipboardMonitor';
 import { localClipboard } from '../clipboard/LocalClipboard';
-import { AsyncMutex } from '@/utils/AsyncMutex';
+import { AsyncSemaphore } from '@/utils/AsyncSemaphore';
 import { DedupedOperation } from '@/utils/DedupedOperation';
 import { File } from 'expo-file-system';
 import { setJustUploadedHash, setJustSetLocalHash } from './JustSetHash';
@@ -31,7 +31,7 @@ type Transfer = { content: ClipboardContent; session: ClipboardSyncSession };
 const sameTransfer = (a: Transfer, b: Transfer) =>
   a.session === b.session && isSameContent(a.content, b.content);
 
-const remoteProfileMutex = new AsyncMutex();
+const remoteProfileMutex = new AsyncSemaphore(1);
 const _uploadOp = new DedupedOperation<Transfer, boolean, ProgressInfo>(sameTransfer);
 const _downloadOp = new DedupedOperation<Transfer, ClipboardContent | null, ProgressDetail>(
   sameTransfer
@@ -74,7 +74,7 @@ async function uploadContent(
       remoteProfileMutex.run(sig, async () => {
         if (sig.aborted) throw new DOMException('Aborted', 'AbortError');
 
-        await historyService.addLocalContent(content, sig);
+        await historyService.addLocalContent(content);
         throwIfAborted(sig);
         await new ClientService(session).setRemoteClipboard(content, notify, sig);
         throwIfAborted(sig);

@@ -119,7 +119,7 @@ class ClipboardChangedHandler {
     let fileUri: string | undefined;
 
     if (content.profileHash) {
-      const addedItem = await historyService.addRemoteContent(content, signal);
+      const addedItem = await historyService.addRemoteContent(content);
       if (signal?.aborted) return;
       fileUri = addedItem.fileUri;
     }

@@ -140,7 +140,7 @@ describe('SyncClipboard attachment transfers', () => {
     expect(historyService.addItem).not.toHaveBeenCalled();
     finish();
     await expect(download).resolves.toBe(content);
-    expect(historyService.addItem).toHaveBeenCalledWith(expect.anything(), expect.any(AbortSignal));
+    expect(historyService.addItem).toHaveBeenCalledWith(expect.anything());
     expect(mockDownload).toHaveBeenCalledTimes(1);
     expect(mockDownload).toHaveBeenCalledWith(content, progress, controller.signal, mockBoundAPI);
   });

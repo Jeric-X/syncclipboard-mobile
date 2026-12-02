@@ -186,14 +186,10 @@ it('downloaded images retain a byte hash in storage and returned content', async
     'file://cache/syncclipboard-download.part',
     expect.any(AbortSignal)
   );
-  expect(mockStorage.updateItem).toHaveBeenCalledWith(
-    'hash',
-    {
-      fileUri: 'file://history/data',
-      localClipboardHash: 'image-bytes',
-    },
-    expect.any(AbortSignal)
-  );
+  expect(mockStorage.updateItem).toHaveBeenCalledWith('hash', {
+    fileUri: 'file://history/data',
+    localClipboardHash: 'image-bytes',
+  });
   expect(result.localClipboardHash).toBe('image-bytes');
 });
 

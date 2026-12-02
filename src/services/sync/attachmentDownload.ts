@@ -1,9 +1,9 @@
 import { File, Paths } from 'expo-file-system';
-import { AsyncMutex } from '@/utils/AsyncMutex';
+import { AsyncSemaphore } from '@/utils/AsyncSemaphore';
 import { calculateFileHash } from '@/utils/hash';
 import { throwIfAborted } from '@/utils/abort';
 
-const downloads = new AsyncMutex();
+const downloads = new AsyncSemaphore(1);
 
 /** 所有后端共用一个下载写入位置。原生写入和文件发布都结束后才允许下一次写入。 */
 export function withDownloadedAttachment<T>(

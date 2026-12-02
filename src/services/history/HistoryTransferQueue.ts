@@ -548,14 +548,11 @@ export class HistoryTransferQueue {
           signal,
           item.type === 'Image' ? localClipboardHash : undefined
         );
-        await this.historyStorage.updateItem(
-          parsed.hash,
-          {
-            fileUri: destinationUri,
-            localClipboardHash,
-          },
-          task.abortController.signal
-        );
+        checkTransfer(signal);
+        await this.historyStorage.updateItem(parsed.hash, {
+          fileUri: destinationUri,
+          localClipboardHash,
+        });
 
         console.log(`[HistoryTransferQueue] Download task completed: ${task.profileId}`);
 

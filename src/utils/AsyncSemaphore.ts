@@ -1,13 +1,16 @@
 import { throwIfAborted } from './abort';
 
-/** 可取消排队的 FIFO 互斥锁。持锁操作的 Promise 完成后才移交锁。 */
-export class AsyncMutex {
-  private locked = false;
+/** 可取消等待的异步信号量。操作完成后归还许可，或直接移交给下一个等待者。 */
+export class AsyncSemaphore {
+  constructor(private available: number) {
+    if (!Number.isSafeInteger(available) || available < 1)
+      throw new RangeError('Expected a positive permit count');
+  }
   private readonly waiting = new Set<() => void>();
 
   async run<T>(signal: AbortSignal | undefined, operation: () => Promise<T>): Promise<T> {
     throwIfAborted(signal);
-    if (this.locked) {
+    if (this.available === 0) {
       await new Promise<void>((resolve, reject) => {
         const enter = () => {
           signal?.removeEventListener('abort', cancel);
@@ -21,14 +24,14 @@ export class AsyncMutex {
         signal?.addEventListener('abort', cancel, { once: true });
       });
     } else {
-      this.locked = true;
+      this.available--;
     }
     try {
       throwIfAborted(signal);
       return await operation();
     } finally {
       const next = this.waiting.values().next();
-      if (next.done) this.locked = false;
+      if (next.done) this.available++;
       else {
         this.waiting.delete(next.value);
         next.value();

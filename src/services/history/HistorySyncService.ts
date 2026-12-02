@@ -14,8 +14,8 @@ import { HistoryItem, HistorySyncStatus, isLocalFileReady } from '@/types/clipbo
 import { ClipboardContentType, ServerConfig } from '@/types/api';
 import { getSignalRClient, type HistoryChangedEvent } from 'signalr-client';
 import { historyService } from './HistoryService';
-import type { HistoryChangeAction } from '@/storage/HistoryStorage';
-import { sameServerConnection } from '@/utils/config';
+import type { HistoryChangeAction, HistoryItemUpdate } from '@/storage/HistoryStorage';
+import { sameServerConnection, isHistorySyncEnabled } from '@/utils/config';
 import { configService } from '../ConfigService';
 import { configStorage } from '../../storage/ConfigStorage';
 import { getHistoryTransferQueue } from './HistoryTransferQueue';
@@ -412,20 +412,6 @@ export class HistorySyncService {
   }
 
   /**
-   * 获取整理操作的 AbortController
-   */
-  getReorganizeAbortController(): AbortController | null {
-    return this.reorganizeAbortController;
-  }
-
-  /**
-   * 设置整理操作的 AbortController
-   */
-  setReorganizeAbortController(controller: AbortController | null): void {
-    this.reorganizeAbortController = controller;
-  }
-
-  /**
    * 添加进度回调
    */
   addProgressCallback(callback: SyncProgressCallback): void {
@@ -541,18 +527,26 @@ export class HistorySyncService {
     remoteRecords: HistoryRecordDto[],
     signal: AbortSignal
   ): Promise<void> {
+    await this.historyStorage.applyHistoryChanges(
+      (localItems) => this.planRemoteChanges(remoteRecords, localItems, signal),
+      signal
+    );
+  }
+
+  private async planRemoteChanges(
+    remoteRecords: HistoryRecordDto[],
+    localItems: HistoryItem[],
+    signal: AbortSignal
+  ) {
     // 先收集所有需要添加和更新的记录
     const itemsToAdd: HistoryItem[] = [];
-    const itemsToUpdate: { profileHash: string; updates: Partial<HistoryItem> }[] = [];
-    // 收集需要删除本地文件的记录（用于后续清空 fileUri）
-    const hashesToDeleteFiles = new Set<string>();
+    const itemsToUpdate: HistoryItemUpdate[] = [];
 
     // 统计计数
     let remoteAddedCount = 0;
     let remoteUpdatedCount = 0;
     let localUpdatedCount = 0;
 
-    const localItems = await this.historyStorage.getAllItemsIncludingDeleted();
     const localMap = new Map<string, HistoryItem>();
 
     for (const item of localItems) {
@@ -597,14 +591,9 @@ export class HistorySyncService {
         }
 
         if (shouldUpdateFromRemote) {
-          // 远程更新，更新本地数据
-          // 如果远程标记为删除，标记需要删除文件
-          if (remoteRecord.isDeleted) {
-            hashesToDeleteFiles.add(localItem.profileHash.toLowerCase());
-          }
-
           itemsToUpdate.push({
             profileHash: localItem.profileHash,
+            removeFile: remoteRecord.isDeleted,
             updates: {
               text: remoteRecord.text || localItem.text,
               starred: remoteRecord.starred,
@@ -649,25 +638,10 @@ export class HistorySyncService {
       }
     }
 
-    // 批量执行持久化操作
-    if (itemsToAdd.length > 0) {
-      await this.historyStorage.addItems(itemsToAdd);
-    }
-    if (itemsToUpdate.length > 0) {
-      await this.historyStorage.updateItems(itemsToUpdate);
-    }
-
-    // 删除本地物理文件
-    for (const hash of hashesToDeleteFiles) {
-      const localItem = localMap.get(hash);
-      if (localItem) {
-        await HistoryStorage.deleteHistoryFile(localItem.type, localItem.profileHash);
-      }
-    }
-
     console.log(
-      `[HistorySyncService] Merge completed - Remote added: ${remoteAddedCount}, Remote updated: ${remoteUpdatedCount}, Local updated (need sync): ${localUpdatedCount}`
+      `[HistorySyncService] Merge - Remote added: ${remoteAddedCount}, Remote updated: ${remoteUpdatedCount}, Local updated (need sync): ${localUpdatedCount}`
     );
+    return { additions: itemsToAdd, updates: itemsToUpdate };
   }
 
   /**
@@ -703,19 +677,20 @@ export class HistorySyncService {
       if (!remoteIds.has(localItem.profileHash.toLowerCase())) {
         if (isServerOnly) {
           // 本地无数据，直接物理删除
-          await this.historyStorage.physicalDeleteItem(localItem.profileHash);
+          await this.historyStorage.physicalDeleteItem(localItem.profileHash, localItem);
           console.log(
             `[HistorySyncService] Orphan record deleted (no local data): ${localItem.profileHash}`
           );
         } else if (isLocalFileReady(localItem)) {
           // 本地有数据，标记为 LocalOnly
-          await this.historyStorage.updateSyncStatus(
+          await this.historyStorage.updateItem(
             localItem.profileHash,
-            HistorySyncStatus.LocalOnly
+            { syncStatus: HistorySyncStatus.LocalOnly },
+            localItem
           );
         } else {
           // 本地无数据，直接物理删除
-          await this.historyStorage.physicalDeleteItem(localItem.profileHash);
+          await this.historyStorage.physicalDeleteItem(localItem.profileHash, localItem);
           console.log(`[HistorySyncService] Orphan record deleted: ${localItem.profileHash}`);
         }
       }
@@ -771,61 +746,9 @@ export class HistorySyncService {
     if (!this.historyAPI) return;
 
     const localOnlyItems = await this.historyStorage.getLocalOnlyItems();
-
     for (const item of localOnlyItems) {
-      if (signal.aborted) {
-        throw new DOMException('Aborted', 'AbortError');
-      }
-
-      // 跳过已删除的记录
-      if (item.isDeleted) {
-        continue;
-      }
-
-      // hasData === true: 有数据文件，不上传
-      if (item.hasData) {
-        console.log(
-          `[HistorySyncService] Skipping LocalOnly record with data: ${item.profileHash}`
-        );
-        continue;
-      }
-
-      // hasData === false: 上传元数据
-      try {
-        const dto = historyItemToDto(item);
-
-        console.log(`[HistorySyncService] Uploading LocalOnly record: ${item.profileHash}`);
-        const createdRecord = await this.historyAPI.uploadRecord(dto, undefined, signal);
-
-        // 更新本地状态为已同步
-        await this.historyStorage.updateItem(item.profileHash, {
-          version: createdRecord.version,
-          lastModified: createdRecord.lastModified
-            ? new Date(createdRecord.lastModified).getTime()
-            : Date.now(),
-          syncStatus: HistorySyncStatus.Synced,
-        });
-
-        console.log(`[HistorySyncService] LocalOnly record uploaded: ${item.profileHash}`);
-      } catch (error) {
-        if (error instanceof SyncConflictError) {
-          // 预期错误：记录已存在于服务器，使用服务器版本
-          console.log(
-            `[HistorySyncService] LocalOnly record already exists on server: ${item.profileHash}`
-          );
-          await this.handleSyncConflict(item, error.serverRecord);
-        } else if (error instanceof Error && error.name === 'AbortError') {
-          // 取消同步，传递到外层
-          throw error;
-        } else {
-          // 非预期错误，传递到外层
-          console.error(
-            `[HistorySyncService] Failed to upload LocalOnly record ${item.profileHash}:`,
-            error
-          );
-          throw error;
-        }
-      }
+      this.throwIfSyncAborted(signal);
+      if (!item.isDeleted) await this.uploadNewRecord(item, signal);
     }
   }
 
@@ -834,23 +757,28 @@ export class HistorySyncService {
    */
   private async handleSyncConflict(
     local: HistoryItem,
-    serverRecord: HistoryRecordDto
+    serverRecord: HistoryRecordDto,
+    expected?: HistoryItem
   ): Promise<void> {
     const remoteVersion = serverRecord.version || 0;
 
     // 更新本地元数据，保留本地数据状态
-    await this.historyStorage.updateItem(local.profileHash, {
-      text: serverRecord.text || local.text,
-      starred: serverRecord.starred,
-      pinned: serverRecord.pinned,
-      version: remoteVersion,
-      lastModified: serverRecord.lastModified
-        ? new Date(serverRecord.lastModified).getTime()
-        : Date.now(),
-      syncStatus: HistorySyncStatus.Synced,
-      fileUri: local.fileUri,
-      isDeleted: serverRecord.isDeleted,
-    });
+    await this.historyStorage.updateItem(
+      local.profileHash,
+      {
+        text: serverRecord.text || local.text,
+        starred: serverRecord.starred,
+        pinned: serverRecord.pinned,
+        version: remoteVersion,
+        lastModified: serverRecord.lastModified
+          ? new Date(serverRecord.lastModified).getTime()
+          : Date.now(),
+        syncStatus: HistorySyncStatus.Synced,
+        fileUri: local.fileUri,
+        isDeleted: serverRecord.isDeleted,
+      },
+      expected
+    );
     console.log(
       `[HistorySyncService] Conflict resolved for ${local.profileHash}, using server version`
     );
@@ -863,24 +791,48 @@ export class HistorySyncService {
    */
   private handleLocalHistoryChanged = async (
     items: HistoryItem[],
-    action: HistoryChangeAction,
-    source?: AbortSignal
+    action: HistoryChangeAction
   ): Promise<void> => {
-    if (source?.aborted) return;
     const { signal } = this.localChangesController;
-    if (!this.historyAPI || !(await this.isHistorySyncEnabled())) return;
-
-    for (const item of items) {
-      if (signal.aborted || source?.aborted) return;
-      try {
-        if (item.syncStatus === HistorySyncStatus.NeedSync) {
-          await this.pushRecordUpdate(item, signal);
-        } else if (action === 'add' && item.syncStatus === HistorySyncStatus.LocalOnly) {
-          await this.uploadNewRecord(item, signal);
+    const pending = items.filter(
+      (item) =>
+        item.syncStatus === HistorySyncStatus.NeedSync ||
+        (action !== 'delete' &&
+          item.syncStatus === HistorySyncStatus.LocalOnly &&
+          !item.hasData &&
+          !item.isDeleted)
+    );
+    if (!pending.length || !this.historyAPI || signal.aborted) return;
+    try {
+      // 全量对账也会推送本地变更；结束后重新读取当前记录。
+      if (this.syncOperation) await this.syncOperation.catch(() => {});
+      if (signal.aborted) return;
+      if (!(await this.isHistorySyncEnabled())) return;
+      for (const changed of pending) {
+        this.throwIfSyncAborted(signal);
+        const current = await this.historyStorage.getItem(changed.profileHash);
+        this.throwIfSyncAborted(signal);
+        try {
+          if (current?.syncStatus === HistorySyncStatus.NeedSync) {
+            await this.pushRecordUpdate(current, signal);
+          } else if (
+            action !== 'delete' &&
+            current?.syncStatus === HistorySyncStatus.LocalOnly &&
+            !current.isDeleted
+          ) {
+            await this.uploadNewRecord(current, signal);
+          }
+        } catch (error) {
+          if (signal.aborted) return;
+          console.error(
+            `[HistorySyncService] Failed to sync record ${changed.profileHash}:`,
+            error
+          );
         }
-      } catch (error) {
-        console.error(`[HistorySyncService] Failed to sync record ${item.profileHash}:`, error);
       }
+    } catch (error) {
+      if (!signal.aborted)
+        console.error('[HistorySyncService] Local history change failed:', error);
     }
   };
 
@@ -905,19 +857,23 @@ export class HistorySyncService {
       const createdRecord = await this.historyAPI.uploadRecord(dto, undefined, signal);
       this.throwIfSyncAborted(signal);
 
-      await this.historyStorage.updateItem(item.profileHash, {
-        version: createdRecord.version,
-        lastModified: createdRecord.lastModified
-          ? new Date(createdRecord.lastModified).getTime()
-          : Date.now(),
-        syncStatus: HistorySyncStatus.Synced,
-      });
+      await this.historyStorage.updateItem(
+        item.profileHash,
+        {
+          version: createdRecord.version,
+          lastModified: createdRecord.lastModified
+            ? new Date(createdRecord.lastModified).getTime()
+            : Date.now(),
+          syncStatus: HistorySyncStatus.Synced,
+        },
+        item
+      );
 
       console.log(`[HistorySyncService] New record uploaded: ${item.profileHash}`);
     } catch (error) {
       if (signal?.aborted) throw error;
       if (error instanceof SyncConflictError) {
-        await this.handleSyncConflict(item, error.serverRecord);
+        await this.handleSyncConflict(item, error.serverRecord, item);
       } else {
         throw error;
       }
@@ -956,23 +912,31 @@ export class HistorySyncService {
       );
 
       if (signal) this.throwIfSyncAborted(signal);
-      await this.historyStorage.updateItem(item.profileHash, {
-        version: updatedRecord.version,
-        lastModified: updatedRecord.lastModified
-          ? new Date(updatedRecord.lastModified).getTime()
-          : Date.now(),
-        syncStatus: HistorySyncStatus.Synced,
-      });
+      await this.historyStorage.updateItem(
+        item.profileHash,
+        {
+          version: updatedRecord.version,
+          lastModified: updatedRecord.lastModified
+            ? new Date(updatedRecord.lastModified).getTime()
+            : Date.now(),
+          syncStatus: HistorySyncStatus.Synced,
+        },
+        item
+      );
       return 'synced';
     } catch (error) {
       if (signal?.aborted) throw error;
       if (error instanceof SyncConflictError) {
-        await this.handleSyncConflict(item, error.serverRecord);
+        await this.handleSyncConflict(item, error.serverRecord, item);
         return 'conflict';
       } else if (error instanceof RecordNotFoundError) {
-        await this.historyStorage.updateItem(item.profileHash, {
-          syncStatus: HistorySyncStatus.LocalOnly,
-        });
+        await this.historyStorage.updateItem(
+          item.profileHash,
+          {
+            syncStatus: HistorySyncStatus.LocalOnly,
+          },
+          item
+        );
         return 'notFound';
       }
       throw error;
@@ -1012,66 +976,57 @@ export class HistorySyncService {
   ): Promise<void> => {
     console.log('[HistorySyncService] Remote history changed:', record.hash);
 
-    // 如果服务器标记为已删除
-    if (record.isDeleted) {
-      const localItem = await this.historyStorage.getItem(record.hash);
-      if (signal.aborted) return;
-      if (localItem) {
-        // 删除本地物理文件
-        HistoryStorage.deleteHistoryFile(localItem.type, localItem.profileHash);
-        // 标记本地为软删除，清空 fileUri
-        await this.historyStorage.updateItem(
-          localItem.profileHash,
-          {
-            isDeleted: true,
-            version: record.version || 0,
-            lastModified: record.lastModified
-              ? new Date(record.lastModified).getTime()
-              : Date.now(),
-            syncStatus: HistorySyncStatus.Synced,
-            fileUri: undefined,
-          },
-          signal
-        );
-        console.log(`[HistorySyncService] Remote record deleted: ${record.hash}`);
+    await this.historyStorage.applyHistoryChanges(async (items) => {
+      const hash = record.hash.toLowerCase();
+      const local = items.find((item) => item.profileHash.toLowerCase() === hash);
+      if (!local) {
+        return { additions: record.isDeleted ? [] : [dtoToHistoryItem(record)], updates: [] };
       }
-      return;
-    }
 
-    const localItem = await this.historyStorage.getItem(record.hash);
-    if (signal.aborted) return;
-
-    if (!localItem) {
-      // 新记录，添加到本地
-      const item = dtoToHistoryItem(record);
-      await this.historyStorage.addItem(item, signal);
-    } else {
-      // 已存在，合并
-      const remoteVersion = record.version || 0;
-      const localVersion = localItem.version || 0;
-
-      if (remoteVersion > localVersion || !localItem.lastModified) {
-        const remoteModified = record.lastModified ? new Date(record.lastModified).getTime() : 0;
-        const localModified = localItem.lastModified || 0;
-
-        if (remoteModified > localModified) {
-          await this.historyStorage.updateItem(
-            localItem.profileHash,
+      const version = record.version || 0;
+      const modified = record.lastModified ? new Date(record.lastModified).getTime() : 0;
+      if (record.isDeleted) {
+        return {
+          additions: [],
+          updates: [
             {
-              text: record.text || localItem.text,
-              starred: record.starred,
-              pinned: record.pinned,
-              version: remoteVersion,
-              lastModified: remoteModified,
-              syncStatus: HistorySyncStatus.Synced,
-              fileUri: localItem.fileUri,
-              isDeleted: false,
+              profileHash: local.profileHash,
+              removeFile: true,
+              updates: {
+                isDeleted: true,
+                fileUri: undefined,
+                version,
+                lastModified: record.lastModified ? modified : Date.now(),
+                syncStatus: HistorySyncStatus.Synced,
+              },
             },
-            signal
-          );
-        }
+          ],
+        };
       }
-    }
+      if (
+        (version > (local.version || 0) || !local.lastModified) &&
+        modified > (local.lastModified || 0)
+      ) {
+        return {
+          additions: [],
+          updates: [
+            {
+              profileHash: local.profileHash,
+              updates: {
+                text: record.text || local.text,
+                starred: record.starred ?? local.starred,
+                pinned: record.pinned ?? local.pinned,
+                version,
+                lastModified: modified,
+                syncStatus: HistorySyncStatus.Synced,
+                isDeleted: false,
+              },
+            },
+          ],
+        };
+      }
+      return { additions: [], updates: [] };
+    }, signal);
   };
 
   /**
@@ -1178,55 +1133,19 @@ export class HistorySyncService {
     return this.syncRecordUpdate(type, hash, { isDelete: true });
   }
 
-  async cleanupRemoteHistorys(signal?: AbortSignal): Promise<void> {
-    console.log('[HistorySyncService] Cleaning up remote history records...');
-    const localItems = await this.historyStorage.getAllItemsIncludingDeleted();
-
-    const toDeleteHashes: string[] = [];
-    const toMarkAsLocalOnly: string[] = [];
-
-    for (const item of localItems) {
-      if (signal?.aborted) {
-        console.log('[HistorySyncService] Cleanup aborted');
-        throw new DOMException('Aborted', 'AbortError');
-      }
-
-      if (item.isDeleted) {
-        continue;
-      }
-
-      if (!isLocalFileReady(item)) {
-        toDeleteHashes.push(item.profileHash);
-      } else if (
-        item.syncStatus === HistorySyncStatus.Synced ||
-        item.syncStatus === HistorySyncStatus.NeedSync ||
-        item.syncStatus === undefined
-      ) {
-        toMarkAsLocalOnly.push(item.profileHash);
-      }
+  async reorganizeHistory(): Promise<void> {
+    this.cancelReorganize();
+    const controller = new AbortController();
+    this.reorganizeAbortController = controller;
+    const { signal } = controller;
+    try {
+      if (isHistorySyncEnabled(await configService.getConfig())) return;
+      this.throwIfSyncAborted(signal);
+      await this.historyStorage.convertToLocalRecords(signal);
+      this.throwIfSyncAborted(signal);
+    } finally {
+      if (this.reorganizeAbortController === controller) this.reorganizeAbortController = null;
     }
-
-    if (toDeleteHashes.length > 0) {
-      console.log(`[HistorySyncService] Deleting ${toDeleteHashes.length} server-only records...`);
-      await this.historyStorage.physicalDeleteItems(toDeleteHashes);
-    }
-
-    if (signal) this.throwIfSyncAborted(signal);
-    if (toMarkAsLocalOnly.length > 0) {
-      console.log(
-        `[HistorySyncService] Marking ${toMarkAsLocalOnly.length} records as LocalOnly...`
-      );
-      await this.historyStorage.updateItems(
-        toMarkAsLocalOnly.map((hash) => ({
-          profileHash: hash,
-          updates: { syncStatus: HistorySyncStatus.LocalOnly },
-        }))
-      );
-    }
-
-    console.log(
-      `[HistorySyncService] Remote history cleanup completed: deleted=${toDeleteHashes.length}, marked=${toMarkAsLocalOnly.length}`
-    );
   }
 
   async ensureInitialized(serverConfig?: ServerConfig): Promise<boolean> {

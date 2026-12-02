@@ -69,8 +69,7 @@ async function recordDownloadedContent(
   throwIfAborted(signal);
   try {
     await historyService.addItem(
-      clipboardContentToItem(result, { syncStatus: HistorySyncStatus.Synced }),
-      signal
+      clipboardContentToItem(result, { syncStatus: HistorySyncStatus.Synced })
     );
   } catch (error) {
     throwIfAborted(signal);

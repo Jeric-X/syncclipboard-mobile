@@ -1,6 +1,6 @@
 import { configService } from '../services/ConfigService';
 import { historyService } from '../services/history/HistoryService';
-import { createHistoryItem } from '../types/clipboard';
+import { createHistoryItem, HistorySyncStatus } from '../types/clipboard';
 import {
   waitForHistoryTransfer,
   getReadyHistorySyncService,
@@ -39,6 +39,7 @@ jest.mock('../api/history/HistoryAPIFactory', () => ({
     server.type === 'syncclipboard'
       ? {
           ...mockAPI,
+          updateRecord: server.url === 'https://first.test' ? mockUpdateA : mockUpdateB,
           uploadRecord: server.url === 'https://first.test' ? mockUploadA : mockUploadB,
         }
       : null,
@@ -60,6 +61,8 @@ jest.mock('../longRunningTask/LongRunningTaskManager', () => ({
 const mockRefresh = jest.fn();
 
 const mockStorage = {
+  getItem: jest.fn(),
+  cleanupByCount: jest.fn(),
   updateItem: jest.fn(),
   getLastSyncTime: jest.fn().mockResolvedValue(null),
   setLastSyncTime: jest.fn().mockResolvedValue(undefined),
@@ -70,6 +73,8 @@ const mockStorage = {
 };
 const mockQueue = { start: jest.fn(), stop: jest.fn(), setHistoryAPI: jest.fn() };
 const mockGetConfig = jest.fn();
+const mockUpdateA = jest.fn();
+const mockUpdateB = jest.fn();
 const mockUploadA = jest.fn();
 const mockUploadB = jest.fn();
 const mockAPI = { queryRecords: jest.fn() };
@@ -321,6 +326,7 @@ test.each(['webdav', 's3'] as const)(
       text: 'new',
       timestamp: 1,
     });
+    mockStorage.getItem.mockResolvedValue(item);
     mockUploadA.mockResolvedValue({ version: 1 });
     await onLocalChange([item], 'add');
     expect(mockUploadA).toHaveBeenCalledTimes(1);
@@ -353,21 +359,67 @@ test('changing only credentials replaces the API bound to the account', async ()
   expect(service.getBoundAPI(mockServer)).not.toBe(oldAPI);
 });
 
-test('a delayed notification belonging to A cannot update B after a switch', async () => {
+test('本地历史变更在切服后送达时由当前服务器同步', async () => {
   await historySyncTask.start();
-  const oldBinding = getHistorySyncService().bindingSignal;
-  mockServer = { ...mockServer, url: 'https://second.test' };
-  await historySyncTask.onConfigChanged();
   const onLocalChange = jest.mocked(historyService.addChangeCallback).mock.calls[0][0];
   const item = createHistoryItem({
-    profileHash: 'old',
+    profileHash: 'same-content',
     type: 'Text',
-    text: 'old',
+    text: 'same content',
     hasData: false,
-    timestamp: 0,
+    timestamp: 1,
+    syncStatus: HistorySyncStatus.NeedSync,
   });
-  await onLocalChange([item], 'add', oldBinding);
-  expect(mockUploadB).not.toHaveBeenCalled();
+  mockServer = { ...mockServer, url: 'https://second.test' };
+  await historySyncTask.onConfigChanged();
+  mockStorage.getItem.mockResolvedValue(item);
+  mockUpdateB.mockResolvedValueOnce({ version: 2 });
+
+  await onLocalChange([item], 'update');
+
+  expect(mockUpdateA).not.toHaveBeenCalled();
+  expect(mockUpdateB).toHaveBeenCalledWith(
+    'Text',
+    item.profileHash,
+    expect.objectContaining({ version: item.version }),
+    getHistorySyncService().bindingSignal
+  );
+});
+
+test('切服全量核对期间的本地通知等核对结束后使用最新记录', async () => {
+  await historySyncTask.start();
+  const notify = jest.mocked(historyService.addChangeCallback).mock.calls[0][0];
+  const network = deferred<[]>();
+  mockAPI.queryRecords.mockReturnValueOnce(network.promise);
+  mockServer = { ...mockServer, url: 'https://second.test' };
+  await historySyncTask.onConfigChanged();
+  await flush();
+  const before = createHistoryItem({
+    type: 'Text',
+    profileHash: 'edit',
+    hasData: false,
+    text: 'hi',
+    timestamp: 1,
+    starred: false,
+    syncStatus: HistorySyncStatus.NeedSync,
+  });
+  mockStorage.getItem.mockResolvedValue({ ...before, starred: true, version: 2 });
+  mockUpdateB.mockResolvedValue({ version: 3 });
+  const processing = notify([before], 'update');
+  await flush();
+  try {
+    expect(mockUpdateB).not.toHaveBeenCalled();
+  } finally {
+    network.resolve([]);
+    await processing;
+  }
+  expect(mockUpdateB).toHaveBeenCalledTimes(1);
+  expect(mockUpdateB).toHaveBeenCalledWith(
+    'Text',
+    'edit',
+    expect.objectContaining({ starred: true, version: 2 }),
+    getHistorySyncService().bindingSignal
+  );
 });
 
 test('download readiness survives failed initialization and only notifies after reconciliation', async () => {

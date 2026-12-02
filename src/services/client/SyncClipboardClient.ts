@@ -1,3 +1,4 @@
+import { throwIfAborted } from '@/utils/abort';
 import type { ServerConfig } from '@/types/api';
 import { waitForHistoryTransfer } from '../history/historySyncReadiness';
 import type { ClipboardContent } from '@/types/clipboard';
@@ -17,11 +18,13 @@ export async function downloadForSyncClipboard(
   }
 
   const binding = await waitForHistoryTransfer(server, signal);
+  throwIfAborted(signal);
+  throwIfAborted(binding.signal);
   try {
     const historyItem = clipboardContentToItem(remoteContent, {
       syncStatus: HistorySyncStatus.NeedSync,
     });
-    await historyService.addItem(historyItem, binding.signal);
+    await historyService.addItem(historyItem);
   } catch (e) {
     console.error('[ClientService] Failed to add history item before download:', e);
   }
