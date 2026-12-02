@@ -10,18 +10,9 @@ import { HistorySyncStatus, type ClipboardContent, isLocalFileReady } from '@/ty
 import { getHistoryFileDir } from '@/utils/fileStorage';
 import { historyItemToContent, historyItemToDto } from '@/utils/clipboard/convert';
 import { File } from 'expo-file-system';
-import { publishDownloadedAttachment, withDownloadedAttachment } from '../sync/attachmentDownload';
 import { calculateFileHash } from '@/utils/hash';
 import type { ProgressDetail } from '@/types/progress';
 import { getProfileId, parseProfileId } from '@/utils/clipboard/profileId';
-
-function transferAborted() {
-  return Object.assign(new Error('Aborted'), { name: 'AbortError' });
-}
-
-function checkTransfer(signal: AbortSignal) {
-  if (signal.aborted) throw transferAborted();
-}
 
 export type TransferType = 'upload' | 'download';
 export type TransferTaskStatus =
@@ -77,13 +68,10 @@ export class HistoryTransferQueue {
   private pendingTasks: TransferTask[] = [];
   private activeTasks: Map<string, TransferTask> = new Map();
   private taskStatusCallbacks: Set<TaskStatusChangedCallback> = new Set();
-  private retryTimers = new Map<TransferTask, ReturnType<typeof setTimeout>>();
-  private progressListeners = new WeakMap<TransferTask, Set<ProgressCallback>>();
-  private bindingVersion = 0;
-  private taskCompletionResolvers = new WeakMap<
-    TransferTask,
-    { resolve: (content: ClipboardContent) => void; reject: (error: unknown) => void }
-  >();
+  private taskCompletionResolvers: Map<
+    string,
+    { resolve: (content: ClipboardContent) => void; reject: (error: Error) => void }
+  > = new Map();
 
   private config: TransferQueueConfig;
   private isRunning = false;
@@ -99,15 +87,8 @@ export class HistoryTransferQueue {
   /**
    * 设置 History API
    */
-  setHistoryAPI(api: IHistoryAPI | null): void {
-    if (this.historyAPI === api && api !== null) return;
-    const invalidate = this.historyAPI !== null || api === null;
+  setHistoryAPI(api: IHistoryAPI): void {
     this.historyAPI = api;
-    if (invalidate) {
-      this.bindingVersion++;
-      this.clearQueue();
-      this.consecutiveFailures = 0;
-    }
     this.signalQueue();
   }
 
@@ -128,7 +109,22 @@ export class HistoryTransferQueue {
   async stop(): Promise<void> {
     this.isRunning = false;
 
-    this.setHistoryAPI(null);
+    // 取消所有任务
+    for (const task of this.activeTasks.values()) {
+      task.abortController.abort();
+      task.status = 'cancelled';
+      this.notifyStatusChanged(task);
+    }
+
+    // 取消待处理任务
+    for (const task of this.pendingTasks) {
+      task.abortController.abort();
+      task.status = 'cancelled';
+      this.notifyStatusChanged(task);
+    }
+
+    this.activeTasks.clear();
+    this.pendingTasks = [];
 
     // 唤醒队列处理循环
     this.signalQueue();
@@ -145,158 +141,281 @@ export class HistoryTransferQueue {
   clearQueue(): void {
     console.log('[HistoryTransferQueue] Clearing queue');
 
-    const tasks = [...this.activeTasks.values(), ...this.pendingTasks, ...this.retryTimers.keys()];
-    for (const task of tasks) this.cancelTransfer(task);
+    // 取消所有活动任务
+    for (const task of this.activeTasks.values()) {
+      try {
+        task.abortController.abort();
+        task.status = 'cancelled';
+        this.notifyStatusChanged(task);
+      } catch (error) {
+        console.error('[HistoryTransferQueue] Error cancelling task:', error);
+      }
+    }
+
+    // 清空待处理队列
+    for (const task of this.pendingTasks) {
+      task.abortController.abort();
+      task.status = 'cancelled';
+      this.notifyStatusChanged(task);
+    }
+
+    this.pendingTasks = [];
+    this.activeTasks.clear();
   }
 
-  async addDownloadTask(profileId: string, api?: IHistoryAPI): Promise<TransferTask> {
-    return this.submit(profileId, 'download', api);
+  /**
+   * 添加下载任务
+   */
+  async addDownloadTask(profileId: string): Promise<TransferTask> {
+    const existingTask = this.findTask(profileId, 'download');
+    if (existingTask) {
+      return existingTask;
+    }
+
+    const parsed = parseProfileId(profileId);
+    const item = parsed ? await this.historyStorage.getItem(parsed.hash) : null;
+    const displayName = item?.text || profileId;
+
+    const key = this.getTaskKey(profileId, 'download');
+    let resolveAwaiter: (content: ClipboardContent) => void;
+    let rejectAwaiter: (error: Error) => void;
+    const awaiter = new Promise<ClipboardContent>((resolve, reject) => {
+      resolveAwaiter = resolve;
+      rejectAwaiter = reject;
+    });
+
+    const task: TransferTask = {
+      profileId,
+      displayName,
+      type: 'download',
+      status: 'pending',
+      progress: -1,
+      bytesTransferred: 0,
+      createdTime: Date.now(),
+      failureCount: 0,
+      abortController: new AbortController(),
+      awaiter,
+    };
+
+    this.taskCompletionResolvers.set(key, { resolve: resolveAwaiter!, reject: rejectAwaiter! });
+    this.pendingTasks.push(task);
+    this.notifyStatusChanged(task);
+    this.signalQueue();
+
+    console.log(`[HistoryTransferQueue] Added download task: ${profileId}`);
+    return task;
   }
 
-  async addUploadTask(profileId: string, api?: IHistoryAPI): Promise<TransferTask> {
-    return this.submit(profileId, 'upload', api);
+  /**
+   * 添加上传任务
+   */
+  async addUploadTask(profileId: string): Promise<TransferTask> {
+    const existingTask = this.findTask(profileId, 'upload');
+    if (existingTask) {
+      return existingTask;
+    }
+
+    const parsed = parseProfileId(profileId);
+    const item = parsed ? await this.historyStorage.getItem(parsed.hash) : null;
+    const displayName = item?.text || profileId;
+
+    const key = this.getTaskKey(profileId, 'upload');
+    let resolveAwaiter: (content: ClipboardContent) => void;
+    let rejectAwaiter: (error: Error) => void;
+    const awaiter = new Promise<ClipboardContent>((resolve, reject) => {
+      resolveAwaiter = resolve;
+      rejectAwaiter = reject;
+    });
+
+    const task: TransferTask = {
+      profileId,
+      displayName,
+      type: 'upload',
+      status: 'pending',
+      progress: -1,
+      bytesTransferred: 0,
+      createdTime: Date.now(),
+      failureCount: 0,
+      abortController: new AbortController(),
+      awaiter,
+    };
+
+    this.taskCompletionResolvers.set(key, { resolve: resolveAwaiter!, reject: rejectAwaiter! });
+    this.pendingTasks.push(task);
+    this.notifyStatusChanged(task);
+    this.signalQueue();
+
+    console.log(`[HistoryTransferQueue] Added upload task: ${profileId}`);
+    return task;
   }
 
+  /**
+   * 立即执行下载任务
+   */
   async executeImmediateDownload(
     content: ClipboardContent,
     progress?: ProgressCallback,
-    signal?: AbortSignal,
-    api?: IHistoryAPI
+    signal?: AbortSignal
   ): Promise<ClipboardContent> {
-    return this.executeImmediate(content, 'download', progress, signal, api);
-  }
+    const profileId = getProfileId(content.type, content.profileHash!);
 
-  async executeImmediateUpload(
-    content: ClipboardContent,
-    progress?: ProgressCallback,
-    signal?: AbortSignal,
-    api?: IHistoryAPI
-  ): Promise<ClipboardContent> {
-    return this.executeImmediate(content, 'upload', progress, signal, api);
-  }
+    const existingTask = this.findTask(profileId, 'download');
 
-  private async executeImmediate(
-    content: ClipboardContent,
-    type: TransferType,
-    progress?: ProgressCallback,
-    signal?: AbortSignal,
-    api?: IHistoryAPI
-  ): Promise<ClipboardContent> {
-    const report = (info: ProgressDetail) => {
-      if (!signal?.aborted) progress?.(info);
-    };
-    const task = await this.submit(getProfileId(content.type, content.profileHash!), type, api, {
-      signal,
-      report: progress ? report : undefined,
-    });
-    let onAbort: (() => void) | undefined;
-    try {
-      if (signal?.aborted) throw transferAborted();
-      if (!signal) return await task.awaiter;
-      return await Promise.race([
-        task.awaiter,
-        new Promise<never>((_, reject) => {
-          onAbort = () => reject(transferAborted());
-          signal.addEventListener('abort', onAbort);
-        }),
-      ]);
-    } finally {
-      this.progressListeners.get(task)?.delete(report);
-      if (onAbort) signal?.removeEventListener('abort', onAbort);
-    }
-  }
-
-  private async submit(
-    profileId: string,
-    type: TransferType,
-    api?: IHistoryAPI,
-    immediate?: { signal?: AbortSignal; report?: ProgressCallback }
-  ): Promise<TransferTask> {
-    const version = this.bindingVersion;
-    const signal = immediate?.signal;
-    if ((api && this.historyAPI !== api) || signal?.aborted) throw transferAborted();
-    const joinExisting = () => {
-      const existing = this.findTask(profileId, type);
-      if (existing && immediate) {
-        existing.isImmediateTask = true;
-        if (immediate.report) this.progressListeners.get(existing)?.add(immediate.report);
+    if (existingTask) {
+      existingTask.isImmediateTask = true;
+      if (progress) {
+        existingTask.externalProgressReporter = progress;
       }
-      return existing;
-    };
-    const running = joinExisting();
-    if (running) return running;
+      return existingTask.awaiter;
+    }
+
     const parsed = parseProfileId(profileId);
     const item = parsed ? await this.historyStorage.getItem(parsed.hash) : null;
-    if (version !== this.bindingVersion || signal?.aborted) throw transferAborted();
-    const concurrent = joinExisting();
-    if (concurrent) return concurrent;
+    const displayName = item?.text || profileId;
 
-    for (const retry of this.retryTimers.keys()) {
-      if (retry.profileId === profileId && retry.type === type) this.cancelTransfer(retry);
-    }
-    let resolveTask!: (content: ClipboardContent) => void;
-    let rejectTask!: (error: unknown) => void;
+    const key = this.getTaskKey(profileId, 'download');
+    let resolveAwaiter: (content: ClipboardContent) => void;
+    let rejectAwaiter: (error: Error) => void;
     const awaiter = new Promise<ClipboardContent>((resolve, reject) => {
-      resolveTask = resolve;
-      rejectTask = reject;
+      resolveAwaiter = resolve;
+      rejectAwaiter = reject;
     });
-    // 排队任务可以只订阅状态，无调用方等待结果。
-    void awaiter.catch(() => {});
+
     const abortController = new AbortController();
+    if (signal) {
+      if (signal.aborted) {
+        abortController.abort();
+      } else {
+        signal.addEventListener('abort', () => abortController.abort());
+      }
+    }
+
     const task: TransferTask = {
       profileId,
-      type,
-      displayName: item?.text || profileId,
+      displayName,
+      type: 'download',
       status: 'pending',
       progress: -1,
       bytesTransferred: 0,
       createdTime: Date.now(),
       failureCount: 0,
       abortController,
-      isImmediateTask: !!immediate,
+      isImmediateTask: true,
+      externalProgressReporter: progress,
       awaiter,
     };
-    const listeners = new Set<ProgressCallback>();
-    if (immediate?.report) listeners.add(immediate.report);
-    this.progressListeners.set(task, listeners);
-    task.externalProgressReporter = (info) => {
-      for (const report of listeners) report(info);
-    };
-    this.taskCompletionResolvers.set(task, { resolve: resolveTask, reject: rejectTask });
-    if (signal) {
-      const onAbort = () => this.cancelTransfer(task);
-      signal.addEventListener('abort', onAbort);
-      void awaiter.finally(() => signal.removeEventListener('abort', onAbort)).catch(() => {});
+
+    this.taskCompletionResolvers.set(key, { resolve: resolveAwaiter!, reject: rejectAwaiter! });
+    this.activeTasks.set(key, task);
+    this.notifyStatusChanged(task);
+
+    console.log(`[HistoryTransferQueue] Executing immediate download task: ${profileId}`);
+
+    const result = await this.executeTask(task);
+
+    if (task.status !== 'completed') {
+      throw new Error(task.errorMessage || 'Download failed');
     }
-    if (immediate) {
-      this.activeTasks.set(this.getTaskKey(profileId, type), task);
-      void this.executeTask(task).catch(() => {});
-    } else {
-      this.pendingTasks.push(task);
-      this.notifyStatusChanged(task);
-      this.signalQueue();
-    }
-    return task;
+
+    return result;
   }
 
+  /**
+   * 立即执行上传任务
+   */
+  async executeImmediateUpload(
+    content: ClipboardContent,
+    progress?: ProgressCallback,
+    signal?: AbortSignal
+  ): Promise<ClipboardContent> {
+    const profileId = getProfileId(content.type, content.profileHash!);
+
+    const existingTask = this.findTask(profileId, 'upload');
+
+    if (existingTask) {
+      existingTask.isImmediateTask = true;
+      if (progress) {
+        existingTask.externalProgressReporter = progress;
+      }
+      return existingTask.awaiter;
+    }
+
+    const parsed = parseProfileId(profileId);
+    const item = parsed ? await this.historyStorage.getItem(parsed.hash) : null;
+    const displayName = item?.text || profileId;
+
+    const key = this.getTaskKey(profileId, 'upload');
+    let resolveAwaiter: (content: ClipboardContent) => void;
+    let rejectAwaiter: (error: Error) => void;
+    const awaiter = new Promise<ClipboardContent>((resolve, reject) => {
+      resolveAwaiter = resolve;
+      rejectAwaiter = reject;
+    });
+
+    const abortController = new AbortController();
+    if (signal) {
+      if (signal.aborted) {
+        abortController.abort();
+      } else {
+        signal.addEventListener('abort', () => abortController.abort());
+      }
+    }
+
+    const task: TransferTask = {
+      profileId,
+      displayName,
+      type: 'upload',
+      status: 'pending',
+      progress: -1,
+      bytesTransferred: 0,
+      createdTime: Date.now(),
+      failureCount: 0,
+      abortController,
+      isImmediateTask: true,
+      externalProgressReporter: progress,
+      awaiter,
+    };
+
+    this.taskCompletionResolvers.set(key, { resolve: resolveAwaiter!, reject: rejectAwaiter! });
+    this.activeTasks.set(key, task);
+    this.notifyStatusChanged(task);
+
+    console.log(`[HistoryTransferQueue] Executing immediate upload task: ${profileId}`);
+
+    const result = await this.executeTask(task);
+
+    if (task.status !== 'completed') {
+      throw new Error(task.errorMessage || 'Upload failed');
+    }
+
+    return result;
+  }
+
+  /**
+   * 取消任务
+   */
   cancelTask(profileId: string, type: TransferType): boolean {
     const task = this.findTask(profileId, type);
     if (!task) return false;
-    task.userCancelled = true;
-    this.cancelTransfer(task);
-    return true;
-  }
 
-  private cancelTransfer(task: TransferTask): void {
     task.abortController.abort();
     task.status = 'cancelled';
-    clearTimeout(this.retryTimers.get(task));
-    this.retryTimers.delete(task);
-    this.pendingTasks = this.pendingTasks.filter((pending) => pending !== task);
-    const key = this.getTaskKey(task.profileId, task.type);
-    if (this.activeTasks.get(key) === task) this.activeTasks.delete(key);
-    this.taskCompletionResolvers.get(task)?.reject(transferAborted());
+    task.userCancelled = true;
     this.notifyStatusChanged(task);
+
+    // 从待处理队列移除
+    const pendingIndex = this.pendingTasks.findIndex(
+      (t) => t.profileId === profileId && t.type === type
+    );
+    if (pendingIndex >= 0) {
+      this.pendingTasks.splice(pendingIndex, 1);
+    }
+
+    // 从活动任务移除
+    const key = this.getTaskKey(profileId, type);
+    this.activeTasks.delete(key);
+
+    return true;
   }
 
   /**
@@ -396,27 +515,23 @@ export class HistoryTransferQueue {
     task.startedTime = Date.now();
     this.notifyStatusChanged(task);
 
-    try {
-      const api = this.historyAPI;
-      if (!api) throw new HistoryAPINotInitializedError();
-      const result =
-        task.type === 'download'
-          ? await this.executeDownloadTask(task, api)
-          : await this.executeUploadTask(task, api);
+    let resultContent: ClipboardContent | undefined;
 
-      checkTransfer(task.abortController.signal);
+    try {
+      if (task.type === 'download') {
+        resultContent = await this.executeDownloadTask(task);
+      } else {
+        resultContent = await this.executeUploadTask(task);
+      }
+
       task.status = 'completed';
       task.completedTime = Date.now();
       task.progress = 100;
       this.consecutiveFailures = 0;
 
-      this.taskCompletionResolvers.get(task)?.resolve(result);
-      return result;
+      return resultContent;
     } catch (error) {
-      if (
-        task.abortController.signal.aborted ||
-        (error instanceof Error && error.name === 'AbortError')
-      ) {
+      if (error instanceof Error && error.name === 'AbortError') {
         task.status = 'cancelled';
       } else if (task.userCancelled) {
         task.status = 'cancelled';
@@ -437,8 +552,7 @@ export class HistoryTransferQueue {
           this.consecutiveFailures < this.config.maxConsecutiveFailures
         ) {
           task.status = 'waitForRetry';
-          const timer = setTimeout(() => {
-            this.retryTimers.delete(task);
+          setTimeout(() => {
             if (task.status === 'waitForRetry') {
               task.status = 'pending';
               task.abortController = new AbortController();
@@ -446,18 +560,24 @@ export class HistoryTransferQueue {
               this.signalQueue();
             }
           }, this.config.retryDelayMs);
-          this.retryTimers.set(task, timer);
         }
       }
-      this.taskCompletionResolvers
-        .get(task)
-        ?.reject(task.status === 'cancelled' ? transferAborted() : error);
       throw error;
     } finally {
+      this.notifyStatusChanged(task);
       const key = this.getTaskKey(task.profileId, task.type);
-      if (this.activeTasks.get(key) === task) {
-        this.activeTasks.delete(key);
-        this.notifyStatusChanged(task);
+      this.activeTasks.delete(key);
+
+      const resolver = this.taskCompletionResolvers.get(key);
+      if (resolver) {
+        this.taskCompletionResolvers.delete(key);
+        if (task.status === 'completed' && resultContent) {
+          resolver.resolve(resultContent);
+        } else if (task.status === 'failed') {
+          resolver.reject(new Error(task.errorMessage || 'Task failed'));
+        } else {
+          resolver.reject(new Error(`Task ${task.status}`));
+        }
       }
     }
   }
@@ -465,10 +585,11 @@ export class HistoryTransferQueue {
   /**
    * 执行下载任务
    */
-  private async executeDownloadTask(
-    task: TransferTask,
-    api: IHistoryAPI
-  ): Promise<ClipboardContent> {
+  private async executeDownloadTask(task: TransferTask): Promise<ClipboardContent> {
+    if (!this.historyAPI) {
+      throw new HistoryAPINotInitializedError();
+    }
+
     console.log(`[HistoryTransferQueue] ========== Execute Download Task ==========`);
     console.log(`[HistoryTransferQueue] ProfileId: ${task.profileId}`);
     console.log(`[HistoryTransferQueue] Task created: ${new Date(task.createdTime).toISOString()}`);
@@ -505,64 +626,53 @@ export class HistoryTransferQueue {
     console.log(`[HistoryTransferQueue] Destination directory: ${historyDir.uri}`);
     console.log(`[HistoryTransferQueue] Destination file: ${destinationUri}`);
 
-    const signal = task.abortController.signal;
-    return withDownloadedAttachment(
-      signal,
-      (uri) =>
-        api.downloadData(task.profileId, uri, signal, (info) => {
-          if (task.abortController.signal.aborted) return;
-          task.bytesTransferred = info.bytesTransferred;
-          // 优先使用响应长度；未提供有效长度时，用历史记录的文件大小兜底。
-          const totalBytes =
-            Number.isFinite(info.totalBytes) && info.totalBytes > 0
-              ? info.totalBytes
-              : (item.size ?? 0);
-          task.totalBytes = Number.isFinite(totalBytes) && totalBytes > 0 ? totalBytes : 0;
-          task.progress =
-            task.totalBytes > 0
-              ? Math.min(
-                  100,
-                  Math.max(0, Math.round((info.bytesTransferred / task.totalBytes) * 100))
-                )
-              : -1;
-          this.notifyStatusChanged(task);
+    await this.historyAPI.downloadData(
+      task.profileId,
+      destinationUri,
+      task.abortController.signal,
+      (info) => {
+        task.bytesTransferred = info.bytesTransferred;
+        // 优先使用响应长度；未提供有效长度时，用历史记录的文件大小兜底。
+        const totalBytes =
+          Number.isFinite(info.totalBytes) && info.totalBytes > 0
+            ? info.totalBytes
+            : (item.size ?? 0);
+        task.totalBytes = Number.isFinite(totalBytes) && totalBytes > 0 ? totalBytes : 0;
+        task.progress =
+          task.totalBytes > 0
+            ? Math.min(
+                100,
+                Math.max(0, Math.round((info.bytesTransferred / task.totalBytes) * 100))
+              )
+            : -1;
+        this.notifyStatusChanged(task);
 
-          if (task.externalProgressReporter) {
-            task.externalProgressReporter({
-              progress: task.progress >= 0 ? task.progress / 100 : -1,
-              bytesTransferred: task.bytesTransferred,
-              totalBytes: task.totalBytes || 0,
-            });
-          }
-        }),
-      async (file) => {
-        const localClipboardHash =
-          item.type === 'Image'
-            ? await calculateFileHash(file.uri, signal)
-            : item.localClipboardHash;
-        checkTransfer(signal);
-        // 目标由内容标识确定，已有的完整文件可复用。
-        await publishDownloadedAttachment(
-          file,
-          destinationFile,
-          signal,
-          item.type === 'Image' ? localClipboardHash : undefined
-        );
-        checkTransfer(signal);
-        await this.historyStorage.updateItem(parsed.hash, {
-          fileUri: destinationUri,
-          localClipboardHash,
-        });
-
-        console.log(`[HistoryTransferQueue] Download task completed: ${task.profileId}`);
-
-        return {
-          ...historyItemToContent(item),
-          fileUri: destinationUri,
-          localClipboardHash,
-        };
+        if (task.externalProgressReporter) {
+          task.externalProgressReporter({
+            progress: task.progress >= 0 ? task.progress / 100 : -1,
+            bytesTransferred: task.bytesTransferred,
+            totalBytes: task.totalBytes || 0,
+          });
+        }
       }
     );
+
+    const localClipboardHash =
+      item.type === 'Image'
+        ? await calculateFileHash(destinationUri, task.abortController.signal)
+        : item.localClipboardHash;
+    await this.historyStorage.updateItem(parsed.hash, {
+      fileUri: destinationUri,
+      localClipboardHash,
+    });
+
+    console.log(`[HistoryTransferQueue] Download task completed: ${task.profileId}`);
+
+    return {
+      ...historyItemToContent(item),
+      fileUri: destinationUri,
+      localClipboardHash,
+    };
   }
 
   /**
@@ -572,7 +682,11 @@ export class HistoryTransferQueue {
    * 2. 如果存在，直接标记为已同步
    * 3. 如果不存在，执行上传
    */
-  private async executeUploadTask(task: TransferTask, api: IHistoryAPI): Promise<ClipboardContent> {
+  private async executeUploadTask(task: TransferTask): Promise<ClipboardContent> {
+    if (!this.historyAPI) {
+      throw new HistoryAPINotInitializedError();
+    }
+
     const parsed = parseProfileId(task.profileId);
     if (!parsed) {
       throw new Error(`Invalid profileId format: ${task.profileId}`);
@@ -585,9 +699,10 @@ export class HistoryTransferQueue {
 
     // 先检查服务器上是否已存在该记录
     try {
-      checkTransfer(task.abortController.signal);
-      const existingRecord = await api.getRecord(task.profileId, task.abortController.signal);
-      checkTransfer(task.abortController.signal);
+      const existingRecord = await this.historyAPI.getRecord(
+        task.profileId,
+        task.abortController.signal
+      );
       // 如果服务器记录已删除，视为不存在，继续上传
       if (existingRecord.isDeleted) {
         console.log(
@@ -625,9 +740,7 @@ export class HistoryTransferQueue {
 
     const dto = historyItemToDto(item);
 
-    checkTransfer(task.abortController.signal);
-    await api.uploadRecord(dto, item.fileUri, task.abortController.signal, (info) => {
-      if (task.abortController.signal.aborted) return;
+    await this.historyAPI.uploadRecord(dto, item.fileUri, task.abortController.signal, (info) => {
       task.bytesTransferred = info.bytesTransferred;
       task.totalBytes = info.totalBytes;
       if (info.progress >= 0) {
@@ -646,7 +759,6 @@ export class HistoryTransferQueue {
       }
     });
 
-    checkTransfer(task.abortController.signal);
     await this.historyStorage.updateSyncStatus(parsed.hash, HistorySyncStatus.Synced);
 
     return historyItemToContent(item);

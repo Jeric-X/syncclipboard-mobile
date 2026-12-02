@@ -1,32 +1,41 @@
-import { throwIfAborted } from '@/utils/abort';
 import type { ClipboardContent } from '@/types/clipboard';
 import type { ProgressCallback } from '../history/HistoryTransferQueue';
 import { configService } from '../ConfigService';
-import type { ClipboardSyncSession } from '../sync/ClipboardSyncSession';
+import { getAPIClient } from '../ClientFactory';
 import { contentToProfileDto } from '@/utils/clipboard/convert';
 import { downloadForStorage, uploadForStorage } from './StorageClient';
 import { downloadForSyncClipboard, uploadForSyncClipboard } from './SyncClipboardClient';
 
 export class ClientService {
-  constructor(private readonly session: ClipboardSyncSession) {}
+  private static instance: ClientService;
+
+  private constructor() {}
+
+  static getInstance(): ClientService {
+    if (!ClientService.instance) {
+      ClientService.instance = new ClientService();
+    }
+    return ClientService.instance;
+  }
 
   async downloadData(
     content: ClipboardContent,
     progress?: ProgressCallback,
     signal?: AbortSignal
   ): Promise<ClipboardContent> {
-    const server = this.session.server;
-    throwIfAborted(this.session.signal);
+    const server = await configService.getActiveServer();
+    if (!server) {
+      throw new Error('No active server configured');
+    }
 
     if (server.type === 'syncclipboard') {
       const config = await configService.getConfig();
-      throwIfAborted(this.session.signal);
       if (!config.enableHistorySync) {
-        return downloadForStorage(content, this.session.api, progress, signal);
+        return downloadForStorage(content, progress, signal);
       }
       return downloadForSyncClipboard(content, server, progress, signal);
     }
-    return downloadForStorage(content, this.session.api, progress, signal);
+    return downloadForStorage(content, progress, signal);
   }
 
   async uploadData(
@@ -34,18 +43,19 @@ export class ClientService {
     progress?: ProgressCallback,
     signal?: AbortSignal
   ): Promise<ClipboardContent | void> {
-    const server = this.session.server;
-    throwIfAborted(this.session.signal);
+    const server = await configService.getActiveServer();
+    if (!server) {
+      throw new Error('No active server configured');
+    }
 
     if (server.type === 'syncclipboard') {
       const config = await configService.getConfig();
-      throwIfAborted(this.session.signal);
       if (!config.enableHistorySync) {
-        return uploadForStorage(content, this.session.api, progress, signal);
+        return uploadForStorage(content, progress, signal);
       }
       return uploadForSyncClipboard(content, server, progress, signal);
     }
-    return uploadForStorage(content, this.session.api, progress, signal);
+    return uploadForStorage(content, progress, signal);
   }
 
   async setRemoteClipboard(
@@ -57,10 +67,12 @@ export class ClientService {
       await this.uploadData(content, progress, signal);
     }
 
-    const apiClient = this.session.api;
+    const apiClient = await getAPIClient();
     const profile = await contentToProfileDto(content, { signal });
-    throwIfAborted(this.session.signal);
-    throwIfAborted(signal);
     await apiClient.putClipboard(profile, signal);
   }
+}
+
+export function getClientService(): ClientService {
+  return ClientService.getInstance();
 }

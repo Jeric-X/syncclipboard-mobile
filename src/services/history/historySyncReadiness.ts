@@ -2,58 +2,49 @@ import type { ServerConfig } from '../../types/api';
 import { getHistorySyncService, type HistorySyncService } from './HistorySyncService';
 import { requestServiceRuntime } from '../ServiceRuntime';
 import { configService } from '../ConfigService';
-import { sameServerConnection, isHistorySyncEnabled } from '../../utils/config';
+import { isHistorySyncEnabled } from '../../utils/config';
 import { longRunningTaskManager } from '../../longRunningTask/LongRunningTaskManager';
 import { HistoryAPINotInitializedError } from '../../errors';
 
-let refreshing: { server: ServerConfig; promise: Promise<void> } | undefined;
-
-function refreshHistoryBinding(server: ServerConfig): Promise<void> {
-  if (refreshing && sameServerConnection(refreshing.server, server)) return refreshing.promise;
-  const promise = longRunningTaskManager.refresh(true).finally(() => {
-    if (refreshing?.promise === promise) refreshing = undefined;
-  });
-  refreshing = { server, promise };
-  return promise;
-}
-
 /** 等待运行时初始化历史服务，并在返回时确认同步配置仍然适用。 */
-export async function getReadyHistoryBinding(expectedServer?: ServerConfig) {
-  const initial = await configService.getConfig();
-  if (!isHistorySyncEnabled(initial)) return null;
-  const server = expectedServer ?? initial.servers[initial.activeServerIndex];
-  if (!sameServerConnection(server, initial.servers[initial.activeServerIndex])) return null;
-  if (!getHistorySyncService().getBoundAPI(server)) {
+export async function getReadyHistorySyncService(
+  expectedServer?: ServerConfig
+): Promise<HistorySyncService | null> {
+  if (!isHistorySyncEnabled(await configService.getConfig())) return null;
+  if (!getHistorySyncService().isInitialized()) {
     await requestServiceRuntime();
     // 运行时可在个别任务启动失败后就绪；通过协调器重试，避免在 UI 另建生命周期。
-    if (!getHistorySyncService().getBoundAPI(server)) await refreshHistoryBinding(server);
+    if (!getHistorySyncService().isInitialized()) await longRunningTaskManager.refresh(true);
   }
   // 等待期间可能切换服务器或关闭同步，必须重新读取状态和服务实例。
   const config = await configService.getConfig();
   if (!isHistorySyncEnabled(config)) return null;
   const activeServer = config.servers[config.activeServerIndex];
-  if (!sameServerConnection(server, activeServer)) return null;
+  if (
+    expectedServer &&
+    (expectedServer.id !== activeServer.id ||
+      expectedServer.url !== activeServer.url ||
+      expectedServer.username !== activeServer.username ||
+      expectedServer.password !== activeServer.password)
+  )
+    return null;
   const service = getHistorySyncService();
-  const api = service.getBoundAPI(server);
-  if (!api) throw new HistoryAPINotInitializedError();
-  return { service, api, signal: service.bindingSignal };
-}
-
-export async function getReadyHistorySyncService(
-  expectedServer?: ServerConfig
-): Promise<HistorySyncService | null> {
-  return (await getReadyHistoryBinding(expectedServer))?.service ?? null;
+  if (!service.isInitialized()) throw new HistoryAPINotInitializedError();
+  return service;
 }
 
 /** 取消单次附件传输时立即结束等待，其他操作仍可共用正在启动的运行时。 */
-export async function waitForHistoryTransfer(server: ServerConfig, signal?: AbortSignal) {
+export async function waitForHistoryTransfer(
+  server: ServerConfig,
+  signal?: AbortSignal
+): Promise<void> {
   const aborted = () => Object.assign(new Error('Aborted'), { name: 'AbortError' });
   if (signal?.aborted) throw aborted();
 
-  const ready = getReadyHistoryBinding(server);
+  const ready = getReadyHistorySyncService(server);
   let onAbort: (() => void) | undefined;
   try {
-    const binding = signal
+    const service = signal
       ? await Promise.race([
           ready,
           new Promise<never>((_, reject) => {
@@ -62,8 +53,7 @@ export async function waitForHistoryTransfer(server: ServerConfig, signal?: Abor
           }),
         ])
       : await ready;
-    if (!binding || binding.signal.aborted || signal?.aborted) throw aborted();
-    return binding;
+    if (!service || signal?.aborted) throw aborted();
   } finally {
     if (onAbort) signal?.removeEventListener('abort', onAbort);
   }

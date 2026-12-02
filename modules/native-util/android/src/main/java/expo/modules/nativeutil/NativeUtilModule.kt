@@ -21,14 +21,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import androidx.core.content.FileProvider
-import java.net.CookieHandler
-import java.util.concurrent.TimeUnit
-import okhttp3.Call
-import okhttp3.ConnectionPool
-import okhttp3.JavaNetCookieJar
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.Response
 import okio.BufferedSink
@@ -87,16 +80,8 @@ class NativeUtilModule : Module() {
 
     private val executor = Executors.newCachedThreadPool()
     private val cancelFlags = ConcurrentHashMap<String, AtomicBoolean>()
-    private val activeCalls = ConcurrentHashMap<String, Call>()
-    private val transferClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(0, TimeUnit.SECONDS)
-            .writeTimeout(0, TimeUnit.SECONDS)
-            .followSslRedirects(false)
-            .apply { CookieHandler.getDefault()?.let { cookieJar(JavaNetCookieJar(it)) } }
-            .build()
-    }
+    private val transfers = AttachmentCalls()
+    private val downloadWriters = mutableMapOf<File, String>()
     private val pendingJobs = ConcurrentHashMap<String, CompletableFuture<Any>>()
     private val currentNetworkObserver = CurrentNetworkObserver {
         sendEvent(EVENT_NETWORK_CHANGED, mapOf("capturedAt" to System.currentTimeMillis().toDouble()))
@@ -356,7 +341,7 @@ class NativeUtilModule : Module() {
 
         AsyncFunction("cancelJob") { jobId: String ->
             cancelFlags[jobId]?.set(true)
-            activeCalls[jobId]?.cancel()
+            transfers.cancel(jobId)
         }
 
         Function("startCopyFileToDirectory") { srcUri: String, directoryUri: String, fileName: String, overwrite: Boolean ->
@@ -821,7 +806,7 @@ class NativeUtilModule : Module() {
                         }
                     }
 
-                    executeTransfer(jobId, url, headers, "PUT", body, cancelFlag).use { response ->
+                    transfers.execute(jobId, url, headers, "PUT", body, cancelFlag).use { response ->
                         requireSuccess(response)
                     }
                     future.complete("success")
@@ -832,7 +817,7 @@ class NativeUtilModule : Module() {
                         else -> UploadErrorException(e.message ?: "Unknown error", e)
                     })
                 } finally {
-                    activeCalls.remove(jobId)
+                    transfers.finish(jobId)
                     cancelFlags.remove(jobId)
                 }
             }
@@ -851,19 +836,32 @@ class NativeUtilModule : Module() {
                 var partialFile: File? = null
                 try {
                     val path = resolveFilePath(fileUri)
-                    val file = File(path)
+                    val file = File(path).canonicalFile
                     val parentDir = file.parentFile
 
                     if (parentDir != null && !parentDir.exists()) {
                         parentDir.mkdirs()
                     }
 
-                    executeTransfer(jobId, url, headers, "GET", null, cancelFlag).use { response ->
+                    transfers.execute(jobId, url, headers, "GET", null, cancelFlag).use { response ->
                         requireSuccess(response)
                         val body = checkNotNull(response.body)
                         val input = body.byteStream()
-                        file.outputStream().use { output ->
-                            partialFile = file
+                        val stream = synchronized(downloadWriters) {
+                            if (cancelFlag.get()) throw CancelledException()
+                            // 重用路径时让旧流继续引用其原文件，避免旧任务写入或删除新任务的结果。
+                            if (file in downloadWriters && file.exists() && !file.delete()) {
+                                throw IOException("Cannot replace active download")
+                            }
+                            file.outputStream().also {
+                                downloadWriters.put(file, jobId)?.let { previous ->
+                                    cancelFlags[previous]?.set(true)
+                                    transfers.cancel(previous)
+                                }
+                                partialFile = file
+                            }
+                        }
+                        stream.use { output ->
                             val buffer = ByteArray(UPLOAD_BUFFER_SIZE)
                             var read: Int
                             var bytesRead = 0L
@@ -904,17 +902,28 @@ class NativeUtilModule : Module() {
                         }
                     }
 
-                    if (cancelFlag.get()) throw CancelledException()
+                    synchronized(downloadWriters) {
+                        if (cancelFlag.get() || downloadWriters[file] != jobId) throw CancelledException()
+                        downloadWriters.remove(file)
+                    }
                     future.complete("success")
                 } catch (e: Exception) {
-                    partialFile?.delete()
+                    synchronized(downloadWriters) {
+                        partialFile?.let { file ->
+                            if (downloadWriters[file] == jobId) {
+                                // 普通网络错误保留调用方的目标路径，和原有语义一致。
+                                if (cancelFlag.get()) file.delete()
+                                downloadWriters.remove(file)
+                            }
+                        }
+                    }
                     future.complete(when {
-                        cancelFlag.get() -> CancelledException()
+                        cancelFlag.get() || e is CancelledException -> CancelledException()
                         e is HttpErrorException -> e
                         else -> DownloadErrorException(e.message ?: "Unknown error", e)
                     })
                 } finally {
-                    activeCalls.remove(jobId)
+                    transfers.finish(jobId)
                     cancelFlags.remove(jobId)
                 }
             }
@@ -1031,7 +1040,7 @@ class NativeUtilModule : Module() {
                         ))
                     }
 
-                    executeTransfer(jobId, url, headers, "POST", body, cancelFlag).use { response ->
+                    transfers.execute(jobId, url, headers, "POST", body, cancelFlag).use { response ->
                         requireSuccess(response)
                     }
                     future.complete("success")
@@ -1042,7 +1051,7 @@ class NativeUtilModule : Module() {
                         else -> UploadErrorException(e.message ?: "Unknown error", e)
                     })
                 } finally {
-                    activeCalls.remove(jobId)
+                    transfers.finish(jobId)
                     cancelFlags.remove(jobId)
                 }
             }
@@ -1228,24 +1237,6 @@ class NativeUtilModule : Module() {
         override fun contentType() = type?.toMediaTypeOrNull()
         override fun isOneShot() = true
         override fun writeTo(sink: BufferedSink) = write(sink.outputStream())
-    }
-
-    private fun executeTransfer(
-        jobId: String, url: String, headers: Map<String, String>, method: String,
-        body: RequestBody?, cancelFlag: AtomicBoolean
-    ): Response {
-        val request = Request.Builder().url(url).method(method, body).apply {
-            headers.forEach { (name, value) -> header(name, value) }
-        }.build()
-        // 切网后同一主机名可能指向另一台服务器，避免复用上一次传输的套接字。
-        val client = transferClient.newBuilder()
-            .followRedirects(body == null)
-            .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
-            .build()
-        val call = client.newCall(request)
-        activeCalls[jobId] = call
-        if (cancelFlag.get()) call.cancel()
-        return call.execute()
     }
 
     private fun requireSuccess(response: Response) {

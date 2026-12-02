@@ -1,4 +1,3 @@
-import { throwIfAborted } from '@/utils/abort';
 import type { ServerConfig } from '@/types/api';
 import { waitForHistoryTransfer } from '../history/historySyncReadiness';
 import type { ClipboardContent } from '@/types/clipboard';
@@ -17,9 +16,6 @@ export async function downloadForSyncClipboard(
     throw new Error('No profileHash in remoteContent');
   }
 
-  const binding = await waitForHistoryTransfer(server, signal);
-  throwIfAborted(signal);
-  throwIfAborted(binding.signal);
   try {
     const historyItem = clipboardContentToItem(remoteContent, {
       syncStatus: HistorySyncStatus.NeedSync,
@@ -29,12 +25,8 @@ export async function downloadForSyncClipboard(
     console.error('[ClientService] Failed to add history item before download:', e);
   }
 
-  return await getHistoryTransferQueue().executeImmediateDownload(
-    remoteContent,
-    progress,
-    signal,
-    binding.api
-  );
+  await waitForHistoryTransfer(server, signal);
+  return await getHistoryTransferQueue().executeImmediateDownload(remoteContent, progress, signal);
 }
 
 export async function uploadForSyncClipboard(
@@ -47,6 +39,6 @@ export async function uploadForSyncClipboard(
     throw new Error('No profileHash in content');
   }
 
-  const { api } = await waitForHistoryTransfer(server, signal);
-  return await getHistoryTransferQueue().executeImmediateUpload(content, progress, signal, api);
+  await waitForHistoryTransfer(server, signal);
+  return await getHistoryTransferQueue().executeImmediateUpload(content, progress, signal);
 }

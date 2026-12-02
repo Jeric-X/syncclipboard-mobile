@@ -3,8 +3,6 @@
  * 历史记录页面 - 显示剪贴板历史记录
  */
 
-import { submitHistoryTransfer } from '@/services/history/historyTransferRequests';
-
 import React, { useEffect, useState, useCallback, useMemo, useRef, useLayoutEffect } from 'react';
 import {
   View,
@@ -34,7 +32,12 @@ import { useSettingsStore } from '@/stores';
 import { historyStorage } from '@/storage';
 import { useTransferQueueStore } from '@/stores/transferQueueStore';
 import { useHistoryDisplaySettings } from '@/hooks/useHistoryDisplaySettings';
-import { HistoryItem, ClipboardContent, createHistoryItem } from '@/types/clipboard';
+import {
+  HistoryItem,
+  ClipboardContent,
+  createHistoryItem,
+  isLocalFileReady,
+} from '@/types/clipboard';
 import { HistoryFilter } from '@/types/storage';
 import { HistoryListItem } from '@/components/HistoryListItem';
 import { MessageToast } from '@/components/MessageToast';
@@ -55,6 +58,7 @@ import { isHistorySyncEnabled } from '@/utils/config';
 import { updateScopedSelection } from '@/utils/historySelection';
 import { getHistorySyncService } from '@/services/history/HistorySyncService';
 import { getReadyHistorySyncService } from '@/services/history/historySyncReadiness';
+import { getHistoryTransferQueue } from '@/services/history/HistoryTransferQueue';
 import { getProfileId } from '@/utils/clipboard/profileId';
 import { File } from 'expo-file-system';
 
@@ -654,20 +658,33 @@ export function HistoryScreen() {
             setIsReorganizing(true);
             console.log('[HistoryScreen] Starting history reorganization...');
 
+            const { HistoryStorage } = await import('@/storage/HistoryStorage');
+            const { historyService } = await import('@/services/history');
+            const historyStorage = HistoryStorage.getInstance();
+            const syncService = getHistorySyncService();
+
+            const abortController = new AbortController();
+            syncService.setReorganizeAbortController(abortController);
+
+            historyService.beginSilentMode();
+
             try {
-              await getHistorySyncService().reorganizeHistory();
+              await syncService.cleanupRemoteHistorys(abortController.signal);
+              await historyStorage.cleanupByCount();
               console.log('[HistoryScreen] History reorganization completed');
               await useSettingsStore
                 .getState()
                 .updateModule('history', { needsHistoryReorganize: false });
             } catch (error) {
-              if (error instanceof Error && error.name === 'AbortError') {
+              if (error instanceof DOMException && error.name === 'AbortError') {
                 console.log('[HistoryScreen] History reorganization cancelled');
               } else {
                 console.error('[HistoryScreen] History reorganization failed:', error);
               }
             } finally {
+              syncService.setReorganizeAbortController(null);
               setIsReorganizing(false);
+              historyService.endSilentMode();
               await useHistoryStore.getState().refresh();
             }
           }
@@ -803,33 +820,67 @@ export function HistoryScreen() {
     await setShowHistoryDebugInfo(!showHistoryDebugInfo);
   }, [showHistoryDebugInfo, setShowHistoryDebugInfo]);
 
-  const submitTransfer = useCallback(
-    async (item: HistoryItem, direction: 'upload' | 'download') => {
-      try {
-        if (direction === 'upload' && item.fileUri && !new File(item.fileUri).exists) {
+  const prepareTransfer = useCallback(async () => {
+    try {
+      if (await getReadyHistorySyncService()) return true;
+      showMessage(t('history.syncNotEnabled'), 'error');
+    } catch (error) {
+      showMessage(
+        error instanceof Error ? error.message : t('history.syncNotInitialized'),
+        'error'
+      );
+    }
+    return false;
+  }, [showMessage, t]);
+
+  const handleDownload = useCallback(
+    async (item: HistoryItem) => {
+      console.log(`[HistoryScreen] ========== Download Button Clicked ==========`);
+      console.log(`[HistoryScreen] Item profileHash: ${item.profileHash}`);
+      console.log(`[HistoryScreen] Item type: ${item.type}`);
+      console.log(`[HistoryScreen] Item dataName: ${item.dataName}`);
+      console.log(`[HistoryScreen] Item isLocalFileReady: ${isLocalFileReady(item)}`);
+
+      if (!(await prepareTransfer())) return;
+
+      const profileId = getProfileId(item.type, item.profileHash);
+      console.log(`[HistoryScreen] Generated profileId: ${profileId}`);
+
+      const queue = getHistoryTransferQueue();
+      queue.start();
+      await queue.addDownloadTask(profileId);
+    },
+    [prepareTransfer]
+  );
+
+  const handleUpload = useCallback(
+    async (item: HistoryItem) => {
+      console.log(`[HistoryScreen] ========== Upload Button Clicked ==========`);
+      console.log(`[HistoryScreen] Item profileHash: ${item.profileHash}`);
+      console.log(`[HistoryScreen] Item type: ${item.type}`);
+      console.log(`[HistoryScreen] Item isLocalFileReady: ${isLocalFileReady(item)}`);
+      console.log(`[HistoryScreen] Item syncStatus: ${item.syncStatus}`);
+
+      if (!(await prepareTransfer())) return;
+
+      // 验证本地文件是否存在
+      if (item.fileUri) {
+        const file = new File(item.fileUri);
+        if (!file.exists) {
+          console.warn(`[HistoryScreen] Local file not found: ${item.fileUri}`);
           showMessage(t('history.localFileNotFound'), 'error');
           return;
         }
-        const profileId = getProfileId(item.type, item.profileHash);
-        if (!(await submitHistoryTransfer(profileId, direction)))
-          showMessage(t('history.syncNotEnabled'), 'error');
-      } catch (error) {
-        if (error instanceof Error && error.name === 'AbortError') return;
-        showMessage(
-          error instanceof Error ? error.message : t('history.syncNotInitialized'),
-          'error'
-        );
       }
+
+      const profileId = getProfileId(item.type, item.profileHash);
+      console.log(`[HistoryScreen] Generated profileId: ${profileId}`);
+
+      const queue = getHistoryTransferQueue();
+      queue.start();
+      await queue.addUploadTask(profileId);
     },
-    [showMessage, t]
-  );
-  const handleDownload = useCallback(
-    (item: HistoryItem) => submitTransfer(item, 'download'),
-    [submitTransfer]
-  );
-  const handleUpload = useCallback(
-    (item: HistoryItem) => submitTransfer(item, 'upload'),
-    [submitTransfer]
+    [prepareTransfer, showMessage, t]
   );
 
   const renderItem = useCallback(

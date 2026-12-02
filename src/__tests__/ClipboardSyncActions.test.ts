@@ -1,8 +1,5 @@
-import { clipboardSyncState } from '../services/sync/SyncState';
-jest.mock('signalr-client', () => ({ getSignalRClient: jest.fn() }));
 import type { ClipboardContent } from '../types/clipboard';
 
-let mockNotify: (config: unknown) => void;
 const mockDownloadData = jest.fn();
 const mockSetRemoteClipboard = jest.fn();
 
@@ -14,19 +11,15 @@ jest.mock('../services/history/HistoryService', () => ({
 }));
 
 jest.mock('../services/client/ClientService', () => ({
-  ClientService: jest.fn().mockImplementation(() => ({
+  getClientService: () => ({
     downloadData: mockDownloadData,
     setRemoteClipboard: mockSetRemoteClipboard,
-  })),
+  }),
 }));
 
 jest.mock('../services/ConfigService', () => ({
   configService: {
     getActiveServer: jest.fn(),
-    subscribe: (fn: (config: unknown) => void) => {
-      mockNotify = fn;
-    },
-    getConfig: jest.fn(),
   },
 }));
 
@@ -73,14 +66,6 @@ import { downloadRemoteClipboard, setRemoteClipboard } from '../services/sync/Cl
 import { configService } from '../services/ConfigService';
 import { networkAutoSwitchService } from '../services/NetworkAutoSwitchService';
 import { remoteClipboardMonitor } from '../services/sync/RemoteClipboardMonitor';
-
-jest.mock('../services/ClientFactory', () => ({ createClientFromConfig: jest.fn() }));
-beforeEach(() => {
-  jest.mocked(configService.getConfig).mockResolvedValue({
-    servers: [{ type: 'webdav', url: 'https://a' }],
-    activeServerIndex: 0,
-  } as never);
-});
 
 describe('setRemoteClipboard', () => {
   const localContent: ClipboardContent = {
@@ -136,43 +121,4 @@ describe('downloadRemoteClipboard', () => {
       expect.any(AbortSignal)
     );
   });
-});
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { resolve, promise };
-}
-
-it('切服时取消旧上传，即使旧客户端迟到也不会覆盖新剪贴板', async () => {
-  const a = { type: 'webdav', url: 'https://a' };
-  const b = { ...a, url: 'https://b' };
-  const config = { servers: [a, b], activeServerIndex: 0 };
-  jest.mocked(configService.getConfig).mockResolvedValue(config as never);
-  const pending = deferred<void>();
-  const started = deferred<AbortSignal>();
-  mockSetRemoteClipboard.mockImplementationOnce((_content, _notify, signal) => {
-    started.resolve(signal);
-    return pending.promise;
-  });
-  const text = { type: 'Text' as const, text: 'old', hasData: false };
-  const upload = setRemoteClipboard(text, new AbortController().signal);
-  const signal = await started.promise;
-  mockNotify({ ...config, activeServerIndex: 1 } as never);
-  expect(signal.aborted).toBe(true);
-  const next = { ...text, text: 'new' };
-  const replacement = setRemoteClipboard(next, new AbortController().signal);
-  await new Promise((resolve) => setImmediate(resolve));
-  expect(mockSetRemoteClipboard).not.toHaveBeenCalledWith(
-    next,
-    expect.anything(),
-    expect.anything()
-  );
-  pending.resolve();
-  await expect(upload).rejects.toMatchObject({ name: 'AbortError' });
-  await replacement;
-  expect(clipboardSyncState.setRemoteContent).toHaveBeenLastCalledWith(next);
-  expect(clipboardSyncState.setRemoteContent).not.toHaveBeenCalledWith(text);
 });

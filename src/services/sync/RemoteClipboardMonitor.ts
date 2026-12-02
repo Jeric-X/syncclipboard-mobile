@@ -5,14 +5,14 @@
  */
 
 import type { ClipboardContent } from '../../types/clipboard';
-import type { ClipboardContentType, ProfileDto } from '../../types/api';
+import type { ClipboardContentType, ProfileDto, ServerConfig } from '../../types/api';
 import type { ProfileChangedEvent, ConnectionState } from 'signalr-client';
 import { getSignalRClient } from 'signalr-client';
 import { setTimer, clearTimer } from 'native-timer';
-type ReadProfile = (signal: AbortSignal) => Promise<ProfileDto>;
+import { getAPIClient } from '../ClientFactory';
 import { profileDtoToContent } from '../../utils/clipboard/convert';
 import { clipboardSyncState } from './SyncState';
-
+import { configService } from '../ConfigService';
 import { DedupedOperation } from '../../utils/DedupedOperation';
 import { logStartupPoint, measureStartup } from '../StartupTiming';
 
@@ -29,11 +29,9 @@ class RemoteClipboardMonitor {
   private connecting: Promise<void> | null = null;
   private unsubscribeSignalR: (() => void) | null = null;
   /** 上次触发回调时的内容哈希，用于过滤重复通知 */
-  private connectionRead?: ReadProfile;
-  private lastRead?: ReadProfile;
   private _lastContentHash: string | null = null;
   /** 对 fetchLatest 进行去重：并发调用共享同一次请求；配置变更时通过 abort() 取消 */
-  private readonly fetches = new WeakMap<ReadProfile, DedupedOperation<true, ClipboardContent>>();
+  private _fetchOp = new DedupedOperation<true, ClipboardContent>(() => true);
   /**
    * 注入的后台运行检测函数集合。
    * 只要任意一个函数返回 true，后台时就继续监听而不断开。
@@ -81,11 +79,15 @@ class RemoteClipboardMonitor {
     }
   }
 
-  private notifyCallbacks(content: ClipboardContent, read: ReadProfile): void {
-    const hash = content.profileHash || content.text;
-    if (this.lastRead === read && hash === this._lastContentHash) return;
-    this.lastRead = read;
+  /**
+   * 同步上次已知的内容哈希。
+   * Service 在主动拉取（fetchRemoteClipboard）后调用，使监听器跳过重复通知。
+   */
+  setLastContentHash(hash: string | null): void {
     this._lastContentHash = hash;
+  }
+
+  private notifyCallbacks(content: ClipboardContent): void {
     this.callbacks.forEach((cb) => cb(content));
   }
 
@@ -93,30 +95,21 @@ class RemoteClipboardMonitor {
    * 建立远程监听（SignalR 或轮询）。
    * 并发入口复用连接和首次拉取；调用方可在后台执行，不作为运行时就绪条件。
    */
-  connect(options: {
-    read: ReadProfile;
-    connectSignalR?: () => Promise<void>;
-    interval?: number;
-    signal: AbortSignal;
-    refresh: () => Promise<void>;
-  }): Promise<void> {
+  connect(): Promise<void> {
     if (this.connecting) return this.connecting;
-    this.connectionRead = options.read;
     const version = this.connectionVersion;
     const operation = (async () => {
-      if (options.signal.aborted) return;
-      if (options.connectSignalR) {
-        await this._connectSignalR(
-          options.connectSignalR,
-          version,
-          options.signal,
-          options.read,
-          options.refresh
-        );
+      const server = await configService.getActiveServer();
+      if (!server || version !== this.connectionVersion) return;
+      const config = await configService.getConfig();
+      if (version !== this.connectionVersion) return;
+      logStartupPoint('remote.connect', { serverType: server.type });
+      if (server.type === 'syncclipboard') {
+        await this._connectSignalR(server, version);
       } else {
-        this._startPolling(options.refresh, options.interval);
+        this._startPolling(config?.remotePollingInterval);
       }
-      if (version === this.connectionVersion && !options.signal.aborted) await options.refresh();
+      if (version === this.connectionVersion) await this.refresh();
     })().finally(() => {
       if (this.connecting === operation) this.connecting = null;
     });
@@ -124,16 +117,33 @@ class RemoteClipboardMonitor {
     return operation;
   }
 
+  /**
+   * 前台恢复时调用：确保连接并立即触发一次内容拉取。
+   * 若未连接则先重连，若已连接则直接刷新。
+   * 无需区分服务器类型，内部统一处理。
+   */
+  async resumeAndRefresh(): Promise<void> {
+    if (this.connecting || !this.isConnected()) {
+      await this.connect();
+      return;
+    }
+    await this.refresh();
+  }
+
+  /**
+   * App 返回前台时由外部（RemoteClipboardMonitorTask.onForeground）调用。
+   * 重新连接并刷新。
+   */
+  async handleForeground(): Promise<void> {
+    await this.resumeAndRefresh();
+  }
+
   async disconnect(): Promise<void> {
     this.connectionVersion++;
     this.connecting = null;
-    const read = this.connectionRead;
-    this.connectionRead = undefined;
-    if (read) {
-      this.fetches.get(read)?.abort();
-      this.fetches.delete(read);
-      if (read === this.lastRead) this.lastRead = undefined;
-    }
+    this._fetchOp.abort();
+    this._fetchOp = new DedupedOperation<true, ClipboardContent>(() => true);
+    this._lastContentHash = null;
     this._stopPolling();
     await this._disconnectSignalR();
   }
@@ -158,24 +168,18 @@ class RemoteClipboardMonitor {
     return this.isPolling() || this.isSignalRConnected();
   }
 
-  private readonly _signalRStateCallback = (
-    state: ConnectionState,
-    refresh: () => Promise<void>
-  ): void => {
+  private readonly _signalRStateCallback = (state: ConnectionState): void => {
     if (state === 'DISCONNECTED') {
       clipboardSyncState.setSyncError({ title: '服务器连接断开' });
     } else if (state === 'CONNECTED') {
       clipboardSyncState.clearSyncError();
-      refresh().catch((e) => {
+      this.refresh().catch((e) => {
         console.error('[RemoteClipboardMonitor] Post-reconnect refresh failed:', e);
       });
     }
   };
 
-  private readonly _signalREventCallback = (
-    event: ProfileChangedEvent,
-    read: ReadProfile
-  ): void => {
+  private readonly _signalREventCallback = (event: ProfileChangedEvent): void => {
     logStartupPoint('remote.firstSignalREvent');
     try {
       const profile: ProfileDto = {
@@ -187,20 +191,23 @@ class RemoteClipboardMonitor {
         size: event.size,
       };
       const content: ClipboardContent = profileDtoToContent(profile);
-      this.notifyCallbacks(content, read);
+      const hash = content.profileHash || content.text;
+      if (hash === this._lastContentHash) return;
+      this._lastContentHash = hash;
+      this.notifyCallbacks(content);
     } catch (e) {
       console.error('[RemoteClipboardMonitor] Failed to convert SignalR event:', e);
     }
   };
 
-  private _startPolling(refresh: () => Promise<void>, interval?: number): void {
+  private _startPolling(interval?: number): void {
     if (this.pollingTag) return;
     try {
       const pollingInterval = interval ?? 3000;
       logStartupPoint('remote.pollingScheduled', { intervalMs: pollingInterval });
       this.pollingTag = setTimer(
         () => {
-          refresh().catch(() => {});
+          this.fetchLatest().catch(() => {});
         },
         pollingInterval,
         'remote_sync_poll'
@@ -212,26 +219,44 @@ class RemoteClipboardMonitor {
   }
 
   /**
+   * 立即主动拉取一次远程剪贴板并通知回调。
+   * 与轮询逻辑复用同一实现，会自动跳过内容未变化的情况。
+   */
+  async refresh(): Promise<void> {
+    const version = this.connectionVersion;
+    try {
+      await this.fetchLatest();
+    } catch (e) {
+      if (version !== this.connectionVersion) return;
+      if (e instanceof Error && e.name === 'AbortError') return;
+      console.error('[RemoteClipboardMonitor] Failed to fetch latest:', e);
+      clipboardSyncState.setSyncError({ title: '服务器连接断开' });
+    }
+  }
+
+  /**
    * 主动拉取最新远程剪贴板内容并返回。
    * 仅在内容哈希变化时触发回调（与 refresh 行为一致），但无论是否变化都返回内容。
    * @param signal 可选的取消信号
    * @returns 最新的远程剪贴板内容
    * @throws 无服务器连接或拉取失败时抛出异常
    */
-  async fetchLatest(read: ReadProfile, signal: AbortSignal): Promise<ClipboardContent> {
-    let fetch = this.fetches.get(read);
-    if (!fetch) {
-      fetch = new DedupedOperation(() => true);
-      this.fetches.set(read, fetch);
-    }
-    return fetch.execute(true, undefined, signal, async (sig) => {
+  async fetchLatest(signal?: AbortSignal): Promise<ClipboardContent> {
+    return this._fetchOp.execute(true, undefined, signal ?? null, async (sig) => {
+      const apiClient = await measureStartup('remote.getClient', () => getAPIClient());
       if (sig.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
-      const profile = await measureStartup('remote.getClipboard', () => read(sig));
+      const profile = await measureStartup('remote.getClipboard', () =>
+        apiClient.getClipboard(sig)
+      );
       if (sig.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
       if (!profile) throw new Error('No clipboard data returned');
       const content: ClipboardContent = profileDtoToContent(profile);
       logStartupPoint('remote.firstContent', { type: content.type, hasData: content.hasData });
-      this.notifyCallbacks(content, read);
+      const hash = content.profileHash || content.text;
+      if (hash !== this._lastContentHash) {
+        this._lastContentHash = hash;
+        this.notifyCallbacks(content);
+      }
       clipboardSyncState.clearSyncError();
       return content;
     });
@@ -246,24 +271,16 @@ class RemoteClipboardMonitor {
     console.log('[RemoteClipboardMonitor] Polling stopped');
   }
 
-  private async _connectSignalR(
-    connect: () => Promise<void>,
-    version: number,
-    signal: AbortSignal,
-    read: ReadProfile,
-    refresh: () => Promise<void>
-  ): Promise<void> {
+  private async _connectSignalR(server: ServerConfig, version: number): Promise<void> {
     if (this._signalRConnected) return;
     try {
       await measureStartup('remote.connectSignalR', async () => {
         const client = getSignalRClient();
         const onProfile = (event: ProfileChangedEvent) => {
-          if (!signal.aborted && version === this.connectionVersion)
-            this._signalREventCallback(event, read);
+          if (version === this.connectionVersion) this._signalREventCallback(event);
         };
         const onState = (state: ConnectionState) => {
-          if (!signal.aborted && version === this.connectionVersion)
-            this._signalRStateCallback(state, refresh);
+          if (version === this.connectionVersion) this._signalRStateCallback(state);
         };
         this.unsubscribeSignalR?.();
         client.onRemoteClipboardChanged(onProfile);
@@ -272,13 +289,13 @@ class RemoteClipboardMonitor {
           client.offRemoteClipboardChanged(onProfile);
           client.offConnectionStateChanged(onState);
         };
-        await connect();
+        await client.connect(server);
       });
-      if (signal.aborted || version !== this.connectionVersion) return;
+      if (version !== this.connectionVersion) return;
       this._signalRConnected = true;
       console.log('[RemoteClipboardMonitor] SignalR connected');
     } catch (e) {
-      if (signal.aborted || version !== this.connectionVersion) return;
+      if (version !== this.connectionVersion) return;
       console.error('[RemoteClipboardMonitor] Failed to connect SignalR:', e);
       clipboardSyncState.setSyncError({ title: '服务器连接断开' });
     }

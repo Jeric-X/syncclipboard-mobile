@@ -284,7 +284,6 @@ export function HomeScreen() {
     try {
       await downloadRemoteClipboard();
     } catch (error) {
-      if (error instanceof Error && error.name === 'AbortError') return;
       console.error('[HomeScreen] Failed to download remote file:', error);
       showMessage(t('home.fileDownloadFailed'), 'error');
     }

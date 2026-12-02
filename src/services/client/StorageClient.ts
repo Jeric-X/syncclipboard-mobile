@@ -1,11 +1,10 @@
-import { publishDownloadedAttachment, withDownloadedAttachment } from '../sync/attachmentDownload';
-import { throwIfAborted } from '@/utils/abort';
 import type { ClipboardContent } from '@/types/clipboard';
+import { getAPIClient } from '../ClientFactory';
 import type { ProgressInfo } from 'native-util';
 import type { ProgressCallback } from '../history/HistoryTransferQueue';
 import { clipboardContentToItem } from '@/utils/clipboard/convert';
 import { historyService } from '../history/HistoryService';
-import { prepareHistoryFileUri } from '@/utils/fileStorage';
+import { prepareTempFilePath } from '@/utils/fileStorage';
 import { calculateFileHash, calculateFileProfileHash } from '@/utils/hash';
 import { ISyncClipboardAPI, type DownloadProgressCallback } from '@/api/clients/APIClient';
 import { HistorySyncStatus } from '@/types/clipboard';
@@ -37,54 +36,59 @@ async function downloadAndAddToHistory(
     }
   }
 
-  if (fileUri) return recordDownloadedContent(content, fileUri, signal);
-  const fileName = content.fileName!;
-  return withDownloadedAttachment(
-    signal,
-    (uri) => apiClient.downloadFile(fileName, uri, signal, onProgress),
-    async (file) => {
-      const hash =
-        content.profileHash || (await calculateFileProfileHash(file.uri, fileName, signal));
-      const destination = new File(await prepareHistoryFileUri(content.type, hash, fileName));
-      throwIfAborted(signal);
-      await publishDownloadedAttachment(file, destination, signal);
-      return recordDownloadedContent({ ...content, profileHash: hash }, destination.uri, signal);
-    }
-  );
-}
+  // 缓存未命中，流式下载到临时目录，避免加载进内存
+  if (!fileUri) {
+    const fileName = content.fileName || 'data';
+    const destUri = prepareTempFilePath(fileName);
+    fileUri = await apiClient.downloadFile(fileName, destUri, signal, onProgress);
+  }
 
-async function recordDownloadedContent(
-  content: ClipboardContent,
-  fileUri: string,
-  signal?: AbortSignal
-) {
-  const result = {
+  // 如果 profileHash 为空，下载完成后重新计算
+  let profileHash = content.profileHash;
+  if (!profileHash) {
+    profileHash = await calculateFileProfileHash(fileUri, content.fileName || 'data');
+  }
+
+  let updatedContent: ClipboardContent = {
     ...content,
     fileUri,
+    profileHash,
     localClipboardHash:
       content.type === 'Image'
         ? await calculateFileHash(fileUri, signal)
         : content.localClipboardHash,
   };
-  throwIfAborted(signal);
+
+  // 写入历史记录
   try {
-    await historyService.addItem(
-      clipboardContentToItem(result, { syncStatus: HistorySyncStatus.Synced })
-    );
+    const item = clipboardContentToItem(updatedContent, {
+      hasData,
+      profileHash: profileHash || '',
+      syncStatus: HistorySyncStatus.Synced,
+    });
+    await historyService.addItem(item);
+
+    // addItem 内部会将文件移动到历史目录，重新读取以获取最新的 fileUri
+    if (profileHash) {
+      const storedItem = await historyService.getItem(profileHash);
+      if (storedItem?.fileUri) {
+        updatedContent = { ...updatedContent, fileUri: storedItem.fileUri };
+      }
+    }
   } catch (error) {
-    throwIfAborted(signal);
     console.error('[StorageClient] Failed to add to history:', error);
   }
-  return result;
+
+  return updatedContent;
 }
 
 export async function downloadForStorage(
   remoteContent: ClipboardContent,
-  apiClient: ISyncClipboardAPI,
   progress?: ProgressCallback,
   signal?: AbortSignal
 ): Promise<ClipboardContent> {
   try {
+    const apiClient = await getAPIClient();
     const updatedContent = await downloadAndAddToHistory(
       remoteContent,
       apiClient,
@@ -102,7 +106,6 @@ export async function downloadForStorage(
     );
     return updatedContent;
   } catch (error) {
-    throwIfAborted(signal);
     const err = error as Error;
     const msg = err?.message?.toLowerCase() ?? '';
     if (err?.name === 'AbortError' || msg.includes('abort') || msg.includes('cancel')) {
@@ -114,10 +117,10 @@ export async function downloadForStorage(
 
 export async function uploadForStorage(
   content: ClipboardContent,
-  apiClient: ISyncClipboardAPI,
   progress?: ProgressCallback,
   signal?: AbortSignal
 ): Promise<void> {
+  const apiClient = await getAPIClient();
   await apiClient.putContent(content, {
     signal,
     onProgress: progress

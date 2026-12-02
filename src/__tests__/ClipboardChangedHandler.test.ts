@@ -44,8 +44,10 @@ jest.mock('../services/sync/SyncState', () => ({
   },
 }));
 
-jest.mock('../services/sync/RemoteClipboardSync', () => ({
-  refreshRemoteClipboard: jest.fn(() => Promise.resolve()),
+jest.mock('../services/sync/RemoteClipboardMonitor', () => ({
+  remoteClipboardMonitor: {
+    refresh: jest.fn(() => Promise.resolve()),
+  },
 }));
 
 jest.mock('../services/clipboard/LocalClipboard', () => ({
@@ -129,7 +131,7 @@ describe('ClipboardChangedHandler 启动基线窗口', () => {
 
     await handler.handleAutoUpload(content);
 
-    expect(uploadLocalClipboard).toHaveBeenCalledWith(content, undefined);
+    expect(uploadLocalClipboard).toHaveBeenCalledWith(content);
   });
 
   it('自动上传等待被取消时跳过失败日志', async () => {
@@ -141,7 +143,7 @@ describe('ClipboardChangedHandler 启动基线窗口', () => {
 
     await handler.handleAutoUpload(content);
 
-    expect(uploadLocalClipboard).toHaveBeenCalledWith(content, undefined);
+    expect(uploadLocalClipboard).toHaveBeenCalledWith(content);
     expect(logError).not.toHaveBeenCalled();
   });
 
@@ -158,7 +160,7 @@ describe('ClipboardChangedHandler 启动基线窗口', () => {
 
     await handler.processRemoteClipboardContent({ ...content });
 
-    expect(copyToLocalClipboard).toHaveBeenCalledWith(content, undefined);
+    expect(copyToLocalClipboard).toHaveBeenCalledWith(content);
     expect(clipboardSyncState.setRemoteContent).toHaveBeenCalledWith(content);
   });
 
@@ -171,7 +173,7 @@ describe('ClipboardChangedHandler 启动基线窗口', () => {
     await handler.handleAutoUpload(next);
 
     expect(uploadLocalClipboard).toHaveBeenCalledTimes(1);
-    expect(uploadLocalClipboard).toHaveBeenCalledWith(next, undefined);
+    expect(uploadLocalClipboard).toHaveBeenCalledWith(next);
   });
 
   it('两秒内建立远端基线后，新变化仍正常复制', async () => {
@@ -183,7 +185,7 @@ describe('ClipboardChangedHandler 启动基线窗口', () => {
     await handler.processRemoteClipboardContent(next);
 
     expect(copyToLocalClipboard).toHaveBeenCalledTimes(1);
-    expect(copyToLocalClipboard).toHaveBeenCalledWith(next, undefined);
+    expect(copyToLocalClipboard).toHaveBeenCalledWith(next);
   });
 });
 
@@ -224,11 +226,7 @@ describe('远程图片自动复制', () => {
 
     expect(downloadRemoteClipboard).toHaveBeenCalledTimes(1);
     expect(localClipboard.setClipboardContent).toHaveBeenCalledTimes(1);
-    expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(
-      downloadedImage,
-      true,
-      undefined
-    );
+    expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(downloadedImage, true);
   });
 
   it('开启仅自动复制文字后仍下载图片，但不复制图片，文字仍正常复制', async () => {
@@ -245,7 +243,7 @@ describe('远程图片自动复制', () => {
     expect(localClipboard.setClipboardContent).not.toHaveBeenCalled();
 
     await handler.processRemoteClipboardContent({ ...content });
-    expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(content, true, undefined);
+    expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(content, true);
   });
 
   it.each([false, true])('后台下载遵守仅自动复制文字开关：%s', async (textOnly) => {
@@ -283,11 +281,7 @@ describe('远程图片自动复制', () => {
     await handler.processRemoteClipboardContent({ ...image });
 
     expect(downloadRemoteClipboard).not.toHaveBeenCalled();
-    expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(
-      downloadedImage,
-      true,
-      undefined
-    );
+    expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(downloadedImage, true);
   });
 
   it('超过大小限制的图片不下载也不复制', async () => {
@@ -295,29 +289,6 @@ describe('远程图片自动复制', () => {
 
     expect(downloadRemoteClipboard).not.toHaveBeenCalled();
     expect(localClipboard.setClipboardContent).not.toHaveBeenCalled();
-  });
-
-  it('切服后忽略已开始处理的远端通知，不发布迟到的图片或写入剪贴板', async () => {
-    const session = new AbortController();
-    jest.mocked(downloadRemoteClipboard).mockImplementationOnce(async () => {
-      session.abort();
-      return downloadedImage;
-    });
-    await handler.processRemoteClipboardContent({ ...image }, session.signal);
-    expect(clipboardSyncState.setRemoteContent).not.toHaveBeenCalledWith(downloadedImage);
-    expect(localClipboard.setClipboardContent).not.toHaveBeenCalled();
-  });
-
-  it('前一次图片处理被打断后可以再次应用同一张图片', async () => {
-    const first = new AbortController();
-    jest.mocked(downloadRemoteClipboard).mockImplementationOnce(async () => {
-      first.abort();
-      return downloadedImage;
-    });
-    await handler.processRemoteClipboardContent({ ...image }, first.signal);
-    await handler.processRemoteClipboardContent({ ...image }, new AbortController().signal);
-    expect(downloadRemoteClipboard).toHaveBeenCalledTimes(2);
-    expect(localClipboard.setClipboardContent).toHaveBeenCalledTimes(1);
   });
 
   it('下载失败时不复制图片', async () => {

@@ -20,10 +20,12 @@ import { historyStorage } from '@/storage';
  */
 export class HistoryService {
   private changeCallbacks = new Set<HistoryChangeCallback>();
+  private silentMode = false;
 
   constructor() {
     // 注册为 HistoryStorage 的唯一通知接收方，再由本服务向订阅者分发
     historyStorage.setOnChangeCallback((items, action) => {
+      if (this.silentMode) return;
       for (const cb of this.changeCallbacks) {
         try {
           cb(items, action);
@@ -130,11 +132,13 @@ export class HistoryService {
   clear(): Promise<void> {
     return historyStorage.clear().then(() => {
       // 向订阅者发送 clear 事件
-      for (const cb of this.changeCallbacks) {
-        try {
-          cb([], 'clear');
-        } catch (error) {
-          console.error('[HistoryService] Error in clear callback:', error);
+      if (!this.silentMode) {
+        for (const cb of this.changeCallbacks) {
+          try {
+            cb([], 'clear');
+          } catch (error) {
+            console.error('[HistoryService] Error in clear callback:', error);
+          }
         }
       }
     });
@@ -152,6 +156,16 @@ export class HistoryService {
 
   removeChangeCallback(callback: HistoryChangeCallback): void {
     this.changeCallbacks.delete(callback);
+  }
+
+  /** 进入静默模式：暂停向订阅者分发通知 */
+  beginSilentMode(): void {
+    this.silentMode = true;
+  }
+
+  /** 退出静默模式：恢复通知分发 */
+  endSilentMode(): void {
+    this.silentMode = false;
   }
 }
 

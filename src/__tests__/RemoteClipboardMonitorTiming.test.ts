@@ -26,16 +26,7 @@ it('连接异常仍由监听器处理，但启动日志必须记录失败', asyn
   const info = jest.spyOn(console, 'info').mockImplementation(() => {});
   const error = jest.spyOn(console, 'error').mockImplementation(() => {});
   try {
-    await expect(
-      remoteClipboardMonitor.connect({
-        read: jest.fn(),
-        connectSignalR: async () => {
-          throw new Error('unauthorized');
-        },
-        signal: new AbortController().signal,
-        refresh: async () => {},
-      })
-    ).resolves.toBeUndefined();
+    await expect(remoteClipboardMonitor.connect()).resolves.toBeUndefined();
     expect(clipboardSyncState.setSyncError).toHaveBeenCalled();
     const events = info.mock.calls.map(([line]) =>
       JSON.parse(String(line).replace('[StartupTiming] ', ''))

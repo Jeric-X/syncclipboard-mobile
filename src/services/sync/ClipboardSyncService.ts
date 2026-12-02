@@ -11,9 +11,6 @@
  * 生命周期由 LongRunningTaskManager 统一控制。
  */
 
-import { withRemoteClipboardDownload } from './ClipboardSyncActions';
-import { getClipboardSession, runClipboardOperation } from './ClipboardSyncSession';
-
 import { ClipboardChangeCallback } from '../../types/clipboard';
 import type { ClipboardContent } from '../../types/clipboard';
 import { clipboardMonitor } from '../clipboard/ClipboardMonitor';
@@ -32,10 +29,10 @@ import { createTransferQueueChangedHandler } from './historyTransferQueueChanged
 class ClipboardSyncService {
   private static instance: ClipboardSyncService | null = null;
 
-  private run?: AbortController;
+  private _isStarted = false;
   private _bgUploadEnabled = false;
   private _bgDownloadEnabled = false;
-  private remoteSignal?: AbortSignal;
+  private _activeServerKey: string | null = null;
   private readonly _cleanups: Array<() => void> = [];
 
   private constructor() {}
@@ -48,29 +45,26 @@ class ClipboardSyncService {
   }
 
   public isStarted(): boolean {
-    return !!this.run;
+    return this._isStarted;
   }
 
   async start(): Promise<void> {
-    if (this.run) return;
-    const run = new AbortController();
-    this.run = run;
+    if (this._isStarted) return;
+    this._isStarted = true;
 
     const cfg = await configService.getConfig();
-    if (run.signal.aborted) return;
     this._applyConfig(cfg);
     this._registerBgUploadChecker();
     this._registerBgDownloadChecker();
     this._registerRemoteCopiedCallback();
-    this._subscribeToRemoteClipboard(run.signal);
-    this._subscribeToClipboardChanges(run.signal);
+    this._subscribeToRemoteClipboard();
+    this._subscribeToClipboardChanges();
     this._subscribeToHistoryChanges();
     this._subscribeToTransferQueue();
   }
 
   async stop(): Promise<void> {
-    this.run?.abort();
-    this.run = undefined;
+    this._isStarted = false;
     this._cleanups.forEach((unsub) => unsub());
     this._cleanups.length = 0;
   }
@@ -82,6 +76,13 @@ class ClipboardSyncService {
   private _applyConfig(cfg: AppConfig | null): void {
     this._bgUploadEnabled = !!cfg?.enableBackgroundUpload;
     this._bgDownloadEnabled = !!cfg?.enableBackgroundDownload;
+
+    const activeServer = cfg?.servers?.[cfg.activeServerIndex] ?? null;
+    const newServerKey = activeServer ? JSON.stringify(activeServer) : null;
+    if (newServerKey !== this._activeServerKey) {
+      this._activeServerKey = newServerKey;
+      getClipboardChangedHandler().resetLastRemoteProfileHash();
+    }
   }
 
   clearSyncError(): void {
@@ -109,46 +110,21 @@ class ClipboardSyncService {
     this._cleanups.push(() => localClipboard.registerRemoteCopiedCallback(null));
   }
 
-  private _subscribeToRemoteClipboard(lifetime: AbortSignal): void {
-    let latest: AbortController | undefined;
+  private _subscribeToRemoteClipboard(): void {
     const callback: RemoteClipboardChangedCallback = async (content) => {
-      latest?.abort();
-      const change = new AbortController();
-      latest = change;
       try {
-        const session = await getClipboardSession();
-        if (!session || session.signal.aborted || lifetime.aborted || change.signal.aborted) return;
-        if (this.remoteSignal !== session.signal) {
-          this.remoteSignal = session.signal;
-          getClipboardChangedHandler().resetLastRemoteProfileHash();
-        }
-        await withRemoteClipboardDownload(session, change.signal, (download, signal) =>
-          getClipboardChangedHandler().processRemoteClipboardContent(content, signal, download)
-        );
+        await getClipboardChangedHandler().processRemoteClipboardContent(content);
       } catch (e) {
-        if ((e as Error)?.name !== 'AbortError')
-          console.error('[ClipboardSyncService] Remote change callback error:', e);
+        console.error('[ClipboardSyncService] Remote change callback error:', e);
       }
     };
     remoteClipboardMonitor.addCallback(callback);
-    this._cleanups.push(() => {
-      latest?.abort();
-      remoteClipboardMonitor.removeCallback(callback);
-    });
+    this._cleanups.push(() => remoteClipboardMonitor.removeCallback(callback));
   }
 
-  private _subscribeToClipboardChanges(lifetime: AbortSignal): void {
-    const callback: ClipboardChangeCallback = async (content) => {
-      try {
-        const session = await getClipboardSession();
-        if (session)
-          await runClipboardOperation(session, lifetime, (signal) =>
-            getClipboardChangedHandler().handleAutoUpload(content, signal)
-          );
-      } catch (error) {
-        if ((error as Error)?.name !== 'AbortError')
-          console.error('[ClipboardSyncService] Local change callback error:', error);
-      }
+  private _subscribeToClipboardChanges(): void {
+    const callback: ClipboardChangeCallback = (content) => {
+      getClipboardChangedHandler().handleAutoUpload(content);
     };
     clipboardMonitor.addCallback(callback);
     this._cleanups.push(() => clipboardMonitor.removeCallback(callback));

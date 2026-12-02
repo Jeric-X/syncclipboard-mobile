@@ -3,7 +3,7 @@
  * 历史记录列表项组件
  */
 
-import React, { useState, forwardRef, useMemo, useEffect } from 'react';
+import React, { useState, forwardRef, useMemo, useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, Pressable, Image, TouchableOpacity, Linking } from 'react-native';
 import { Copy, Download, Share, Link2, Scissors } from 'react-native-feather';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -12,7 +12,6 @@ import { ClipboardTypeIcon } from './ClipboardTypeIcon';
 import { useTheme } from '@/hooks/useTheme';
 import { HistoryItem, isLocalFileReady } from '@/types/clipboard';
 import { useTransferQueueStore } from '@/stores/transferQueueStore';
-import { requestVisibleHistoryImage } from '@/services/history/historyTransferRequests';
 import { getHistoryTransferQueue } from '@/services/history/HistoryTransferQueue';
 import { getProfileId, formatSizeWithType, formatFileSize } from '@/utils';
 import { useSettingsStore } from '@/stores';
@@ -83,16 +82,36 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
       (state) => state.config?.historyImageAutoDownload ?? 'wifi'
     );
 
+    // 组件挂载或 item/设置 变化时触发自动下载（FlashList 复用场景）
+    const autoDownloadTriggered = useRef(false);
     useEffect(() => {
-      if (
-        item.type === 'Image' &&
-        !localFileReady &&
-        enableHistorySync &&
-        imageAutoDownload !== 'off'
-      ) {
-        return requestVisibleHistoryImage(item.profileHash, imageAutoDownload);
-      }
-    }, [item.type, item.profileHash, localFileReady, enableHistorySync, imageAutoDownload]);
+      autoDownloadTriggered.current = false;
+    }, [item.profileHash, imageAutoDownload]);
+
+    useEffect(() => {
+      if (autoDownloadTriggered.current) return;
+      if (item.type !== 'Image' || localFileReady) return;
+      if (!enableHistorySync) return;
+      if (imageAutoDownload === 'off') return;
+
+      const doAutoDownload = async () => {
+        autoDownloadTriggered.current = true;
+
+        try {
+          const netInfo = await (await import('@react-native-community/netinfo')).default.fetch();
+          const isWifiNow = netInfo.type === 'wifi';
+          if (imageAutoDownload === 'wifi' && !isWifiNow) return;
+
+          const pid = getProfileId(item.type, item.profileHash);
+          const queue = getHistoryTransferQueue();
+          queue.start();
+          await queue.addDownloadTask(pid);
+        } catch {
+          autoDownloadTriggered.current = false;
+        }
+      };
+      doAutoDownload();
+    }, [item.profileHash, localFileReady, item.type, enableHistorySync, imageAutoDownload]);
 
     const profileId = getProfileId(item.type, item.profileHash);
     const activeTask = tasks.find(
