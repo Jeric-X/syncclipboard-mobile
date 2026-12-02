@@ -12,7 +12,10 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
   private _content: TContent | null = null;
   private _callbacks = new Set<(info: TProgress) => void>();
 
-  constructor(private readonly isSame: (a: TContent, b: TContent) => boolean) {}
+  constructor(
+    private readonly isSame: (a: TContent, b: TContent) => boolean,
+    private readonly onProgress?: (info: TProgress) => void
+  ) {}
 
   /**
    * 执行操作。
@@ -31,19 +34,27 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
     run: (signal: AbortSignal, notify: (info: TProgress) => void) => Promise<TResult>
   ): Promise<TResult> {
     // 相同内容正在运行：继承，共享进度回调，等待完成
-    if (this._promise && this._content && this.isSame(content, this._content)) {
-      if (onProgress) this._callbacks.add(onProgress);
+    if (
+      this._promise &&
+      this._content &&
+      !this._controller?.signal.aborted &&
+      this.isSame(content, this._content)
+    ) {
+      const callbacks = this._callbacks;
+      if (onProgress) callbacks.add(onProgress);
       try {
         return await this._promise;
       } finally {
-        if (onProgress) this._callbacks.delete(onProgress);
+        if (onProgress) callbacks.delete(onProgress);
       }
     }
 
     // 不同内容：取消当前操作，重新开始
-    if (this._controller) this._controller.abort();
-    this._callbacks.clear();
-    if (onProgress) this._callbacks.add(onProgress);
+    this.abort();
+    const callbacks = new Set<(info: TProgress) => void>();
+    this._callbacks = callbacks;
+    if (this.onProgress) callbacks.add(this.onProgress);
+    if (onProgress) callbacks.add(onProgress);
 
     const controller = new AbortController();
     this._controller = controller;
@@ -52,9 +63,12 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
     // 转发外部取消信号
     let onExternalAbort: (() => void) | undefined;
     if (externalSignal) {
-      onExternalAbort = () => controller.abort(externalSignal.reason);
-      if (externalSignal.aborted) {
+      onExternalAbort = () => {
+        callbacks.clear();
         controller.abort(externalSignal.reason);
+      };
+      if (externalSignal.aborted) {
+        onExternalAbort();
       } else {
         externalSignal.addEventListener('abort', onExternalAbort, { once: true });
       }
@@ -63,7 +77,7 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
     this._promise = (async () => {
       try {
         return await run(controller.signal, (info: TProgress) => {
-          this._callbacks.forEach((cb) => cb(info));
+          callbacks.forEach((cb) => cb(info));
         });
       } finally {
         if (onExternalAbort && externalSignal) {
@@ -81,8 +95,16 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
     return this._promise;
   }
 
+  /** 同一项可补全内容信息，不同项取消当前操作。 */
+  abortIfDifferent(content: TContent): void {
+    if (this._content === null) return;
+    if (this.isSame(content, this._content)) this._content = content;
+    else this.abort();
+  }
+
   /** 取消当前正在进行的操作（如有） */
   abort(): void {
+    this._callbacks.clear();
     this._controller?.abort();
   }
 }

@@ -13,7 +13,6 @@ import { getAPIClient } from '../ClientFactory';
 import { profileDtoToContent } from '../../utils/clipboard/convert';
 import { clipboardSyncState } from './SyncState';
 import { configService } from '../ConfigService';
-import { cancelDownloadIfChanged, matchesLatestRemote } from './RemoteClipboardDownload';
 import { DedupedOperation } from '../../utils/DedupedOperation';
 import { logStartupPoint, measureStartup } from '../StartupTiming';
 
@@ -88,25 +87,7 @@ class RemoteClipboardMonitor {
     this._lastContentHash = hash;
   }
 
-  private latest?: ClipboardContent;
-
-  get currentContent(): ClipboardContent | undefined {
-    return this.latest;
-  }
-
-  /** 轮询、推送和上传确认在这里发布远端内容。上传确认只更新卡片。 */
-  publish(content: ClipboardContent, source: 'remote' | 'upload' = 'remote'): void {
-    const changed = !!this.latest && !matchesLatestRemote(this.latest, content);
-    if (changed || !this.latest?.profileHash) this.latest = content;
-    cancelDownloadIfChanged(content);
-    if (source === 'upload') {
-      clipboardSyncState.setRemoteContent(content);
-      return;
-    }
-    const hash = content.profileHash || content.text;
-    if (hash === this._lastContentHash && !changed) return;
-    this._lastContentHash = hash;
-    if (!this.callbacks.size) clipboardSyncState.setRemoteContent(content);
+  private notifyCallbacks(content: ClipboardContent): void {
     this.callbacks.forEach((cb) => cb(content));
   }
 
@@ -210,7 +191,10 @@ class RemoteClipboardMonitor {
         size: event.size,
       };
       const content: ClipboardContent = profileDtoToContent(profile);
-      this.publish(content);
+      const hash = content.profileHash || content.text;
+      if (hash === this._lastContentHash) return;
+      this._lastContentHash = hash;
+      this.notifyCallbacks(content);
     } catch (e) {
       console.error('[RemoteClipboardMonitor] Failed to convert SignalR event:', e);
     }
@@ -260,32 +244,19 @@ class RemoteClipboardMonitor {
   async fetchLatest(signal?: AbortSignal): Promise<ClipboardContent> {
     return this._fetchOp.execute(true, undefined, signal ?? null, async (sig) => {
       const apiClient = await measureStartup('remote.getClient', () => getAPIClient());
-      const read = async () => {
-        if (sig.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
-        const profile = await measureStartup('remote.getClipboard', () =>
-          apiClient.getClipboard(sig)
-        );
-        if (sig.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
-        if (!profile) throw new Error('No clipboard data returned');
-        return profileDtoToContent(profile);
-      };
-      let content: ClipboardContent;
-      let retried = false;
-      // 推送与 GET 没有共同版本号；二者冲突时，用下一次读取消除先后次序的歧义。
-      while (true) {
-        const beforeFetch = this.currentContent;
-        content = await read();
-        if (sig.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
-        const latest = this.currentContent;
-        if (!latest || latest === beforeFetch || matchesLatestRemote(latest, content)) break;
-        if (retried)
-          throw Object.assign(new Error('Remote clipboard changed during both reads'), {
-            name: 'AbortError',
-          });
-        retried = true;
-      }
+      if (sig.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
+      const profile = await measureStartup('remote.getClipboard', () =>
+        apiClient.getClipboard(sig)
+      );
+      if (sig.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
+      if (!profile) throw new Error('No clipboard data returned');
+      const content: ClipboardContent = profileDtoToContent(profile);
       logStartupPoint('remote.firstContent', { type: content.type, hasData: content.hasData });
-      this.publish(content);
+      const hash = content.profileHash || content.text;
+      if (hash !== this._lastContentHash) {
+        this._lastContentHash = hash;
+        this.notifyCallbacks(content);
+      }
       clipboardSyncState.clearSyncError();
       return content;
     });
