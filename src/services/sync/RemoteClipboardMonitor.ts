@@ -268,6 +268,7 @@ class RemoteClipboardMonitor {
       while (true) {
         const beforeFetch = getObservedRemoteContent();
         content = await read();
+        if (sig.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
         const latest = getObservedRemoteContent();
         if (!latest || latest === beforeFetch || isSameRemoteContent(latest, content)) break;
         if (retried)
