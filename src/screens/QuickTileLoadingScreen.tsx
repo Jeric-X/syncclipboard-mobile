@@ -6,6 +6,7 @@ import { SyncDirection } from '@/types/sync';
 import { ClipboardContent } from '@/types/clipboard';
 import {
   setRemoteClipboard,
+  fetchRemoteClipboard,
   setLocalClipboardFromRemote,
 } from '@/services/sync/ClipboardSyncActions';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
@@ -78,9 +79,11 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
         if (!content) throw new Error(t('quickTile.clipboardEmpty'));
         await setRemoteClipboard(content, signal, (info) => setProgress(info));
       } else {
-        content = await setLocalClipboardFromRemote(setProgress, signal, (remote) => {
-          if (remote.hasData) setPreviewText(remote.text);
-        });
+        content = await fetchRemoteClipboard(signal);
+        if (content.hasData) {
+          setPreviewText(content.text);
+        }
+        content = await setLocalClipboardFromRemote((info) => setProgress(info), signal, content);
 
         if (content) {
           setLoadingText(t('quickTile.savingFile'));

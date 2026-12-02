@@ -17,11 +17,6 @@ import { cancelDownloadIfChanged, matchesLatestRemote } from './RemoteClipboardD
 import { DedupedOperation } from '../../utils/DedupedOperation';
 import { logStartupPoint, measureStartup } from '../StartupTiming';
 
-interface RemoteClipboardSnapshot {
-  content: ClipboardContent;
-  signal: AbortSignal;
-}
-
 /** 远程剪贴板变化回调：仅在内容哈希变化时触发 */
 export type RemoteClipboardChangedCallback = (content: ClipboardContent) => void;
 
@@ -37,7 +32,7 @@ class RemoteClipboardMonitor {
   /** 上次触发回调时的内容哈希，用于过滤重复通知 */
   private _lastContentHash: string | null = null;
   /** 对 fetchLatest 进行去重：并发调用共享同一次请求；配置变更时通过 abort() 取消 */
-  private _fetchOp = new DedupedOperation<true, RemoteClipboardSnapshot>(() => true);
+  private _fetchOp = new DedupedOperation<true, ClipboardContent>(() => true);
   /**
    * 注入的后台运行检测函数集合。
    * 只要任意一个函数返回 true，后台时就继续监听而不断开。
@@ -93,42 +88,26 @@ class RemoteClipboardMonitor {
     this._lastContentHash = hash;
   }
 
-  private latest?: { content: ClipboardContent; controller: AbortController };
+  private latest?: ClipboardContent;
 
   get currentContent(): ClipboardContent | undefined {
-    return this.latest?.content;
-  }
-
-  get currentSignal(): AbortSignal | undefined {
-    return this.latest?.controller.signal;
+    return this.latest;
   }
 
   /** 轮询、推送和上传确认在这里发布远端内容。上传确认只更新卡片。 */
-  publish(
-    content: ClipboardContent,
-    source: 'remote' | 'upload' = 'remote'
-  ): RemoteClipboardSnapshot {
-    const previous = this.currentContent;
-    const changed = !!previous && !matchesLatestRemote(previous, content);
-    if (!this.latest || changed) {
-      this.latest?.controller.abort();
-      this.latest = { content, controller: new AbortController() };
-    } else if (!this.latest.content.profileHash) {
-      // 无哈希时，保留本次读取的对象，不能用上次读取后本地算出的哈希证明文件相同。
-      this.latest.content = content;
-    }
+  publish(content: ClipboardContent, source: 'remote' | 'upload' = 'remote'): void {
+    const changed = !!this.latest && !matchesLatestRemote(this.latest, content);
+    if (changed || !this.latest?.profileHash) this.latest = content;
     cancelDownloadIfChanged(content);
-    const snapshot = { content, signal: this.latest.controller.signal };
     if (source === 'upload') {
       clipboardSyncState.setRemoteContent(content);
-      return snapshot;
+      return;
     }
     const hash = content.profileHash || content.text;
-    if (hash === this._lastContentHash && !changed) return snapshot;
+    if (hash === this._lastContentHash && !changed) return;
     this._lastContentHash = hash;
     if (!this.callbacks.size) clipboardSyncState.setRemoteContent(content);
     this.callbacks.forEach((cb) => cb(content));
-    return snapshot;
   }
 
   /**
@@ -182,7 +161,7 @@ class RemoteClipboardMonitor {
     this.connectionVersion++;
     this.connecting = null;
     this._fetchOp.abort();
-    this._fetchOp = new DedupedOperation<true, RemoteClipboardSnapshot>(() => true);
+    this._fetchOp = new DedupedOperation<true, ClipboardContent>(() => true);
     this._lastContentHash = null;
     this._stopPolling();
     await this._disconnectSignalR();
@@ -279,11 +258,6 @@ class RemoteClipboardMonitor {
    * @throws 无服务器连接或拉取失败时抛出异常
    */
   async fetchLatest(signal?: AbortSignal): Promise<ClipboardContent> {
-    return (await this.fetchLatestSnapshot(signal)).content;
-  }
-
-  /** 一起返回读取的内容和取消信号，调用者可在后续 await 后检查它是否已过期。 */
-  async fetchLatestSnapshot(signal?: AbortSignal): Promise<RemoteClipboardSnapshot> {
     return this._fetchOp.execute(true, undefined, signal ?? null, async (sig) => {
       const apiClient = await measureStartup('remote.getClient', () => getAPIClient());
       const read = async () => {
@@ -311,9 +285,9 @@ class RemoteClipboardMonitor {
         retried = true;
       }
       logStartupPoint('remote.firstContent', { type: content.type, hasData: content.hasData });
-      const snapshot = this.publish(content);
+      this.publish(content);
       clipboardSyncState.clearSyncError();
-      return snapshot;
+      return content;
     });
   }
 

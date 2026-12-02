@@ -243,6 +243,14 @@ describe('当前剪贴板下载被新内容取代', () => {
     await expect(download).resolves.toBeNull();
   });
 
+  it('快捷操作拿到的文本已被取代时结束为取消', async () => {
+    remoteClipboardMonitor.publish(image);
+    await expect(setLocalClipboardFromRemote(undefined, undefined, text)).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(localClipboard.setClipboardContent).not.toHaveBeenCalled();
+  });
+
   it('快捷下载拉到纯文本时，取消首页正在下载的图片', async () => {
     const started = deferred<AbortSignal>();
     const finished = deferred<ClipboardContent>();
@@ -397,7 +405,23 @@ describe('当前剪贴板下载被新内容取代', () => {
     expect(mockDownloadData).toHaveBeenCalledTimes(1);
   });
 
-  it('A 收尾时 B 被 C 取代，立即显示 C，只执行 A 和 C', async () => {
+  it('启动时连续收到两个不同文本，只复制第二个', async () => {
+    jest.spyOn(startupClock, 'getStartupElapsedMs').mockReturnValue(500);
+    jest
+      .mocked(configService.getConfig)
+      .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
+    const first = handler.processRemoteClipboardContent({
+      ...text,
+      text: 'A',
+      profileHash: 'text-A',
+    });
+    const second = handler.processRemoteClipboardContent(text);
+    await Promise.all([first, second]);
+    expect(localClipboard.setClipboardContent).toHaveBeenCalledTimes(1);
+    expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(text, true);
+  });
+
+  it('handler 独立运行时，A 收尾后只处理最新的 C', async () => {
     jest
       .mocked(configService.getConfig)
       .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
@@ -415,7 +439,7 @@ describe('当前剪贴板下载被新内容取代', () => {
       return add(item);
     });
     const handle = (value: string) =>
-      receive({
+      handler.processRemoteClipboardContent({
         ...text,
         text: value,
         profileHash: value,
@@ -427,9 +451,6 @@ describe('当前剪贴板下载被新内容取代', () => {
     try {
       await new Promise<void>((done) => setImmediate(done));
       expect(recorded).toEqual(['A']);
-      expect(clipboardSyncState.setRemoteContent).toHaveBeenLastCalledWith(
-        expect.objectContaining({ text: 'C' })
-      );
     } finally {
       release.resolve();
       await Promise.all([first, middle, latest]);

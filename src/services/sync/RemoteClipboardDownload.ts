@@ -1,6 +1,6 @@
 import type { ClipboardContent } from '@/types/clipboard';
 import type { ProgressDetail } from '@/types/progress';
-import { AsyncSemaphore, SingletonTask, throwIfAborted } from '@/utils/async';
+import { SingletonTask, throwIfAborted } from '@/utils/async';
 
 /** 比较两个 ClipboardContent 是否代表相同内容（用于去重继承判断） */
 export function isSameContent(a: ClipboardContent, b: ClipboardContent): boolean {
@@ -20,8 +20,6 @@ function isSameRemoteContent(a: ClipboardContent, b: ClipboardContent): boolean 
 }
 
 const downloadTask = new SingletonTask();
-// 已提交的系统剪贴板写入不能撤回，新内容等待它结束后再写。
-export const remoteClipboardWrites = new AsyncSemaphore(1);
 
 interface ActiveDownload {
   content: ClipboardContent;

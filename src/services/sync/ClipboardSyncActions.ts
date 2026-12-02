@@ -17,7 +17,6 @@ import {
   cancelRemoteDownload,
   isSameContent,
   matchesLatestRemote,
-  remoteClipboardWrites,
   runRemoteDownload,
 } from './RemoteClipboardDownload';
 
@@ -202,19 +201,17 @@ export async function fetchRemoteClipboard(signal?: AbortSignal): Promise<Clipbo
 
 /**
  * 拉取最新远程剪贴板内容，若包含未下载的文件则先下载，最后写入本地剪贴板。
- * @param onFetched 读取成功后通知调用方显示预览
+ * @param providedcontent 可选的远程剪贴板内容；若未提供则自动获取
  * @returns 最终写入的内容；若远程无文件或无需下载则返回 fetchLatest 的结果
  */
 export async function setLocalClipboardFromRemote(
   onProgress?: (info: ProgressDetail) => void,
   signal?: AbortSignal,
-  onFetched?: (content: ClipboardContent) => void
+  providedcontent?: ClipboardContent
 ): Promise<ClipboardContent | null> {
-  const { content, signal: current } = await remoteClipboardMonitor.fetchLatestSnapshot(signal);
-
+  const content = providedcontent ?? (await remoteClipboardMonitor.fetchLatest(signal));
   if (signal) throwIfAborted(signal);
-  throwIfAborted(current);
-  onFetched?.(content);
+
   const needsDownload =
     content.hasData &&
     content.fileName !== undefined &&
@@ -224,17 +221,13 @@ export async function setLocalClipboardFromRemote(
   const finalContent = needsDownload
     ? await downloadRemoteClipboard(content, onProgress, signal)
     : content;
-  throwIfAborted(current);
-  if (finalContent && finalContent.type === 'Text') {
-    await remoteClipboardWrites.acquire(...(signal ? [current, signal] : [current]));
-    try {
-      throwIfAborted(current);
-      if (signal) throwIfAborted(signal);
-      await localClipboard.setClipboardContent(finalContent, true);
-    } finally {
-      remoteClipboardWrites.release();
-    }
-    throwIfAborted(current);
+  if (signal) throwIfAborted(signal);
+  const latest = remoteClipboardMonitor.currentContent;
+  if (!finalContent || (latest && !matchesLatestRemote(content, latest))) {
+    throw new DOMException('Remote clipboard changed', 'AbortError');
+  }
+  if (finalContent.type === 'Text') {
+    await localClipboard.setClipboardContent(finalContent, true);
     // 设置刚设置到本地剪贴板的 hash，防止 ClipboardMonitor 触发自动上传
     const hash = finalContent.profileHash || finalContent.text;
     if (hash) {

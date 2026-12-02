@@ -6,7 +6,7 @@
 import { AppState, Platform, ToastAndroid } from 'react-native';
 import { ClipboardContent } from '../../types/clipboard';
 import type { AppConfig } from '../../types';
-import { matchesLatestRemote, remoteClipboardWrites } from './RemoteClipboardDownload';
+import { matchesLatestRemote } from './RemoteClipboardDownload';
 import { clipboardSyncState } from './SyncState';
 import { configService } from '../ConfigService';
 import { remoteClipboardMonitor } from './RemoteClipboardMonitor';
@@ -82,57 +82,43 @@ class ClipboardChangedHandler {
   }
 
   async processRemoteClipboardContent(content: ClipboardContent): Promise<void> {
-    const current = remoteClipboardMonitor.currentSignal;
     if (this.startupBaseline === undefined) {
       this.startupBaseline = shouldUseStartupBaseline(false, 'remote') ? content : null;
     } else if (this.startupBaseline && !matchesLatestRemote(this.startupBaseline, content)) {
       this.startupBaseline = null;
     }
-    const baseline = this.startupBaseline !== null;
-    const needsHash =
-      !content.hasData && content.type === 'Text' && !content.profileHash && !!content.text;
-    const displayed = clipboardSyncState.getState().remoteContent;
-    const previewChanged = !displayed || !matchesLatestRemote(displayed, content);
-    if (
-      (displayed && previewChanged) ||
-      (this.lastRemoteContent && !matchesLatestRemote(this.lastRemoteContent, content))
-    ) {
-      this.lastRemoteContent = null;
-    }
-
-    // 捕获通知到达时的上传标记；缺少哈希时等内容身份确定后再消费。
     const uploadedHash = getJustUploadedHash();
-    if (!needsHash) clearJustUploadedHash();
-    if (previewChanged && (content.profileHash || content.text) !== uploadedHash) {
-      clipboardSyncState.setRemoteContent(content);
-    }
-
-    try {
-      await this.remoteChanges.run(async (signal) => {
-        if (needsHash) {
-          const profileHash = await calculateTextHash(content.text);
-          if (signal.aborted) return;
-          content = { ...content, profileHash };
-          if (getJustUploadedHash() === uploadedHash) clearJustUploadedHash();
-        }
-        const currentHash = content.profileHash || content.text;
-        if (!currentHash || currentHash !== uploadedHash) {
-          if (this.lastRemoteContent && matchesLatestRemote(this.lastRemoteContent, content))
-            return;
-          await this.handleRemoteContent(content, signal, baseline);
-        }
-        if (!signal.aborted) this.lastRemoteContent = content;
-      }, current);
-    } catch (error) {
-      if (!current?.aborted) throw error;
-    }
+    if (content.profileHash) clearJustUploadedHash();
+    await this.remoteChanges.run((signal) =>
+      this.handleRemoteContent(content, signal, uploadedHash)
+    );
   }
 
   private async handleRemoteContent(
     content: ClipboardContent,
     signal: AbortSignal,
-    isStartupBaseline: boolean
+    uploadedHash: string | null
   ): Promise<void> {
+    if (!content.hasData && content.type === 'Text' && !content.profileHash && content.text) {
+      const profileHash = await calculateTextHash(content.text);
+      if (signal.aborted) return;
+      content = { ...content, profileHash };
+    }
+
+    const currentHash = content.profileHash || content.text;
+    if (getJustUploadedHash() === uploadedHash) clearJustUploadedHash();
+    if (currentHash && currentHash === uploadedHash) {
+      this.lastRemoteContent = content;
+      return;
+    }
+
+    const displayed = clipboardSyncState.getState().remoteContent;
+    if (!displayed || !matchesLatestRemote(displayed, content)) {
+      if (displayed) this.lastRemoteContent = null;
+      clipboardSyncState.setRemoteContent(content);
+    }
+    if (this.lastRemoteContent && matchesLatestRemote(this.lastRemoteContent, content)) return;
+    this.lastRemoteContent = null;
     let fileUri: string | undefined;
 
     if (content.profileHash) {
@@ -156,9 +142,8 @@ class ClipboardChangedHandler {
 
     clipboardSyncState.setRemoteContent(content);
 
-    if (isStartupBaseline) return;
-
-    await this.tryAutoCopyToClipboard(content, config, signal);
+    if (!this.startupBaseline) await this.tryAutoCopyToClipboard(content, config, signal);
+    if (!signal.aborted) this.lastRemoteContent = content;
   }
 
   private async tryAutoDownload(
@@ -216,13 +201,8 @@ class ClipboardChangedHandler {
     }
 
     try {
-      await remoteClipboardWrites.acquire(signal);
-      try {
-        if (signal.aborted || remoteHash === this.lastLocalProfileHash) return;
-        await this.copyToLocalClipboard(content);
-      } finally {
-        remoteClipboardWrites.release();
-      }
+      if (remoteHash === this.lastLocalProfileHash) return;
+      await this.copyToLocalClipboard(content);
       if (signal.aborted) return;
       if (Platform.OS === 'android') {
         const preview = this.getContentPreview(content);
