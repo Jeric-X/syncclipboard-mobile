@@ -1,4 +1,5 @@
 import type { ServerConfig } from '@/types/api';
+import { waitForCurrentHistoryAttachment } from '../sync/RemoteClipboardDownload';
 import { waitForHistoryTransfer } from '../history/historySyncReadiness';
 import type { ClipboardContent } from '@/types/clipboard';
 import { getHistoryTransferQueue, type ProgressCallback } from '../history/HistoryTransferQueue';
@@ -26,7 +27,9 @@ export async function downloadForSyncClipboard(
   }
 
   await waitForHistoryTransfer(server, signal);
-  return await getHistoryTransferQueue().executeImmediateDownload(remoteContent, progress, signal);
+  return waitForCurrentHistoryAttachment(signal, (request) =>
+    getHistoryTransferQueue().executeImmediateDownload(remoteContent, progress, request)
+  );
 }
 
 export async function uploadForSyncClipboard(

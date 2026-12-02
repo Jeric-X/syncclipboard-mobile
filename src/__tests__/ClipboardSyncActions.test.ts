@@ -6,6 +6,7 @@ const mockSetRemoteClipboard = jest.fn();
 jest.mock('../services/history/HistoryService', () => ({
   historyService: {
     addLocalContent: jest.fn(),
+    addRemoteContent: jest.fn(async () => ({})),
     getItem: jest.fn(async () => null),
   },
 }));
@@ -20,6 +21,7 @@ jest.mock('../services/client/ClientService', () => ({
 jest.mock('../services/ConfigService', () => ({
   configService: {
     getActiveServer: jest.fn(),
+    getConfig: jest.fn(),
   },
 }));
 
@@ -63,6 +65,14 @@ jest.mock('../services/clipboard/LocalClipboard', () => ({
 }));
 
 import { downloadRemoteClipboard, setRemoteClipboard } from '../services/sync/ClipboardSyncActions';
+import { getClipboardChangedHandler } from '../services/sync/ClipboardChangedHandler';
+import {
+  observeRemoteClipboard,
+  waitForCurrentHistoryAttachment,
+} from '../services/sync/RemoteClipboardDownload';
+import { clipboardSyncState } from '../services/sync/SyncState';
+import { localClipboard } from '../services/clipboard/LocalClipboard';
+import { DEFAULT_APP_CONFIG } from '../types/storage';
 import { configService } from '../services/ConfigService';
 import { networkAutoSwitchService } from '../services/NetworkAutoSwitchService';
 import { remoteClipboardMonitor } from '../services/sync/RemoteClipboardMonitor';
@@ -112,6 +122,7 @@ describe('downloadRemoteClipboard', () => {
   });
 
   it('信任已获取的远程内容，下载前不重新拉取', async () => {
+    observeRemoteClipboard(remoteContent);
     await downloadRemoteClipboard(remoteContent);
 
     expect(remoteClipboardMonitor.fetchLatest).not.toHaveBeenCalled();
@@ -120,5 +131,183 @@ describe('downloadRemoteClipboard', () => {
       expect.any(Function),
       expect.any(AbortSignal)
     );
+  });
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+describe('当前剪贴板下载被新内容取代', () => {
+  const image: ClipboardContent = {
+    type: 'Image',
+    text: 'a.png',
+    fileName: 'a.png',
+    fileSize: 100,
+    hasData: true,
+    profileHash: 'image-A',
+  };
+  const text: ClipboardContent = { type: 'Text', text: 'B', hasData: false, profileHash: 'text-B' };
+  const handler = getClipboardChangedHandler();
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    observeRemoteClipboard(image);
+    handler.resetHashes();
+    handler.setLastRemoteProfileHash('previous');
+    jest.mocked(configService.getActiveServer).mockResolvedValue({
+      id: 'server',
+      type: 'syncclipboard',
+      url: 'https://example.com',
+    });
+  });
+
+  it.each([true, false])(
+    '文本到达立即取消图片，迟到结果不能覆盖文本（自动复制 %s）',
+    async (autoSync) => {
+      jest.mocked(configService.getConfig).mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync });
+      const started = deferred<AbortSignal>();
+      const finished = deferred<ClipboardContent>();
+      mockDownloadData.mockImplementationOnce((_content, _progress, signal) => {
+        started.resolve(signal);
+        return finished.promise;
+      });
+
+      const first = handler.processRemoteClipboardContent(image);
+      const signal = await started.promise;
+      const next = handler.processRemoteClipboardContent(text);
+      const cancelledOnArrival = signal.aborted;
+      await next;
+      const late = { ...image, fileUri: 'file:///late.png' };
+      finished.resolve(late);
+      await first;
+
+      expect(cancelledOnArrival).toBe(true);
+      expect(clipboardSyncState.setRemoteContent).toHaveBeenLastCalledWith(text);
+      expect(clipboardSyncState.setState).not.toHaveBeenCalledWith({ remoteContent: late });
+      expect(localClipboard.setClipboardContent).toHaveBeenCalledTimes(autoSync ? 1 : 0);
+      if (autoSync) expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(text, true);
+    }
+  );
+
+  it('首页下载时收到相同内容继续，收到新文本立即取消', async () => {
+    const started = deferred<AbortSignal>();
+    const finished = deferred<ClipboardContent>();
+    mockDownloadData.mockImplementationOnce((_content, _progress, signal) => {
+      started.resolve(signal);
+      return finished.promise;
+    });
+    const attachment: ClipboardContent = {
+      ...image,
+      type: 'Text',
+      text: 'same preview',
+      profileHash: undefined,
+    };
+    observeRemoteClipboard(attachment);
+    const download = downloadRemoteClipboard(attachment);
+    const signal = await started.promise;
+    observeRemoteClipboard({ ...attachment });
+    expect(signal.aborted).toBe(false);
+    observeRemoteClipboard({ type: 'Text', text: attachment.text, hasData: false });
+    expect(signal.aborted).toBe(true);
+    await expect(downloadRemoteClipboard({ ...attachment })).resolves.toBeNull();
+    finished.resolve(attachment);
+    await expect(download).resolves.toBeNull();
+  });
+
+  it('复用已有历史附件传输时，远端变更立即释放剪贴板下载许可', async () => {
+    const started = deferred<AbortSignal>();
+    const finished = deferred<ClipboardContent>();
+    mockDownloadData
+      .mockImplementationOnce((_content, _progress, signal) =>
+        waitForCurrentHistoryAttachment(signal, async (request) => {
+          started.resolve(request!);
+          return finished.promise;
+        })
+      )
+      .mockImplementationOnce(async (content) => content);
+    const first = downloadRemoteClipboard(image);
+    const historySignal = await started.promise;
+    try {
+      observeRemoteClipboard(text);
+      await expect(first).resolves.toBeNull();
+      expect(historySignal.aborted).toBe(false);
+      const latest = { ...image, profileHash: 'new-image' };
+      observeRemoteClipboard(latest);
+      await expect(downloadRemoteClipboard(latest)).resolves.toEqual(latest);
+    } finally {
+      finished.resolve(image);
+      await expect(finished.promise).resolves.toBe(image);
+    }
+  });
+
+  it('已开始写剪贴板的旧操作先收尾，新文本最后写入', async () => {
+    jest
+      .mocked(configService.getConfig)
+      .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
+    handler.setLastLocalProfileHash(text.profileHash!);
+    const started = deferred<void>();
+    const release = deferred<void>();
+    const applied: string[] = [];
+    jest
+      .mocked(localClipboard.setClipboardContent)
+      .mockImplementationOnce(async (item) => {
+        started.resolve();
+        await release.promise;
+        applied.push(item.text);
+      })
+      .mockImplementationOnce(async (item) => {
+        applied.push(item.text);
+      });
+    const a = handler.processRemoteClipboardContent({ ...text, text: 'A', profileHash: 'text-A' });
+    await started.promise;
+    const b = handler.processRemoteClipboardContent(text);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    release.resolve();
+    await Promise.all([a, b]);
+    expect(applied).toEqual(['A', 'B']);
+  });
+
+  it('取消正在下载和排队的旧内容，只让最新附件在清理结束后启动', async () => {
+    const started = deferred<AbortSignal>();
+    const finished = deferred<ClipboardContent>();
+    mockDownloadData
+      .mockImplementationOnce((_content, _progress, signal) => {
+        started.resolve(signal);
+        return finished.promise;
+      })
+      .mockImplementation(async (content) => content);
+    const a = downloadRemoteClipboard(image);
+    const signal = await started.promise;
+    const next = { ...image, profileHash: 'image-B' };
+    const latest = { ...image, profileHash: 'image-C' };
+    observeRemoteClipboard(next);
+    const b = downloadRemoteClipboard(next);
+    observeRemoteClipboard(latest);
+    const c = downloadRemoteClipboard(latest);
+    const shared = downloadRemoteClipboard({ ...image, profileHash: 'image-C' });
+    const results = Promise.allSettled([a, b, c, shared]);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const startedBeforeRelease = mockDownloadData.mock.calls.length;
+    finished.resolve(image);
+    const settled = await results;
+    expect(signal.aborted).toBe(true);
+    expect(startedBeforeRelease).toBe(1);
+    expect(mockDownloadData.mock.calls.map(([item]) => item.profileHash)).toEqual([
+      'image-A',
+      'image-C',
+    ]);
+    expect(settled.slice(0, 2)).toEqual([
+      { status: 'fulfilled', value: null },
+      { status: 'fulfilled', value: null },
+    ]);
+    expect(settled.slice(2)).toEqual([
+      { status: 'fulfilled', value: { ...image, profileHash: 'image-C' } },
+      { status: 'fulfilled', value: { ...image, profileHash: 'image-C' } },
+    ]);
   });
 });

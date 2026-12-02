@@ -12,19 +12,19 @@ import { DedupedOperation } from '@/utils/DedupedOperation';
 import { File } from 'expo-file-system';
 import i18n from '@/i18n';
 import { setJustUploadedHash, setJustSetLocalHash } from './JustSetHash';
-
-/** 比较两个 ClipboardContent 是否代表相同内容（用于去重继承判断） */
-function isSameContent(a: ClipboardContent, b: ClipboardContent): boolean {
-  if (a.type !== b.type) return false;
-  if (a.profileHash && b.profileHash) return a.profileHash === b.profileHash;
-  if (a.type === 'Text') return a.text === b.text;
-  return a.fileName === b.fileName && a.fileSize === b.fileSize;
-}
+import {
+  throwIfAborted,
+  getObservedRemoteContent,
+  getRemoteSnapshotSignal,
+  cancelRemoteDownload,
+  isSameContent,
+  isSameRemoteContent,
+  observeRemoteClipboard,
+  remoteClipboardWrites,
+  runRemoteDownload,
+} from './RemoteClipboardDownload';
 
 const _uploadOp = new DedupedOperation<ClipboardContent, boolean, ProgressInfo>(isSameContent);
-const _downloadOp = new DedupedOperation<ClipboardContent, ClipboardContent | null, ProgressDetail>(
-  isSameContent
-);
 
 /**
  * 上传文件到远程剪贴板，并将内容添加到本地历史记录。
@@ -55,10 +55,22 @@ export async function setRemoteClipboard(
 
     await historyService.addLocalContent(content);
 
+    const beforeUpload = getObservedRemoteContent();
     await getClientService().setRemoteClipboard(content, notify, sig);
 
     // 上传完成后，更新 remoteContent
-    clipboardSyncState.setRemoteContent(content);
+    const latest = getObservedRemoteContent();
+    if (
+      !sig.aborted &&
+      (latest === beforeUpload || (latest && isSameRemoteContent(latest, content)))
+    ) {
+      observeRemoteClipboard(content);
+      clipboardSyncState.setRemoteContent(content);
+    } else if (!sig.aborted) {
+      void remoteClipboardMonitor.refresh().catch((error) => {
+        console.error('[ClipboardSyncActions] Failed to refresh after upload:', error);
+      });
+    }
 
     return true;
   });
@@ -106,33 +118,34 @@ export async function downloadRemoteClipboard(
   const actualContent = content ?? clipboardSyncState.getState().remoteContent;
   if (!actualContent) return null;
 
-  // 检查历史记录中是否已有该文件
-  if (actualContent.profileHash) {
-    const cachedItem = await historyService.getItem(actualContent.profileHash);
-    if (cachedItem?.fileUri) {
-      const cachedFile = new File(cachedItem.fileUri);
-      if (cachedFile.exists) {
-        const result = { ...actualContent, fileUri: cachedItem.fileUri };
-        return result;
+  return runRemoteDownload(actualContent, onProgress, signal, async (sig, notify) => {
+    if (actualContent.profileHash) {
+      const item = await historyService.getItem(actualContent.profileHash);
+      throwIfAborted(sig);
+      if (item?.fileUri && new File(item.fileUri).exists) {
+        return { ...actualContent, fileUri: item.fileUri };
       }
     }
-  }
 
-  return _downloadOp.execute(actualContent, onProgress, signal ?? null, async (sig, notify) => {
     clipboardSyncState.setDownloadingRemote(true);
     clipboardSyncState.setDownloadProgress(null);
     try {
       const result = await getClientService().downloadData(
         actualContent,
         (info: ProgressDetail) => {
+          if (sig.aborted) return;
           clipboardSyncState.setDownloadProgress(info);
           notify(info);
         },
         sig
       );
+      throwIfAborted(sig);
       clipboardSyncState.setState({ remoteContent: result });
 
       return result;
+    } catch (error) {
+      throwIfAborted(sig);
+      throw error;
     } finally {
       clipboardSyncState.clearDownloadState();
     }
@@ -143,7 +156,7 @@ export async function downloadRemoteClipboard(
  * 取消正在进行的远程剪贴板文件下载。
  */
 export function cancelRemoteClipboardDownload(): void {
-  _downloadOp.abort();
+  cancelRemoteDownload();
 }
 
 /**
@@ -176,6 +189,9 @@ export async function setLocalClipboardFromRemote(
 ): Promise<ClipboardContent | null> {
   const content = providedcontent ?? (await remoteClipboardMonitor.fetchLatest(signal));
 
+  if (signal) throwIfAborted(signal);
+  const current = getRemoteSnapshotSignal(content);
+  throwIfAborted(current);
   const needsDownload =
     content.hasData &&
     content.fileName !== undefined &&
@@ -185,8 +201,12 @@ export async function setLocalClipboardFromRemote(
   const finalContent = needsDownload
     ? await downloadRemoteClipboard(content, onProgress, signal)
     : content;
+  throwIfAborted(current);
   if (finalContent && finalContent.type === 'Text') {
-    await localClipboard.setClipboardContent(finalContent, true);
+    await remoteClipboardWrites.run(signal ? [current, signal] : [current], () =>
+      localClipboard.setClipboardContent(finalContent, true)
+    );
+    throwIfAborted(current);
     // 设置刚设置到本地剪贴板的 hash，防止 ClipboardMonitor 触发自动上传
     const hash = finalContent.profileHash || finalContent.text;
     if (hash) {

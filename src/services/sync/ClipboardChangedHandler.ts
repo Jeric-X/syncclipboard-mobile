@@ -6,6 +6,11 @@
 import { AppState, Platform, ToastAndroid } from 'react-native';
 import { ClipboardContent } from '../../types/clipboard';
 import type { AppConfig } from '../../types';
+import {
+  isSameRemoteContent,
+  observeRemoteClipboard,
+  remoteClipboardWrites,
+} from './RemoteClipboardDownload';
 import { clipboardSyncState } from './SyncState';
 import { configService } from '../ConfigService';
 import { remoteClipboardMonitor } from './RemoteClipboardMonitor';
@@ -46,6 +51,7 @@ function shouldUseStartupBaseline(
 class ClipboardChangedHandler {
   private static instance: ClipboardChangedHandler | null = null;
   private lastRemoteProfileHash: string | null = null;
+  private lastHandledRemote: AbortSignal | undefined;
   private lastLocalProfileHash: string | null = null;
 
   private constructor() {}
@@ -79,10 +85,15 @@ class ClipboardChangedHandler {
   }
 
   async processRemoteClipboardContent(content: ClipboardContent): Promise<void> {
+    const signal = observeRemoteClipboard(content);
     const isStartupBaseline = shouldUseStartupBaseline(this.lastRemoteProfileHash, 'remote');
 
     if (!content.hasData && content.type === 'Text' && !content.profileHash && content.text) {
       content.profileHash = await calculateTextHash(content.text);
+      if (signal.aborted) {
+        await historyService.addRemoteContent(content);
+        return;
+      }
     }
 
     const currentHash = content.profileHash || content.text;
@@ -93,6 +104,7 @@ class ClipboardChangedHandler {
       // 清除刚上传 hash（只忽略一次）
       clearJustUploadedHash();
       // 更新 lastRemoteProfileHash，防止后续重复处理
+      this.lastHandledRemote = signal;
       this.lastRemoteProfileHash = currentHash;
       return;
     }
@@ -100,28 +112,30 @@ class ClipboardChangedHandler {
 
     // 仅在 hash 变化时更新 state，避免覆盖已下载的 fileUri 等状态
     const stateRemote = clipboardSyncState.getState().remoteContent;
-    const stateHash = stateRemote?.profileHash || stateRemote?.text;
-    if (currentHash !== stateHash) {
+    if (!stateRemote || !isSameRemoteContent(content, stateRemote)) {
       clipboardSyncState.setRemoteContent(content);
     }
 
-    const config = await configService.getConfig();
-    if (currentHash === this.lastRemoteProfileHash) return;
+    if (currentHash === this.lastRemoteProfileHash && !this.lastHandledRemote?.aborted) return;
+    this.lastHandledRemote = signal;
     this.lastRemoteProfileHash = currentHash;
 
     let fileUri: string | undefined;
 
     if (content.profileHash) {
       const addedItem = await historyService.addRemoteContent(content);
+      if (signal.aborted) return;
       fileUri = addedItem.fileUri;
     }
 
+    const config = await configService.getConfig();
+    if (signal.aborted) return;
     if (fileUri && !content.fileUri) {
       console.log('[ClipboardChangedHandler] Found existing file in history');
       content = { ...content, fileUri };
     } else if (content.hasData && content.fileName && content.fileSize !== undefined) {
       const downloadedContent = await this.tryAutoDownload(content, config);
-      if (!downloadedContent) {
+      if (signal.aborted || !downloadedContent) {
         return;
       }
       content = downloadedContent;
@@ -131,7 +145,7 @@ class ClipboardChangedHandler {
 
     if (isStartupBaseline) return;
 
-    await this.tryAutoCopyToClipboard(content, config);
+    await this.tryAutoCopyToClipboard(content, config, signal);
   }
 
   private async tryAutoDownload(
@@ -162,7 +176,8 @@ class ClipboardChangedHandler {
 
   private async tryAutoCopyToClipboard(
     content: ClipboardContent,
-    config: AppConfig
+    config: AppConfig,
+    signal: AbortSignal
   ): Promise<void> {
     if (content.type !== 'Text' && content.type !== 'Image') return;
     if (content.type === 'Image' && (config.autoCopyTextOnly || !content.fileUri)) return;
@@ -175,10 +190,9 @@ class ClipboardChangedHandler {
     if (!shouldAutoCopy) return;
 
     const remoteHash = content.profileHash || content.text;
-    const localMatchesRemote = remoteHash === this.lastLocalProfileHash;
     const activeServer = await configService.getActiveServer();
 
-    if (localMatchesRemote || !activeServer) {
+    if (signal.aborted || !activeServer) {
       return;
     }
 
@@ -188,7 +202,12 @@ class ClipboardChangedHandler {
     }
 
     try {
-      await this.copyToLocalClipboard(content);
+      const copied = await remoteClipboardWrites.run([signal], async () => {
+        if (remoteHash === this.lastLocalProfileHash) return false;
+        await this.copyToLocalClipboard(content);
+        return true;
+      });
+      if (!copied || signal.aborted) return;
       if (Platform.OS === 'android') {
         const preview = this.getContentPreview(content);
         updateForegroundNotification(false, preview);
@@ -197,7 +216,7 @@ class ClipboardChangedHandler {
         }
       }
     } catch (error) {
-      console.error('[ClipboardChangedHandler] Auto-copy failed:', error);
+      if (!signal.aborted) console.error('[ClipboardChangedHandler] Auto-copy failed:', error);
     }
   }
 
