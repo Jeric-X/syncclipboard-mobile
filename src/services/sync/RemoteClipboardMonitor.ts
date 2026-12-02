@@ -14,9 +14,10 @@ import { profileDtoToContent } from '../../utils/clipboard/convert';
 import { clipboardSyncState } from './SyncState';
 import { configService } from '../ConfigService';
 import {
+  type RemoteClipboardSnapshot,
   observeRemoteClipboard,
   getObservedRemoteContent,
-  isSameRemoteContent,
+  matchesLatestRemote,
 } from './RemoteClipboardDownload';
 import { DedupedOperation } from '../../utils/DedupedOperation';
 import { logStartupPoint, measureStartup } from '../StartupTiming';
@@ -36,7 +37,7 @@ class RemoteClipboardMonitor {
   /** 上次触发回调时的内容哈希，用于过滤重复通知 */
   private _lastContentHash: string | null = null;
   /** 对 fetchLatest 进行去重：并发调用共享同一次请求；配置变更时通过 abort() 取消 */
-  private _fetchOp = new DedupedOperation<true, ClipboardContent>(() => true);
+  private _fetchOp = new DedupedOperation<true, RemoteClipboardSnapshot>(() => true);
   /**
    * 注入的后台运行检测函数集合。
    * 只要任意一个函数返回 true，后台时就继续监听而不断开。
@@ -92,15 +93,16 @@ class RemoteClipboardMonitor {
     this._lastContentHash = hash;
   }
 
-  private notifyCallbacks(content: ClipboardContent): void {
+  private notifyCallbacks(content: ClipboardContent): RemoteClipboardSnapshot {
     const previous = getObservedRemoteContent();
     const hash = content.profileHash || content.text;
-    observeRemoteClipboard(content);
-    if (hash === this._lastContentHash && (!previous || isSameRemoteContent(previous, content)))
-      return;
+    const signal = observeRemoteClipboard(content);
+    if (hash === this._lastContentHash && (!previous || matchesLatestRemote(previous, content)))
+      return { content, signal };
     this._lastContentHash = hash;
     if (!this.callbacks.size) clipboardSyncState.setRemoteContent(content);
     this.callbacks.forEach((cb) => cb(content));
+    return { content, signal };
   }
 
   /**
@@ -154,7 +156,7 @@ class RemoteClipboardMonitor {
     this.connectionVersion++;
     this.connecting = null;
     this._fetchOp.abort();
-    this._fetchOp = new DedupedOperation<true, ClipboardContent>(() => true);
+    this._fetchOp = new DedupedOperation<true, RemoteClipboardSnapshot>(() => true);
     this._lastContentHash = null;
     this._stopPolling();
     await this._disconnectSignalR();
@@ -251,6 +253,11 @@ class RemoteClipboardMonitor {
    * @throws 无服务器连接或拉取失败时抛出异常
    */
   async fetchLatest(signal?: AbortSignal): Promise<ClipboardContent> {
+    return (await this.fetchLatestSnapshot(signal)).content;
+  }
+
+  /** 一起返回读取的内容和取消信号，调用者可在后续 await 后检查它是否已过期。 */
+  async fetchLatestSnapshot(signal?: AbortSignal): Promise<RemoteClipboardSnapshot> {
     return this._fetchOp.execute(true, undefined, signal ?? null, async (sig) => {
       const apiClient = await measureStartup('remote.getClient', () => getAPIClient());
       const read = async () => {
@@ -270,7 +277,7 @@ class RemoteClipboardMonitor {
         content = await read();
         if (sig.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
         const latest = getObservedRemoteContent();
-        if (!latest || latest === beforeFetch || isSameRemoteContent(latest, content)) break;
+        if (!latest || latest === beforeFetch || matchesLatestRemote(latest, content)) break;
         if (retried)
           throw Object.assign(new Error('Remote clipboard changed during both reads'), {
             name: 'AbortError',
@@ -278,9 +285,9 @@ class RemoteClipboardMonitor {
         retried = true;
       }
       logStartupPoint('remote.firstContent', { type: content.type, hasData: content.hasData });
-      this.notifyCallbacks(content);
+      const snapshot = this.notifyCallbacks(content);
       clipboardSyncState.clearSyncError();
-      return content;
+      return snapshot;
     });
   }
 

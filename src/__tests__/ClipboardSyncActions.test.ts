@@ -31,12 +31,12 @@ jest.mock('../services/NetworkAutoSwitchService', () => ({
   },
 }));
 
-jest.mock('../services/sync/RemoteClipboardMonitor', () => ({
-  remoteClipboardMonitor: {
-    fetchLatest: jest.fn(),
-    refresh: jest.fn(),
-  },
+const mockGetClipboard = jest.fn();
+jest.mock('../services/ClientFactory', () => ({
+  getAPIClient: () => ({ getClipboard: mockGetClipboard }),
 }));
+jest.mock('native-timer', () => ({ setTimer: jest.fn(), clearTimer: jest.fn() }));
+jest.mock('signalr-client', () => ({ getSignalRClient: jest.fn() }));
 
 jest.mock('../services/sync/SyncState', () => ({
   clipboardSyncState: {
@@ -45,6 +45,7 @@ jest.mock('../services/sync/SyncState', () => ({
     setDownloadingRemote: jest.fn(),
     setDownloadProgress: jest.fn(),
     clearDownloadState: jest.fn(),
+    clearSyncError: jest.fn(),
     setUploadingClipboard: jest.fn(),
     setUploadProgress: jest.fn(),
     setRemoteContent: jest.fn(),
@@ -64,7 +65,11 @@ jest.mock('../services/clipboard/LocalClipboard', () => ({
   },
 }));
 
-import { downloadRemoteClipboard, setRemoteClipboard } from '../services/sync/ClipboardSyncActions';
+import {
+  downloadRemoteClipboard,
+  setLocalClipboardFromRemote,
+  setRemoteClipboard,
+} from '../services/sync/ClipboardSyncActions';
 import { getClipboardChangedHandler } from '../services/sync/ClipboardChangedHandler';
 import { observeRemoteClipboard } from '../services/sync/RemoteClipboardDownload';
 import { waitAsync } from '../utils/async';
@@ -73,7 +78,6 @@ import { localClipboard } from '../services/clipboard/LocalClipboard';
 import { DEFAULT_APP_CONFIG } from '../types/storage';
 import { configService } from '../services/ConfigService';
 import { networkAutoSwitchService } from '../services/NetworkAutoSwitchService';
-import { remoteClipboardMonitor } from '../services/sync/RemoteClipboardMonitor';
 
 describe('setRemoteClipboard', () => {
   const localContent: ClipboardContent = {
@@ -123,7 +127,7 @@ describe('downloadRemoteClipboard', () => {
     observeRemoteClipboard(remoteContent);
     await downloadRemoteClipboard(remoteContent);
 
-    expect(remoteClipboardMonitor.fetchLatest).not.toHaveBeenCalled();
+    expect(mockGetClipboard).not.toHaveBeenCalled();
     expect(mockDownloadData).toHaveBeenCalledWith(
       remoteContent,
       expect.any(Function),
@@ -215,6 +219,93 @@ describe('当前剪贴板下载被新内容取代', () => {
     await expect(downloadRemoteClipboard({ ...attachment })).resolves.toBeNull();
     finished.resolve(attachment);
     await expect(download).resolves.toBeNull();
+  });
+
+  it('快捷下载拉到纯文本时，取消首页正在下载的图片', async () => {
+    const started = deferred<AbortSignal>();
+    const finished = deferred<ClipboardContent>();
+    mockDownloadData.mockImplementationOnce((_content, _progress, signal) => {
+      started.resolve(signal);
+      return finished.promise;
+    });
+    const homepage = downloadRemoteClipboard(image);
+    try {
+      const signal = await started.promise;
+      mockGetClipboard.mockResolvedValueOnce({
+        type: 'Text',
+        text: 'B',
+        hash: 'text-B',
+        hasData: false,
+      });
+      const result = await setLocalClipboardFromRemote();
+      expect(result?.text).toBe('B');
+      expect(signal.aborted).toBe(true);
+      expect(mockGetClipboard).toHaveBeenCalledTimes(1);
+      expect(mockDownloadData).toHaveBeenCalledTimes(1);
+    } finally {
+      finished.resolve(image);
+      await homepage;
+    }
+  });
+
+  it('A → B → A 后，手动请求同内容可加入快捷下载', async () => {
+    observeRemoteClipboard(text);
+    mockGetClipboard.mockResolvedValueOnce({
+      type: 'Image',
+      text: image.text,
+      hash: image.profileHash,
+      dataName: image.fileName,
+      size: image.fileSize,
+      hasData: true,
+    });
+    const started = deferred<void>();
+    const finished = deferred<ClipboardContent>();
+    mockDownloadData.mockImplementationOnce(() => {
+      started.resolve();
+      return finished.promise;
+    });
+    const quick = setLocalClipboardFromRemote();
+    await started.promise;
+    const manual = downloadRemoteClipboard(image);
+    const file = { ...image, fileUri: 'file:///a.png' };
+    finished.resolve(file);
+    await expect(Promise.all([quick, manual])).resolves.toEqual([file, file]);
+    expect(mockDownloadData).toHaveBeenCalledTimes(1);
+  });
+
+  it('首页仍持有无哈希副本时，已知哈希变化会取消同名同尺寸的旧下载', async () => {
+    const started = deferred<AbortSignal>();
+    const finished = deferred<ClipboardContent>();
+    mockDownloadData.mockImplementationOnce((_content, _progress, signal) => {
+      started.resolve(signal);
+      return finished.promise;
+    });
+    const download = downloadRemoteClipboard({ ...image, profileHash: undefined });
+    try {
+      const signal = await started.promise;
+      expect(mockDownloadData.mock.calls[0][0].profileHash).toBe(image.profileHash);
+      observeRemoteClipboard({ ...image, profileHash: 'different-bytes' });
+      expect(signal.aborted).toBe(true);
+    } finally {
+      finished.resolve(image);
+      await download;
+    }
+  });
+
+  it('快捷下载新收到的无哈希附件不会借用上一项的哈希', async () => {
+    mockGetClipboard.mockResolvedValueOnce({
+      type: 'Image',
+      text: image.text,
+      dataName: image.fileName,
+      size: image.fileSize,
+      hasData: true,
+    });
+    mockDownloadData.mockImplementationOnce(async (item) => item);
+    await setLocalClipboardFromRemote();
+    const [downloaded] = mockDownloadData.mock.calls[0];
+    expect(downloaded.profileHash).toBeFalsy();
+    await expect(downloadRemoteClipboard(image)).resolves.toBeNull();
+    expect(mockDownloadData).toHaveBeenCalledTimes(1);
   });
 
   it('已开始写剪贴板的旧操作先收尾，新文本最后写入', async () => {

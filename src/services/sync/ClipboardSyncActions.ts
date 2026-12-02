@@ -15,10 +15,9 @@ import i18n from '@/i18n';
 import { setJustUploadedHash, setJustSetLocalHash } from './JustSetHash';
 import {
   getObservedRemoteContent,
-  getRemoteSnapshotSignal,
   cancelRemoteDownload,
   isSameContent,
-  isSameRemoteContent,
+  matchesLatestRemote,
   observeRemoteClipboard,
   remoteClipboardWrites,
   runRemoteDownload,
@@ -62,7 +61,7 @@ export async function setRemoteClipboard(
     const latest = getObservedRemoteContent();
     if (
       !sig.aborted &&
-      (latest === beforeUpload || (latest && isSameRemoteContent(latest, content)))
+      (latest === beforeUpload || (latest && matchesLatestRemote(latest, content)))
     ) {
       observeRemoteClipboard(content);
       clipboardSyncState.setRemoteContent(content);
@@ -115,10 +114,10 @@ export async function downloadRemoteClipboard(
   onProgress?: (info: ProgressDetail) => void,
   signal?: AbortSignal
 ): Promise<ClipboardContent | null> {
-  const actualContent = content ?? clipboardSyncState.getState().remoteContent;
-  if (!actualContent) return null;
+  const requested = content ?? clipboardSyncState.getState().remoteContent;
+  if (!requested) return null;
 
-  return runRemoteDownload(actualContent, onProgress, signal, async (sig, notify) => {
+  return runRemoteDownload(requested, onProgress, signal, async (actualContent, sig, notify) => {
     if (actualContent.profileHash) {
       const item = await historyService.getItem(actualContent.profileHash);
       throwIfAborted(sig);
@@ -179,19 +178,19 @@ export async function fetchRemoteClipboard(signal?: AbortSignal): Promise<Clipbo
 
 /**
  * 拉取最新远程剪贴板内容，若包含未下载的文件则先下载，最后写入本地剪贴板。
- * @param providedcontent 可选的远程剪贴板内容；若未提供则自动获取
+ * @param onFetched 读取成功后通知调用方显示预览
  * @returns 最终写入的内容；若远程无文件或无需下载则返回 fetchLatest 的结果
  */
 export async function setLocalClipboardFromRemote(
   onProgress?: (info: ProgressDetail) => void,
   signal?: AbortSignal,
-  providedcontent?: ClipboardContent
+  onFetched?: (content: ClipboardContent) => void
 ): Promise<ClipboardContent | null> {
-  const content = providedcontent ?? (await remoteClipboardMonitor.fetchLatest(signal));
+  const { content, signal: current } = await remoteClipboardMonitor.fetchLatestSnapshot(signal);
 
   if (signal) throwIfAborted(signal);
-  const current = getRemoteSnapshotSignal(content);
   throwIfAborted(current);
+  onFetched?.(content);
   const needsDownload =
     content.hasData &&
     content.fileName !== undefined &&

@@ -7,7 +7,7 @@ import { AppState, Platform, ToastAndroid } from 'react-native';
 import { ClipboardContent } from '../../types/clipboard';
 import type { AppConfig } from '../../types';
 import {
-  isSameRemoteContent,
+  matchesLatestRemote,
   observeRemoteClipboard,
   remoteClipboardWrites,
 } from './RemoteClipboardDownload';
@@ -112,7 +112,7 @@ class ClipboardChangedHandler {
 
     // 仅在 hash 变化时更新 state，避免覆盖已下载的 fileUri 等状态
     const stateRemote = clipboardSyncState.getState().remoteContent;
-    if (!stateRemote || !isSameRemoteContent(content, stateRemote)) {
+    if (!stateRemote || !matchesLatestRemote(stateRemote, content)) {
       clipboardSyncState.setRemoteContent(content);
     }
 

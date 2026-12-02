@@ -11,7 +11,7 @@ export function isSameContent(a: ClipboardContent, b: ClipboardContent): boolean
   return a.fileName === b.fileName && a.fileSize === b.fileSize;
 }
 
-export function isSameRemoteContent(a: ClipboardContent, b: ClipboardContent): boolean {
+function isSameRemoteContent(a: ClipboardContent, b: ClipboardContent): boolean {
   if (!isSameContent(a, b)) return false;
   if (a.profileHash && b.profileHash) return true;
   return (
@@ -24,65 +24,82 @@ const downloadPermit = new AsyncSemaphore(1);
 // 已提交的系统剪贴板写入不能撤回，新内容等待它结束后再写。
 export const remoteClipboardWrites = new AsyncSemaphore(1);
 
-function createDownloadOperation() {
-  return new DedupedOperation<ClipboardContent, ClipboardContent | null, ProgressDetail>(
-    isSameRemoteContent
-  );
+export interface RemoteClipboardSnapshot {
+  content: ClipboardContent;
+  signal: AbortSignal;
 }
 
-const snapshots = new WeakMap<ClipboardContent, AbortSignal>();
-let downloads = createDownloadOperation();
+interface ActiveDownload {
+  content: ClipboardContent;
+  operation: DedupedOperation<true, ClipboardContent | null, ProgressDetail>;
+}
+
+let activeDownload: ActiveDownload | undefined;
 let observed: { content: ClipboardContent; controller: AbortController } | undefined;
 
 export function getObservedRemoteContent(): ClipboardContent | undefined {
   return observed?.content;
 }
 
-/** 记录当前远端内容，立即通知旧内容的处理者停止。 */
+/** 新收到的附件缺少哈希时，不能沿用上一次同名同尺寸附件的已知哈希。 */
+export function matchesLatestRemote(previous: ClipboardContent, latest: ClipboardContent): boolean {
+  if (previous.hasData && previous.profileHash && !latest.profileHash) return false;
+  return isSameRemoteContent(previous, latest);
+}
+
+/** 收到新内容时取消不同项的下载。重复通知保留正在执行或排队的任务。 */
+function cancelDownloadIfChanged(content: ClipboardContent): void {
+  if (!activeDownload) return;
+  if (!matchesLatestRemote(activeDownload.content, content)) cancelRemoteDownload();
+  else if (content.profileHash && !activeDownload.content.profileHash)
+    activeDownload.content = content;
+}
+
+/** 向公共下载流程报告远端内容，同时为异步回调保存本次内容的有效期。 */
 export function observeRemoteClipboard(content: ClipboardContent): AbortSignal {
-  if (!observed || !isSameRemoteContent(observed.content, content)) {
+  cancelDownloadIfChanged(content);
+  if (!observed || !matchesLatestRemote(observed.content, content)) {
     observed?.controller.abort();
-    cancelRemoteDownload();
     observed = { content, controller: new AbortController() };
   } else if (content.profileHash && !observed.content.profileHash) {
     observed.content = content;
   }
-  const signal = observed.controller.signal;
-  snapshots.set(content, signal);
-  return signal;
-}
-
-/** 调用点持有旧快照时，保留它原来的取消状态。 */
-export function getRemoteSnapshotSignal(content: ClipboardContent): AbortSignal {
-  const known = snapshots.get(content);
-  if (known) return known;
-  if (!observed || isSameRemoteContent(observed.content, content))
-    return observeRemoteClipboard(content);
-  const stale = new AbortController();
-  stale.abort();
-  return stale.signal;
+  return observed.controller.signal;
 }
 
 export function cancelRemoteDownload(): void {
-  downloads.abort();
-  downloads = createDownloadOperation();
+  const previous = activeDownload;
+  activeDownload = undefined;
+  previous?.operation.abort();
 }
 
 export async function runRemoteDownload(
   content: ClipboardContent,
   onProgress: ((info: ProgressDetail) => void) | undefined,
   signal: AbortSignal | undefined,
-  run: (signal: AbortSignal, notify: (info: ProgressDetail) => void) => Promise<ClipboardContent>
+  run: (
+    content: ClipboardContent,
+    signal: AbortSignal,
+    notify: (info: ProgressDetail) => void
+  ) => Promise<ClipboardContent>
 ): Promise<ClipboardContent | null> {
   if (signal) throwIfAborted(signal);
-  const current = getRemoteSnapshotSignal(content);
-  if (current.aborted) return null;
-  return downloads.execute(content, onProgress, signal, async (active, notify) => {
+  if (observed && !matchesLatestRemote(content, observed.content)) return null;
+  const currentContent =
+    !content.profileHash && observed?.content.profileHash ? observed.content : content;
+  cancelDownloadIfChanged(currentContent);
+  const download = (activeDownload ??= {
+    content: currentContent,
+    operation: new DedupedOperation<true, ClipboardContent | null, ProgressDetail>(() => true),
+  });
+  return download.operation.execute(true, onProgress, signal, async (active, notify) => {
     try {
-      return await downloadPermit.run([active], () => run(active, notify));
+      return await downloadPermit.run([active], () => run(download.content, active, notify));
     } catch (error) {
       if (active.aborted && !signal?.aborted) return null;
       throw error;
+    } finally {
+      if (activeDownload === download) activeDownload = undefined;
     }
   });
 }
