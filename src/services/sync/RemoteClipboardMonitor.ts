@@ -13,14 +13,14 @@ import { getAPIClient } from '../ClientFactory';
 import { profileDtoToContent } from '../../utils/clipboard/convert';
 import { clipboardSyncState } from './SyncState';
 import { configService } from '../ConfigService';
-import {
-  type RemoteClipboardSnapshot,
-  observeRemoteClipboard,
-  getObservedRemoteContent,
-  matchesLatestRemote,
-} from './RemoteClipboardDownload';
+import { cancelDownloadIfChanged, matchesLatestRemote } from './RemoteClipboardDownload';
 import { DedupedOperation } from '../../utils/DedupedOperation';
 import { logStartupPoint, measureStartup } from '../StartupTiming';
+
+interface RemoteClipboardSnapshot {
+  content: ClipboardContent;
+  signal: AbortSignal;
+}
 
 /** 远程剪贴板变化回调：仅在内容哈希变化时触发 */
 export type RemoteClipboardChangedCallback = (content: ClipboardContent) => void;
@@ -93,16 +93,41 @@ class RemoteClipboardMonitor {
     this._lastContentHash = hash;
   }
 
-  private notifyCallbacks(content: ClipboardContent): RemoteClipboardSnapshot {
-    const previous = getObservedRemoteContent();
+  private latest?: { content: ClipboardContent; controller: AbortController };
+
+  get currentContent(): ClipboardContent | undefined {
+    return this.latest?.content;
+  }
+
+  get currentSignal(): AbortSignal | undefined {
+    return this.latest?.controller.signal;
+  }
+
+  /** 轮询、推送和上传确认在这里发布远端内容。上传确认只更新卡片。 */
+  publish(
+    content: ClipboardContent,
+    source: 'remote' | 'upload' = 'remote'
+  ): RemoteClipboardSnapshot {
+    const previous = this.currentContent;
+    const changed = !!previous && !matchesLatestRemote(previous, content);
+    if (!this.latest || changed) {
+      this.latest?.controller.abort();
+      this.latest = { content, controller: new AbortController() };
+    } else if (content.profileHash && !this.latest.content.profileHash) {
+      this.latest.content = content;
+    }
+    cancelDownloadIfChanged(content);
+    const snapshot = { content, signal: this.latest.controller.signal };
+    if (source === 'upload') {
+      clipboardSyncState.setRemoteContent(content);
+      return snapshot;
+    }
     const hash = content.profileHash || content.text;
-    const signal = observeRemoteClipboard(content);
-    if (hash === this._lastContentHash && (!previous || matchesLatestRemote(previous, content)))
-      return { content, signal };
+    if (hash === this._lastContentHash && !changed) return snapshot;
     this._lastContentHash = hash;
     if (!this.callbacks.size) clipboardSyncState.setRemoteContent(content);
     this.callbacks.forEach((cb) => cb(content));
-    return { content, signal };
+    return snapshot;
   }
 
   /**
@@ -205,7 +230,7 @@ class RemoteClipboardMonitor {
         size: event.size,
       };
       const content: ClipboardContent = profileDtoToContent(profile);
-      this.notifyCallbacks(content);
+      this.publish(content);
     } catch (e) {
       console.error('[RemoteClipboardMonitor] Failed to convert SignalR event:', e);
     }
@@ -273,10 +298,10 @@ class RemoteClipboardMonitor {
       let retried = false;
       // 推送与 GET 没有共同版本号；二者冲突时，用下一次读取消除先后次序的歧义。
       while (true) {
-        const beforeFetch = getObservedRemoteContent();
+        const beforeFetch = this.currentContent;
         content = await read();
         if (sig.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
-        const latest = getObservedRemoteContent();
+        const latest = this.currentContent;
         if (!latest || latest === beforeFetch || matchesLatestRemote(latest, content)) break;
         if (retried)
           throw Object.assign(new Error('Remote clipboard changed during both reads'), {
@@ -285,7 +310,7 @@ class RemoteClipboardMonitor {
         retried = true;
       }
       logStartupPoint('remote.firstContent', { type: content.type, hasData: content.hasData });
-      const snapshot = this.notifyCallbacks(content);
+      const snapshot = this.publish(content);
       clipboardSyncState.clearSyncError();
       return snapshot;
     });

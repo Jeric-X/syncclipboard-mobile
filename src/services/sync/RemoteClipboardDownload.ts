@@ -23,11 +23,6 @@ const downloadTask = new SingletonTask();
 // 已提交的系统剪贴板写入不能撤回，新内容等待它结束后再写。
 export const remoteClipboardWrites = new AsyncSemaphore(1);
 
-export interface RemoteClipboardSnapshot {
-  content: ClipboardContent;
-  signal: AbortSignal;
-}
-
 interface ActiveDownload {
   content: ClipboardContent;
   progress: Set<(info: ProgressDetail) => void>;
@@ -35,12 +30,6 @@ interface ActiveDownload {
 }
 
 let activeDownload: ActiveDownload | undefined;
-let observed: { content: ClipboardContent; controller: AbortController } | undefined;
-
-export function getObservedRemoteContent(): ClipboardContent | undefined {
-  return observed?.content;
-}
-
 /** 新收到的附件缺少哈希时，不能沿用上一次同名同尺寸附件的已知哈希。 */
 export function matchesLatestRemote(previous: ClipboardContent, latest: ClipboardContent): boolean {
   if (previous.hasData && previous.profileHash && !latest.profileHash) return false;
@@ -48,23 +37,11 @@ export function matchesLatestRemote(previous: ClipboardContent, latest: Clipboar
 }
 
 /** 收到新内容时取消不同项的下载。重复通知保留正在执行或排队的任务。 */
-function cancelDownloadIfChanged(content: ClipboardContent): void {
+export function cancelDownloadIfChanged(content: ClipboardContent): void {
   if (!activeDownload) return;
   if (!matchesLatestRemote(activeDownload.content, content)) cancelRemoteDownload();
   else if (content.profileHash && !activeDownload.content.profileHash)
     activeDownload.content = content;
-}
-
-/** 向公共下载流程报告远端内容，同时为异步回调保存本次内容的有效期。 */
-export function observeRemoteClipboard(content: ClipboardContent): AbortSignal {
-  cancelDownloadIfChanged(content);
-  if (!observed || !matchesLatestRemote(observed.content, content)) {
-    observed?.controller.abort();
-    observed = { content, controller: new AbortController() };
-  } else if (content.profileHash && !observed.content.profileHash) {
-    observed.content = content;
-  }
-  return observed.controller.signal;
 }
 
 export function cancelRemoteDownload(): void {
@@ -74,6 +51,7 @@ export function cancelRemoteDownload(): void {
 
 export async function runRemoteDownload(
   content: ClipboardContent,
+  latest: ClipboardContent | undefined,
   onProgress: ((info: ProgressDetail) => void) | undefined,
   signal: AbortSignal | undefined,
   run: (
@@ -83,9 +61,8 @@ export async function runRemoteDownload(
   ) => Promise<ClipboardContent>
 ): Promise<ClipboardContent | null> {
   if (signal) throwIfAborted(signal);
-  if (observed && !matchesLatestRemote(content, observed.content)) return null;
-  const currentContent =
-    !content.profileHash && observed?.content.profileHash ? observed.content : content;
+  if (latest && !matchesLatestRemote(content, latest)) return null;
+  const currentContent = !content.profileHash && latest?.profileHash ? latest : content;
   cancelDownloadIfChanged(currentContent);
   if (!activeDownload) {
     const progress = new Set<(info: ProgressDetail) => void>();

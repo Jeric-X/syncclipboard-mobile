@@ -6,11 +6,7 @@
 import { AppState, Platform, ToastAndroid } from 'react-native';
 import { ClipboardContent } from '../../types/clipboard';
 import type { AppConfig } from '../../types';
-import {
-  matchesLatestRemote,
-  observeRemoteClipboard,
-  remoteClipboardWrites,
-} from './RemoteClipboardDownload';
+import { matchesLatestRemote, remoteClipboardWrites } from './RemoteClipboardDownload';
 import { clipboardSyncState } from './SyncState';
 import { configService } from '../ConfigService';
 import { remoteClipboardMonitor } from './RemoteClipboardMonitor';
@@ -86,7 +82,7 @@ class ClipboardChangedHandler {
   }
 
   async processRemoteClipboardContent(content: ClipboardContent): Promise<void> {
-    const observed = observeRemoteClipboard(content);
+    const current = remoteClipboardMonitor.currentSignal;
     if (this.startupBaseline === undefined) {
       this.startupBaseline = shouldUseStartupBaseline(false, 'remote') ? content : null;
     } else if (this.startupBaseline && !matchesLatestRemote(this.startupBaseline, content)) {
@@ -126,9 +122,9 @@ class ClipboardChangedHandler {
           await this.handleRemoteContent(content, signal, baseline);
         }
         if (!signal.aborted) this.lastRemoteContent = content;
-      }, observed);
+      }, current);
     } catch (error) {
-      if (!observed.aborted) throw error;
+      if (!current?.aborted) throw error;
     }
   }
 

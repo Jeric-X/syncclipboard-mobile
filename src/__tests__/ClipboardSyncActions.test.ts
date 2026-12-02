@@ -1,4 +1,5 @@
 import type { ClipboardContent } from '../types/clipboard';
+import type { ProgressDetail } from '../types/progress';
 
 const mockDownloadData = jest.fn();
 const mockSetRemoteClipboard = jest.fn();
@@ -71,7 +72,7 @@ import {
   setRemoteClipboard,
 } from '../services/sync/ClipboardSyncActions';
 import { getClipboardChangedHandler } from '../services/sync/ClipboardChangedHandler';
-import { observeRemoteClipboard } from '../services/sync/RemoteClipboardDownload';
+import { remoteClipboardMonitor } from '../services/sync/RemoteClipboardMonitor';
 import { AsyncSemaphore, waitAsync } from '../utils/async';
 import { clipboardSyncState } from '../services/sync/SyncState';
 import { localClipboard } from '../services/clipboard/LocalClipboard';
@@ -126,7 +127,7 @@ describe('downloadRemoteClipboard', () => {
   });
 
   it('信任已获取的远程内容，下载前不重新拉取', async () => {
-    observeRemoteClipboard(remoteContent);
+    remoteClipboardMonitor.publish(remoteContent);
     await downloadRemoteClipboard(remoteContent);
 
     expect(mockGetClipboard).not.toHaveBeenCalled();
@@ -158,9 +159,25 @@ describe('当前剪贴板下载被新内容取代', () => {
   const text: ClipboardContent = { type: 'Text', text: 'B', hasData: false, profileHash: 'text-B' };
   const handler = getClipboardChangedHandler();
 
+  function receive(content: ClipboardContent): Promise<void> {
+    // 通过正式订阅路径接收通知，保留 handler 的 promise 以便等待处理完成。
+    let handled = Promise.resolve();
+    const onChange = (item: ClipboardContent) => {
+      handled = handler.processRemoteClipboardContent(item);
+    };
+    remoteClipboardMonitor.addCallback(onChange);
+    try {
+      remoteClipboardMonitor.publish(content);
+    } finally {
+      remoteClipboardMonitor.removeCallback(onChange);
+    }
+    return handled;
+  }
+
   beforeEach(() => {
     jest.clearAllMocks();
-    observeRemoteClipboard(image);
+    remoteClipboardMonitor.setLastContentHash(null);
+    remoteClipboardMonitor.publish(image, 'upload');
     handler.resetHashes();
     jest.spyOn(startupClock, 'getStartupElapsedMs').mockReturnValue(3000);
     jest.mocked(configService.getActiveServer).mockResolvedValue({
@@ -183,9 +200,9 @@ describe('当前剪贴板下载被新内容取代', () => {
         return finished.promise;
       });
 
-      const first = handler.processRemoteClipboardContent(image);
+      const first = receive(image);
       const signal = await started.promise;
-      const next = handler.processRemoteClipboardContent(text);
+      const next = receive(text);
       const cancelledOnArrival = signal.aborted;
       await next;
       const late = { ...image, fileUri: 'file:///late.png' };
@@ -213,12 +230,12 @@ describe('当前剪贴板下载被新内容取代', () => {
       text: 'same preview',
       profileHash: undefined,
     };
-    observeRemoteClipboard(attachment);
+    remoteClipboardMonitor.publish(attachment);
     const download = downloadRemoteClipboard(attachment);
     const signal = await started.promise;
-    observeRemoteClipboard({ ...attachment });
+    remoteClipboardMonitor.publish({ ...attachment });
     expect(signal.aborted).toBe(false);
-    observeRemoteClipboard({ type: 'Text', text: attachment.text, hasData: false });
+    remoteClipboardMonitor.publish({ type: 'Text', text: attachment.text, hasData: false });
     expect(signal.aborted).toBe(true);
     await expect(downloadRemoteClipboard({ ...attachment })).resolves.toBeNull();
     finished.resolve(attachment);
@@ -252,8 +269,8 @@ describe('当前剪贴板下载被新内容取代', () => {
     }
   });
 
-  it('A → B → A 后，手动请求同内容可加入快捷下载', async () => {
-    observeRemoteClipboard(text);
+  it('A → B → A 后，手动请求同内容可加入快捷下载并共享进度', async () => {
+    remoteClipboardMonitor.publish(text);
     mockGetClipboard.mockResolvedValueOnce({
       type: 'Image',
       text: image.text,
@@ -262,19 +279,26 @@ describe('当前剪贴板下载被新内容取代', () => {
       size: image.fileSize,
       hasData: true,
     });
-    const started = deferred<void>();
+    const started = deferred<(info: ProgressDetail) => void>();
     const finished = deferred<ClipboardContent>();
-    mockDownloadData.mockImplementationOnce(() => {
-      started.resolve();
+    mockDownloadData.mockImplementationOnce((_content, notify) => {
+      started.resolve(notify);
       return finished.promise;
     });
-    const quick = setLocalClipboardFromRemote();
-    await started.promise;
-    const manual = downloadRemoteClipboard(image);
+    const quickProgress = jest.fn();
+    const manualProgress = jest.fn();
+    const quick = setLocalClipboardFromRemote(quickProgress);
+    const notify = await started.promise;
+    const manual = downloadRemoteClipboard(image, manualProgress);
+    const progress = { progress: 0.9, bytesTransferred: 9, totalBytes: 10 };
+    notify(progress);
     const file = { ...image, fileUri: 'file:///a.png' };
     finished.resolve(file);
     await expect(Promise.all([quick, manual])).resolves.toEqual([file, file]);
     expect(mockDownloadData).toHaveBeenCalledTimes(1);
+    expect(quickProgress).toHaveBeenCalledWith(progress);
+    expect(manualProgress).toHaveBeenCalledWith(progress);
+    expect(clipboardSyncState.setDownloadProgress).toHaveBeenCalledWith(progress);
   });
 
   it('首页仍持有无哈希副本时，已知哈希变化会取消同名同尺寸的旧下载', async () => {
@@ -288,7 +312,7 @@ describe('当前剪贴板下载被新内容取代', () => {
     try {
       const signal = await started.promise;
       expect(mockDownloadData.mock.calls[0][0].profileHash).toBe(image.profileHash);
-      observeRemoteClipboard({ ...image, profileHash: 'different-bytes' });
+      remoteClipboardMonitor.publish({ ...image, profileHash: 'different-bytes' });
       expect(signal.aborted).toBe(true);
     } finally {
       finished.resolve(image);
@@ -330,7 +354,7 @@ describe('当前剪贴板下载被新内容取代', () => {
       return add(item);
     });
     const handle = (value: string) =>
-      handler.processRemoteClipboardContent({
+      receive({
         ...text,
         text: value,
         profileHash: value,
@@ -376,9 +400,9 @@ describe('当前剪贴板下载被新内容取代', () => {
       .mockImplementationOnce(async (item) => {
         applied.push(item.text);
       });
-    const a = handler.processRemoteClipboardContent({ ...text, text: 'A', profileHash: 'text-A' });
+    const a = receive({ ...text, text: 'A', profileHash: 'text-A' });
     await started.promise;
-    const b = handler.processRemoteClipboardContent(text);
+    const b = receive(text);
     await new Promise<void>((resolve) => setImmediate(resolve));
     release.resolve();
     await Promise.all([a, b]);
@@ -398,9 +422,9 @@ describe('当前剪贴板下载被新内容取代', () => {
     const signal = await started.promise;
     const next = { ...image, profileHash: 'image-B' };
     const latest = { ...image, profileHash: 'image-C' };
-    observeRemoteClipboard(next);
+    remoteClipboardMonitor.publish(next);
     const b = downloadRemoteClipboard(next);
-    observeRemoteClipboard(latest);
+    remoteClipboardMonitor.publish(latest);
     const c = downloadRemoteClipboard(latest);
     const shared = downloadRemoteClipboard({ ...image, profileHash: 'image-C' });
     const results = Promise.allSettled([a, b, c, shared]);

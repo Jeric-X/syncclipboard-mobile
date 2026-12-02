@@ -14,11 +14,9 @@ import { File } from 'expo-file-system';
 import i18n from '@/i18n';
 import { setJustUploadedHash, setJustSetLocalHash } from './JustSetHash';
 import {
-  getObservedRemoteContent,
   cancelRemoteDownload,
   isSameContent,
   matchesLatestRemote,
-  observeRemoteClipboard,
   remoteClipboardWrites,
   runRemoteDownload,
 } from './RemoteClipboardDownload';
@@ -54,17 +52,16 @@ export async function setRemoteClipboard(
 
     await historyService.addLocalContent(content);
 
-    const beforeUpload = getObservedRemoteContent();
+    const beforeUpload = remoteClipboardMonitor.currentContent;
     await getClientService().setRemoteClipboard(content, notify, sig);
 
     // 上传完成后，更新 remoteContent
-    const latest = getObservedRemoteContent();
+    const latest = remoteClipboardMonitor.currentContent;
     if (
       !sig.aborted &&
       (latest === beforeUpload || (latest && matchesLatestRemote(latest, content)))
     ) {
-      observeRemoteClipboard(content);
-      clipboardSyncState.setRemoteContent(content);
+      remoteClipboardMonitor.publish(content, 'upload');
     } else if (!sig.aborted) {
       void remoteClipboardMonitor.refresh().catch((error) => {
         console.error('[ClipboardSyncActions] Failed to refresh after upload:', error);
@@ -117,38 +114,44 @@ export async function downloadRemoteClipboard(
   const requested = content ?? clipboardSyncState.getState().remoteContent;
   if (!requested) return null;
 
-  return runRemoteDownload(requested, onProgress, signal, async (actualContent, sig, notify) => {
-    if (actualContent.profileHash) {
-      const item = await historyService.getItem(actualContent.profileHash);
-      throwIfAborted(sig);
-      if (item?.fileUri && new File(item.fileUri).exists) {
-        return { ...actualContent, fileUri: item.fileUri };
+  return runRemoteDownload(
+    requested,
+    remoteClipboardMonitor.currentContent,
+    onProgress,
+    signal,
+    async (actualContent, sig, notify) => {
+      if (actualContent.profileHash) {
+        const item = await historyService.getItem(actualContent.profileHash);
+        throwIfAborted(sig);
+        if (item?.fileUri && new File(item.fileUri).exists) {
+          return { ...actualContent, fileUri: item.fileUri };
+        }
+      }
+
+      clipboardSyncState.setDownloadingRemote(true);
+      clipboardSyncState.setDownloadProgress(null);
+      try {
+        const result = await getClientService().downloadData(
+          actualContent,
+          (info: ProgressDetail) => {
+            if (sig.aborted) return;
+            clipboardSyncState.setDownloadProgress(info);
+            notify(info);
+          },
+          sig
+        );
+        throwIfAborted(sig);
+        clipboardSyncState.setState({ remoteContent: result });
+
+        return result;
+      } catch (error) {
+        throwIfAborted(sig);
+        throw error;
+      } finally {
+        clipboardSyncState.clearDownloadState();
       }
     }
-
-    clipboardSyncState.setDownloadingRemote(true);
-    clipboardSyncState.setDownloadProgress(null);
-    try {
-      const result = await getClientService().downloadData(
-        actualContent,
-        (info: ProgressDetail) => {
-          if (sig.aborted) return;
-          clipboardSyncState.setDownloadProgress(info);
-          notify(info);
-        },
-        sig
-      );
-      throwIfAborted(sig);
-      clipboardSyncState.setState({ remoteContent: result });
-
-      return result;
-    } catch (error) {
-      throwIfAborted(sig);
-      throw error;
-    } finally {
-      clipboardSyncState.clearDownloadState();
-    }
-  });
+  );
 }
 
 /**
