@@ -21,8 +21,10 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import androidx.core.content.FileProvider
-import java.net.HttpURLConnection
-import java.net.URL
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.RequestBody
+import okhttp3.Response
+import okio.BufferedSink
 import java.nio.channels.Channels
 import java.security.MessageDigest
 import java.util.Base64
@@ -78,6 +80,7 @@ class NativeUtilModule : Module() {
 
     private val executor = Executors.newCachedThreadPool()
     private val cancelFlags = ConcurrentHashMap<String, AtomicBoolean>()
+    private val transfers = AttachmentCalls()
     private val pendingJobs = ConcurrentHashMap<String, CompletableFuture<Any>>()
     private val currentNetworkObserver = CurrentNetworkObserver {
         sendEvent(EVENT_NETWORK_CHANGED, mapOf("capturedAt" to System.currentTimeMillis().toDouble()))
@@ -337,6 +340,7 @@ class NativeUtilModule : Module() {
 
         AsyncFunction("cancelJob") { jobId: String ->
             cancelFlags[jobId]?.set(true)
+            transfers.cancel(jobId)
         }
 
         Function("startCopyFileToDirectory") { srcUri: String, directoryUri: String, fileName: String, overwrite: Boolean ->
@@ -749,7 +753,6 @@ class NativeUtilModule : Module() {
             pendingJobs[jobId] = future
 
             executor.submit {
-                var connection: HttpURLConnection? = null
                 try {
                     val path = resolveFilePath(fileUri)
                     val file = File(path)
@@ -760,20 +763,7 @@ class NativeUtilModule : Module() {
                         return@submit
                     }
 
-                    connection = (URL(url).openConnection() as HttpURLConnection).apply {
-                        requestMethod = "PUT"
-                        doOutput = true
-                        connectTimeout = 30_000
-                        readTimeout = 0
-
-                        setFixedLengthStreamingMode(file.length())
-
-                        headers.forEach { (key, value) ->
-                            setRequestProperty(key, value)
-                        }
-                    }
-
-                    connection.outputStream.use { output ->
+                    val body = streamingBody(file.length(), headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value) { output ->
                         FileInputStream(file).use { input ->
                             val buffer = ByteArray(UPLOAD_BUFFER_SIZE)
                             var read: Int
@@ -782,9 +772,7 @@ class NativeUtilModule : Module() {
                             var lastReportTime = 0L
                             while (input.read(buffer).also { read = it } != -1) {
                                 if (cancelFlag.get()) {
-                                    cancelFlags.remove(jobId)
-                                    future.complete(CancelledException())
-                                    return@submit
+                                    throw CancelledException()
                                 }
                                 output.write(buffer, 0, read)
                                 bytesWritten += read
@@ -817,22 +805,19 @@ class NativeUtilModule : Module() {
                         }
                     }
 
-                    val responseCode = connection.responseCode
-                    cancelFlags.remove(jobId)
-
-                    if (responseCode in 200..299) {
-                        future.complete("success")
-                    } else {
-                        val body = try {
-                            connection.errorStream?.bufferedReader()?.readText() ?: ""
-                        } catch (_: Exception) { "" }
-                        future.complete(HttpErrorException(responseCode, body))
+                    transfers.execute(jobId, url, headers, "PUT", body, cancelFlag).use { response ->
+                        requireSuccess(response)
                     }
+                    future.complete("success")
                 } catch (e: Exception) {
-                    cancelFlags.remove(jobId)
-                    future.complete(UploadErrorException(e.message ?: "Unknown error", e))
+                    future.complete(when {
+                        cancelFlag.get() -> CancelledException()
+                        e is HttpErrorException -> e
+                        else -> UploadErrorException(e.message ?: "Unknown error", e)
+                    })
                 } finally {
-                    connection?.disconnect()
+                    transfers.finish(jobId)
+                    cancelFlags.remove(jobId)
                 }
             }
 
@@ -847,7 +832,7 @@ class NativeUtilModule : Module() {
             pendingJobs[jobId] = future
 
             executor.submit {
-                var connection: HttpURLConnection? = null
+                var partialFile: File? = null
                 try {
                     val path = resolveFilePath(fileUri)
                     val file = File(path)
@@ -857,40 +842,21 @@ class NativeUtilModule : Module() {
                         parentDir.mkdirs()
                     }
 
-                    connection = (URL(url).openConnection() as HttpURLConnection).apply {
-                        requestMethod = "GET"
-                        connectTimeout = 30_000
-                        readTimeout = 0
-
-                        headers.forEach { (key, value) ->
-                            setRequestProperty(key, value)
-                        }
-                    }
-
-                    val responseCode = connection.responseCode
-
-                    if (responseCode !in 200..299) {
-                        cancelFlags.remove(jobId)
-                        val body = try {
-                            connection.errorStream?.bufferedReader()?.readText() ?: ""
-                        } catch (_: Exception) { "" }
-                        future.complete(HttpErrorException(responseCode, body))
-                        return@submit
-                    }
-
-                    connection.inputStream.use { input ->
+                    transfers.execute(jobId, url, headers, "GET", null, cancelFlag).use { response ->
+                        requireSuccess(response)
+                        val body = checkNotNull(response.body)
+                        val input = body.byteStream()
+                        if (cancelFlag.get()) throw CancelledException()
                         file.outputStream().use { output ->
+                            partialFile = file
                             val buffer = ByteArray(UPLOAD_BUFFER_SIZE)
                             var read: Int
                             var bytesRead = 0L
-                            val totalBytes = connection.contentLengthLong
+                            val totalBytes = body.contentLength()
                             var lastReportTime = 0L
                             while (input.read(buffer).also { read = it } != -1) {
                                 if (cancelFlag.get()) {
-                                    cancelFlags.remove(jobId)
-                                    file.delete()
-                                    future.complete(CancelledException())
-                                    return@submit
+                                    throw CancelledException()
                                 }
                                 output.write(buffer, 0, read)
                                 bytesRead += read
@@ -923,13 +889,18 @@ class NativeUtilModule : Module() {
                         }
                     }
 
-                    cancelFlags.remove(jobId)
+                    if (cancelFlag.get()) throw CancelledException()
                     future.complete("success")
                 } catch (e: Exception) {
-                    cancelFlags.remove(jobId)
-                    future.complete(DownloadErrorException(e.message ?: "Unknown error", e))
+                    if (cancelFlag.get()) partialFile?.delete()
+                    future.complete(when {
+                        cancelFlag.get() -> CancelledException()
+                        e is HttpErrorException -> e
+                        else -> DownloadErrorException(e.message ?: "Unknown error", e)
+                    })
                 } finally {
-                    connection?.disconnect()
+                    transfers.finish(jobId)
+                    cancelFlags.remove(jobId)
                 }
             }
 
@@ -944,7 +915,6 @@ class NativeUtilModule : Module() {
             pendingJobs[jobId] = future
 
             executor.submit {
-                var connection: HttpURLConnection? = null
                 try {
                     val boundary = "----NativeUtilFormBoundary${System.currentTimeMillis()}"
                     val CRLF = "\r\n"
@@ -983,20 +953,7 @@ class NativeUtilModule : Module() {
                     var totalBytesWritten = 0L
                     var lastReportTime = 0L
 
-                    connection = (URL(url).openConnection() as HttpURLConnection).apply {
-                        requestMethod = "POST"
-                        doOutput = true
-                        connectTimeout = 30_000
-                        readTimeout = 0
-                        setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-                        headers.forEach { (key, value) ->
-                            setRequestProperty(key, value)
-                        }
-                        // 使用固定长度流模式，避免缓冲整个请求体
-                        setFixedLengthStreamingMode(contentLength)
-                    }
-
-                    connection.outputStream.use { output ->
+                    val body = streamingBody(contentLength, "multipart/form-data; boundary=$boundary") { output ->
                         fun writePart(name: String, value: String) {
                             val partHeader = "Content-Disposition: form-data; name=\"$name\"$CRLF$CRLF$value$CRLF"
                             output.write(boundaryBytes)
@@ -1020,9 +977,7 @@ class NativeUtilModule : Module() {
                                 var read: Int
                                 while (input.read(buffer).also { read = it } != -1) {
                                     if (cancelFlag.get()) {
-                                        cancelFlags.remove(jobId)
-                                        future.complete(CancelledException())
-                                        return@submit
+                                        throw CancelledException()
                                     }
                                     output.write(buffer, 0, read)
                                     totalBytesWritten += read
@@ -1061,22 +1016,19 @@ class NativeUtilModule : Module() {
                         ))
                     }
 
-                    val responseCode = connection.responseCode
-                    cancelFlags.remove(jobId)
-
-                    if (responseCode in 200..299) {
-                        future.complete("success")
-                    } else {
-                        val body = try {
-                            connection.errorStream?.bufferedReader()?.readText() ?: ""
-                        } catch (_: Exception) { "" }
-                        future.complete(HttpErrorException(responseCode, body))
+                    transfers.execute(jobId, url, headers, "POST", body, cancelFlag).use { response ->
+                        requireSuccess(response)
                     }
+                    future.complete("success")
                 } catch (e: Exception) {
-                    cancelFlags.remove(jobId)
-                    future.complete(UploadErrorException(e.message ?: "Unknown error", e))
+                    future.complete(when {
+                        cancelFlag.get() -> CancelledException()
+                        e is HttpErrorException -> e
+                        else -> UploadErrorException(e.message ?: "Unknown error", e)
+                    })
                 } finally {
-                    connection?.disconnect()
+                    transfers.finish(jobId)
+                    cancelFlags.remove(jobId)
                 }
             }
 
@@ -1254,6 +1206,20 @@ class NativeUtilModule : Module() {
             }
         }
 
+    }
+
+    private fun streamingBody(length: Long, type: String?, write: (OutputStream) -> Unit) = object : RequestBody() {
+        override fun contentLength() = length
+        override fun contentType() = type?.toMediaTypeOrNull()
+        override fun isOneShot() = true
+        override fun writeTo(sink: BufferedSink) = write(sink.outputStream())
+    }
+
+    private fun requireSuccess(response: Response) {
+        if (!response.isSuccessful) {
+            val message = try { response.body?.string().orEmpty() } catch (_: IOException) { "" }
+            throw HttpErrorException(response.code, message)
+        }
     }
 
     private fun resolveFilePath(fileUri: String): String {
