@@ -1,25 +1,35 @@
-function abortError(): Error {
-  return Object.assign(new Error('Operation was aborted'), { name: 'AbortError' });
+export function abortError(message = 'Operation was aborted'): Error {
+  const error = new Error(message);
+  error.name = 'AbortError';
+  return error;
+}
+
+/** 注册取消监听，已取消的信号不能再用于启动任务。 */
+export function subscribeToAbort(
+  signals: readonly (AbortSignal | null | undefined)[],
+  cancel: () => void
+): () => void {
+  for (const signal of signals) {
+    if (signal?.aborted) throw abortError();
+  }
+  for (const signal of signals) signal?.addEventListener('abort', cancel, { once: true });
+  return () => {
+    for (const signal of signals) signal?.removeEventListener('abort', cancel);
+  };
 }
 
 /** 用额外的取消信号等待现有任务。取消只结束这次等待，原任务独立完成。 */
 export async function waitAsync<T>(task: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return task;
-  let cancel!: () => void;
+  let disconnect: (() => void) | undefined;
   const cancelled = new Promise<never>((_, reject) => {
-    cancel = () => reject(abortError());
-    if (signal.aborted) cancel();
-    else signal.addEventListener('abort', cancel);
+    disconnect = subscribeToAbort([signal], () => reject(abortError()));
   });
   try {
     return await Promise.race([task, cancelled]);
   } finally {
-    signal.removeEventListener('abort', cancel);
+    disconnect?.();
   }
-}
-
-export function throwIfAborted(signal: AbortSignal): void {
-  if (signal.aborted) throw abortError();
 }
 
 /** 等待并取得一个许可。持有者负责在 finally 中归还。 */
@@ -34,25 +44,22 @@ export class AsyncSemaphore {
   }
 
   async acquire(...signals: AbortSignal[]): Promise<void> {
-    signals.forEach(throwIfAborted);
-    if (this.available > 0) {
-      this.available--;
-      return;
-    }
-
-    await new Promise<void>((resolve, reject) => {
-      const removeListeners = () => signals.forEach((s) => s.removeEventListener('abort', cancel));
+    return new Promise<void>((resolve, reject) => {
       const enter = () => {
-        removeListeners();
+        disconnect();
         resolve();
       };
-      const cancel = () => {
+      const disconnect = subscribeToAbort(signals, () => {
         this.waiting.delete(enter);
-        removeListeners();
+        disconnect();
         reject(abortError());
-      };
-      this.waiting.add(enter);
-      signals.forEach((s) => s.addEventListener('abort', cancel));
+      });
+      if (this.available > 0) {
+        this.available--;
+        enter();
+      } else {
+        this.waiting.add(enter);
+      }
     });
   }
 
@@ -84,28 +91,29 @@ export class SingletonTask {
     operation: (signal: AbortSignal) => Promise<T>,
     signal?: AbortSignal
   ): Promise<T | undefined> {
-    if (signal) throwIfAborted(signal);
-    const previous = this.current;
     const controller = new AbortController();
+    let cancelledByCaller = false;
+    const disconnect = subscribeToAbort([signal], () => {
+      cancelledByCaller = true;
+      if (this.current === controller) this.cancel();
+    });
+    const previous = this.current;
     this.current = controller;
     previous?.abort();
-    const cancel = () => controller.abort();
-    signal?.addEventListener('abort', cancel);
-    try {
+    const execute = async () => {
       await this.permit.acquire(controller.signal);
       try {
-        throwIfAborted(controller.signal);
-        const result = await operation(controller.signal);
-        throwIfAborted(controller.signal);
-        return result;
+        if (this.current === controller) return await operation(controller.signal);
       } finally {
         this.permit.release();
       }
+    };
+    try {
+      return await waitAsync(execute(), controller.signal);
     } catch (error) {
-      if (signal?.aborted) throw abortError();
-      if (this.current === controller) throw error;
+      if (cancelledByCaller || this.current === controller) throw error;
     } finally {
-      signal?.removeEventListener('abort', cancel);
+      disconnect();
       if (this.current === controller) this.current = undefined;
     }
   }

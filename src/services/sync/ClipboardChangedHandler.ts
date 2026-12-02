@@ -9,7 +9,11 @@ import type { AppConfig } from '../../types';
 import { clipboardSyncState } from './SyncState';
 import { configService } from '../ConfigService';
 import { remoteClipboardMonitor } from './RemoteClipboardMonitor';
-import { uploadLocalClipboard, downloadRemoteClipboard } from './ClipboardSyncActions';
+import {
+  uploadLocalClipboard,
+  downloadRemoteClipboard,
+  isSameDownload,
+} from './ClipboardSyncActions';
 import {
   getJustUploadedHash,
   clearJustUploadedHash,
@@ -46,7 +50,7 @@ function shouldUseStartupBaseline(
 
 class ClipboardChangedHandler {
   private static instance: ClipboardChangedHandler | null = null;
-  private readonly remoteChanges = new SingletonTask();
+  private readonly remoteClipboardProcessingTask = new SingletonTask();
   private lastRemoteProfileHash: string | null = null;
   private lastLocalProfileHash: string | null = null;
 
@@ -60,7 +64,7 @@ class ClipboardChangedHandler {
   }
 
   resetLastRemoteProfileHash(): void {
-    this.remoteChanges.cancel();
+    this.remoteClipboardProcessingTask.cancel();
     this.lastRemoteProfileHash = null;
   }
 
@@ -83,13 +87,15 @@ class ClipboardChangedHandler {
 
   async processRemoteClipboardContent(content: ClipboardContent): Promise<void> {
     const previous = this.lastRemoteProfileHash;
-    const hash = content.profileHash || content.text;
+    const key =
+      content.type === 'Text' && !content.hasData
+        ? content.text
+        : content.profileHash || content.text;
     const displayed = clipboardSyncState.getState().remoteContent;
-    if (previous === hash && (!displayed || (displayed.profileHash || displayed.text) === hash))
-      return;
+    if (previous === key && (!displayed || isSameDownload(content, displayed))) return;
     const isStartupBaseline = shouldUseStartupBaseline(previous, 'remote');
-    this.lastRemoteProfileHash = hash;
-    await this.remoteChanges.run((signal) =>
+    this.lastRemoteProfileHash = key;
+    await this.remoteClipboardProcessingTask.run((signal) =>
       this.handleRemoteContent(content, signal, isStartupBaseline)
     );
   }
@@ -100,7 +106,7 @@ class ClipboardChangedHandler {
     isStartupBaseline: boolean
   ): Promise<void> {
     if (!content.hasData && content.type === 'Text' && !content.profileHash && content.text) {
-      const profileHash = await waitAsync(calculateTextHash(content.text), signal);
+      const profileHash = await calculateTextHash(content.text, signal);
       content = { ...content, profileHash };
     }
 
@@ -113,15 +119,11 @@ class ClipboardChangedHandler {
     if (currentHash !== (displayed?.profileHash || displayed?.text)) {
       clipboardSyncState.setRemoteContent(content);
     }
-    let fileUri: string | undefined;
-
-    if (content.profileHash) {
-      const addedItem = await historyService.addRemoteContent(content);
-      fileUri = addedItem.fileUri;
-    }
-
-    const config = await configService.getConfig();
-    if (signal.aborted) return;
+    const historyItem = content.profileHash ? historyService.addRemoteContent(content) : undefined;
+    const preparation = Promise.all([historyItem, configService.getConfig()]);
+    // 已开始的历史记录写入结束后，才让下一轮 handler 取得执行权。
+    const [item, config] = await waitAsync(preparation, signal).finally(() => historyItem);
+    const fileUri = item?.fileUri;
     if (fileUri && !content.fileUri) {
       console.log('[ClipboardChangedHandler] Found existing file in history');
       content = { ...content, fileUri };
@@ -154,7 +156,7 @@ class ClipboardChangedHandler {
     }
 
     try {
-      const result = await waitAsync(downloadRemoteClipboard(content), signal);
+      const result = await waitAsync(downloadRemoteClipboard(content, undefined, signal), signal);
       console.log('[ClipboardChangedHandler] Auto-download completed');
       return result;
     } catch (error) {
@@ -182,9 +184,9 @@ class ClipboardChangedHandler {
     if (!shouldAutoCopy) return;
 
     const remoteHash = content.profileHash || content.text;
-    const activeServer = await configService.getActiveServer();
+    const activeServer = await waitAsync(configService.getActiveServer(), signal);
 
-    if (signal.aborted || !activeServer) {
+    if (!activeServer) {
       return;
     }
 

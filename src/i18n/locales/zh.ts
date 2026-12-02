@@ -659,6 +659,7 @@ const zh = {
 
   // --- 错误 ---
   error: {
+    remoteClipboardChanged: '远端剪贴板内容已变化，下载已取消。',
     configureServerFirst: '请先在设置中配置服务器',
     cannotReadFullText: '无法读取完整文本',
     parseShareFailed: '解析分享内容失败: {{message}}',
