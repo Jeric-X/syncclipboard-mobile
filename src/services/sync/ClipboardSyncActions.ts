@@ -8,12 +8,12 @@ import { remoteClipboardMonitor } from './RemoteClipboardMonitor';
 import { clipboardSyncState } from './SyncState';
 import { clipboardMonitor } from '../clipboard/ClipboardMonitor';
 import { localClipboard } from '../clipboard/LocalClipboard';
+import { throwIfAborted } from '@/utils/async';
 import { DedupedOperation } from '@/utils/DedupedOperation';
 import { File } from 'expo-file-system';
 import i18n from '@/i18n';
 import { setJustUploadedHash, setJustSetLocalHash } from './JustSetHash';
 import {
-  throwIfAborted,
   getObservedRemoteContent,
   getRemoteSnapshotSignal,
   cancelRemoteDownload,

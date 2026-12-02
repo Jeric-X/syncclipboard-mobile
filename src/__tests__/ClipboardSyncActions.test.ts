@@ -68,8 +68,9 @@ import { downloadRemoteClipboard, setRemoteClipboard } from '../services/sync/Cl
 import { getClipboardChangedHandler } from '../services/sync/ClipboardChangedHandler';
 import {
   observeRemoteClipboard,
-  waitForCurrentHistoryAttachment,
+  getHistoryDownloadSignals,
 } from '../services/sync/RemoteClipboardDownload';
+import { waitAsync } from '../utils/async';
 import { clipboardSyncState } from '../services/sync/SyncState';
 import { localClipboard } from '../services/clipboard/LocalClipboard';
 import { DEFAULT_APP_CONFIG } from '../types/storage';
@@ -223,12 +224,11 @@ describe('当前剪贴板下载被新内容取代', () => {
     const started = deferred<AbortSignal>();
     const finished = deferred<ClipboardContent>();
     mockDownloadData
-      .mockImplementationOnce((_content, _progress, signal) =>
-        waitForCurrentHistoryAttachment(signal, async (request) => {
-          started.resolve(request!);
-          return finished.promise;
-        })
-      )
+      .mockImplementationOnce((_content, _progress, signal) => {
+        const { transfer, superseded } = getHistoryDownloadSignals(signal);
+        started.resolve(transfer!);
+        return waitAsync(finished.promise, superseded);
+      })
       .mockImplementationOnce(async (content) => content);
     const first = downloadRemoteClipboard(image);
     const historySignal = await started.promise;
@@ -309,5 +309,32 @@ describe('当前剪贴板下载被新内容取代', () => {
       { status: 'fulfilled', value: { ...image, profileHash: 'image-C' } },
       { status: 'fulfilled', value: { ...image, profileHash: 'image-C' } },
     ]);
+  });
+});
+
+describe('waitAsync', () => {
+  it('只取消指定等待者，其他等待者仍然取得同一任务的结果', async () => {
+    const task = deferred<number>();
+    const first = new AbortController();
+    const second = new AbortController();
+    const cancelled = waitAsync(task.promise, first.signal);
+    const remaining = waitAsync(task.promise, second.signal);
+    first.abort();
+    await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+    task.resolve(42);
+    await expect(remaining).resolves.toBe(42);
+  });
+
+  it('保留已完成任务的结果或异常，预先取消的信号立即结束对未完成任务的等待', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const error = new Error('transfer failed');
+    await expect(waitAsync(Promise.resolve(42), controller.signal)).resolves.toBe(42);
+    await expect(waitAsync(Promise.reject(error), controller.signal)).rejects.toBe(error);
+    const task = deferred<void>();
+    await expect(waitAsync(task.promise, controller.signal)).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    task.resolve();
   });
 });

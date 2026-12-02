@@ -2,53 +2,7 @@ import type { ClipboardContent } from '@/types/clipboard';
 import type { ProgressDetail } from '@/types/progress';
 import { DedupedOperation } from '@/utils/DedupedOperation';
 
-export function throwIfAborted(signal: AbortSignal): void {
-  if (signal.aborted)
-    throw Object.assign(new Error('Operation was aborted'), { name: 'AbortError' });
-}
-
-/** 可取消等待的异步信号量。操作完成后归还许可，或直接移交给下一个等待者。 */
-class AsyncSemaphore {
-  constructor(private available: number) {
-    if (!Number.isSafeInteger(available) || available < 1)
-      throw new RangeError('Expected a positive permit count');
-  }
-  private readonly waiting = new Set<() => void>();
-
-  async run<T>(signals: AbortSignal[], operation: () => Promise<T>): Promise<T> {
-    signals.forEach(throwIfAborted);
-    if (this.available === 0) {
-      await new Promise<void>((resolve, reject) => {
-        const enter = () => {
-          removeListeners();
-          resolve();
-        };
-        const cancel = () => {
-          removeListeners();
-          this.waiting.delete(enter);
-          reject(Object.assign(new Error('Operation was aborted'), { name: 'AbortError' }));
-        };
-        const removeListeners = () =>
-          signals.forEach((s) => s.removeEventListener('abort', cancel));
-        this.waiting.add(enter);
-        signals.forEach((s) => s.addEventListener('abort', cancel));
-      });
-    } else {
-      this.available--;
-    }
-    try {
-      signals.forEach(throwIfAborted);
-      return await operation();
-    } finally {
-      const next = this.waiting.values().next();
-      if (next.done) this.available++;
-      else {
-        this.waiting.delete(next.value);
-        next.value();
-      }
-    }
-  }
-}
+import { AsyncSemaphore, throwIfAborted } from '@/utils/async';
 
 /** 比较两个 ClipboardContent 是否代表相同内容（用于去重继承判断） */
 export function isSameContent(a: ClipboardContent, b: ClipboardContent): boolean {
@@ -67,34 +21,16 @@ export function isSameRemoteContent(a: ClipboardContent, b: ClipboardContent): b
   );
 }
 
-const downloadScopes = new WeakMap<AbortSignal, AbortSignal>();
+interface HistoryDownloadSignals {
+  transfer?: AbortSignal;
+  superseded?: AbortSignal;
+}
 
-/** 历史队列独立管理传输；远端变化时只结束当前剪贴板调用者的等待。 */
-export async function waitForCurrentHistoryAttachment<T>(
-  signal: AbortSignal | undefined,
-  start: (signal?: AbortSignal) => Promise<T>
-): Promise<T> {
-  const current = signal && downloadScopes.get(signal);
-  if (!current || !signal) return start(signal);
-  throwIfAborted(signal);
-  // 历史附件按 profileId 寻址，远端剪贴板换项后仍可完成；保留用户显式取消。
-  const historyRequest = new AbortController();
-  const cancel = () => {
-    if (!current.aborted) historyRequest.abort();
-  };
-  let superseded!: () => void;
-  const changed = new Promise<never>((_, reject) => {
-    superseded = () =>
-      reject(Object.assign(new Error('Remote clipboard changed'), { name: 'AbortError' }));
-  });
-  current.addEventListener('abort', superseded);
-  signal.addEventListener('abort', cancel);
-  try {
-    return await Promise.race([start(historyRequest.signal), changed]);
-  } finally {
-    current.removeEventListener('abort', superseded);
-    signal.removeEventListener('abort', cancel);
-  }
+const historyDownloadSignals = new WeakMap<AbortSignal, HistoryDownloadSignals>();
+
+/** 用户取消可中止传输，远端换项只结束当前剪贴板对历史附件的等待。 */
+export function getHistoryDownloadSignals(signal?: AbortSignal): HistoryDownloadSignals {
+  return (signal && historyDownloadSignals.get(signal)) ?? { transfer: signal };
 }
 
 const downloadPermit = new AsyncSemaphore(1);
@@ -155,12 +91,20 @@ export async function runRemoteDownload(
   const current = getRemoteSnapshotSignal(content);
   if (current.aborted) return null;
   return downloads.execute(content, onProgress, signal, async (active, notify) => {
-    downloadScopes.set(active, current);
+    const historyTransfer = new AbortController();
+    const cancelHistoryTransfer = () => {
+      if (!current.aborted) historyTransfer.abort();
+    };
+    active.addEventListener('abort', cancelHistoryTransfer);
+    historyDownloadSignals.set(active, { transfer: historyTransfer.signal, superseded: current });
     try {
       return await downloadPermit.run([active], () => run(active, notify));
     } catch (error) {
       if (active.aborted && !signal?.aborted) return null;
       throw error;
+    } finally {
+      active.removeEventListener('abort', cancelHistoryTransfer);
+      historyDownloadSignals.delete(active);
     }
   });
 }
