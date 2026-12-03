@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.system.Os
 import android.webkit.MimeTypeMap
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
@@ -834,7 +835,7 @@ class NativeUtilModule : Module() {
             pendingJobs[jobId] = future
 
             executor.submit {
-                var staging: DownloadStaging? = null
+                var staging: File? = null
                 try {
                     val path = resolveFilePath(fileUri)
                     val file = File(path).absoluteFile
@@ -844,9 +845,8 @@ class NativeUtilModule : Module() {
                         parentDir.mkdirs()
                     }
 
-                    val context = checkNotNull(appContext.reactContext)
-                    val download = DownloadStaging.create(context, file, jobId)
-                    staging = download
+                    val temporary = File.createTempFile(".syncclipboard-download-", ".tmp", parentDir)
+                    staging = temporary
                     transfers.execute(jobId, url, headers, "GET", null, cancelFlag).use { response ->
                         requireSuccess(response)
                         val body = checkNotNull(response.body)
@@ -854,7 +854,7 @@ class NativeUtilModule : Module() {
                         if (cancelFlag.get()) {
                             throw CancelledException()
                         }
-                        download.file.outputStream().use { output ->
+                        temporary.outputStream().use { output ->
                             val buffer = ByteArray(UPLOAD_BUFFER_SIZE)
                             var read: Int
                             var bytesRead = 0L
@@ -895,10 +895,15 @@ class NativeUtilModule : Module() {
                         }
                     }
 
-                    download.publish(cancelFlag)
+                    synchronized(cancelFlag) {
+                        if (cancelFlag.get()) {
+                            throw CancelledException()
+                        }
+                        Os.rename(temporary.path, file.path)
+                    }
                     future.complete("success")
                 } catch (e: Exception) {
-                    staging?.discard()
+                    runCatching { staging?.delete() }
                     future.complete(when {
                         cancelFlag.get() -> CancelledException()
                         e is HttpErrorException -> e
