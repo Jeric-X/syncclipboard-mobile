@@ -8,6 +8,7 @@ import { loadLegacyHistory, readLegacyHistoryChunks } from '../storage/legacyHis
 
 let connection: HistorySqlConnection;
 const mockValues = new Map<string, string>();
+jest.mock('expo-modules-core', () => ({ requireNativeModule: jest.fn() }));
 jest.mock('@react-native-async-storage/async-storage', () => ({
   getItem: jest.fn(async (key: string) => {
     const value = mockValues.get(key) ?? null;
@@ -357,4 +358,132 @@ test('数量清理取得存储锁后使用最新上限，显式指定的上限�
   await editing;
   await expect(cleanup).resolves.toBe(0);
   await expect(storage.cleanupByCount(10)).resolves.toBe(1);
+});
+
+test('取消等待同一把锁的读取和写入时立即退出', async () => {
+  const db = new HistoryDatabase(async () => connection);
+  const storage = new HistoryStorage(db);
+  await storage.addItem(item('held'));
+  let started!: () => void;
+  let resume!: () => void;
+  const writing = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const pause = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const save = db.save.bind(db);
+  jest.spyOn(db, 'save').mockImplementationOnce(async (...args) => {
+    started();
+    await pause;
+    await save(...args);
+  });
+  const holding = storage.toggleStar('held');
+  await writing;
+  const controller = new AbortController();
+  const read = storage.getItem('held', controller.signal);
+  const edit = storage.togglePin('held', controller.signal);
+  const outcomes = Promise.allSettled([read, edit]);
+  const settled = jest.fn();
+  void outcomes.then(settled);
+  try {
+    controller.abort();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(settled).toHaveBeenCalledWith([
+      expect.objectContaining({
+        status: 'rejected',
+        reason: expect.objectContaining({ name: 'AbortError' }),
+      }),
+      expect.objectContaining({
+        status: 'rejected',
+        reason: expect.objectContaining({ name: 'AbortError' }),
+      }),
+    ]);
+  } finally {
+    resume();
+    await Promise.all([holding, outcomes]);
+  }
+  expect(await storage.getItem('held')).toMatchObject({ starred: true, pinned: false });
+});
+
+test('较大批次接受事件循环中的取消，后续写入不会提交半次添加', async () => {
+  jest.useRealTimers();
+  const storage = restart();
+  await storage.addItem(item('original'));
+  const controller = new AbortController();
+  const rows = Array.from({ length: 512 }, (_, i) => item(String(i)));
+  const adding = storage.addItems(rows, controller.signal);
+  setTimeout(() => controller.abort(), 0);
+  await expect(adding).rejects.toMatchObject({ name: 'AbortError' });
+  await storage.togglePin('original');
+  expect(await restart().getAllItems()).toMatchObject([{ profileHash: 'original', pinned: true }]);
+});
+
+test('批量软删除接受外部取消，只保存并通知已处理的记录', async () => {
+  jest.useRealTimers();
+  const storage = restart();
+  const hashes = Array.from({ length: 300 }, (_, i) => String(i));
+  await storage.addItems(hashes.map((hash) => item(hash)));
+  const notify = jest.fn();
+  storage.setOnChangeCallback(notify);
+  const controller = new AbortController();
+  const remove = jest.spyOn(HistoryStorage, 'deleteHistoryFile').mockResolvedValue(true);
+  const deleting = storage.softDeleteItems(hashes, controller.signal);
+  setTimeout(() => controller.abort(), 0);
+  await expect(deleting).rejects.toMatchObject({ name: 'AbortError' });
+  const processed = remove.mock.calls.map(([, hash]) => hash);
+  expect(processed.length).toBeGreaterThan(0);
+  expect(processed.length).toBeLessThan(hashes.length);
+  expect(notify).toHaveBeenCalledWith(
+    processed.map((profileHash) => expect.objectContaining({ profileHash, isDeleted: true })),
+    'update'
+  );
+  expect(await restart().getCount()).toBe(hashes.length - processed.length);
+  await storage.softDeleteItems(hashes);
+  expect(remove).toHaveBeenCalledTimes(hashes.length);
+  expect(await restart().getItem(processed[0])).toMatchObject({ isDeleted: true, version: 1 });
+});
+
+test('批量删除已提交后收到取消，仍清理所有对应附件', async () => {
+  const database = new HistoryDatabase(async () => connection);
+  const storage = new HistoryStorage(database);
+  await storage.addItems([item('a'), item('b')]);
+  const controller = new AbortController();
+  const save = database.save.bind(database);
+  jest.spyOn(database, 'save').mockImplementationOnce(async (...args) => {
+    await save(...args);
+    controller.abort();
+  });
+  const remove = jest.spyOn(HistoryStorage, 'deleteHistoryFile').mockResolvedValue(true);
+  await storage.physicalDeleteItems(['a', 'b'], controller.signal);
+  expect(remove).toHaveBeenCalledTimes(2);
+  expect(await restart().getCount()).toBe(0);
+});
+
+test('大批历史读取可以在复制记录期间取消，下一次读取复用已加载的历史', async () => {
+  jest.useRealTimers();
+  const database = new HistoryDatabase(async () => connection);
+  const storage = new HistoryStorage(database);
+  const load = jest.spyOn(database, 'load');
+  await storage.addItems(Array.from({ length: 512 }, (_, i) => item(String(i))));
+  const controller = new AbortController();
+  const reading = storage.getAllItemsIncludingDeleted(controller.signal);
+  setTimeout(() => controller.abort(), 0);
+  await expect(reading).rejects.toMatchObject({ name: 'AbortError' });
+  expect(await storage.getCount()).toBe(512);
+  expect(load).toHaveBeenCalledTimes(1);
+});
+
+test('软删除全部处理后在最终写盘期间取消，返回成功', async () => {
+  const database = new HistoryDatabase(async () => connection);
+  const storage = new HistoryStorage(database);
+  await storage.addItem(item('done'));
+  const controller = new AbortController();
+  const save = database.save.bind(database);
+  jest.spyOn(database, 'save').mockImplementationOnce(async (...args) => {
+    controller.abort();
+    await save(...args);
+  });
+  await expect(storage.softDeleteItems(['done'], controller.signal)).resolves.toBeUndefined();
+  expect(await restart().getItem('done')).toMatchObject({ isDeleted: true, version: 1 });
 });

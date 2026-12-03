@@ -198,7 +198,7 @@ export class HistorySyncService {
     try {
       if (!(await this.isHistorySyncEnabled()) || controller.signal.aborted) return;
       // 等待迁移和所有历史写入，再读取对应游标。
-      await this.loadLastSyncTime();
+      await this.loadLastSyncTime(controller.signal);
       this.throwIfSyncAborted(controller.signal);
       const lastSyncTime = isFullSync ? undefined : (this.lastSyncTime ?? undefined);
       const syncStartedAt = Date.now();
@@ -235,13 +235,13 @@ export class HistorySyncService {
 
       this.throwIfSyncAborted(controller.signal);
       await this.notifyProgress({ phase: 'pushing', message: '清理过期记录...' });
-      const cleanedCount = await this.historyStorage.cleanupExpiredSoftDeletes();
+      const cleanedCount = await this.historyStorage.cleanupExpiredSoftDeletes(controller.signal);
       if (cleanedCount > 0) {
         console.log(`[HistorySyncService] Cleaned ${cleanedCount} expired soft-deleted records`);
       }
 
       this.throwIfSyncAborted(controller.signal);
-      await this.historyStorage.setLastSyncTime(syncStartedAt);
+      await this.historyStorage.setLastSyncTime(syncStartedAt, controller.signal);
       this.lastSyncTime = syncStartedAt;
 
       this.throwIfSyncAborted(controller.signal);
@@ -440,7 +440,7 @@ export class HistorySyncService {
     let remoteUpdatedCount = 0;
     let localUpdatedCount = 0;
 
-    const localItems = await this.historyStorage.getAllItemsIncludingDeleted();
+    const localItems = await this.historyStorage.getAllItemsIncludingDeleted(signal);
     const localMap = new Map<string, HistoryItem>();
 
     for (const item of localItems) {
@@ -539,10 +539,10 @@ export class HistorySyncService {
 
     // 批量执行持久化操作
     if (itemsToAdd.length > 0) {
-      await this.historyStorage.addItems(itemsToAdd);
+      await this.historyStorage.addItems(itemsToAdd, signal);
     }
     if (itemsToUpdate.length > 0) {
-      await this.historyStorage.updateItems(itemsToUpdate);
+      await this.historyStorage.updateItems(itemsToUpdate, signal);
     }
 
     // 删除本地物理文件
@@ -566,7 +566,7 @@ export class HistorySyncService {
     remoteRecords: HistoryRecordDto[],
     signal: AbortSignal
   ): Promise<void> {
-    const localItems = await this.historyStorage.getAllItemsIncludingDeleted();
+    const localItems = await this.historyStorage.getAllItemsIncludingDeleted(signal);
     const remoteIds = new Set(remoteRecords.map((r) => r.hash.toLowerCase()));
 
     for (const localItem of localItems) {
@@ -591,7 +591,7 @@ export class HistorySyncService {
       if (!remoteIds.has(localItem.profileHash.toLowerCase())) {
         if (isServerOnly) {
           // 本地无数据，直接物理删除
-          await this.historyStorage.physicalDeleteItem(localItem.profileHash);
+          await this.historyStorage.physicalDeleteItem(localItem.profileHash, signal);
           console.log(
             `[HistorySyncService] Orphan record deleted (no local data): ${localItem.profileHash}`
           );
@@ -599,11 +599,13 @@ export class HistorySyncService {
           // 本地有数据，标记为 LocalOnly
           await this.historyStorage.updateSyncStatus(
             localItem.profileHash,
-            HistorySyncStatus.LocalOnly
+            HistorySyncStatus.LocalOnly,
+            undefined,
+            signal
           );
         } else {
           // 本地无数据，直接物理删除
-          await this.historyStorage.physicalDeleteItem(localItem.profileHash);
+          await this.historyStorage.physicalDeleteItem(localItem.profileHash, signal);
           console.log(`[HistorySyncService] Orphan record deleted: ${localItem.profileHash}`);
         }
       }
@@ -617,7 +619,7 @@ export class HistorySyncService {
   private async pushLocalChanges(signal: AbortSignal): Promise<void> {
     if (!this.historyAPI) return;
 
-    const needSyncItems = await this.historyStorage.getNeedSyncItems();
+    const needSyncItems = await this.historyStorage.getNeedSyncItems(signal);
     let successCount = 0;
     let conflictCount = 0;
     let notFoundCount = 0;
@@ -658,7 +660,7 @@ export class HistorySyncService {
   private async pushLocalOnlyRecords(signal: AbortSignal): Promise<void> {
     if (!this.historyAPI) return;
 
-    const localOnlyItems = await this.historyStorage.getLocalOnlyItems();
+    const localOnlyItems = await this.historyStorage.getLocalOnlyItems(signal);
 
     for (const item of localOnlyItems) {
       if (signal.aborted) {
@@ -966,8 +968,8 @@ export class HistorySyncService {
   /**
    * 加载上次同步时间
    */
-  private async loadLastSyncTime(): Promise<void> {
-    this.lastSyncTime = await this.historyStorage.getLastSyncTime();
+  private async loadLastSyncTime(signal: AbortSignal): Promise<void> {
+    this.lastSyncTime = await this.historyStorage.getLastSyncTime(signal);
   }
 
   /** 保存失败必须传递给调用方，不能把未落盘的游标视为成功。 */
@@ -1056,7 +1058,7 @@ export class HistorySyncService {
 
   async cleanupRemoteHistorys(signal?: AbortSignal): Promise<void> {
     console.log('[HistorySyncService] Cleaning up remote history records...');
-    const localItems = await this.historyStorage.getAllItemsIncludingDeleted();
+    const localItems = await this.historyStorage.getAllItemsIncludingDeleted(signal);
 
     const toDeleteHashes: string[] = [];
     const toMarkAsLocalOnly: string[] = [];
@@ -1084,7 +1086,7 @@ export class HistorySyncService {
 
     if (toDeleteHashes.length > 0) {
       console.log(`[HistorySyncService] Deleting ${toDeleteHashes.length} server-only records...`);
-      await this.historyStorage.physicalDeleteItems(toDeleteHashes);
+      await this.historyStorage.physicalDeleteItems(toDeleteHashes, signal);
     }
 
     if (toMarkAsLocalOnly.length > 0) {
@@ -1095,7 +1097,8 @@ export class HistorySyncService {
         toMarkAsLocalOnly.map((hash) => ({
           profileHash: hash,
           updates: { syncStatus: HistorySyncStatus.LocalOnly },
-        }))
+        })),
+        signal
       );
     }
 

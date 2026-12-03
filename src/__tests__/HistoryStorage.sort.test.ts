@@ -8,6 +8,7 @@ import { createHistorySqlite } from '../../test/helpers/historySqlite';
 import { HistoryStorage } from '../storage/HistoryStorage';
 import { HistoryItem, HistorySyncStatus } from '../types/clipboard';
 
+jest.mock('expo-modules-core', () => ({ requireNativeModule: jest.fn() }));
 jest.mock('@react-native-async-storage/async-storage', () => ({
   getItem: jest.fn().mockResolvedValue(null),
   setItem: jest.fn().mockResolvedValue(undefined),
