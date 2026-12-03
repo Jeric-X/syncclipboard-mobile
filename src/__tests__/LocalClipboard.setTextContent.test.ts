@@ -1,6 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import * as FileSystem from 'expo-file-system';
 
+jest.mock('expo-modules-core', () => ({ requireNativeModule: jest.fn() }));
 jest.mock('@/utils/clipboardProxy', () => ({
   getStringAsync: jest.fn(),
   hasImageAsync: jest.fn(),
