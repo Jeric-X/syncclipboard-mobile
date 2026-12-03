@@ -43,17 +43,24 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
     const controller = existing && this._controller ? this._controller : new AbortController();
     const signals = !existing || this.options.shareCancellation ? [externalSignal] : [];
     const disconnect = subscribeToAbort(signals, () => {
-      if (this._controller === controller) this.abort();
+      if (this._controller === controller) {
+        this.abort();
+      }
     });
 
+    // 相同内容正在运行：继承，共享进度回调，等待完成
     if (existing) {
       const callbacks = this._callbacks;
-      if (onProgress) callbacks.add(onProgress);
+      if (onProgress) {
+        callbacks.add(onProgress);
+      }
       try {
         return await existing;
       } finally {
         disconnect();
-        if (onProgress) callbacks.delete(onProgress);
+        if (onProgress) {
+          callbacks.delete(onProgress);
+        }
       }
     }
 
@@ -61,8 +68,12 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
     this.abortReplaced();
     const callbacks = new Set<(info: TProgress) => void>();
     this._callbacks = callbacks;
-    if (this.options.onProgress) callbacks.add(this.options.onProgress);
-    if (onProgress) callbacks.add(onProgress);
+    if (this.options.onProgress) {
+      callbacks.add(this.options.onProgress);
+    }
+    if (onProgress) {
+      callbacks.add(onProgress);
+    }
 
     this._controller = controller;
     this._content = content;
@@ -88,9 +99,14 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
 
   /** 同一项可补全内容信息，不同项取消当前操作。 */
   abortIfDifferent(content: TContent): void {
-    if (this._content === null) return;
-    if (this.isSame(content, this._content)) this._content = content;
-    else this.abortReplaced();
+    if (this._content === null) {
+      return;
+    }
+    if (this.isSame(content, this._content)) {
+      this._content = content;
+    } else {
+      this.abortReplaced();
+    }
   }
 
   /** 此次操作是否因内容被替换而取消。RN 的 AbortSignal 不一定保留 reason。 */
@@ -100,7 +116,9 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
 
   private abortReplaced(): void {
     const signal = this._controller?.signal;
-    if (signal) this.replaced.add(signal);
+    if (signal) {
+      this.replaced.add(signal);
+    }
     this.abort();
   }
 

@@ -86,14 +86,15 @@ class ClipboardChangedHandler {
   }
 
   async processRemoteClipboardContent(content: ClipboardContent): Promise<void> {
-    const previous = this.lastRemoteProfileHash;
     const key =
       content.type === 'Text' && !content.hasData
         ? content.text
         : content.profileHash || content.text;
     const displayed = clipboardSyncState.getState().remoteContent;
-    if (previous === key && (!displayed || isSameDownload(content, displayed))) return;
-    const isStartupBaseline = shouldUseStartupBaseline(previous, 'remote');
+    if (this.lastRemoteProfileHash === key && (!displayed || isSameDownload(content, displayed))) {
+      return;
+    }
+    const isStartupBaseline = shouldUseStartupBaseline(this.lastRemoteProfileHash, 'remote');
     this.lastRemoteProfileHash = key;
     await this.remoteClipboardProcessingTask.run((signal) =>
       this.handleRemoteContent(content, signal, isStartupBaseline)
@@ -111,20 +112,32 @@ class ClipboardChangedHandler {
     }
 
     const currentHash = content.profileHash || content.text;
-    const isUploadEcho = currentHash && currentHash === getJustUploadedHash();
-    clearJustUploadedHash();
-    if (isUploadEcho) return;
 
-    const displayed = clipboardSyncState.getState().remoteContent;
-    if (currentHash !== (displayed?.profileHash || displayed?.text)) {
+    // 如果匹配刚上传的 hash，跳过处理
+    if (currentHash && currentHash === getJustUploadedHash()) {
+      console.log('[ClipboardChangedHandler] Ignoring remote content from the last upload');
+      // 清除刚上传 hash（只忽略一次）
+      clearJustUploadedHash();
+      return;
+    }
+    clearJustUploadedHash();
+
+    // 仅在 hash 变化时更新 state，避免覆盖已下载的 fileUri 等状态
+    const stateRemote = clipboardSyncState.getState().remoteContent;
+    const stateHash = stateRemote?.profileHash || stateRemote?.text;
+    if (currentHash !== stateHash) {
       clipboardSyncState.setRemoteContent(content);
     }
+
     let fileUri: string | undefined;
+
     if (content.profileHash) {
-      const item = await historyService.addRemoteContent(content);
-      fileUri = item.fileUri;
+      const addedItem = await historyService.addRemoteContent(content);
+      fileUri = addedItem.fileUri;
     }
-    if (signal.aborted) return;
+    if (signal.aborted) {
+      return;
+    }
 
     const config = await waitAsync(configService.getConfig(), signal);
     if (fileUri && !content.fileUri) {
@@ -141,6 +154,7 @@ class ClipboardChangedHandler {
     clipboardSyncState.setRemoteContent(content);
 
     if (isStartupBaseline) return;
+
     await this.tryAutoCopyToClipboard(content, config, signal);
   }
 
@@ -199,7 +213,9 @@ class ClipboardChangedHandler {
     }
 
     try {
-      if (remoteHash === this.lastLocalProfileHash) return;
+      if (remoteHash === this.lastLocalProfileHash) {
+        return;
+      }
       await this.copyToLocalClipboard(content);
       if (Platform.OS === 'android') {
         const preview = this.getContentPreview(content);

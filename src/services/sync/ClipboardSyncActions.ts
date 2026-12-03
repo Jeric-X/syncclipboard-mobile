@@ -25,8 +25,12 @@ function isSameContent(a: ClipboardContent, b: ClipboardContent): boolean {
 /** 附件缺少哈希时，区分同一段预览文字对应的内联文本和文件。 */
 export function isSameDownload(a: ClipboardContent, b: ClipboardContent): boolean {
   // 附件哈希出现或消失时，即使同名同尺寸也要重新下载。
-  if ((a.hasData || b.hasData) && Boolean(a.profileHash) !== Boolean(b.profileHash)) return false;
-  if (a.profileHash && b.profileHash) return a.type === b.type && a.profileHash === b.profileHash;
+  if ((a.hasData || b.hasData) && Boolean(a.profileHash) !== Boolean(b.profileHash)) {
+    return false;
+  }
+  if (a.profileHash && b.profileHash) {
+    return a.type === b.type && a.profileHash === b.profileHash;
+  }
   return (
     isSameContent(a, b) &&
     a.hasData === b.hasData &&
@@ -130,7 +134,9 @@ export async function downloadRemoteClipboard(
   try {
     return await downloadCurrentContent(content, onProgress, signal);
   } catch (error) {
-    if (error instanceof RemoteClipboardChangedError) return null;
+    if (error instanceof RemoteClipboardChangedError) {
+      return null;
+    }
     throw error;
   }
 }
@@ -151,13 +157,18 @@ async function downloadCurrentContent(
     async (shared, notify) => {
       try {
         const result = await downloadTask.run(async (token) => {
+          // 检查历史记录中是否已有该文件
           if (actualContent.profileHash) {
-            const cached = await waitAsync(
+            const cachedItem = await waitAsync(
               historyService.getItem(actualContent.profileHash),
               token
             );
-            if (cached?.fileUri && new File(cached.fileUri).exists) {
-              return { ...actualContent, fileUri: cached.fileUri };
+            if (cachedItem?.fileUri) {
+              const cachedFile = new File(cachedItem.fileUri);
+              if (cachedFile.exists) {
+                const result = { ...actualContent, fileUri: cachedItem.fileUri };
+                return result;
+              }
             }
           }
           clipboardSyncState.setDownloadingRemote(true);
@@ -169,7 +180,9 @@ async function downloadCurrentContent(
           }
         }, shared);
         const displayed = clipboardSyncState.getState().remoteContent;
-        if (!result) throw abortError();
+        if (!result) {
+          throw abortError();
+        }
         if (
           (!displayed && !displayedAtStart) ||
           (displayed &&
@@ -185,8 +198,12 @@ async function downloadCurrentContent(
         }
         return result;
       } catch (error) {
-        if (_downloadOp.wasReplaced(shared)) throw new RemoteClipboardChangedError();
-        if (error instanceof Error && error.name === 'AbortError') return null;
+        if (_downloadOp.wasReplaced(shared)) {
+          throw new RemoteClipboardChangedError();
+        }
+        if (error instanceof Error && error.name === 'AbortError') {
+          return null;
+        }
         throw error;
       }
     }
@@ -240,7 +257,9 @@ export async function setLocalClipboardFromRemote(
   const finalContent = needsDownload
     ? await downloadCurrentContent(content, onProgress, signal)
     : content;
-  if (!finalContent) throw abortError('Download cancelled');
+  if (!finalContent) {
+    throw abortError('Download cancelled');
+  }
   if (finalContent.type === 'Text') {
     await localClipboard.setClipboardContent(finalContent, true);
     // 设置刚设置到本地剪贴板的 hash，防止 ClipboardMonitor 触发自动上传

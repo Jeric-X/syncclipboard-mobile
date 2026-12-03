@@ -295,8 +295,11 @@ describe('当前剪贴板下载被新内容取代', () => {
       const settled = Promise.allSettled([first, second, home]);
       try {
         await new Promise<void>((resolve) => setImmediate(resolve));
-        if (joined === '快捷下载') controller.abort();
-        else handler.resetLastRemoteProfileHash();
+        if (joined === '快捷下载') {
+          controller.abort();
+        } else {
+          handler.resetLastRemoteProfileHash();
+        }
         expect(signal.aborted).toBe(true);
         expect(mockDownloadData).toHaveBeenCalledTimes(1);
       } finally {

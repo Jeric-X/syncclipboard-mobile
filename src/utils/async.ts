@@ -10,7 +10,9 @@ export function subscribeToAbort(
   cancel: () => void
 ): () => void {
   for (const signal of signals) {
-    if (signal?.aborted) throw abortError();
+    if (signal?.aborted) {
+      throw abortError();
+    }
   }
   for (const signal of signals) signal?.addEventListener('abort', cancel, { once: true });
   return () => {
@@ -20,7 +22,9 @@ export function subscribeToAbort(
 
 /** 用额外的取消信号等待现有任务。取消只结束这次等待，原任务独立完成。 */
 export async function waitAsync<T>(task: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return task;
+  if (!signal) {
+    return task;
+  }
   let disconnect: (() => void) | undefined;
   const cancelled = new Promise<never>((_, reject) => {
     disconnect = subscribeToAbort([signal], () => reject(abortError()));
@@ -38,8 +42,9 @@ export class AsyncSemaphore {
   private available: number;
 
   constructor(private readonly capacity: number) {
-    if (!Number.isSafeInteger(capacity) || capacity < 1)
+    if (!Number.isSafeInteger(capacity) || capacity < 1) {
       throw new RangeError('Expected a positive permit count');
+    }
     this.available = capacity;
   }
 
@@ -70,7 +75,9 @@ export class AsyncSemaphore {
       next.value();
       return;
     }
-    if (this.available === this.capacity) throw new Error('No permit to release');
+    if (this.available === this.capacity) {
+      throw new Error('No permit to release');
+    }
     this.available++;
   }
 }
@@ -95,7 +102,9 @@ export class SingletonTask {
     let cancelledByCaller = false;
     const disconnect = subscribeToAbort([signal], () => {
       cancelledByCaller = true;
-      if (this.current === controller) this.cancel();
+      if (this.current === controller) {
+        this.cancel();
+      }
     });
     const previous = this.current;
     this.current = controller;
@@ -103,7 +112,9 @@ export class SingletonTask {
     const execute = async () => {
       await this.permit.acquire(controller.signal);
       try {
-        if (this.current === controller) return await operation(controller.signal);
+        if (this.current === controller) {
+          return await operation(controller.signal);
+        }
       } finally {
         this.permit.release();
       }
@@ -111,10 +122,14 @@ export class SingletonTask {
     try {
       return await waitAsync(execute(), controller.signal);
     } catch (error) {
-      if (cancelledByCaller || this.current === controller) throw error;
+      if (cancelledByCaller || this.current === controller) {
+        throw error;
+      }
     } finally {
       disconnect();
-      if (this.current === controller) this.current = undefined;
+      if (this.current === controller) {
+        this.current = undefined;
+      }
     }
   }
 }
