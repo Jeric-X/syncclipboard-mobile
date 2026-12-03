@@ -3,6 +3,7 @@
  * 历史记录存储服务 - 管理剪贴板历史记录
  */
 
+import { abortError, AsyncSemaphore } from '../utils/async';
 import { HistoryItem, HistorySyncStatus, isLocalFileReady } from '../types/clipboard';
 import { HistoryFilter, HistorySort } from '../types/storage';
 import {
@@ -29,7 +30,7 @@ export class HistoryStorage {
   private static instance: HistoryStorage | null = null;
   private history: HistoryItem[] = [];
   private initialized = false;
-  private initializing: Promise<void> | null = null;
+  private readonly access = new AsyncSemaphore(1);
   private maxHistorySize = 1000;
   private onChangeCallback: HistoryChangeCallback | null = null;
   private pendingChanges: { items: HistoryItem[]; action: HistoryChangeAction }[] = [];
@@ -37,6 +38,8 @@ export class HistoryStorage {
   private static readonly NOTIFY_BATCH_SIZE = 50;
   private static readonly NOTIFY_DELAY_MS = 100;
   private sortConfig: HistorySort = { field: 'timestamp', order: 'desc' };
+
+  private requestedSort = this.sortConfig;
 
   constructor(private database = new HistoryDatabase()) {}
 
@@ -51,18 +54,17 @@ export class HistoryStorage {
   }
 
   /**
-   * 设置排序配置，内部数组将立即重排
+   * 设置排序配置，下一次访问历史记录时在锁内重排
    */
   public setSortConfig(sort: HistorySort): void {
-    this.sortConfig = sort;
-    this.sortHistory();
+    this.requestedSort = { ...sort };
   }
 
   /**
    * 获取当前排序配置
    */
   public getSortConfig(): HistorySort {
-    return { ...this.sortConfig };
+    return { ...this.requestedSort };
   }
 
   /**
@@ -262,13 +264,27 @@ export class HistoryStorage {
    * 初始化历史记录存储
    */
   public async initialize(): Promise<void> {
-    if (this.initialized) return;
-    if (!this.initializing) {
-      this.initializing = this.initializeStorage().finally(() => {
-        this.initializing = null;
-      });
+    await this.withHistory(() => {});
+  }
+
+  /** 从初始化、读取到写盘和发出通知，每个本地操作独占一次许可。 */
+  private async withHistory<T>(operation: () => T | Promise<T>, signal?: AbortSignal): Promise<T> {
+    await this.access.acquire(...(signal ? [signal] : []));
+    try {
+      if (!this.initialized) {
+        await this.initializeStorage();
+      }
+      if (signal?.aborted) {
+        throw abortError();
+      }
+      if (this.sortConfig !== this.requestedSort) {
+        this.sortConfig = this.requestedSort;
+        this.sortHistory();
+      }
+      return await operation();
+    } finally {
+      this.access.release();
     }
-    await this.initializing;
   }
 
   private async initializeStorage(): Promise<void> {
@@ -290,14 +306,12 @@ export class HistoryStorage {
 
   /** 读取与历史数据一起持久化的同步游标。 */
   public async getLastSyncTime(): Promise<number | null> {
-    await this.initialize();
-    return this.database.getLastSyncTime();
+    return this.withHistory(() => this.database.getLastSyncTime());
   }
 
   /** 将当前历史和同步游标原子提交；null 表示下次重新全量拉取。 */
   public async setLastSyncTime(time: number | null): Promise<void> {
-    await this.initialize();
-    await this.saveHistory(time);
+    return this.withHistory(() => this.saveHistory(time));
   }
 
   /**
@@ -317,234 +331,220 @@ export class HistoryStorage {
    * 添加历史记录
    */
   public async addItem(item: HistoryItem): Promise<HistoryItem> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
+    return this.withHistory(async () => {
+      // 处理文件复制逻辑
+      let processedItem = { ...item };
 
-    // 处理文件复制逻辑
-    let processedItem = { ...item };
+      // 检查是否有文件数据且需要复制
+      if (
+        processedItem.hasData &&
+        processedItem.fileUri &&
+        processedItem.profileHash &&
+        processedItem.dataName
+      ) {
+        try {
+          // 获取历史记录目录
+          const historyDir = getHistoryFileDir(processedItem.type, processedItem.profileHash);
+          const historyDirUri = historyDir.uri;
 
-    // 检查是否有文件数据且需要复制
-    if (
-      processedItem.hasData &&
-      processedItem.fileUri &&
-      processedItem.profileHash &&
-      processedItem.dataName
-    ) {
-      try {
-        // 获取历史记录目录
-        const historyDir = getHistoryFileDir(processedItem.type, processedItem.profileHash);
-        const historyDirUri = historyDir.uri;
+          // 检查文件是否已经在历史记录目录中
+          if (!processedItem.fileUri.startsWith(historyDirUri)) {
+            // 读取源文件数据
+            const sourceFile = new File(processedItem.fileUri);
+            if (sourceFile.exists) {
+              // 获取历史记录目录
+              const historyDir = getHistoryFileDir(processedItem.type, processedItem.profileHash);
 
-        // 检查文件是否已经在历史记录目录中
-        if (!processedItem.fileUri.startsWith(historyDirUri)) {
-          // 读取源文件数据
-          const sourceFile = new File(processedItem.fileUri);
-          if (sourceFile.exists) {
-            // 获取历史记录目录
-            const historyDir = getHistoryFileDir(processedItem.type, processedItem.profileHash);
+              // 确保历史记录目录存在
+              if (!historyDir.exists) {
+                historyDir.create();
+              }
 
-            // 确保历史记录目录存在
-            if (!historyDir.exists) {
-              historyDir.create();
+              // 创建目标文件
+              const targetFile = new File(historyDir, processedItem.dataName);
+              if (!targetFile.exists) {
+                sourceFile.move(targetFile);
+              }
+
+              // 更新 fileUri 为新的路径
+              processedItem.fileUri = targetFile.uri;
+              console.log('[HistoryStorage] File moved to history directory:', targetFile.uri);
             }
-
-            // 创建目标文件
-            const targetFile = new File(historyDir, processedItem.dataName);
-            if (!targetFile.exists) {
-              sourceFile.move(targetFile);
-            }
-
-            // 更新 fileUri 为新的路径
-            processedItem.fileUri = targetFile.uri;
-            console.log('[HistoryStorage] File moved to history directory:', targetFile.uri);
           }
+        } catch (error) {
+          console.error('[HistoryStorage] Failed to move file to history directory:', error);
+          // 继续执行，不阻止历史记录添加
         }
-      } catch (error) {
-        console.error('[HistoryStorage] Failed to move file to history directory:', error);
-        // 继续执行，不阻止历史记录添加
       }
-    }
 
-    // 检查是否已存在相同 hash 的记录（不区分大小写）
-    const existingIndex = this.history.findIndex(
-      (h) => h.profileHash.toLowerCase() === processedItem.profileHash.toLowerCase()
-    );
+      // 检查是否已存在相同 hash 的记录（不区分大小写）
+      const existingIndex = this.history.findIndex(
+        (h) => h.profileHash.toLowerCase() === processedItem.profileHash.toLowerCase()
+      );
 
-    let action: 'add' | 'update';
-    let resultItem: HistoryItem;
+      let action: 'add' | 'update';
+      let resultItem: HistoryItem;
 
-    if (existingIndex >= 0) {
-      // 更新现有记录 - 参照桌面客户端 AddLocalProfile 逻辑
-      const existing = this.history[existingIndex];
+      if (existingIndex >= 0) {
+        // 更新现有记录 - 参照桌面客户端 AddLocalProfile 逻辑
+        const existing = this.history[existingIndex];
 
-      // 如果现有记录没有 text 但新记录有，则更新 text
-      const text = !existing.text && processedItem.text ? processedItem.text : existing.text;
+        // 如果现有记录没有 text 但新记录有，则更新 text
+        const text = !existing.text && processedItem.text ? processedItem.text : existing.text;
 
-      // 如果记录之前是软删除状态，需要恢复并触发同步
-      const wasDeleted = existing.isDeleted === true;
+        // 如果记录之前是软删除状态，需要恢复并触发同步
+        const wasDeleted = existing.isDeleted === true;
 
-      resultItem = {
-        ...existing,
-        text,
-        fileUri: processedItem.fileUri ?? existing.fileUri,
-        localClipboardHash: processedItem.localClipboardHash ?? existing.localClipboardHash,
-        isDeleted: false,
-        lastModified: Date.now(),
-        lastAccessed: Date.now(),
-        version: existing.version + 1,
-        syncStatus: wasDeleted ? HistorySyncStatus.LocalOnly : HistorySyncStatus.NeedSync,
-      };
+        resultItem = {
+          ...existing,
+          text,
+          fileUri: processedItem.fileUri ?? existing.fileUri,
+          localClipboardHash: processedItem.localClipboardHash ?? existing.localClipboardHash,
+          isDeleted: false,
+          lastModified: Date.now(),
+          lastAccessed: Date.now(),
+          version: existing.version + 1,
+          syncStatus: wasDeleted ? HistorySyncStatus.LocalOnly : HistorySyncStatus.NeedSync,
+        };
 
-      // 从旧位置移除，重新插入到正确位置
-      this.history.splice(existingIndex, 1);
-      const updateIdx = this.findInsertIndex(resultItem);
-      this.history.splice(updateIdx, 0, resultItem);
-      action = 'update';
-    } else {
-      // 添加新记录，二分插入到正确位置
-      resultItem = {
-        ...processedItem,
-        timestamp: processedItem.timestamp || Date.now(),
-      };
-      const insertIdx = this.findInsertIndex(resultItem);
-      this.history.splice(insertIdx, 0, resultItem);
-      action = 'add';
+        // 从旧位置移除，重新插入到正确位置
+        this.history.splice(existingIndex, 1);
+        const updateIdx = this.findInsertIndex(resultItem);
+        this.history.splice(updateIdx, 0, resultItem);
+        action = 'update';
+      } else {
+        // 添加新记录，二分插入到正确位置
+        resultItem = {
+          ...processedItem,
+          timestamp: processedItem.timestamp || Date.now(),
+        };
+        const insertIdx = this.findInsertIndex(resultItem);
+        this.history.splice(insertIdx, 0, resultItem);
+        action = 'add';
 
-      // 清理超出数量的记录（仅清理 LocalOnly 状态的记录）
-      await this.cleanupByCount(this.maxHistorySize);
-    }
+        // 清理超出数量的记录（仅清理 LocalOnly 状态的记录）
+        await this.cleanupByCountLocked(this.maxHistorySize);
+      }
 
-    await this.saveHistory();
-    this.notifyChange(resultItem, action);
-    return resultItem;
+      await this.saveHistory();
+      this.notifyChange(resultItem, action);
+      return resultItem;
+    });
   }
 
   /**
    * 批量添加历史记录
    */
   public async addItems(items: HistoryItem[]): Promise<void> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
+    return this.withHistory(async () => {
+      const addedItems: HistoryItem[] = [];
+      const updatedItems: HistoryItem[] = [];
 
-    const addedItems: HistoryItem[] = [];
-    const updatedItems: HistoryItem[] = [];
+      for (const item of items) {
+        const existingIndex = this.history.findIndex(
+          (h) => h.profileHash.toLowerCase() === item.profileHash.toLowerCase()
+        );
 
-    for (const item of items) {
-      const existingIndex = this.history.findIndex(
-        (h) => h.profileHash.toLowerCase() === item.profileHash.toLowerCase()
-      );
+        if (existingIndex >= 0) {
+          // 更新现有记录 - 参照桌面客户端 AddLocalProfile 逻辑
+          const existing = this.history[existingIndex];
+          const text = !existing.text && item.text ? item.text : existing.text;
 
-      if (existingIndex >= 0) {
-        // 更新现有记录 - 参照桌面客户端 AddLocalProfile 逻辑
-        const existing = this.history[existingIndex];
-        const text = !existing.text && item.text ? item.text : existing.text;
+          // 如果记录之前是软删除状态，需要恢复并触发同步
+          const wasDeleted = existing.isDeleted === true;
 
-        // 如果记录之前是软删除状态，需要恢复并触发同步
-        const wasDeleted = existing.isDeleted === true;
-
-        const updatedItem = {
-          ...existing,
-          text,
-          fileUri: item.fileUri ?? existing.fileUri,
-          localClipboardHash: item.localClipboardHash ?? existing.localClipboardHash,
-          isDeleted: false,
-          lastModified: Date.now(),
-          lastAccessed: Date.now(),
-          version: wasDeleted ? existing.version + 1 : existing.version,
-          syncStatus: wasDeleted ? HistorySyncStatus.NeedSync : existing.syncStatus,
-        };
-        // 从旧位置移除，重新插入到正确位置
-        this.history.splice(existingIndex, 1);
-        const updateIdx = this.findInsertIndex(updatedItem);
-        this.history.splice(updateIdx, 0, updatedItem);
-        updatedItems.push(updatedItem);
-      } else {
-        const newItem = {
-          ...item,
-          timestamp: item.timestamp || Date.now(),
-        };
-        const insertIdx = this.findInsertIndex(newItem);
-        this.history.splice(insertIdx, 0, newItem);
-        addedItems.push(newItem);
+          const updatedItem = {
+            ...existing,
+            text,
+            fileUri: item.fileUri ?? existing.fileUri,
+            localClipboardHash: item.localClipboardHash ?? existing.localClipboardHash,
+            isDeleted: false,
+            lastModified: Date.now(),
+            lastAccessed: Date.now(),
+            version: wasDeleted ? existing.version + 1 : existing.version,
+            syncStatus: wasDeleted ? HistorySyncStatus.NeedSync : existing.syncStatus,
+          };
+          // 从旧位置移除，重新插入到正确位置
+          this.history.splice(existingIndex, 1);
+          const updateIdx = this.findInsertIndex(updatedItem);
+          this.history.splice(updateIdx, 0, updatedItem);
+          updatedItems.push(updatedItem);
+        } else {
+          const newItem = {
+            ...item,
+            timestamp: item.timestamp || Date.now(),
+          };
+          const insertIdx = this.findInsertIndex(newItem);
+          this.history.splice(insertIdx, 0, newItem);
+          addedItems.push(newItem);
+        }
       }
-    }
 
-    // 清理超出数量的记录（仅清理 LocalOnly 状态的记录）
-    await this.cleanupByCount(this.maxHistorySize);
+      // 清理超出数量的记录（仅清理 LocalOnly 状态的记录）
+      await this.cleanupByCountLocked(this.maxHistorySize);
 
-    await this.saveHistory();
+      await this.saveHistory();
 
-    // 通知变更
-    if (addedItems.length > 0) {
-      this.notifyChangeBatch(addedItems, 'add');
-    }
-    if (updatedItems.length > 0) {
-      this.notifyChangeBatch(updatedItems, 'update');
-    }
+      // 通知变更
+      if (addedItems.length > 0) {
+        this.notifyChangeBatch(addedItems, 'add');
+      }
+      if (updatedItems.length > 0) {
+        this.notifyChangeBatch(updatedItems, 'update');
+      }
+    });
   }
 
   /**
    * 根据 profileHash 获取历史记录
    */
   public async getItem(profileHash: string): Promise<HistoryItem | null> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
-
-    return (
-      this.history.find((item) => item.profileHash.toLowerCase() === profileHash.toLowerCase()) ||
-      null
-    );
+    return this.withHistory(() => {
+      return (
+        this.history.find((item) => item.profileHash.toLowerCase() === profileHash.toLowerCase()) ||
+        null
+      );
+    });
   }
 
   /**
    * 根据 localClipboardHash 获取历史记录
    */
   public async getItemByLocalHash(localClipboardHash: string): Promise<HistoryItem | null> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
-
-    return this.history.find((item) => item.localClipboardHash === localClipboardHash) || null;
+    return this.withHistory(() => {
+      return this.history.find((item) => item.localClipboardHash === localClipboardHash) || null;
+    });
   }
 
   /**
    * 获取所有历史记录（排除软删除）
    */
   public async getAllItems(): Promise<HistoryItem[]> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
-
-    return this.history.filter((item) => !item.isDeleted);
+    return this.withHistory(() => {
+      return this.history.filter((item) => !item.isDeleted);
+    });
   }
 
   /**
    * 获取所有历史记录（包括软删除）
    */
   public async getAllItemsIncludingDeleted(): Promise<HistoryItem[]> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
-
-    return [...this.history];
+    return this.withHistory(() => {
+      return [...this.history];
+    });
   }
 
   /**
    * 获取分页历史记录（排除软删除）
    */
   public async getItems(page: number = 1, pageSize: number = 20): Promise<HistoryItem[]> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
+    return this.withHistory(() => {
+      const visibleItems = this.history.filter((item) => !item.isDeleted);
+      const start = (page - 1) * pageSize;
+      const end = start + pageSize;
 
-    const visibleItems = this.history.filter((item) => !item.isDeleted);
-    const start = (page - 1) * pageSize;
-    const end = start + pageSize;
-
-    return visibleItems.slice(start, end);
+      return visibleItems.slice(start, end);
+    });
   }
 
   /**
@@ -555,138 +555,136 @@ export class HistoryStorage {
     filter?: HistoryFilter,
     sort?: HistorySort
   ): Promise<{ items: HistoryItem[]; total: number }> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
+    return this.withHistory(() => {
+      // 先过滤掉软删除的记录
+      let filtered = this.history.filter((item) => !item.isDeleted);
 
-    // 先过滤掉软删除的记录
-    let filtered = this.history.filter((item) => !item.isDeleted);
-
-    // 应用过滤器
-    if (filter) {
-      if (filter.type && filter.type.length > 0) {
-        filtered = filtered.filter((item) => filter.type!.includes(item.type));
-      }
-
-      if (filter.startDate) {
-        filtered = filtered.filter((item) => item.timestamp >= filter.startDate!);
-      }
-
-      if (filter.endDate) {
-        filtered = filtered.filter((item) => item.timestamp <= filter.endDate!);
-      }
-
-      if (filter.keyword) {
-        const keyword = filter.keyword.toLowerCase();
-        filtered = filtered.filter(
-          (item) =>
-            item.text.toLowerCase().includes(keyword) ||
-            (item.dataName && item.dataName.toLowerCase().includes(keyword))
-        );
-      }
-
-      if (filter.starredOnly) {
-        filtered = filtered.filter((item) => item.starred === true);
-      }
-
-      if (filter.syncedOnly) {
-        filtered = filtered.filter((item) => item.synced === true);
-      }
-
-      if (filter.pinnedOnly) {
-        filtered = filtered.filter((item) => item.pinned === true);
-      }
-
-      if (filter.localOnly) {
-        filtered = filtered.filter((item) => isLocalFileReady(item));
-      }
-
-      if (filter.syncStatus && filter.syncStatus.length > 0) {
-        filtered = filtered.filter(
-          (item) => item.syncStatus !== undefined && filter.syncStatus!.includes(item.syncStatus)
-        );
-      }
-    }
-
-    // 应用排序（置顶记录始终在顶部）
-    filtered.sort((a, b) => {
-      // 置顶记录优先
-      const aPinned = a.pinned ? 1 : 0;
-      const bPinned = b.pinned ? 1 : 0;
-      if (aPinned !== bPinned) {
-        return bPinned - aPinned;
-      }
-
-      // 然后按指定字段排序
-      if (sort) {
-        let compareResult = 0;
-
-        switch (sort.field) {
-          case 'timestamp':
-            compareResult = a.timestamp - b.timestamp;
-            break;
-          case 'useCount':
-            compareResult = (a.useCount || 0) - (b.useCount || 0);
-            break;
-          case 'size':
-            compareResult = (a.size || 0) - (b.size || 0);
-            break;
-          case 'lastAccessed':
-            compareResult = (a.lastAccessed || a.timestamp) - (b.lastAccessed || b.timestamp);
-            break;
+      // 应用过滤器
+      if (filter) {
+        if (filter.type && filter.type.length > 0) {
+          filtered = filtered.filter((item) => filter.type!.includes(item.type));
         }
 
-        return sort.order === 'desc' ? -compareResult : compareResult;
+        if (filter.startDate) {
+          filtered = filtered.filter((item) => item.timestamp >= filter.startDate!);
+        }
+
+        if (filter.endDate) {
+          filtered = filtered.filter((item) => item.timestamp <= filter.endDate!);
+        }
+
+        if (filter.keyword) {
+          const keyword = filter.keyword.toLowerCase();
+          filtered = filtered.filter(
+            (item) =>
+              item.text.toLowerCase().includes(keyword) ||
+              (item.dataName && item.dataName.toLowerCase().includes(keyword))
+          );
+        }
+
+        if (filter.starredOnly) {
+          filtered = filtered.filter((item) => item.starred === true);
+        }
+
+        if (filter.syncedOnly) {
+          filtered = filtered.filter((item) => item.synced === true);
+        }
+
+        if (filter.pinnedOnly) {
+          filtered = filtered.filter((item) => item.pinned === true);
+        }
+
+        if (filter.localOnly) {
+          filtered = filtered.filter((item) => isLocalFileReady(item));
+        }
+
+        if (filter.syncStatus && filter.syncStatus.length > 0) {
+          filtered = filtered.filter(
+            (item) => item.syncStatus !== undefined && filter.syncStatus!.includes(item.syncStatus)
+          );
+        }
       }
 
-      // 默认按时间倒序
-      return b.timestamp - a.timestamp;
-    });
+      // 应用排序（置顶记录始终在顶部）
+      filtered.sort((a, b) => {
+        // 置顶记录优先
+        const aPinned = a.pinned ? 1 : 0;
+        const bPinned = b.pinned ? 1 : 0;
+        if (aPinned !== bPinned) {
+          return bPinned - aPinned;
+        }
 
-    // 分页已移除，返回全部符合条件的记录（浅拷贝，避免外部持有内部数组的对象引用）
-    return {
-      items: filtered.map((item) => ({ ...item })),
-      total: filtered.length,
-    };
+        // 然后按指定字段排序
+        if (sort) {
+          let compareResult = 0;
+
+          switch (sort.field) {
+            case 'timestamp':
+              compareResult = a.timestamp - b.timestamp;
+              break;
+            case 'useCount':
+              compareResult = (a.useCount || 0) - (b.useCount || 0);
+              break;
+            case 'size':
+              compareResult = (a.size || 0) - (b.size || 0);
+              break;
+            case 'lastAccessed':
+              compareResult = (a.lastAccessed || a.timestamp) - (b.lastAccessed || b.timestamp);
+              break;
+          }
+
+          return sort.order === 'desc' ? -compareResult : compareResult;
+        }
+
+        // 默认按时间倒序
+        return b.timestamp - a.timestamp;
+      });
+
+      // 分页已移除，返回全部符合条件的记录（浅拷贝，避免外部持有内部数组的对象引用）
+      return {
+        items: filtered.map((item) => ({ ...item })),
+        total: filtered.length,
+      };
+    });
   }
 
   /**
    * 更新历史记录项
    */
   public async updateItem(profileHash: string, updates: Partial<HistoryItem>): Promise<void> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
-
-    const index = this.history.findIndex(
-      (item) => item.profileHash.toLowerCase() === profileHash.toLowerCase()
-    );
-
-    if (index >= 0) {
-      const filteredUpdates = Object.fromEntries(
-        Object.entries(updates).filter(([, value]) => value !== undefined)
+    return this.withHistory(async () => {
+      const index = this.history.findIndex(
+        (item) => item.profileHash.toLowerCase() === profileHash.toLowerCase()
       );
-      this.history[index] = {
-        ...this.history[index],
-        ...filteredUpdates,
-      };
 
-      // 检查是否需要重新定位（排序字段变更时）
-      if (this.shouldReposition(index)) {
-        const item = this.history[index];
-        this.history.splice(index, 1);
-        const newIdx = this.findInsertIndex(item);
-        this.history.splice(newIdx, 0, item);
+      if (index >= 0) {
+        const filteredUpdates = Object.fromEntries(
+          Object.entries(updates).filter(([, value]) => value !== undefined)
+        );
+        this.history[index] = {
+          ...this.history[index],
+          ...filteredUpdates,
+        };
+
+        // 检查是否需要重新定位（排序字段变更时）
+        if (this.shouldReposition(index)) {
+          const item = this.history[index];
+          this.history.splice(index, 1);
+          const newIdx = this.findInsertIndex(item);
+          this.history.splice(newIdx, 0, item);
+        }
+
+        await this.saveHistory();
+        this.notifyChange(
+          this.history.find(
+            (item) => item.profileHash.toLowerCase() === profileHash.toLowerCase()
+          )!,
+          'update'
+        );
+      } else {
+        throw new Error(`History item not found: ${profileHash}`);
       }
-
-      await this.saveHistory();
-      this.notifyChange(
-        this.history.find((item) => item.profileHash.toLowerCase() === profileHash.toLowerCase())!,
-        'update'
-      );
-    } else {
-      throw new Error(`History item not found: ${profileHash}`);
-    }
+    });
   }
 
   /**
@@ -695,30 +693,28 @@ export class HistoryStorage {
   public async updateItems(
     updates: { profileHash: string; updates: Partial<HistoryItem> }[]
   ): Promise<void> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
+    return this.withHistory(async () => {
+      const updatedItems: HistoryItem[] = [];
 
-    const updatedItems: HistoryItem[] = [];
+      for (const { profileHash, updates: itemUpdates } of updates) {
+        const index = this.history.findIndex(
+          (item) => item.profileHash.toLowerCase() === profileHash.toLowerCase()
+        );
 
-    for (const { profileHash, updates: itemUpdates } of updates) {
-      const index = this.history.findIndex(
-        (item) => item.profileHash.toLowerCase() === profileHash.toLowerCase()
-      );
-
-      if (index >= 0) {
-        this.history[index] = {
-          ...this.history[index],
-          ...itemUpdates,
-        };
-        updatedItems.push(this.history[index]);
+        if (index >= 0) {
+          this.history[index] = {
+            ...this.history[index],
+            ...itemUpdates,
+          };
+          updatedItems.push(this.history[index]);
+        }
       }
-    }
 
-    if (updatedItems.length > 0) {
-      await this.saveHistory();
-      this.notifyChangeBatch(updatedItems, 'update');
-    }
+      if (updatedItems.length > 0) {
+        await this.saveHistory();
+        this.notifyChangeBatch(updatedItems, 'update');
+      }
+    });
   }
 
   /**
@@ -748,99 +744,96 @@ export class HistoryStorage {
    * 标记为已删除，保留记录用于同步，30天后物理删除
    */
   public async softDeleteItem(profileHash: string): Promise<void> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
+    return this.withHistory(async () => {
+      const index = this.history.findIndex(
+        (item) => item.profileHash.toLowerCase() === profileHash.toLowerCase()
+      );
 
-    const index = this.history.findIndex(
-      (item) => item.profileHash.toLowerCase() === profileHash.toLowerCase()
-    );
+      if (index >= 0) {
+        const item = this.history[index];
 
-    if (index >= 0) {
-      const item = this.history[index];
+        // 删除本地文件
+        await HistoryStorage.deleteHistoryFile(item.type, item.profileHash);
 
-      // 删除本地文件
-      await HistoryStorage.deleteHistoryFile(item.type, item.profileHash);
+        // 更新为软删除状态，清空 fileUri
+        this.history[index] = {
+          ...item,
+          isDeleted: true,
+          lastModified: Date.now(),
+          version: item.version + 1,
+          syncStatus: HistorySyncStatus.NeedSync,
+          fileUri: undefined,
+        };
 
-      // 更新为软删除状态，清空 fileUri
-      this.history[index] = {
-        ...item,
-        isDeleted: true,
-        lastModified: Date.now(),
-        version: item.version + 1,
-        syncStatus: HistorySyncStatus.NeedSync,
-        fileUri: undefined,
-      };
-
-      await this.saveHistory();
-      this.notifyChange(this.history[index], 'update');
-    }
+        await this.saveHistory();
+        this.notifyChange(this.history[index], 'update');
+      }
+    });
   }
 
   /**
    * 批量软删除历史记录项
    */
   public async softDeleteItems(profileHashes: string[]): Promise<void> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
+    return this.withHistory(async () => {
+      const now = Date.now();
+      const updatedItems: HistoryItem[] = [];
 
-    const now = Date.now();
-    const updatedItems: HistoryItem[] = [];
+      for (let i = 0; i < this.history.length; i++) {
+        const item = this.history[i];
+        if (profileHashes.some((hash) => hash.toLowerCase() === item.profileHash.toLowerCase())) {
+          // 删除本地文件
+          await HistoryStorage.deleteHistoryFile(item.type, item.profileHash);
 
-    for (let i = 0; i < this.history.length; i++) {
-      const item = this.history[i];
-      if (profileHashes.some((hash) => hash.toLowerCase() === item.profileHash.toLowerCase())) {
-        // 删除本地文件
-        await HistoryStorage.deleteHistoryFile(item.type, item.profileHash);
-
-        this.history[i] = {
-          ...item,
-          isDeleted: true,
-          lastModified: now,
-          version: (item.version || 0) + 1,
-          syncStatus: HistorySyncStatus.NeedSync,
-          fileUri: undefined,
-        };
-        updatedItems.push(this.history[i]);
+          this.history[i] = {
+            ...item,
+            isDeleted: true,
+            lastModified: now,
+            version: (item.version || 0) + 1,
+            syncStatus: HistorySyncStatus.NeedSync,
+            fileUri: undefined,
+          };
+          updatedItems.push(this.history[i]);
+        }
       }
-    }
 
-    if (updatedItems.length > 0) {
-      await this.saveHistory();
-      this.notifyChangeBatch(updatedItems, 'update');
-    }
+      if (updatedItems.length > 0) {
+        await this.saveHistory();
+        this.notifyChangeBatch(updatedItems, 'update');
+      }
+    });
   }
 
   /**
    * 物理删除历史记录项（用于孤儿数据清理和过期软删除清理）
    */
   public async physicalDeleteItem(profileHash: string): Promise<void> {
-    await this.initialize();
-    const index = this.history.findIndex(
-      (item) => item.profileHash.toLowerCase() === profileHash.toLowerCase()
-    );
+    return this.withHistory(async () => {
+      const index = this.history.findIndex(
+        (item) => item.profileHash.toLowerCase() === profileHash.toLowerCase()
+      );
 
-    if (index >= 0) {
-      const item = this.history[index];
-      this.history.splice(index, 1);
-      await this.saveHistory();
+      if (index >= 0) {
+        const item = this.history[index];
+        this.history.splice(index, 1);
+        await this.saveHistory();
 
-      this.notifyChange(item, 'delete');
+        this.notifyChange(item, 'delete');
 
-      // 删除本地文件
-      await HistoryStorage.deleteHistoryFile(item.type, item.profileHash);
-    }
+        // 删除本地文件
+        await HistoryStorage.deleteHistoryFile(item.type, item.profileHash);
+      }
+    });
   }
 
   /**
    * 批量物理删除历史记录项（一次性保存，减少IO）
    */
   public async physicalDeleteItems(profileHashes: string[]): Promise<HistoryItem[]> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
+    return this.withHistory(() => this.physicalDeleteItemsLocked(profileHashes));
+  }
 
+  private async physicalDeleteItemsLocked(profileHashes: string[]): Promise<HistoryItem[]> {
     const hashSet = new Set(profileHashes.map((h) => h.toLowerCase()));
     const deletedItems: HistoryItem[] = [];
 
@@ -869,121 +862,111 @@ export class HistoryStorage {
    * 清理过期的软删除记录（30天后物理删除）
    */
   public async cleanupExpiredSoftDeletes(): Promise<number> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
+    return this.withHistory(async () => {
+      const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+      const cutoffTime = Date.now() - THIRTY_DAYS_MS;
 
-    const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
-    const cutoffTime = Date.now() - THIRTY_DAYS_MS;
+      const expiredItems = this.history.filter(
+        (item) => item.isDeleted && item.lastModified && item.lastModified < cutoffTime
+      );
 
-    const expiredItems = this.history.filter(
-      (item) => item.isDeleted && item.lastModified && item.lastModified < cutoffTime
-    );
+      if (expiredItems.length === 0) {
+        return 0;
+      }
 
-    if (expiredItems.length === 0) {
-      return 0;
-    }
+      console.log(
+        `[HistoryStorage] Cleaning up ${expiredItems.length} expired soft-deleted records`
+      );
 
-    console.log(`[HistoryStorage] Cleaning up ${expiredItems.length} expired soft-deleted records`);
+      await this.physicalDeleteItemsLocked(expiredItems.map((item) => item.profileHash));
 
-    for (const item of expiredItems) {
-      await this.physicalDeleteItem(item.profileHash);
-    }
-
-    return expiredItems.length;
+      return expiredItems.length;
+    });
   }
 
   /**
    * 获取所有软删除的记录
    */
   public async getSoftDeletedItems(): Promise<HistoryItem[]> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
-
-    return this.history.filter((item) => item.isDeleted);
+    return this.withHistory(() => {
+      return this.history.filter((item) => item.isDeleted);
+    });
   }
 
   /**
    * 恢复软删除的记录
    */
   public async restoreSoftDeletedItem(profileHash: string): Promise<void> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
+    return this.withHistory(async () => {
+      const index = this.history.findIndex(
+        (item) => item.profileHash.toLowerCase() === profileHash.toLowerCase()
+      );
 
-    const index = this.history.findIndex(
-      (item) => item.profileHash.toLowerCase() === profileHash.toLowerCase()
-    );
+      if (index >= 0 && this.history[index].isDeleted) {
+        this.history[index] = {
+          ...this.history[index],
+          isDeleted: false,
+          lastModified: Date.now(),
+          version: this.history[index].version + 1,
+          syncStatus: HistorySyncStatus.NeedSync,
+        };
 
-    if (index >= 0 && this.history[index].isDeleted) {
-      this.history[index] = {
-        ...this.history[index],
-        isDeleted: false,
-        lastModified: Date.now(),
-        version: this.history[index].version + 1,
-        syncStatus: HistorySyncStatus.NeedSync,
-      };
-
-      await this.saveHistory();
-      this.notifyChange(this.history[index], 'update');
-    }
+        await this.saveHistory();
+        this.notifyChange(this.history[index], 'update');
+      }
+    });
   }
 
   /**
    * 标记/取消标记历史记录
    */
   public async toggleStar(profileHash: string): Promise<boolean> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
+    return this.withHistory(async () => {
+      const index = this.history.findIndex(
+        (item) => item.profileHash.toLowerCase() === profileHash.toLowerCase()
+      );
 
-    const index = this.history.findIndex(
-      (item) => item.profileHash.toLowerCase() === profileHash.toLowerCase()
-    );
-
-    if (index >= 0) {
-      const item = this.history[index];
-      item.starred = !item.starred;
-      item.lastModified = Date.now();
-      item.version = item.version + 1;
-      if (item.syncStatus !== HistorySyncStatus.LocalOnly) {
-        item.syncStatus = HistorySyncStatus.NeedSync;
+      if (index >= 0) {
+        const item = this.history[index];
+        item.starred = !item.starred;
+        item.lastModified = Date.now();
+        item.version = item.version + 1;
+        if (item.syncStatus !== HistorySyncStatus.LocalOnly) {
+          item.syncStatus = HistorySyncStatus.NeedSync;
+        }
+        await this.saveHistory();
+        this.notifyChange(item, 'update');
+        return item.starred;
       }
-      await this.saveHistory();
-      this.notifyChange(item, 'update');
-      return item.starred;
-    }
 
-    return false;
+      return false;
+    });
   }
 
   /**
    * 置顶/取消置顶历史记录
    */
   public async togglePin(profileHash: string): Promise<boolean> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
+    return this.withHistory(async () => {
+      const index = this.history.findIndex(
+        (item) => item.profileHash.toLowerCase() === profileHash.toLowerCase()
+      );
 
-    const index = this.history.findIndex(
-      (item) => item.profileHash.toLowerCase() === profileHash.toLowerCase()
-    );
-
-    if (index >= 0) {
-      const item = this.history[index];
-      item.pinned = !item.pinned;
-      item.lastModified = Date.now();
-      item.version = item.version + 1;
-      if (item.syncStatus !== HistorySyncStatus.LocalOnly) {
-        item.syncStatus = HistorySyncStatus.NeedSync;
+      if (index >= 0) {
+        const item = this.history[index];
+        item.pinned = !item.pinned;
+        item.lastModified = Date.now();
+        item.version = item.version + 1;
+        if (item.syncStatus !== HistorySyncStatus.LocalOnly) {
+          item.syncStatus = HistorySyncStatus.NeedSync;
+        }
+        await this.saveHistory();
+        this.notifyChange(item, 'update');
+        return item.pinned;
       }
-      await this.saveHistory();
-      this.notifyChange(item, 'update');
-      return item.pinned;
-    }
 
-    return false;
+      return false;
+    });
   }
 
   /**
@@ -991,31 +974,31 @@ export class HistoryStorage {
    * 同时检查是否需要重新定位，并触发变更通知
    */
   public async updateLastAccessed(profileHash: string): Promise<void> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
-
-    const index = this.history.findIndex(
-      (item) => item.profileHash.toLowerCase() === profileHash.toLowerCase()
-    );
-
-    if (index >= 0) {
-      this.history[index].lastAccessed = Date.now();
-
-      // 检查是否需要重新定位（当按 lastAccessed 排序时）
-      if (this.shouldReposition(index)) {
-        const item = this.history[index];
-        this.history.splice(index, 1);
-        const newIdx = this.findInsertIndex(item);
-        this.history.splice(newIdx, 0, item);
-      }
-
-      await this.saveHistory();
-      this.notifyChange(
-        this.history.find((item) => item.profileHash.toLowerCase() === profileHash.toLowerCase())!,
-        'update'
+    return this.withHistory(async () => {
+      const index = this.history.findIndex(
+        (item) => item.profileHash.toLowerCase() === profileHash.toLowerCase()
       );
-    }
+
+      if (index >= 0) {
+        this.history[index].lastAccessed = Date.now();
+
+        // 检查是否需要重新定位（当按 lastAccessed 排序时）
+        if (this.shouldReposition(index)) {
+          const item = this.history[index];
+          this.history.splice(index, 1);
+          const newIdx = this.findInsertIndex(item);
+          this.history.splice(newIdx, 0, item);
+        }
+
+        await this.saveHistory();
+        this.notifyChange(
+          this.history.find(
+            (item) => item.profileHash.toLowerCase() === profileHash.toLowerCase()
+          )!,
+          'update'
+        );
+      }
+    });
   }
 
   /**
@@ -1026,89 +1009,77 @@ export class HistoryStorage {
     syncStatus: number,
     version?: number
   ): Promise<void> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
+    return this.withHistory(async () => {
+      const index = this.history.findIndex(
+        (item) => item.profileHash.toLowerCase() === profileHash.toLowerCase()
+      );
 
-    const index = this.history.findIndex(
-      (item) => item.profileHash.toLowerCase() === profileHash.toLowerCase()
-    );
-
-    if (index >= 0) {
-      this.history[index].syncStatus = syncStatus;
-      if (version !== undefined) {
-        this.history[index].version = version;
+      if (index >= 0) {
+        this.history[index].syncStatus = syncStatus;
+        if (version !== undefined) {
+          this.history[index].version = version;
+        }
+        await this.saveHistory();
+        this.notifyChange(this.history[index], 'update');
       }
-      await this.saveHistory();
-      this.notifyChange(this.history[index], 'update');
-    }
+    });
   }
 
   /**
    * 获取需要同步的记录（syncStatus === NeedSync）
    */
   public async getNeedSyncItems(): Promise<HistoryItem[]> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
-
-    return this.history.filter((item) => item.syncStatus === HistorySyncStatus.NeedSync);
+    return this.withHistory(() => {
+      return this.history.filter((item) => item.syncStatus === HistorySyncStatus.NeedSync);
+    });
   }
 
   /**
    * 获取本地记录（syncStatus === LocalOnly 或 undefined）
    */
   public async getLocalOnlyItems(): Promise<HistoryItem[]> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
-
-    return this.history.filter(
-      (item) => item.syncStatus === HistorySyncStatus.LocalOnly || item.syncStatus === undefined
-    );
+    return this.withHistory(() => {
+      return this.history.filter(
+        (item) => item.syncStatus === HistorySyncStatus.LocalOnly || item.syncStatus === undefined
+      );
+    });
   }
 
   /**
    * 获取服务器记录（isLocalFileReady === false 且 syncStatus === Synced）
    */
   public async getServerOnlyItems(): Promise<HistoryItem[]> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
-
-    return this.history.filter(
-      (item) => item.syncStatus === HistorySyncStatus.Synced && !isLocalFileReady(item)
-    );
+    return this.withHistory(() => {
+      return this.history.filter(
+        (item) => item.syncStatus === HistorySyncStatus.Synced && !isLocalFileReady(item)
+      );
+    });
   }
 
   /**
    * 增加使用次数
    */
   public async incrementUseCount(profileHash: string): Promise<void> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
+    return this.withHistory(async () => {
+      const index = this.history.findIndex(
+        (item) => item.profileHash.toLowerCase() === profileHash.toLowerCase()
+      );
 
-    const index = this.history.findIndex(
-      (item) => item.profileHash.toLowerCase() === profileHash.toLowerCase()
-    );
-
-    if (index >= 0) {
-      const item = this.history[index];
-      item.useCount = (item.useCount || 0) + 1;
-      await this.saveHistory();
-    }
+      if (index >= 0) {
+        const item = this.history[index];
+        item.useCount = (item.useCount || 0) + 1;
+        await this.saveHistory();
+      }
+    });
   }
 
   /**
    * 获取历史记录数量（排除软删除）
    */
   public async getCount(): Promise<number> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
-
-    return this.history.filter((item) => !item.isDeleted).length;
+    return this.withHistory(() => {
+      return this.history.filter((item) => !item.isDeleted).length;
+    });
   }
 
   /**
@@ -1124,106 +1095,103 @@ export class HistoryStorage {
     localOnly: number;
     serverOnly: number;
   }> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
+    return this.withHistory(() => {
+      const stats = {
+        total: this.history.length,
+        byType: {} as Record<string, number>,
+        totalSize: 0,
+        starred: 0,
+        synced: 0,
+        pinned: 0,
+        localOnly: 0,
+        serverOnly: 0,
+      };
 
-    const stats = {
-      total: this.history.length,
-      byType: {} as Record<string, number>,
-      totalSize: 0,
-      starred: 0,
-      synced: 0,
-      pinned: 0,
-      localOnly: 0,
-      serverOnly: 0,
-    };
+      this.history.forEach((item) => {
+        // 按类型统计
+        stats.byType[item.type] = (stats.byType[item.type] || 0) + 1;
 
-    this.history.forEach((item) => {
-      // 按类型统计
-      stats.byType[item.type] = (stats.byType[item.type] || 0) + 1;
+        // 总大小
+        if (item.size) {
+          stats.totalSize += item.size;
+        }
 
-      // 总大小
-      if (item.size) {
-        stats.totalSize += item.size;
-      }
+        // 标记数
+        if (item.starred) {
+          stats.starred++;
+        }
 
-      // 标记数
-      if (item.starred) {
-        stats.starred++;
-      }
+        // 已同步数
+        if (item.synced) {
+          stats.synced++;
+        }
 
-      // 已同步数
-      if (item.synced) {
-        stats.synced++;
-      }
+        // 置顶数
+        if (item.pinned) {
+          stats.pinned++;
+        }
 
-      // 置顶数
-      if (item.pinned) {
-        stats.pinned++;
-      }
+        // 本地记录数
+        if (item.syncStatus === HistorySyncStatus.LocalOnly || item.syncStatus === undefined) {
+          stats.localOnly++;
+        }
 
-      // 本地记录数
-      if (item.syncStatus === HistorySyncStatus.LocalOnly || item.syncStatus === undefined) {
-        stats.localOnly++;
-      }
+        // 仅服务器记录数
+        if (item.syncStatus === HistorySyncStatus.Synced && !isLocalFileReady(item)) {
+          stats.serverOnly++;
+        }
+      });
 
-      // 仅服务器记录数
-      if (item.syncStatus === HistorySyncStatus.Synced && !isLocalFileReady(item)) {
-        stats.serverOnly++;
-      }
+      return stats;
     });
-
-    return stats;
   }
 
   /**
    * 清空历史记录
    */
   public async clear(): Promise<void> {
-    await this.initialize();
-    // 清空内存中的历史记录
-    this.history = [];
-    // 空库也必须持久化，避免重启后重新导入保留的旧版数据。
-    await this.saveHistory(null);
+    return this.withHistory(async () => {
+      // 清空内存中的历史记录
+      this.history = [];
+      // 空库也必须持久化，避免重启后重新导入保留的旧版数据。
+      await this.saveHistory(null);
 
-    // 删除历史记录文件夹下的所有文件
-    try {
-      await initFileStorage();
+      // 删除历史记录文件夹下的所有文件
+      try {
+        await initFileStorage();
 
-      if (HISTORY_BASE_DIR.exists) {
-        const entries = HISTORY_BASE_DIR.list();
-        for (const entry of entries) {
-          try {
-            entry.delete();
-          } catch (error) {
-            console.error('[HistoryStorage] Failed to delete history entry:', error);
+        if (HISTORY_BASE_DIR.exists) {
+          const entries = HISTORY_BASE_DIR.list();
+          for (const entry of entries) {
+            try {
+              entry.delete();
+            } catch (error) {
+              console.error('[HistoryStorage] Failed to delete history entry:', error);
+            }
           }
+          console.log('[HistoryStorage] History files cleared');
         }
-        console.log('[HistoryStorage] History files cleared');
+      } catch (error) {
+        console.error('[HistoryStorage] Failed to clear history files:', error);
       }
-    } catch (error) {
-      console.error('[HistoryStorage] Failed to clear history files:', error);
-    }
+    });
   }
 
   /**
    * 清空旧记录（保留最近的 N 条）
    */
   public async cleanOldItems(keepCount: number = 100): Promise<number> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
+    return this.withHistory(async () => {
+      const originalCount = this.history.length;
 
-    const originalCount = this.history.length;
+      if (originalCount > keepCount) {
+        this.history = this.history.slice(0, keepCount);
+        await this.saveHistory();
+        return originalCount - keepCount;
+      }
 
-    if (originalCount > keepCount) {
-      this.history = this.history.slice(0, keepCount);
-      await this.saveHistory();
-      return originalCount - keepCount;
-    }
-
-    return 0;
+      return 0;
+    });
   }
 
   /**
@@ -1242,10 +1210,10 @@ export class HistoryStorage {
    * @returns 删除的记录数量
    */
   public async cleanupByCount(maxCount: number = this.maxHistorySize): Promise<number> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
+    return this.withHistory(() => this.cleanupByCountLocked(maxCount));
+  }
 
+  private async cleanupByCountLocked(maxCount: number): Promise<number> {
     console.log(
       `[HistoryStorage] cleanupByCount called: maxCount=${maxCount}, current maxHistorySize=${this.maxHistorySize}`
     );
@@ -1301,56 +1269,85 @@ export class HistoryStorage {
     return toDeleteCount;
   }
 
+  /** 将可用的历史记录转为本地记录，并按当前数量限制清理。 */
+  public convertToLocalRecords(signal?: AbortSignal): Promise<void> {
+    return this.withHistory(async () => {
+      const remoteOnly = this.history.filter((item) => !item.isDeleted && !isLocalFileReady(item));
+      if (remoteOnly.length > 0) {
+        await this.physicalDeleteItemsLocked(remoteOnly.map((item) => item.profileHash));
+      }
+      if (signal?.aborted) {
+        throw abortError();
+      }
+
+      const updated: HistoryItem[] = [];
+      this.history = this.history.map((item) => {
+        if (item.isDeleted || item.syncStatus === HistorySyncStatus.LocalOnly) {
+          return item;
+        }
+        const local = { ...item, syncStatus: HistorySyncStatus.LocalOnly };
+        updated.push(local);
+        return local;
+      });
+      if (updated.length > 0) {
+        await this.saveHistory();
+        this.notifyChangeBatch(updated, 'update');
+      }
+      if (signal?.aborted) {
+        throw abortError();
+      }
+      await this.cleanupByCountLocked(this.maxHistorySize);
+    }, signal);
+  }
+
   /**
    * 清理孤儿数据（文件存在但记录不存在的数据）
    */
   public async cleanupOrphanedData(): Promise<number> {
-    if (!this.initialized) {
-      await this.initialize();
-    }
+    return this.withHistory(async () => {
+      let cleanedCount = 0;
 
-    let cleanedCount = 0;
+      try {
+        await initFileStorage();
 
-    try {
-      await initFileStorage();
+        if (!HISTORY_BASE_DIR.exists) {
+          return 0;
+        }
 
-      if (!HISTORY_BASE_DIR.exists) {
-        return 0;
-      }
+        const validProfileHashes = new Set(
+          this.history.map((item) => item.profileHash.toLowerCase())
+        );
 
-      const validProfileHashes = new Set(
-        this.history.map((item) => item.profileHash.toLowerCase())
-      );
+        const typeDirs = HISTORY_BASE_DIR.list();
+        for (const typeDir of typeDirs) {
+          if (!('isDirectory' in typeDir) || !typeDir.isDirectory) continue;
 
-      const typeDirs = HISTORY_BASE_DIR.list();
-      for (const typeDir of typeDirs) {
-        if (!('isDirectory' in typeDir) || !typeDir.isDirectory) continue;
+          const hashDirs = (typeDir as Directory).list();
+          for (const hashDir of hashDirs) {
+            if (!('isDirectory' in hashDir) || !hashDir.isDirectory) continue;
 
-        const hashDirs = (typeDir as Directory).list();
-        for (const hashDir of hashDirs) {
-          if (!('isDirectory' in hashDir) || !hashDir.isDirectory) continue;
-
-          const hashFromDir = (hashDir as Directory).name?.toLowerCase();
-          if (hashFromDir && !validProfileHashes.has(hashFromDir)) {
-            try {
-              (hashDir as Directory).delete();
-              cleanedCount++;
-              console.log(`[HistoryStorage] Cleaned orphaned directory: ${hashDir.uri}`);
-            } catch (error) {
-              console.error('[HistoryStorage] Failed to delete orphaned directory:', error);
+            const hashFromDir = (hashDir as Directory).name?.toLowerCase();
+            if (hashFromDir && !validProfileHashes.has(hashFromDir)) {
+              try {
+                (hashDir as Directory).delete();
+                cleanedCount++;
+                console.log(`[HistoryStorage] Cleaned orphaned directory: ${hashDir.uri}`);
+              } catch (error) {
+                console.error('[HistoryStorage] Failed to delete orphaned directory:', error);
+              }
             }
           }
         }
+
+        if (cleanedCount > 0) {
+          console.log(`[HistoryStorage] Cleaned ${cleanedCount} orphaned data directories`);
+        }
+      } catch (error) {
+        console.error('[HistoryStorage] Failed to cleanup orphaned data:', error);
       }
 
-      if (cleanedCount > 0) {
-        console.log(`[HistoryStorage] Cleaned ${cleanedCount} orphaned data directories`);
-      }
-    } catch (error) {
-      console.error('[HistoryStorage] Failed to cleanup orphaned data:', error);
-    }
-
-    return cleanedCount;
+      return cleanedCount;
+    });
   }
 }
 

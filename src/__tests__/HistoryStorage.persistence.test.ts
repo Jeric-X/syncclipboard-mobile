@@ -218,3 +218,126 @@ test('image local hash survives add/update merging and restart', async () => {
   await storage.addItems([{ ...image, localClipboardHash: 'updated-bytes' }]);
   expect((await restart().getItem('image'))?.localClipboardHash).toBe('updated-bytes');
 });
+
+test.each([
+  {
+    name: '批量更新同步状态',
+    organize: (storage: HistoryStorage) =>
+      storage.updateItems([
+        { profileHash: 'shared', updates: { syncStatus: HistorySyncStatus.LocalOnly } },
+      ]),
+  },
+  {
+    name: '整理为本地记录',
+    organize: (storage: HistoryStorage) => storage.convertToLocalRecords(),
+  },
+])('$name 写盘期间的读取和收藏等待提交，收藏在重启后保留', async ({ organize }) => {
+  const database = new HistoryDatabase(async () => connection);
+  const storage = new HistoryStorage(database);
+  await storage.addItem(item('shared'));
+  let writing!: () => void;
+  const started = new Promise<void>((resolve) => {
+    writing = resolve;
+  });
+  let resume!: () => void;
+  const paused = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const save = database.save.bind(database);
+  const writes = jest.spyOn(database, 'save').mockImplementationOnce(async (...args) => {
+    writing();
+    await paused;
+    await save(...args);
+  });
+
+  const organizing = organize(storage);
+  await started;
+  const read = jest.fn();
+  const reading = storage.getStats().then(read);
+  const editing = storage.toggleStar('shared');
+  try {
+    await jest.advanceTimersByTimeAsync(0);
+    expect(read).not.toHaveBeenCalled();
+    expect(writes).toHaveBeenCalledTimes(1);
+  } finally {
+    resume();
+    await Promise.all([organizing, reading, editing]);
+  }
+  expect(read).toHaveBeenCalledWith(expect.objectContaining({ starred: 0 }));
+  expect(await restart().getItem('shared')).toMatchObject({
+    starred: true,
+    syncStatus: HistorySyncStatus.LocalOnly,
+  });
+});
+
+test('整理跳过已同步的软删除记录，保留收藏并清理未下载和超限记录', async () => {
+  const storage = restart();
+  const records = Array.from({ length: 12 }, (_, i) => ({ ...item(String(i)), timestamp: i + 1 }));
+  await storage.addItems([
+    ...records,
+    { ...item('starred'), starred: true },
+    { ...item('deleted'), isDeleted: true },
+    { ...item('remote'), type: 'File', hasData: true },
+  ]);
+  storage.setMaxHistorySize(10);
+  await storage.convertToLocalRecords();
+  const saved = restart();
+  expect(await saved.getCount()).toBe(11);
+  expect(await saved.getItem('0')).toBeNull();
+  expect(await saved.getItem('1')).toBeNull();
+  expect(await saved.getItem('remote')).toBeNull();
+  expect(await saved.getItem('starred')).toMatchObject({
+    starred: true,
+    syncStatus: HistorySyncStatus.LocalOnly,
+  });
+  expect(await saved.getItem('deleted')).toMatchObject({
+    isDeleted: true,
+    syncStatus: HistorySyncStatus.Synced,
+  });
+});
+
+test('整理写盘失败时，等待中的收藏从上一次提交恢复并保存', async () => {
+  const database = new HistoryDatabase(async () => connection);
+  const storage = new HistoryStorage(database);
+  await storage.addItem(item('edit'));
+  jest.spyOn(database, 'save').mockRejectedValueOnce(new Error('disk full'));
+  const organizing = storage.convertToLocalRecords();
+  const editing = storage.toggleStar('edit');
+  await expect(organizing).rejects.toThrow('disk full');
+  await expect(editing).resolves.toBe(true);
+  expect(await restart().getItem('edit')).toMatchObject({
+    starred: true,
+    syncStatus: HistorySyncStatus.NeedSync,
+  });
+});
+
+test('整理在更新落盘时被取消，保留尚未按数量清理的记录', async () => {
+  const database = new HistoryDatabase(async () => connection);
+  const storage = new HistoryStorage(database);
+  await storage.addItems(Array.from({ length: 12 }, (_, i) => item(String(i))));
+  storage.setMaxHistorySize(10);
+  const controller = new AbortController();
+  const save = database.save.bind(database);
+  jest.spyOn(database, 'save').mockImplementationOnce(async (...args) => {
+    await save(...args);
+    controller.abort();
+  });
+  await expect(storage.convertToLocalRecords(controller.signal)).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  expect(await restart().getCount()).toBe(12);
+});
+
+test('多条过期软删除在同一次写盘中清理', async () => {
+  const database = new HistoryDatabase(async () => connection);
+  const storage = new HistoryStorage(database);
+  await storage.addItems([
+    { ...item('a'), isDeleted: true, lastModified: 100 },
+    { ...item('b'), isDeleted: true, lastModified: 200 },
+    { ...item('recent'), isDeleted: true, lastModified: Date.now() },
+  ]);
+  const saves = jest.spyOn(database, 'save');
+  expect(await storage.cleanupExpiredSoftDeletes()).toBe(2);
+  expect(saves).toHaveBeenCalledTimes(1);
+  expect(await restart().getAllItemsIncludingDeleted()).toMatchObject([{ profileHash: 'recent' }]);
+});
