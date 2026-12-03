@@ -11,6 +11,8 @@ import { createStableId } from '../utils/id';
 import { ConfigModule, ConfigModuleUpdates, pickModuleUpdates } from '../types/configModules';
 import type { NetworkAutoSwitchUpdate } from '../types/networkAutoSwitch';
 
+type ConfigSavedListener = (current: AppConfig, previous: AppConfig) => void;
+
 function createDefaultConfig(): AppConfig {
   return migrateAppConfig(DEFAULT_APP_CONFIG, DEFAULT_APP_CONFIG);
 }
@@ -25,12 +27,12 @@ export class ConfigStorage {
   private initializing: Promise<void> | null = null;
   private updates: Promise<void> = Promise.resolve();
 
-  private readonly serverChangeListeners = new Set<() => void>();
+  private readonly listeners = new Set<ConfigSavedListener>();
 
-  /** 活动服务器切换成功时通知订阅者。 */
-  subscribeActiveServerChange(listener: () => void): () => void {
-    this.serverChangeListeners.add(listener);
-    return () => this.serverChangeListeners.delete(listener);
+  /** 成功保存后按写入顺序通知订阅者。 */
+  subscribeToWrites(listener: ConfigSavedListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
   }
 
   private constructor() {}
@@ -157,9 +159,12 @@ export class ConfigStorage {
         const next = build(previous);
         await this.saveConfig(next);
         this.config = next;
-        const previousId = previous.servers[previous.activeServerIndex]?.id;
-        if (previousId !== next.servers[next.activeServerIndex]?.id) {
-          this.serverChangeListeners.forEach((notify) => notify());
+        for (const listener of this.listeners) {
+          try {
+            listener({ ...next }, { ...previous });
+          } catch (error) {
+            console.error('[ConfigStorage] Config change listener failed:', error);
+          }
         }
       });
     this.updates = operation;

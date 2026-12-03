@@ -28,6 +28,16 @@ class ConfigServiceClass {
     return () => this._listeners.delete(listener);
   }
 
+  /** 当前选中的服务器 ID 变化时通知订阅者。 */
+  subscribeActiveServerChange(listener: () => void): () => void {
+    return configStorage.subscribeToWrites((current, previous) => {
+      const previousId = previous.servers[previous.activeServerIndex]?.id;
+      if (previousId !== current.servers[current.activeServerIndex]?.id) {
+        listener();
+      }
+    });
+  }
+
   private _emit(config: AppConfig): void {
     this._listeners.forEach((l) => l(config));
   }

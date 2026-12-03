@@ -1,4 +1,4 @@
-import { configStorage } from '../../storage/ConfigStorage';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { ClipboardContent } from '../../types/clipboard';
 import type { ProgressDetail } from '../../types/progress';
 
@@ -23,13 +23,6 @@ jest.mock('../../services/client/ClientService', () => ({
     downloadData: mockDownloadData,
     setRemoteClipboard: mockSetRemoteClipboard,
   }),
-}));
-
-jest.mock('../../services/ConfigService', () => ({
-  configService: {
-    getActiveServer: jest.fn(),
-    getConfig: jest.fn(),
-  },
 }));
 
 jest.mock('../../services/NetworkAutoSwitchService', () => ({
@@ -89,6 +82,18 @@ import { DEFAULT_APP_CONFIG } from '../../types/storage';
 import { configService } from '../../services/ConfigService';
 import { networkAutoSwitchService } from '../../services/NetworkAutoSwitchService';
 
+async function configureTwoServers() {
+  await configService.importConfig(
+    JSON.stringify({
+      servers: [
+        { id: 'a', type: 'webdav', url: 'https://a.example' },
+        { id: 'b', type: 'webdav', url: 'https://b.example' },
+      ],
+      activeServerIndex: 0,
+    })
+  );
+}
+
 describe('setRemoteClipboard', () => {
   const localContent: ClipboardContent = {
     type: 'Text',
@@ -99,7 +104,7 @@ describe('setRemoteClipboard', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    (configService.getActiveServer as jest.Mock).mockResolvedValue({
+    jest.spyOn(configService, 'getActiveServer').mockResolvedValue({
       id: 'home',
       type: 'syncclipboard',
       url: 'https://home.example',
@@ -107,9 +112,7 @@ describe('setRemoteClipboard', () => {
   });
 
   it('切服只取消正在进行的上传，新上传可正常完成', async () => {
-    const a = await configStorage.addServer({ id: 'a', type: 'webdav', url: 'https://a.example' });
-    const b = await configStorage.addServer({ id: 'b', type: 'webdav', url: 'https://b.example' });
-    await configStorage.setActiveServer(a);
+    await configureTwoServers();
     const started = deferred<AbortSignal>();
     const finish = deferred<void>();
     mockSetRemoteClipboard.mockImplementationOnce((_content, _progress, signal) => {
@@ -118,10 +121,13 @@ describe('setRemoteClipboard', () => {
     });
     const upload = setRemoteClipboard(localContent, new AbortController().signal);
     const signal = await started.promise;
-    await configStorage.setActiveServerById('a');
+    await configService.setActiveServerById('a');
+    expect(signal.aborted).toBe(false);
+    jest.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error('save failed'));
+    await expect(configService.setActiveServer(1)).rejects.toThrow('save failed');
     expect(signal.aborted).toBe(false);
     const cancelled = expect(upload).rejects.toMatchObject({ name: 'AbortError' });
-    await configStorage.setActiveServer(b);
+    await configService.setActiveServer(1);
     expect(signal.aborted).toBe(true);
     finish.resolve();
     await cancelled;
@@ -159,9 +165,7 @@ describe('downloadRemoteClipboard', () => {
   });
 
   it('切服取消首页和快捷入口共用的下载，允许重新下载相同附件', async () => {
-    const a = await configStorage.addServer({ type: 'webdav', url: 'https://download-a.example' });
-    const b = await configStorage.addServer({ type: 'webdav', url: 'https://download-b.example' });
-    await configStorage.setActiveServer(a);
+    await configureTwoServers();
     const started = deferred<AbortSignal>();
     const finish = deferred<ClipboardContent>();
     mockDownloadData.mockImplementationOnce((_content, _progress, signal) => {
@@ -173,10 +177,10 @@ describe('downloadRemoteClipboard', () => {
     const quick = setLocalClipboardFromRemote(undefined, undefined, remoteContent);
     const results = Promise.allSettled([home, quick]);
     try {
-      await configStorage.setActiveServer(a);
+      await configService.setActiveServer(0);
       expect(signal.aborted).toBe(false);
       expect(mockDownloadData).toHaveBeenCalledTimes(1);
-      await configStorage.setActiveServer(b);
+      await configService.setActiveServer(1);
       expect(signal.aborted).toBe(true);
       await expect(results).resolves.toEqual([
         { status: 'fulfilled', value: null },
@@ -233,7 +237,7 @@ describe('当前剪贴板下载被新内容取代', () => {
     handler.resetHashes();
     remoteClipboardMonitor.setLastContentHash(null);
     jest.spyOn(startupClock, 'getStartupElapsedMs').mockReturnValue(3000);
-    jest.mocked(configService.getActiveServer).mockResolvedValue({
+    jest.spyOn(configService, 'getActiveServer').mockResolvedValue({
       id: 'server',
       type: 'syncclipboard',
       url: 'https://example.com',
@@ -346,7 +350,7 @@ describe('当前剪贴板下载被新内容取代', () => {
     '%s 后加入同一下载也能取消底层传输',
     async (joined) => {
       jest
-        .mocked(configService.getConfig)
+        .spyOn(configService, 'getConfig')
         .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
       const started = deferred<AbortSignal>();
       const finished = deferred<ClipboardContent>();
@@ -385,7 +389,7 @@ describe('当前剪贴板下载被新内容取代', () => {
   it('启动时连续收到两个不同文本，只复制第二个', async () => {
     jest.spyOn(startupClock, 'getStartupElapsedMs').mockReturnValue(500);
     jest
-      .mocked(configService.getConfig)
+      .spyOn(configService, 'getConfig')
       .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
     const first = handler.processRemoteClipboardContent({
       ...text,
@@ -400,7 +404,7 @@ describe('当前剪贴板下载被新内容取代', () => {
 
   it('A 的历史写完后跳过 B，最后复制 C', async () => {
     jest
-      .mocked(configService.getConfig)
+      .spyOn(configService, 'getConfig')
       .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
     const started = deferred<void>();
     const release = deferred<void>();
@@ -443,7 +447,7 @@ describe('当前剪贴板下载被新内容取代', () => {
 
   it('已开始写剪贴板的旧操作先收尾，新文本最后写入', async () => {
     jest
-      .mocked(configService.getConfig)
+      .spyOn(configService, 'getConfig')
       .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
     handler.setLastLocalProfileHash(text.profileHash!);
     const started = deferred<void>();
