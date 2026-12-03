@@ -671,18 +671,12 @@ export function HistoryScreen() {
             try {
               await syncService.cleanupRemoteHistorys(abortController.signal);
               await historyStorage.cleanupByCount(undefined, abortController.signal);
-              if (abortController.signal.aborted) {
-                throw new DOMException('Aborted', 'AbortError');
-              }
               console.log('[HistoryScreen] History reorganization completed');
               await useSettingsStore
                 .getState()
                 .updateModule('history', { needsHistoryReorganize: false });
             } catch (error) {
-              if (
-                abortController.signal.aborted ||
-                (error instanceof Error && error.name === 'AbortError')
-              ) {
+              if (abortController.signal.aborted) {
                 console.log('[HistoryScreen] History reorganization cancelled');
               } else {
                 console.error('[HistoryScreen] History reorganization failed:', error);
