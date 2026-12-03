@@ -339,7 +339,9 @@ class NativeUtilModule : Module() {
         }
 
         AsyncFunction("cancelJob") { jobId: String ->
-            cancelFlags[jobId]?.set(true)
+            cancelFlags[jobId]?.let { flag ->
+                synchronized(flag) { flag.set(true) }
+            }
             transfers.cancel(jobId)
         }
 
@@ -832,23 +834,27 @@ class NativeUtilModule : Module() {
             pendingJobs[jobId] = future
 
             executor.submit {
-                var partialFile: File? = null
+                var staging: DownloadStaging? = null
                 try {
                     val path = resolveFilePath(fileUri)
-                    val file = File(path)
+                    val file = File(path).absoluteFile
                     val parentDir = file.parentFile
 
                     if (parentDir != null && !parentDir.exists()) {
                         parentDir.mkdirs()
                     }
 
+                    val context = checkNotNull(appContext.reactContext)
+                    val download = DownloadStaging.create(context, file, jobId)
+                    staging = download
                     transfers.execute(jobId, url, headers, "GET", null, cancelFlag).use { response ->
                         requireSuccess(response)
                         val body = checkNotNull(response.body)
                         val input = body.byteStream()
-                        if (cancelFlag.get()) throw CancelledException()
-                        file.outputStream().use { output ->
-                            partialFile = file
+                        if (cancelFlag.get()) {
+                            throw CancelledException()
+                        }
+                        download.file.outputStream().use { output ->
                             val buffer = ByteArray(UPLOAD_BUFFER_SIZE)
                             var read: Int
                             var bytesRead = 0L
@@ -889,10 +895,10 @@ class NativeUtilModule : Module() {
                         }
                     }
 
-                    if (cancelFlag.get()) throw CancelledException()
+                    download.publish(cancelFlag)
                     future.complete("success")
                 } catch (e: Exception) {
-                    if (cancelFlag.get()) partialFile?.delete()
+                    staging?.discard()
                     future.complete(when {
                         cancelFlag.get() -> CancelledException()
                         e is HttpErrorException -> e
