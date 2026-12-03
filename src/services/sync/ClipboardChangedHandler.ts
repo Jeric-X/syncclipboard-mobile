@@ -86,16 +86,19 @@ class ClipboardChangedHandler {
   }
 
   async processRemoteClipboardContent(content: ClipboardContent): Promise<void> {
-    const key =
+    const remoteHashOrText =
       content.type === 'Text' && !content.hasData
         ? content.text
         : content.profileHash || content.text;
     const displayed = clipboardSyncState.getState().remoteContent;
-    if (this.lastRemoteProfileHash === key && (!displayed || isSameDownload(content, displayed))) {
+    if (
+      this.lastRemoteProfileHash === remoteHashOrText &&
+      (!displayed || isSameDownload(content, displayed))
+    ) {
       return;
     }
     const isStartupBaseline = shouldUseStartupBaseline(this.lastRemoteProfileHash, 'remote');
-    this.lastRemoteProfileHash = key;
+    this.lastRemoteProfileHash = remoteHashOrText;
     await this.remoteClipboardProcessingTask.run((signal) =>
       this.handleRemoteContent(content, signal, isStartupBaseline)
     );
