@@ -676,6 +676,7 @@ const en: DeepString<typeof zh> = {
 
   // --- 错误 ---
   error: {
+    remoteClipboardChanged: 'Download canceled because the remote clipboard changed.',
     configureServerFirst: 'Please configure server in settings first',
     cannotReadFullText: 'Cannot read full text',
     parseShareFailed: 'Failed to parse shared content: {{message}}',

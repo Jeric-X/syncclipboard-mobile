@@ -229,6 +229,7 @@ export async function xxxLogic(input: InputType, deps: XxxDeps): Promise<OutputT
 
 - **Utility scope**: `src/utils/` is for broadly reusable, feature-independent utilities. Keep service- or feature-specific helpers with their owning module. Do not split trivial logic into separate files solely for testing.
 
+- **Conditional statements**: Always use braces for newly added `if`, `else if`, and `else` bodies, even when the body contains only one statement.
 - **Linter**: ESLint v9 flat config (`eslint.config.mjs`) with TypeScript, React, React Hooks, React Native, and Prettier plugins
 - **Import aliases**: Path aliases defined in both `tsconfig.json` and `babel.config.js`: `@/` → `src/`, `@components/`, `@services/`, etc. Module aliases: `native-util`, `shortcut`, `signalr-client`, etc. point to their `src/` directories.
 - **React Native style**: `react-native-no-inline-styles: warn`, `react-native-no-color-literals: warn`

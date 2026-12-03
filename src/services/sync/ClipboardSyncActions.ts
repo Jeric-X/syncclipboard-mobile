@@ -8,6 +8,7 @@ import { remoteClipboardMonitor } from './RemoteClipboardMonitor';
 import { clipboardSyncState } from './SyncState';
 import { clipboardMonitor } from '../clipboard/ClipboardMonitor';
 import { localClipboard } from '../clipboard/LocalClipboard';
+import { abortError, SingletonTask, waitAsync } from '@/utils/async';
 import { DedupedOperation } from '@/utils/DedupedOperation';
 import { File } from 'expo-file-system';
 import i18n from '@/i18n';
@@ -21,10 +22,31 @@ function isSameContent(a: ClipboardContent, b: ClipboardContent): boolean {
   return a.fileName === b.fileName && a.fileSize === b.fileSize;
 }
 
+/** 附件缺少哈希时，区分同一段预览文字对应的内联文本和文件。 */
+export function isSameDownload(a: ClipboardContent, b: ClipboardContent): boolean {
+  // 附件哈希出现或消失时，即使同名同尺寸也要重新下载。
+  if ((a.hasData || b.hasData) && Boolean(a.profileHash) !== Boolean(b.profileHash)) {
+    return false;
+  }
+  if (a.profileHash && b.profileHash) {
+    return a.type === b.type && a.profileHash === b.profileHash;
+  }
+  return (
+    isSameContent(a, b) &&
+    a.hasData === b.hasData &&
+    (!a.hasData || (a.fileName === b.fileName && a.fileSize === b.fileSize))
+  );
+}
+
 const _uploadOp = new DedupedOperation<ClipboardContent, boolean, ProgressInfo>(isSameContent);
 const _downloadOp = new DedupedOperation<ClipboardContent, ClipboardContent | null, ProgressDetail>(
-  isSameContent
+  isSameDownload,
+  { onProgress: (info) => clipboardSyncState.setDownloadProgress(info), shareCancellation: true }
 );
+const downloadTask = new SingletonTask();
+
+// Actions 和 monitor 均为模块单例，所有下载共用这一个订阅。
+remoteClipboardMonitor.addCallback((content) => _downloadOp.abortIfDifferent(content));
 
 /**
  * 上传文件到远程剪贴板，并将内容添加到本地历史记录。
@@ -48,8 +70,6 @@ export async function setRemoteClipboard(
   }
 
   return _uploadOp.execute(content, onProgress, signal, async (sig, notify) => {
-    if (sig.aborted) throw new DOMException('Aborted', 'AbortError');
-
     const server = await configService.getActiveServer();
     if (!server) throw new Error(i18n.t('common.serverNotConfigured'));
 
@@ -90,6 +110,14 @@ export function cancelUploadLocalClipboard(): void {
   _uploadOp.abort();
 }
 
+/** 共享下载期间，远端剪贴板已换成其他内容。 */
+export class RemoteClipboardChangedError extends Error {
+  constructor() {
+    super(i18n.t('error.remoteClipboardChanged'));
+    this.name = 'RemoteClipboardChangedError';
+  }
+}
+
 /**
  * 下载远程剪贴板文件，并同步更新 UI 下载进度状态（downloadingRemote / downloadProgress）。
  * - 若与正在进行的下载内容相同，则继承（共享进度），等待完成。
@@ -103,40 +131,84 @@ export async function downloadRemoteClipboard(
   onProgress?: (info: ProgressDetail) => void,
   signal?: AbortSignal
 ): Promise<ClipboardContent | null> {
-  const actualContent = content ?? clipboardSyncState.getState().remoteContent;
+  try {
+    return await downloadCurrentContent(content, onProgress, signal);
+  } catch (error) {
+    if (error instanceof RemoteClipboardChangedError) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+async function downloadCurrentContent(
+  content?: ClipboardContent | null,
+  onProgress?: (info: ProgressDetail) => void,
+  signal?: AbortSignal
+): Promise<ClipboardContent | null> {
+  const displayedAtStart = clipboardSyncState.getState().remoteContent;
+  const actualContent = content ?? displayedAtStart;
   if (!actualContent) return null;
 
-  // 检查历史记录中是否已有该文件
-  if (actualContent.profileHash) {
-    const cachedItem = await historyService.getItem(actualContent.profileHash);
-    if (cachedItem?.fileUri) {
-      const cachedFile = new File(cachedItem.fileUri);
-      if (cachedFile.exists) {
-        const result = { ...actualContent, fileUri: cachedItem.fileUri };
+  const download = _downloadOp.execute(
+    actualContent,
+    onProgress,
+    signal,
+    async (shared, notify) => {
+      try {
+        const result = await downloadTask.run(async (token) => {
+          // 检查历史记录中是否已有该文件
+          if (actualContent.profileHash) {
+            const cachedItem = await waitAsync(
+              historyService.getItem(actualContent.profileHash),
+              token
+            );
+            if (cachedItem?.fileUri) {
+              const cachedFile = new File(cachedItem.fileUri);
+              if (cachedFile.exists) {
+                const result = { ...actualContent, fileUri: cachedItem.fileUri };
+                return result;
+              }
+            }
+          }
+          clipboardSyncState.setDownloadingRemote(true);
+          clipboardSyncState.setDownloadProgress(null);
+          try {
+            return await getClientService().downloadData(actualContent, notify, token);
+          } finally {
+            clipboardSyncState.clearDownloadState();
+          }
+        }, shared);
+        const displayed = clipboardSyncState.getState().remoteContent;
+        if (!result) {
+          throw abortError();
+        }
+        if (
+          (!displayed && !displayedAtStart) ||
+          (displayed &&
+            (isSameDownload(displayed, actualContent) || isSameDownload(displayed, result)))
+        ) {
+          clipboardSyncState.setRemoteContent(result);
+        } else if (
+          !displayed ||
+          !displayedAtStart ||
+          !isSameDownload(displayed, displayedAtStart)
+        ) {
+          throw new RemoteClipboardChangedError();
+        }
         return result;
+      } catch (error) {
+        if (_downloadOp.wasReplaced(shared)) {
+          throw new RemoteClipboardChangedError();
+        }
+        if (error instanceof Error && error.name === 'AbortError') {
+          return null;
+        }
+        throw error;
       }
     }
-  }
-
-  return _downloadOp.execute(actualContent, onProgress, signal ?? null, async (sig, notify) => {
-    clipboardSyncState.setDownloadingRemote(true);
-    clipboardSyncState.setDownloadProgress(null);
-    try {
-      const result = await getClientService().downloadData(
-        actualContent,
-        (info: ProgressDetail) => {
-          clipboardSyncState.setDownloadProgress(info);
-          notify(info);
-        },
-        sig
-      );
-      clipboardSyncState.setState({ remoteContent: result });
-
-      return result;
-    } finally {
-      clipboardSyncState.clearDownloadState();
-    }
-  });
+  );
+  return waitAsync(download, signal);
 }
 
 /**
@@ -161,7 +233,7 @@ export async function refreshMonitor(): Promise<void> {
  * @returns 远程剪贴板内容
  */
 export async function fetchRemoteClipboard(signal?: AbortSignal): Promise<ClipboardContent> {
-  return await remoteClipboardMonitor.fetchLatest(signal);
+  return waitAsync(remoteClipboardMonitor.fetchLatest(signal), signal);
 }
 
 /**
@@ -174,7 +246,7 @@ export async function setLocalClipboardFromRemote(
   signal?: AbortSignal,
   providedcontent?: ClipboardContent
 ): Promise<ClipboardContent | null> {
-  const content = providedcontent ?? (await remoteClipboardMonitor.fetchLatest(signal));
+  const content = providedcontent ?? (await fetchRemoteClipboard(signal));
 
   const needsDownload =
     content.hasData &&
@@ -183,9 +255,12 @@ export async function setLocalClipboardFromRemote(
     !content.fileUri;
 
   const finalContent = needsDownload
-    ? await downloadRemoteClipboard(content, onProgress, signal)
+    ? await downloadCurrentContent(content, onProgress, signal)
     : content;
-  if (finalContent && finalContent.type === 'Text') {
+  if (!finalContent) {
+    throw abortError('Download cancelled');
+  }
+  if (finalContent.type === 'Text') {
     await localClipboard.setClipboardContent(finalContent, true);
     // 设置刚设置到本地剪贴板的 hash，防止 ClipboardMonitor 触发自动上传
     const hash = finalContent.profileHash || finalContent.text;

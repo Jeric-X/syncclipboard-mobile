@@ -1,3 +1,5 @@
+import { subscribeToAbort } from './async';
+
 /**
  * 对异步操作进行去重：内容相同时继承前次调用，不同时取消前次调用。
  * 支持多个调用者共享同一次操作的进度回调。
@@ -7,12 +9,19 @@
  * @template TProgress 进度信息的类型
  */
 export class DedupedOperation<TContent, TResult, TProgress = never> {
+  private readonly replaced = new WeakSet<AbortSignal>();
   private _controller: AbortController | null = null;
   private _promise: Promise<TResult> | null = null;
   private _content: TContent | null = null;
   private _callbacks = new Set<(info: TProgress) => void>();
 
-  constructor(private readonly isSame: (a: TContent, b: TContent) => boolean) {}
+  constructor(
+    private readonly isSame: (a: TContent, b: TContent) => boolean,
+    private readonly options: {
+      onProgress?: (info: TProgress) => void;
+      shareCancellation?: boolean;
+    } = {}
+  ) {}
 
   /**
    * 执行操作。
@@ -30,45 +39,52 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
     externalSignal: AbortSignal | null | undefined,
     run: (signal: AbortSignal, notify: (info: TProgress) => void) => Promise<TResult>
   ): Promise<TResult> {
+    const existing = this._content && this.isSame(content, this._content) ? this._promise : null;
+    const controller = existing && this._controller ? this._controller : new AbortController();
+    const signals = !existing || this.options.shareCancellation ? [externalSignal] : [];
+    const disconnect = subscribeToAbort(signals, () => {
+      if (this._controller === controller) {
+        this.abort();
+      }
+    });
+
     // 相同内容正在运行：继承，共享进度回调，等待完成
-    if (this._promise && this._content && this.isSame(content, this._content)) {
-      if (onProgress) this._callbacks.add(onProgress);
+    if (existing) {
+      const callbacks = this._callbacks;
+      if (onProgress) {
+        callbacks.add(onProgress);
+      }
       try {
-        return await this._promise;
+        return await existing;
       } finally {
-        if (onProgress) this._callbacks.delete(onProgress);
+        disconnect();
+        if (onProgress) {
+          callbacks.delete(onProgress);
+        }
       }
     }
 
     // 不同内容：取消当前操作，重新开始
-    if (this._controller) this._controller.abort();
-    this._callbacks.clear();
-    if (onProgress) this._callbacks.add(onProgress);
+    this.abortReplaced();
+    const callbacks = new Set<(info: TProgress) => void>();
+    this._callbacks = callbacks;
+    if (this.options.onProgress) {
+      callbacks.add(this.options.onProgress);
+    }
+    if (onProgress) {
+      callbacks.add(onProgress);
+    }
 
-    const controller = new AbortController();
     this._controller = controller;
     this._content = content;
-
-    // 转发外部取消信号
-    let onExternalAbort: (() => void) | undefined;
-    if (externalSignal) {
-      onExternalAbort = () => controller.abort(externalSignal.reason);
-      if (externalSignal.aborted) {
-        controller.abort(externalSignal.reason);
-      } else {
-        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
-      }
-    }
 
     this._promise = (async () => {
       try {
         return await run(controller.signal, (info: TProgress) => {
-          this._callbacks.forEach((cb) => cb(info));
+          callbacks.forEach((cb) => cb(info));
         });
       } finally {
-        if (onExternalAbort && externalSignal) {
-          externalSignal.removeEventListener('abort', onExternalAbort);
-        }
+        disconnect();
         if (this._controller === controller) {
           this._controller = null;
           this._content = null;
@@ -81,8 +97,38 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
     return this._promise;
   }
 
+  /** 同一项可补全内容信息，不同项取消当前操作。 */
+  abortIfDifferent(content: TContent): void {
+    if (this._content === null) {
+      return;
+    }
+    if (this.isSame(content, this._content)) {
+      this._content = content;
+    } else {
+      this.abortReplaced();
+    }
+  }
+
+  /** 此次操作是否因内容被替换而取消。RN 的 AbortSignal 不一定保留 reason。 */
+  wasReplaced(signal: AbortSignal): boolean {
+    return this.replaced.has(signal);
+  }
+
+  private abortReplaced(): void {
+    const signal = this._controller?.signal;
+    if (signal) {
+      this.replaced.add(signal);
+    }
+    this.abort();
+  }
+
   /** 取消当前正在进行的操作（如有） */
   abort(): void {
-    this._controller?.abort();
+    const controller = this._controller;
+    this._controller = null;
+    this._content = null;
+    this._promise = null;
+    this._callbacks.clear();
+    controller?.abort();
   }
 }

@@ -238,7 +238,7 @@ describe('远程图片自动复制', () => {
 
     await handler.processRemoteClipboardContent({ ...image });
 
-    expect(downloadRemoteClipboard).toHaveBeenCalledWith(image);
+    expect(downloadRemoteClipboard).toHaveBeenCalledWith(image, undefined, expect.any(AbortSignal));
     expect(clipboardSyncState.setRemoteContent).toHaveBeenCalledWith(downloadedImage);
     expect(localClipboard.setClipboardContent).not.toHaveBeenCalled();
 
