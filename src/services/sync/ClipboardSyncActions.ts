@@ -1,3 +1,5 @@
+import type { ServerConfig } from '@/types/api';
+import { sameServerConnection } from '@/utils/config';
 import type { ClipboardContent } from '@/types/clipboard';
 import type { ProgressInfo } from '@/types/progress';
 import type { ProgressDetail } from '@/types/progress';
@@ -12,7 +14,7 @@ import { abortError, SingletonTask, waitAsync } from '@/utils/async';
 import { DedupedOperation } from '@/utils/DedupedOperation';
 import { File } from 'expo-file-system';
 import i18n from '@/i18n';
-import { setJustUploadedHash, setJustSetLocalHash } from './JustSetHash';
+import { clearJustUploadedHash, setJustUploadedHash, setJustSetLocalHash } from './JustSetHash';
 
 /** 比较两个 ClipboardContent 是否代表相同内容（用于去重继承判断） */
 function isSameContent(a: ClipboardContent, b: ClipboardContent): boolean {
@@ -36,6 +38,25 @@ export function isSameDownload(a: ClipboardContent, b: ClipboardContent): boolea
     a.hasData === b.hasData &&
     (!a.hasData || (a.fileName === b.fileName && a.fileSize === b.fileSize))
   );
+}
+
+// 同一附件重试时复用尚未完成的本地写入，以免读取正在复制的文件。
+const preparingAttachments = new Map<string, ReturnType<typeof historyService.addLocalContent>>();
+
+function prepareUploadHistory(content: ClipboardContent) {
+  if (!content.hasData || !content.profileHash) {
+    return historyService.addLocalContent(content);
+  }
+  const key = JSON.stringify([content.type, content.profileHash, content.fileName]);
+  const existing = preparingAttachments.get(key);
+  if (existing) {
+    return existing;
+  }
+  const pending = historyService.addLocalContent(content).finally(() => {
+    preparingAttachments.delete(key);
+  });
+  preparingAttachments.set(key, pending);
+  return pending;
 }
 
 const _uploadOp = new DedupedOperation<ClipboardContent, boolean, ProgressInfo>(isSameContent);
@@ -70,19 +91,59 @@ export async function setRemoteClipboard(
   }
 
   return _uploadOp.execute(content, onProgress, signal, async (sig, notify) => {
-    const server = await configService.getActiveServer();
-    if (!server) throw new Error(i18n.t('common.serverNotConfigured'));
-
-    await historyService.addLocalContent(content);
-
-    await getClientService().setRemoteClipboard(content, notify, sig);
-
-    // 上传完成后，更新 remoteContent
-    clipboardSyncState.setRemoteContent(content);
-
-    return true;
+    // 先订阅再读取，覆盖异步读取配置时发生切换的窗口。
+    const serverSwitch = new AbortController();
+    let observed = false;
+    let target: ServerConfig | undefined;
+    const observe = (server?: ServerConfig) => {
+      if (observed && !sameServerConnection(target, server)) {
+        serverSwitch.abort();
+        if (!sig.aborted) {
+          clearJustUploadedHash();
+          _uploadOp.abort();
+        }
+        return;
+      }
+      observed = true;
+      target = server;
+    };
+    const unsubscribe = configService.subscribe((cfg) =>
+      observe(cfg.servers[cfg.activeServerIndex])
+    );
+    try {
+      const server = await waitAsync(configService.getActiveServer(), sig);
+      observe(server ?? undefined);
+      if (sig.aborted) {
+        throw abortError();
+      }
+      if (!server) {
+        throw new Error(i18n.t('common.serverNotConfigured'));
+      }
+      await waitAsync(prepareUploadHistory(content), sig);
+      if (sig.aborted) {
+        throw abortError();
+      }
+      await waitAsync(
+        getClientService().setRemoteClipboard(content, notify, sig, server),
+        serverSwitch.signal
+      );
+      if (sig.aborted) {
+        throw abortError();
+      }
+      clipboardSyncState.setRemoteContent(content);
+      return true;
+    } catch (error) {
+      if (sig.aborted) {
+        throw abortError();
+      }
+      throw error;
+    } finally {
+      unsubscribe();
+    }
   });
 }
+
+let activeCardUpload: AbortController | undefined;
 
 /**
  * 上传内容到远程剪贴板，并同步更新本地剪贴板卡片的上传状态（uploadingClipboard）。
@@ -93,6 +154,7 @@ export async function uploadLocalClipboard(content?: ClipboardContent | null): P
   const actualContent = content ?? clipboardMonitor.getLastContent();
   if (!actualContent) return false;
   const controller = new AbortController();
+  activeCardUpload = controller;
   clipboardSyncState.setUploadingClipboard(true);
   clipboardSyncState.setUploadProgress(null);
   try {
@@ -100,8 +162,11 @@ export async function uploadLocalClipboard(content?: ClipboardContent | null): P
       clipboardSyncState.setUploadProgress(info);
     });
   } finally {
-    clipboardSyncState.setUploadingClipboard(false);
-    clipboardSyncState.setUploadProgress(null);
+    if (activeCardUpload === controller) {
+      activeCardUpload = undefined;
+      clipboardSyncState.setUploadingClipboard(false);
+      clipboardSyncState.setUploadProgress(null);
+    }
   }
 }
 

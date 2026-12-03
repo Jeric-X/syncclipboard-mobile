@@ -117,10 +117,10 @@ export async function downloadForStorage(
 
 export async function uploadForStorage(
   content: ClipboardContent,
+  apiClient: ISyncClipboardAPI,
   progress?: ProgressCallback,
   signal?: AbortSignal
 ): Promise<void> {
-  const apiClient = await getAPIClient();
   await apiClient.putContent(content, {
     signal,
     onProgress: progress
