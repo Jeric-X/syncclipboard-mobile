@@ -1056,57 +1056,6 @@ export class HistorySyncService {
     return this.syncRecordUpdate(type, hash, { isDelete: true });
   }
 
-  async cleanupRemoteHistorys(signal?: AbortSignal): Promise<void> {
-    console.log('[HistorySyncService] Cleaning up remote history records...');
-    const localItems = await this.historyStorage.getAllItemsIncludingDeleted(signal);
-
-    const toDeleteHashes: string[] = [];
-    const toMarkAsLocalOnly: string[] = [];
-
-    for (const item of localItems) {
-      if (signal?.aborted) {
-        console.log('[HistorySyncService] Cleanup aborted');
-        throw new DOMException('Aborted', 'AbortError');
-      }
-
-      if (item.isDeleted) {
-        continue;
-      }
-
-      if (!isLocalFileReady(item)) {
-        toDeleteHashes.push(item.profileHash);
-      } else if (
-        item.syncStatus === HistorySyncStatus.Synced ||
-        item.syncStatus === HistorySyncStatus.NeedSync ||
-        item.syncStatus === undefined
-      ) {
-        toMarkAsLocalOnly.push(item.profileHash);
-      }
-    }
-
-    if (toDeleteHashes.length > 0) {
-      console.log(`[HistorySyncService] Deleting ${toDeleteHashes.length} server-only records...`);
-      await this.historyStorage.physicalDeleteItems(toDeleteHashes, signal);
-    }
-
-    if (toMarkAsLocalOnly.length > 0) {
-      console.log(
-        `[HistorySyncService] Marking ${toMarkAsLocalOnly.length} records as LocalOnly...`
-      );
-      await this.historyStorage.updateItems(
-        toMarkAsLocalOnly.map((hash) => ({
-          profileHash: hash,
-          updates: { syncStatus: HistorySyncStatus.LocalOnly },
-        })),
-        signal
-      );
-    }
-
-    console.log(
-      `[HistorySyncService] Remote history cleanup completed: deleted=${toDeleteHashes.length}, marked=${toMarkAsLocalOnly.length}`
-    );
-  }
-
   async ensureInitialized(serverConfig: ServerConfig): Promise<boolean> {
     const historyAPI = createHistoryAPI(serverConfig);
 
