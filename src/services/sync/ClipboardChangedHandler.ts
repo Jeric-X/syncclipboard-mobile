@@ -135,9 +135,6 @@ class ClipboardChangedHandler {
       const addedItem = await historyService.addRemoteContent(content);
       fileUri = addedItem.fileUri;
     }
-    if (signal.aborted) {
-      return;
-    }
 
     const config = await waitAsync(configService.getConfig(), signal);
     if (fileUri && !content.fileUri) {

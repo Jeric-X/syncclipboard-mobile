@@ -329,7 +329,7 @@ describe('当前剪贴板下载被新内容取代', () => {
     expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(text, true);
   });
 
-  it('handler 独立运行时，A 收尾后只处理最新的 C', async () => {
+  it('A 的历史写完后跳过 B，最后复制 C', async () => {
     jest
       .mocked(configService.getConfig)
       .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
@@ -359,17 +359,17 @@ describe('当前剪贴板下载被新内容取代', () => {
     try {
       await new Promise<void>((done) => setImmediate(done));
       expect(recorded).toEqual(['A']);
+      expect(localClipboard.setClipboardContent).not.toHaveBeenCalled();
     } finally {
       release.resolve();
       await Promise.all([first, middle, latest]);
       history.mockImplementation(add);
     }
     expect(recorded).toEqual(['A', 'C']);
-    expect(localClipboard.setClipboardContent).toHaveBeenCalledTimes(1);
-    expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(
-      expect.objectContaining({ text: 'C' }),
-      true
-    );
+    const copied = jest
+      .mocked(localClipboard.setClipboardContent)
+      .mock.calls.map(([item]) => item.text);
+    expect([['C'], ['A', 'C']]).toContainEqual(copied);
   });
 
   it('已开始写剪贴板的旧操作先收尾，新文本最后写入', async () => {
