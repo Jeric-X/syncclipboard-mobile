@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.system.Os
 import android.webkit.MimeTypeMap
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
@@ -339,7 +340,9 @@ class NativeUtilModule : Module() {
         }
 
         AsyncFunction("cancelJob") { jobId: String ->
-            cancelFlags[jobId]?.set(true)
+            cancelFlags[jobId]?.let { flag ->
+                synchronized(flag) { flag.set(true) }
+            }
             transfers.cancel(jobId)
         }
 
@@ -832,23 +835,26 @@ class NativeUtilModule : Module() {
             pendingJobs[jobId] = future
 
             executor.submit {
-                var partialFile: File? = null
+                var staging: File? = null
                 try {
                     val path = resolveFilePath(fileUri)
-                    val file = File(path)
+                    val file = File(path).absoluteFile
                     val parentDir = file.parentFile
 
                     if (parentDir != null && !parentDir.exists()) {
                         parentDir.mkdirs()
                     }
 
+                    val temporary = File.createTempFile(".syncclipboard-download-", ".tmp", parentDir)
+                    staging = temporary
                     transfers.execute(jobId, url, headers, "GET", null, cancelFlag).use { response ->
                         requireSuccess(response)
                         val body = checkNotNull(response.body)
                         val input = body.byteStream()
-                        if (cancelFlag.get()) throw CancelledException()
-                        file.outputStream().use { output ->
-                            partialFile = file
+                        if (cancelFlag.get()) {
+                            throw CancelledException()
+                        }
+                        temporary.outputStream().use { output ->
                             val buffer = ByteArray(UPLOAD_BUFFER_SIZE)
                             var read: Int
                             var bytesRead = 0L
@@ -889,10 +895,15 @@ class NativeUtilModule : Module() {
                         }
                     }
 
-                    if (cancelFlag.get()) throw CancelledException()
+                    synchronized(cancelFlag) {
+                        if (cancelFlag.get()) {
+                            throw CancelledException()
+                        }
+                        Os.rename(temporary.path, file.path)
+                    }
                     future.complete("success")
                 } catch (e: Exception) {
-                    if (cancelFlag.get()) partialFile?.delete()
+                    runCatching { staging?.delete() }
                     future.complete(when {
                         cancelFlag.get() -> CancelledException()
                         e is HttpErrorException -> e
