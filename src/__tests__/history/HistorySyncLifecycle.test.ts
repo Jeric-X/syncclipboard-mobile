@@ -1,30 +1,31 @@
-import { getReadyHistorySyncService } from '../services/history/historySyncReadiness';
-import { historySyncTask } from '../longRunningTask/HistorySyncTask';
+import { getReadyHistorySyncService } from '@/services/history/historySyncReadiness';
+import { historySyncTask } from '@/longRunningTask/HistorySyncTask';
 import {
   getHistorySyncService,
   resetHistorySyncService,
-} from '../services/history/HistorySyncService';
-import { LongRunningTaskCoordinator } from '../longRunningTask/LongRunningTaskCoordinator';
-import type { ServerConfig } from '../types/api';
+} from '@/services/history/HistorySyncService';
+import { LongRunningTaskCoordinator } from '@/longRunningTask/LongRunningTaskCoordinator';
+import type { ServerConfig } from '@/types/api';
 
-jest.mock('../storage/HistoryStorage', () => ({
+jest.mock('@/storage/HistoryStorage', () => ({
   HistoryStorage: { getInstance: () => mockStorage },
 }));
-jest.mock('../utils/clipboard/convert', () => ({ dtoToHistoryItem: jest.fn() }));
-jest.mock('../services/history/HistoryService', () => ({
+jest.mock('@/utils/clipboard/convert', () => ({ dtoToHistoryItem: jest.fn() }));
+jest.mock('@/services/history/HistoryService', () => ({
   historyService: { addChangeCallback: jest.fn(), removeChangeCallback: jest.fn() },
 }));
-jest.mock('../storage/ConfigStorage', () => ({
+jest.mock('@/storage/ConfigStorage', () => ({
   configStorage: { getConfig: () => mockGetConfig() },
 }));
-jest.mock('../services/ConfigService', () => ({
+jest.mock('@/services/ConfigService', () => ({
   configService: {
+    subscribe: jest.fn(() => () => {}),
     getActiveServer: () => mockServer,
     getConfig: () => ({ enableHistorySync: true, servers: [mockServer], activeServerIndex: 0 }),
   },
 }));
-jest.mock('../api/history/HistoryAPIFactory', () => ({ createHistoryAPI: () => mockAPI }));
-jest.mock('../services/history/HistoryTransferQueue', () => ({
+jest.mock('@/api/history/HistoryAPIFactory', () => ({ createHistoryAPI: () => mockAPI }));
+jest.mock('@/services/history/HistoryTransferQueue', () => ({
   getHistoryTransferQueue: () => mockQueue,
 }));
 jest.mock('signalr-client', () => ({
@@ -34,8 +35,8 @@ jest.mock('signalr-client', () => ({
   }),
 }));
 
-jest.mock('../services/ServiceRuntime', () => ({ requestServiceRuntime: async () => {} }));
-jest.mock('../longRunningTask/LongRunningTaskManager', () => ({
+jest.mock('@/services/ServiceRuntime', () => ({ requestServiceRuntime: async () => {} }));
+jest.mock('@/longRunningTask/LongRunningTaskManager', () => ({
   longRunningTaskManager: { refresh: (...args: unknown[]) => mockRefresh(...args) },
 }));
 const mockRefresh = jest.fn();
@@ -107,6 +108,7 @@ test('failed history migration leaves sync uninitialized and a retry starts the 
   await expect(service.ensureInitialized(mockServer)).resolves.toBe(true);
   expect(mockQueue.start).toHaveBeenCalledTimes(1);
   expect(service.isInitialized()).toBe(true);
+  expect(mockStorage.setLastSyncTime).not.toHaveBeenCalled();
 });
 
 test('destroy during migration prevents late initialization from restarting the transfer queue', async () => {

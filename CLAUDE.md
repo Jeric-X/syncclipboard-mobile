@@ -24,7 +24,7 @@ npm run format-docs                # Prettier for JSON/Markdown
 npm run test                       # Run all Jest tests
 npm run test:watch                 # Jest watch mode
 npm run test:coverage              # Jest with coverage
-npx jest <file> --no-coverage      # Run a single test file (e.g., src/__tests__/xxx.test.ts)
+npx jest <file> --no-coverage      # Run a single test file (e.g., src/__tests__/history/HistorySyncBinding.test.ts)
 ```
 
 ## Required Validation
@@ -206,7 +206,7 @@ See `docs/bug-fix-workflow.md` for the TDD-style bug fix process:
 
 1. Reproduce & locate root cause
 2. When extraction is needed, keep feature-specific logic with its owning feature/service and use dependency injection; reserve `src/utils/` for broadly reusable utilities
-3. Write a failing test in `src/__tests__/` that asserts the **correct** behavior
+3. Write a failing test in the appropriate module directory under `src/__tests__/` that asserts the **correct** behavior
 4. Fix the extracted function so the test passes
 5. Update callers to use the fixed function
 6. Run lint + type-check
@@ -227,9 +227,12 @@ export async function xxxLogic(input: InputType, deps: XxxDeps): Promise<OutputT
 
 ## Code Style and Conventions
 
+- **Test placement**: Put new tests in the owning module’s directory under `src/__tests__/` (for example, `src/__tests__/history/`). When editing an existing test, move it into the corresponding module directory in the same change. Do not put test files directly in `src/__tests__/`.
+
 - **Utility scope**: `src/utils/` is for broadly reusable, feature-independent utilities. Keep service- or feature-specific helpers with their owning module. Do not split trivial logic into separate files solely for testing.
 
 - **Conditional statements**: Always use braces for newly added `if`, `else if`, and `else` bodies, even when the body contains only one statement.
+- Keep conditions in `if`, `else if`, loops, and ternaries simple. When a condition requires a complex expression, extract it into a named boolean or predicate function, or split the decision into successive `if` checks. Preserve evaluation order and short-circuit behavior.
 - **Linter**: ESLint v9 flat config (`eslint.config.mjs`) with TypeScript, React, React Hooks, React Native, and Prettier plugins
 - **Import aliases**: Path aliases defined in both `tsconfig.json` and `babel.config.js`: `@/` → `src/`, `@components/`, `@services/`, etc. Module aliases: `native-util`, `shortcut`, `signalr-client`, etc. point to their `src/` directories.
 - **React Native style**: `react-native-no-inline-styles: warn`, `react-native-no-color-literals: warn`

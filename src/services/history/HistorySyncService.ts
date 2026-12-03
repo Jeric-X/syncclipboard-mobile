@@ -9,10 +9,12 @@ import { dtoToHistoryItem, historyItemToDto } from '@/utils/clipboard/convert';
 import { HistoryAPINotInitializedError, SyncConflictError, RecordNotFoundError } from '@/errors';
 import { HistoryStorage } from '../../storage/HistoryStorage';
 import { HistoryItem, HistorySyncStatus, isLocalFileReady } from '@/types/clipboard';
+import type { AppConfig } from '@/types/storage';
 import { ClipboardContentType, ServerConfig } from '@/types/api';
 import { getSignalRClient, type HistoryChangedEvent } from 'signalr-client';
 import { historyService } from './HistoryService';
 import type { HistoryChangeAction } from '@/storage/HistoryStorage';
+import { configService } from '../ConfigService';
 import { configStorage } from '../../storage/ConfigStorage';
 import { getHistoryTransferQueue } from './HistoryTransferQueue';
 import { createHistoryAPI } from '../../api/history/HistoryAPIFactory';
@@ -36,10 +38,29 @@ export interface HistorySyncConfig {
   historyAPI: IHistoryAPI;
 }
 
+function sameServer(a: ServerConfig, b?: ServerConfig): boolean {
+  return (
+    !!b &&
+    a.type === b.type &&
+    a.id === b.id &&
+    a.url === b.url &&
+    a.username === b.username &&
+    a.password === b.password
+  );
+}
+
+// 短文本随历史记录自动上传。需要传文件的记录（hasData）留给用户手动上传，以节省移动流量。
+function shouldAutoUploadLocalRecord(item: HistoryItem): boolean {
+  const localOnly =
+    item.syncStatus === HistorySyncStatus.LocalOnly || item.syncStatus === undefined;
+  return localOnly && !item.hasData && !item.isDeleted;
+}
+
 export class HistorySyncService {
   private historyStorage: HistoryStorage;
   private historyAPI: IHistoryAPI | null = null;
-  private serverConfig: ServerConfig | null = null;
+  private initialServer: ServerConfig | null = null;
+  private lastBoundServer: ServerConfig | null = null;
   private lastSyncTime: number | null = null;
   private isSyncing = false;
   private syncOperation: Promise<void> | null = null;
@@ -47,9 +68,8 @@ export class HistorySyncService {
   private syncAbortController: AbortController | null = null;
   private reorganizeAbortController: AbortController | null = null;
   private progressCallbacks: Set<SyncProgressCallback> = new Set();
-  private storageChangeCallback:
-    | ((items: HistoryItem[], action: HistoryChangeAction) => void)
-    | null = null;
+  private binding: AbortController | null = null;
+  private unsubscribe?: () => void;
 
   constructor() {
     this.historyStorage = HistoryStorage.getInstance();
@@ -67,91 +87,115 @@ export class HistorySyncService {
    * 初始化同步服务
    */
   async initialize(config: HistorySyncConfig): Promise<void> {
-    const version = this.syncVersion;
-    // 迁移可能失败或耗时；存储就绪前不能发布已初始化状态或注册监听。
-    const lastSyncTime = await this.historyStorage.getLastSyncTime();
-    if (version !== this.syncVersion) return;
-
-    try {
-      this.historyAPI = config.historyAPI;
-      this.serverConfig = config.serverConfig;
-      this.lastSyncTime = lastSyncTime;
-
-      const client = getSignalRClient();
-      client.onRemoteHistoryChanged(this.handleNativeHistoryChanged);
-      this.storageChangeCallback = this.handleLocalHistoryChanged;
-      historyService.addChangeCallback(this.storageChangeCallback);
-
-      const transferQueue = getHistoryTransferQueue();
-      transferQueue.setHistoryAPI(config.historyAPI);
-      await transferQueue.start();
-    } catch (error) {
-      await this.destroy();
-      throw error;
-    }
+    await this.bind(config, false);
   }
 
-  /**
-   * 检查服务是否已初始化
-   */
   isInitialized(): boolean {
     return this.historyAPI !== null;
   }
 
-  /**
-   * 销毁同步服务
-   */
-  async destroy(): Promise<void> {
-    // 移除 SignalR 历史变化回调
-    const client = getSignalRClient();
-    client.offRemoteHistoryChanged(this.handleNativeHistoryChanged);
-
-    // 移除本地存储变更回调
-    if (this.storageChangeCallback) {
-      historyService.removeChangeCallback(this.storageChangeCallback);
-      this.storageChangeCallback = null;
-    }
-
+  /** 切服先撤销旧订阅，已开始的回调继续持有旧绑定的取消信号。 */
+  private detach(): void {
+    this.binding?.abort();
+    this.binding = null;
     this.historyAPI = null;
-    this.serverConfig = null;
     this.lastSyncTime = null;
+    this.unsubscribe?.();
+    this.unsubscribe = undefined;
     this.cancelSync();
-
-    // 停止传输队列
-    const transferQueue = getHistoryTransferQueue();
-    await transferQueue.stop();
   }
 
-  /**
-   * 切换服务器
-   */
+  async destroy(): Promise<void> {
+    this.detach();
+    await getHistoryTransferQueue().stop();
+  }
+
   async switchServer(config: HistorySyncConfig): Promise<void> {
-    // 取消当前同步
-    this.cancelSync();
+    await this.bind(config, true);
+  }
 
+  private async bind(config: HistorySyncConfig, fullSync: boolean): Promise<void> {
+    this.detach();
+    const controller = new AbortController();
+    this.binding = controller;
+    const { signal } = controller;
+    const server = { ...config.serverConfig };
+    this.initialServer ??= server;
     const version = this.syncVersion;
-
-    // 重置同步时间，触发全量同步
-    this.lastSyncTime = null;
-    await this.saveLastSyncTime();
-
-    // 更新配置
-    this.historyAPI = config.historyAPI;
-    this.serverConfig = config.serverConfig;
-
-    // 更新传输队列 API
-    const transferQueue = getHistoryTransferQueue();
-    transferQueue.setHistoryAPI(config.historyAPI);
-
-    // 生命周期只等待本地配置；旧同步退出后在后台同步最新服务器。
-    const previous = this.syncOperation;
-    void (async () => {
-      await previous?.catch(() => {});
-      if (version !== this.syncVersion || this.historyAPI !== config.historyAPI) return;
-      await this.syncAll();
-    })().catch((error) => {
-      console.error('[HistorySyncService] Background server sync failed:', error);
+    const matchesConfig = (current: AppConfig) =>
+      current.enableHistorySync && sameServer(server, current.servers[current.activeServerIndex]);
+    const unsubscribeConfig = configService.subscribe((current) => {
+      if (!matchesConfig(current)) {
+        controller.abort();
+        this.historyAPI = null;
+        this.cancelSync();
+      }
     });
+    this.unsubscribe = unsubscribeConfig;
+
+    try {
+      // 配置可能在生命周期任务读取服务器后、注册订阅前已经变化。
+      const current = await configService.getConfig();
+      if (signal.aborted) {
+        return;
+      }
+      if (!matchesConfig(current)) {
+        this.detach();
+        return;
+      }
+      if (fullSync) {
+        await this.historyStorage.setLastSyncTime(null, signal);
+      } else {
+        const lastSyncTime = await this.historyStorage.getLastSyncTime(signal);
+        if (!signal.aborted) {
+          this.lastSyncTime = lastSyncTime;
+        }
+      }
+      if (signal.aborted || this.syncVersion !== version) {
+        return;
+      }
+      this.lastBoundServer = server;
+      this.historyAPI = config.historyAPI;
+      const client = getSignalRClient();
+      const onRemote = (event: HistoryChangedEvent) => {
+        return this.handleNativeHistoryChanged(event, signal).catch((error) => {
+          if (!signal.aborted) {
+            console.error('[HistorySyncService] Remote history change failed:', error);
+          }
+        });
+      };
+      const onLocal = (items: HistoryItem[], action: HistoryChangeAction) =>
+        this.handleLocalHistoryChanged(items, action, signal);
+      client.onRemoteHistoryChanged(onRemote);
+      historyService.addChangeCallback(onLocal);
+      this.unsubscribe = () => {
+        unsubscribeConfig();
+        client.offRemoteHistoryChanged(onRemote);
+        historyService.removeChangeCallback(onLocal);
+      };
+
+      const queue = getHistoryTransferQueue();
+      queue.setHistoryAPI(config.historyAPI);
+      await queue.start();
+      if (fullSync) {
+        // 先让旧的全量同步退出，配置刷新无需等待网络。
+        const previous = this.syncOperation;
+        void (async () => {
+          await previous?.catch(() => {});
+          if (!signal.aborted && this.syncVersion === version) {
+            await this.syncAll();
+          }
+        })().catch((error) => {
+          console.error('[HistorySyncService] Background server sync failed:', error);
+        });
+      }
+    } catch (error) {
+      if (signal.aborted) {
+        return;
+      }
+      await this.destroy();
+      throw error;
+    }
   }
 
   /**
@@ -349,11 +393,11 @@ export class HistorySyncService {
   /**
    * 校验服务器时间
    */
-  private async validateServerTime(_signal: AbortSignal): Promise<void> {
+  private async validateServerTime(signal: AbortSignal): Promise<void> {
     if (!this.historyAPI) return;
 
     try {
-      const serverTime = await this.historyAPI.getServerTime?.();
+      const serverTime = await this.historyAPI.getServerTime?.(signal);
       if (serverTime) {
         const localTime = new Date();
         const diff = Math.abs(localTime.getTime() - serverTime.getTime());
@@ -427,135 +471,21 @@ export class HistorySyncService {
    */
   private async mergeRemoteRecords(
     remoteRecords: HistoryRecordDto[],
-    signal: AbortSignal
+    signal: AbortSignal,
+    sent?: HistoryItem
   ): Promise<void> {
-    // 先收集所有需要添加和更新的记录
-    const itemsToAdd: HistoryItem[] = [];
-    const itemsToUpdate: { profileHash: string; updates: Partial<HistoryItem> }[] = [];
-    // 收集需要删除本地文件的记录（用于后续清空 fileUri）
-    const hashesToDeleteFiles = new Set<string>();
-
-    // 统计计数
-    let remoteAddedCount = 0;
-    let remoteUpdatedCount = 0;
-    let localUpdatedCount = 0;
-
-    const localItems = await this.historyStorage.getAllItemsIncludingDeleted(signal);
-    const localMap = new Map<string, HistoryItem>();
-
-    for (const item of localItems) {
-      localMap.set(item.profileHash.toLowerCase(), item);
-    }
-
-    let processed = 0;
-    for (const remoteRecord of remoteRecords) {
-      if (signal.aborted) {
-        throw new DOMException('Aborted', 'AbortError');
+    const records = remoteRecords.map((dto) => {
+      const record = dtoToHistoryItem(dto);
+      if (!Number.isFinite(record.timestamp)) {
+        record.timestamp = Date.now();
       }
-
-      const localItem = localMap.get(remoteRecord.hash.toLowerCase());
-
-      if (!localItem) {
-        // 本地不存在，收集待添加（跳过已删除的记录）
-        if (!remoteRecord.isDeleted) {
-          itemsToAdd.push(dtoToHistoryItem(remoteRecord));
-          remoteAddedCount++;
-        }
-      } else {
-        // 本地存在，检查是否需要更新
-        const remoteVersion = remoteRecord.version || 0;
-        const localVersion = localItem.version || 0;
-        const remoteModified = remoteRecord.lastModified
-          ? new Date(remoteRecord.lastModified).getTime()
-          : 0;
-        const localModified = localItem.lastModified || 0;
-
-        const TIME_THRESHOLD_MS = 5 * 60 * 1000; // 5 分钟
-        const timeDiff = Math.abs(remoteModified - localModified);
-
-        let shouldUpdateFromRemote = false;
-        let isLocalNewer = false;
-
-        if (timeDiff > TIME_THRESHOLD_MS) {
-          shouldUpdateFromRemote = remoteModified > localModified;
-          isLocalNewer = localModified > remoteModified;
-        } else {
-          shouldUpdateFromRemote = remoteVersion > localVersion;
-          isLocalNewer = localVersion > remoteVersion;
-        }
-
-        if (shouldUpdateFromRemote) {
-          // 远程更新，更新本地数据
-          // 如果远程标记为删除，标记需要删除文件
-          if (remoteRecord.isDeleted) {
-            hashesToDeleteFiles.add(localItem.profileHash.toLowerCase());
-          }
-
-          itemsToUpdate.push({
-            profileHash: localItem.profileHash,
-            updates: {
-              text: remoteRecord.text || localItem.text,
-              starred: remoteRecord.starred,
-              pinned: remoteRecord.pinned,
-              version: remoteVersion,
-              lastModified: remoteModified,
-              syncStatus: HistorySyncStatus.Synced,
-              fileUri: remoteRecord.isDeleted ? undefined : localItem.fileUri,
-              isDeleted: remoteRecord.isDeleted || false,
-            },
-          });
-          remoteUpdatedCount++;
-        } else if (isLocalNewer) {
-          // 本地更新，标记为需要同步
-          itemsToUpdate.push({
-            profileHash: localItem.profileHash,
-            updates: {
-              syncStatus: HistorySyncStatus.NeedSync,
-            },
-          });
-          if (!localItem.hasData) {
-            localUpdatedCount++;
-          }
-        } else {
-          // 版本相同，标记为已同步
-          itemsToUpdate.push({
-            profileHash: localItem.profileHash,
-            updates: {
-              syncStatus: HistorySyncStatus.Synced,
-            },
-          });
-        }
+      // 旧服务端未提供修改时间时，比较版本号。
+      if (!dto.lastModified || !Number.isFinite(record.lastModified)) {
+        record.lastModified = 0;
       }
-
-      processed++;
-      if (processed % 50 === 0) {
-        await this.notifyProgress({
-          phase: 'merging',
-          current: processed,
-          total: remoteRecords.length,
-        });
-      }
-    }
-
-    // 批量执行持久化操作
-    if (itemsToAdd.length > 0) {
-      await this.historyStorage.addItems(itemsToAdd, signal);
-    }
-    if (itemsToUpdate.length > 0) {
-      await this.historyStorage.updateItems(itemsToUpdate, signal);
-    }
-
-    // 删除本地物理文件
-    for (const hash of hashesToDeleteFiles) {
-      const localItem = localMap.get(hash);
-      if (localItem) {
-        await HistoryStorage.deleteHistoryFile(localItem.type, localItem.profileHash);
-      }
-    }
-
-    console.log(
-      `[HistorySyncService] Merge completed - Remote added: ${remoteAddedCount}, Remote updated: ${remoteUpdatedCount}, Local updated (need sync): ${localUpdatedCount}`
-    );
+      return { ...record, starred: dto.starred, pinned: dto.pinned, isDeleted: dto.isDeleted };
+    });
+    await this.historyStorage.mergeRemoteHistory(records, signal, sent);
   }
 
   /**
@@ -630,7 +560,11 @@ export class HistorySyncService {
       }
 
       try {
-        const result = await this.pushRecordUpdate(item, signal);
+        const snapshot = await this.historyStorage.getSyncSnapshot(item.profileHash, signal);
+        if (snapshot?.syncStatus !== HistorySyncStatus.NeedSync) {
+          continue;
+        }
+        const result = await this.pushRecordUpdate(snapshot, signal);
         if (result === 'synced') {
           successCount++;
         } else if (result === 'conflict') {
@@ -653,9 +587,7 @@ export class HistorySyncService {
   }
 
   /**
-   * 推送 LocalOnly 记录到服务器
-   * - hasData === true: 不上传（有数据文件，移动端不支持上传大文件）
-   * - hasData === false: 上传元数据（纯文本，不需要数据文件）
+   * 补传符合自动上传条件的本地历史记录。
    */
   private async pushLocalOnlyRecords(signal: AbortSignal): Promise<void> {
     if (!this.historyAPI) return;
@@ -663,58 +595,12 @@ export class HistorySyncService {
     const localOnlyItems = await this.historyStorage.getLocalOnlyItems(signal);
 
     for (const item of localOnlyItems) {
-      if (signal.aborted) {
-        throw new DOMException('Aborted', 'AbortError');
-      }
-
-      // 跳过已删除的记录
-      if (item.isDeleted) {
+      if (!shouldAutoUploadLocalRecord(item)) {
         continue;
       }
-
-      // hasData === true: 有数据文件，不上传
-      if (item.hasData) {
-        console.log(
-          `[HistorySyncService] Skipping LocalOnly record with data: ${item.profileHash}`
-        );
-        continue;
-      }
-
-      // hasData === false: 上传元数据
-      try {
-        const dto = historyItemToDto(item);
-
-        console.log(`[HistorySyncService] Uploading LocalOnly record: ${item.profileHash}`);
-        const createdRecord = await this.historyAPI.uploadRecord(dto, undefined, signal);
-
-        // 更新本地状态为已同步
-        await this.historyStorage.updateItem(item.profileHash, {
-          version: createdRecord.version,
-          lastModified: createdRecord.lastModified
-            ? new Date(createdRecord.lastModified).getTime()
-            : Date.now(),
-          syncStatus: HistorySyncStatus.Synced,
-        });
-
-        console.log(`[HistorySyncService] LocalOnly record uploaded: ${item.profileHash}`);
-      } catch (error) {
-        if (error instanceof SyncConflictError) {
-          // 预期错误：记录已存在于服务器，使用服务器版本
-          console.log(
-            `[HistorySyncService] LocalOnly record already exists on server: ${item.profileHash}`
-          );
-          await this.handleSyncConflict(item, error.serverRecord);
-        } else if (error instanceof Error && error.name === 'AbortError') {
-          // 取消同步，传递到外层
-          throw error;
-        } else {
-          // 非预期错误，传递到外层
-          console.error(
-            `[HistorySyncService] Failed to upload LocalOnly record ${item.profileHash}:`,
-            error
-          );
-          throw error;
-        }
+      const snapshot = await this.historyStorage.getSyncSnapshot(item.profileHash, signal);
+      if (snapshot && shouldAutoUploadLocalRecord(snapshot)) {
+        await this.uploadNewRecord(snapshot, signal);
       }
     }
   }
@@ -724,26 +610,32 @@ export class HistorySyncService {
    */
   private async handleSyncConflict(
     local: HistoryItem,
-    serverRecord: HistoryRecordDto
+    serverRecord: HistoryRecordDto,
+    signal: AbortSignal
   ): Promise<void> {
     const remoteVersion = serverRecord.version || 0;
 
     // 更新本地元数据，保留本地数据状态
-    await this.historyStorage.updateItem(local.profileHash, {
-      text: serverRecord.text || local.text,
-      starred: serverRecord.starred,
-      pinned: serverRecord.pinned,
-      version: remoteVersion,
-      lastModified: serverRecord.lastModified
-        ? new Date(serverRecord.lastModified).getTime()
-        : Date.now(),
-      syncStatus: HistorySyncStatus.Synced,
-      fileUri: local.fileUri,
-      isDeleted: serverRecord.isDeleted,
-    });
-    console.log(
-      `[HistorySyncService] Conflict resolved for ${local.profileHash}, using server version`
+    const applied = await this.historyStorage.tryApplySyncResponse(
+      local,
+      {
+        text: serverRecord.text || local.text,
+        starred: serverRecord.starred,
+        pinned: serverRecord.pinned,
+        version: remoteVersion,
+        lastModified: serverRecord.lastModified
+          ? new Date(serverRecord.lastModified).getTime()
+          : Date.now(),
+        syncStatus: HistorySyncStatus.Synced,
+        isDeleted: serverRecord.isDeleted,
+      },
+      signal
     );
+    if (applied) {
+      console.log(
+        `[HistorySyncService] Conflict resolved for ${local.profileHash}, using server version`
+      );
+    }
   }
 
   /**
@@ -753,59 +645,60 @@ export class HistorySyncService {
    */
   private handleLocalHistoryChanged = async (
     items: HistoryItem[],
-    action: HistoryChangeAction
+    action: HistoryChangeAction,
+    signal: AbortSignal
   ): Promise<void> => {
-    if (!this.historyAPI || !(await this.isHistorySyncEnabled())) return;
-
-    for (const item of items) {
+    if (signal.aborted || !(await this.isHistorySyncEnabled())) {
+      return;
+    }
+    for (const changed of items) {
+      if (signal.aborted) {
+        return;
+      }
+      const pendingCreate = action === 'add' && shouldAutoUploadLocalRecord(changed);
+      if (changed.syncStatus !== HistorySyncStatus.NeedSync && !pendingCreate) {
+        continue;
+      }
       try {
+        const item = await this.historyStorage.getSyncSnapshot(changed.profileHash, signal);
+        if (!item) {
+          continue;
+        }
         if (item.syncStatus === HistorySyncStatus.NeedSync) {
-          await this.syncOneRecord(item);
-        } else if (action === 'add' && item.syncStatus === HistorySyncStatus.LocalOnly) {
-          await this.uploadNewRecord(item);
+          await this.pushRecordUpdate(item, signal);
+        } else if (action === 'add' && shouldAutoUploadLocalRecord(item)) {
+          await this.uploadNewRecord(item, signal);
         }
       } catch (error) {
-        console.error(`[HistorySyncService] Failed to sync record ${item.profileHash}:`, error);
+        if (!signal.aborted) {
+          console.error(
+            `[HistorySyncService] Failed to sync record ${changed.profileHash}:`,
+            error
+          );
+        }
       }
     }
   };
 
   /**
-   * 上传新记录到服务器
-   * - hasData === true: 不上传（有数据文件，移动端不支持上传大文件）
-   * - hasData === false: 上传元数据（纯文本，不需要数据文件）
+   * 在服务端创建历史记录，并将服务端回执与当前本地版本合并。
    */
-  private async uploadNewRecord(item: HistoryItem): Promise<void> {
+  private async uploadNewRecord(item: HistoryItem, signal: AbortSignal): Promise<void> {
+    this.throwIfSyncAborted(signal);
     if (!this.historyAPI) return;
 
-    if (item.hasData) {
-      console.log(
-        `[HistorySyncService] Skipping new record with data (mobile does not support file upload): ${item.profileHash}`
-      );
-      return;
-    }
-
+    let remote: HistoryRecordDto;
     try {
-      const dto = historyItemToDto(item);
-
-      const createdRecord = await this.historyAPI.uploadRecord(dto);
-
-      await this.historyStorage.updateItem(item.profileHash, {
-        version: createdRecord.version,
-        lastModified: createdRecord.lastModified
-          ? new Date(createdRecord.lastModified).getTime()
-          : Date.now(),
-        syncStatus: HistorySyncStatus.Synced,
-      });
-
-      console.log(`[HistorySyncService] New record uploaded: ${item.profileHash}`);
+      remote = await this.historyAPI.uploadRecord(historyItemToDto(item), undefined, signal);
+      remote = { ...remote, version: remote.version ?? item.version };
     } catch (error) {
-      if (error instanceof SyncConflictError) {
-        await this.handleSyncConflict(item, error.serverRecord);
-      } else {
+      if (!(error instanceof SyncConflictError)) {
         throw error;
       }
+      remote = error.serverRecord;
     }
+
+    await this.mergeRemoteRecords([{ ...remote, hash: item.profileHash }], signal, item);
   }
 
   /**
@@ -817,19 +710,19 @@ export class HistorySyncService {
    */
   private async pushRecordUpdate(
     item: HistoryItem,
-    signal?: AbortSignal
-  ): Promise<'synced' | 'notFound' | 'conflict'> {
-    if (!this.historyAPI) {
-      throw new HistoryAPINotInitializedError();
-    }
-
-    const update: HistoryRecordUpdateDto = {
+    signal: AbortSignal,
+    update: HistoryRecordUpdateDto = {
       starred: item.starred,
       pinned: item.pinned,
       isDelete: item.isDeleted,
       version: item.version,
       lastModified: item.lastModified ? new Date(item.lastModified).toISOString() : undefined,
-    };
+    }
+  ): Promise<'synced' | 'notFound' | 'conflict'> {
+    this.throwIfSyncAborted(signal);
+    if (!this.historyAPI) {
+      throw new HistoryAPINotInitializedError();
+    }
 
     try {
       const updatedRecord = await this.historyAPI.updateRecord(
@@ -839,22 +732,33 @@ export class HistorySyncService {
         signal
       );
 
-      await this.historyStorage.updateItem(item.profileHash, {
-        version: updatedRecord.version,
-        lastModified: updatedRecord.lastModified
-          ? new Date(updatedRecord.lastModified).getTime()
-          : Date.now(),
-        syncStatus: HistorySyncStatus.Synced,
-      });
+      await this.historyStorage.tryApplySyncResponse(
+        item,
+        {
+          starred: updatedRecord.starred,
+          pinned: updatedRecord.pinned,
+          isDeleted: updatedRecord.isDeleted,
+          version: updatedRecord.version,
+          lastModified: updatedRecord.lastModified
+            ? new Date(updatedRecord.lastModified).getTime()
+            : Date.now(),
+          syncStatus: HistorySyncStatus.Synced,
+        },
+        signal
+      );
       return 'synced';
     } catch (error) {
       if (error instanceof SyncConflictError) {
-        await this.handleSyncConflict(item, error.serverRecord);
+        await this.handleSyncConflict(item, error.serverRecord, signal);
         return 'conflict';
       } else if (error instanceof RecordNotFoundError) {
-        await this.historyStorage.updateItem(item.profileHash, {
-          syncStatus: HistorySyncStatus.LocalOnly,
-        });
+        await this.historyStorage.tryApplySyncResponse(
+          item,
+          {
+            syncStatus: HistorySyncStatus.LocalOnly,
+          },
+          signal
+        );
         return 'notFound';
       }
       throw error;
@@ -862,25 +766,15 @@ export class HistorySyncService {
   }
 
   /**
-   * 同步单条记录
-   */
-  private async syncOneRecord(item: HistoryItem): Promise<void> {
-    if (!this.historyAPI) return;
-
-    try {
-      await this.pushRecordUpdate(item);
-    } catch (error) {
-      console.error(`[HistorySyncService] Failed to sync record ${item.profileHash}:`, error);
-    }
-  }
-
-  /**
-   * 处理远程历史变化
-   */
-  /**
    * 处理 native SignalR 历史变化事件，转换为 HistoryRecordDto 并处理
    */
-  private handleNativeHistoryChanged = async (event: HistoryChangedEvent): Promise<void> => {
+  private handleNativeHistoryChanged = async (
+    event: HistoryChangedEvent,
+    signal: AbortSignal
+  ): Promise<void> => {
+    if (signal.aborted) {
+      return;
+    }
     const record: HistoryRecordDto = {
       hash: event.hash,
       text: event.text,
@@ -895,61 +789,7 @@ export class HistorySyncService {
       lastModified: event.lastModified,
       lastAccessed: event.lastAccessed,
     };
-    await this.handleRemoteHistoryChanged(record);
-  };
-
-  private handleRemoteHistoryChanged = async (record: HistoryRecordDto): Promise<void> => {
-    console.log('[HistorySyncService] Remote history changed:', record.hash);
-
-    // 如果服务器标记为已删除
-    if (record.isDeleted) {
-      const localItem = await this.historyStorage.getItem(record.hash);
-      if (localItem) {
-        // 删除本地物理文件
-        await HistoryStorage.deleteHistoryFile(localItem.type, localItem.profileHash);
-
-        // 标记本地为软删除，清空 fileUri
-        await this.historyStorage.updateItem(localItem.profileHash, {
-          isDeleted: true,
-          version: record.version || 0,
-          lastModified: record.lastModified ? new Date(record.lastModified).getTime() : Date.now(),
-          syncStatus: HistorySyncStatus.Synced,
-          fileUri: undefined,
-        });
-        console.log(`[HistorySyncService] Remote record deleted: ${record.hash}`);
-      }
-      return;
-    }
-
-    const localItem = await this.historyStorage.getItem(record.hash);
-
-    if (!localItem) {
-      // 新记录，添加到本地
-      const item = dtoToHistoryItem(record);
-      await this.historyStorage.addItem(item);
-    } else {
-      // 已存在，合并
-      const remoteVersion = record.version || 0;
-      const localVersion = localItem.version || 0;
-
-      if (remoteVersion > localVersion || !localItem.lastModified) {
-        const remoteModified = record.lastModified ? new Date(record.lastModified).getTime() : 0;
-        const localModified = localItem.lastModified || 0;
-
-        if (remoteModified > localModified) {
-          await this.historyStorage.updateItem(localItem.profileHash, {
-            text: record.text || localItem.text,
-            starred: record.starred,
-            pinned: record.pinned,
-            version: remoteVersion,
-            lastModified: remoteModified,
-            syncStatus: HistorySyncStatus.Synced,
-            fileUri: localItem.fileUri,
-            isDeleted: false,
-          });
-        }
-      }
-    }
+    await this.mergeRemoteRecords([record], signal);
   };
 
   /**
@@ -969,7 +809,9 @@ export class HistorySyncService {
    * 加载上次同步时间
    */
   private async loadLastSyncTime(signal: AbortSignal): Promise<void> {
-    this.lastSyncTime = await this.historyStorage.getLastSyncTime(signal);
+    const time = await this.historyStorage.getLastSyncTime(signal);
+    this.throwIfSyncAborted(signal);
+    this.lastSyncTime = time;
   }
 
   /** 保存失败必须传递给调用方，不能把未落盘的游标视为成功。 */
@@ -989,39 +831,15 @@ export class HistorySyncService {
     hash: string,
     update: HistoryRecordUpdateDto
   ): Promise<'synced' | 'notFound' | 'conflict'> {
-    if (!this.historyAPI) {
-      console.warn('[HistorySyncService] History API not initialized, cannot sync');
+    const signal = this.binding?.signal;
+    if (!this.historyAPI || !signal) {
       throw new HistoryAPINotInitializedError();
     }
-
-    try {
-      const updatedRecord = await this.historyAPI.updateRecord(type, hash, update);
-      console.log(`[HistorySyncService] Record synced for ${hash}`);
-
-      await this.historyStorage.updateItem(hash, {
-        version: updatedRecord.version,
-        lastModified: updatedRecord.lastModified
-          ? new Date(updatedRecord.lastModified).getTime()
-          : Date.now(),
-        syncStatus: HistorySyncStatus.Synced,
-      });
-      return 'synced';
-    } catch (error) {
-      if (error instanceof SyncConflictError) {
-        const localItem = await this.historyStorage.getItem(hash);
-        if (localItem) {
-          await this.handleSyncConflict(localItem, error.serverRecord);
-        }
-        return 'conflict';
-      } else if (error instanceof RecordNotFoundError) {
-        await this.historyStorage.updateItem(hash, {
-          syncStatus: HistorySyncStatus.LocalOnly,
-        });
-        return 'notFound';
-      }
-      console.error(`[HistorySyncService] Failed to sync record ${hash}:`, error);
-      throw error;
+    const item = await this.historyStorage.getSyncSnapshot(hash, signal);
+    if (!item || item.type !== type) {
+      throw new RecordNotFoundError(hash);
     }
+    return this.pushRecordUpdate(item, signal, update);
   }
 
   /**
@@ -1057,29 +875,28 @@ export class HistorySyncService {
   }
 
   async ensureInitialized(serverConfig: ServerConfig): Promise<boolean> {
-    const historyAPI = createHistoryAPI(serverConfig);
-
-    if (!historyAPI) {
-      console.log(
-        `[HistorySyncService] Server type "${serverConfig.type}" does not support history sync`
-      );
-      return false;
-    }
-
-    if (this.isInitialized()) {
-      const serverChanged =
-        this.serverConfig?.url !== serverConfig.url ||
-        this.serverConfig?.username !== serverConfig.username;
-
-      if (serverChanged) {
-        console.log('[HistorySyncService] Server changed, switching...');
-        await this.switchServer({ serverConfig, historyAPI });
-      }
+    if (
+      this.isInitialized() &&
+      this.lastBoundServer &&
+      sameServer(this.lastBoundServer, serverConfig)
+    ) {
       return true;
     }
-
-    await this.initialize({ serverConfig, historyAPI });
-    return this.isInitialized();
+    const historyAPI = createHistoryAPI(serverConfig);
+    if (!historyAPI) {
+      if (this.binding) {
+        this.detach();
+      }
+      return false;
+    }
+    const changedDuringStartup =
+      this.initialServer && !sameServer(this.initialServer, serverConfig);
+    if (this.lastBoundServer || changedDuringStartup) {
+      await this.switchServer({ serverConfig, historyAPI });
+    } else {
+      await this.initialize({ serverConfig, historyAPI });
+    }
+    return this.isInitialized() && this.historyAPI === historyAPI;
   }
 }
 

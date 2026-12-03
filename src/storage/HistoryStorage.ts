@@ -27,7 +27,34 @@ export type HistoryChangeAction = 'add' | 'update' | 'delete' | 'clear';
  */
 export type HistoryChangeCallback = (items: HistoryItem[], action: HistoryChangeAction) => void;
 
+type RemoteFlags = 'starred' | 'pinned' | 'isDeleted';
+type RemoteHistoryItem = Omit<HistoryItem, RemoteFlags> & Partial<Pick<HistoryItem, RemoteFlags>>;
+
 const HISTORY_BATCH_SIZE = 128;
+
+function matchesSyncSnapshot(current: HistoryItem, sent: HistoryItem): boolean {
+  return (
+    current.type === sent.type &&
+    Object.is(current.timestamp, sent.timestamp) &&
+    Object.is(current.version, sent.version) &&
+    Object.is(current.lastModified, sent.lastModified) &&
+    current.syncStatus === sent.syncStatus
+  );
+}
+
+/** 修改时间相差超过五分钟时按时间比较，否则按版本比较。正数表示本地较新。 */
+function compareHistoryVersions(
+  local: HistoryItem,
+  remoteVersion: number,
+  remoteModified: number
+): number {
+  const timeDifference = (local.lastModified || 0) - remoteModified;
+  const haveTimestamps = local.lastModified > 0 && remoteModified > 0;
+  if (haveTimestamps && Math.abs(timeDifference) > 5 * 60 * 1000) {
+    return timeDifference;
+  }
+  return (local.version || 0) - remoteVersion;
+}
 
 function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
@@ -565,6 +592,17 @@ export class HistoryStorage {
     );
   }
 
+  /** 在存储锁内读取发送快照，不持有后续编辑可能修改的对象。 */
+  public async getSyncSnapshot(
+    profileHash: string,
+    signal: AbortSignal
+  ): Promise<HistoryItem | null> {
+    return this.withHistoryLock(() => {
+      const item = this.history[this.findHistoryIndex(profileHash, signal)];
+      return item ? { ...item } : null;
+    }, signal);
+  }
+
   /**
    * 根据 localClipboardHash 获取历史记录
    */
@@ -715,36 +753,178 @@ export class HistoryStorage {
     updates: Partial<HistoryItem>,
     signal?: AbortSignal
   ): Promise<void> {
+    await this.applyItemUpdate(profileHash, updates, signal);
+  }
+
+  /** 在同一把存储锁内核对发送快照并写回，保留请求期间发生的新编辑。 */
+  public async tryApplySyncResponse(
+    sent: HistoryItem,
+    updates: Partial<HistoryItem>,
+    signal: AbortSignal
+  ): Promise<boolean> {
+    return this.applyItemUpdate(sent.profileHash, updates, signal, sent);
+  }
+
+  private async applyItemUpdate(
+    profileHash: string,
+    updates: Partial<HistoryItem>,
+    signal?: AbortSignal,
+    sent?: HistoryItem
+  ): Promise<boolean> {
     return this.withHistoryLock(async () => {
       const index = this.findHistoryIndex(profileHash, signal);
-
-      if (index >= 0) {
-        const filteredUpdates = Object.fromEntries(
-          Object.entries(updates).filter(([, value]) => {
-            throwIfAborted(signal);
-            return value !== undefined;
-          })
-        );
-        this.hasPendingEdits = true;
-        this.history[index] = {
-          ...this.history[index],
-          ...filteredUpdates,
-        };
-
-        const updatedItem = this.history[index];
-        // 检查是否需要重新定位（排序字段变更时）
-        if (this.shouldReposition(index)) {
-          const item = this.history[index];
-          this.history.splice(index, 1);
-          const newIdx = this.findInsertIndex(item, signal);
-          this.history.splice(newIdx, 0, item);
+      const current = this.history[index];
+      if (!current) {
+        if (sent) {
+          return false;
         }
-
-        await this.saveHistory();
-        this.notifyChange(updatedItem, 'update');
-      } else {
         throw new Error(`History item not found: ${profileHash}`);
       }
+      if (sent && !matchesSyncSnapshot(current, sent)) {
+        return false;
+      }
+      const filteredUpdates = Object.fromEntries(
+        Object.entries(updates).filter(([, value]) => value !== undefined)
+      );
+      const updatedItem = { ...current, ...filteredUpdates };
+      const deleteAttachment = !!sent && updates.isDeleted === true;
+      if (deleteAttachment) {
+        updatedItem.fileUri = undefined;
+      }
+      this.hasPendingEdits = true;
+      this.history[index] = updatedItem;
+      if (this.shouldReposition(index)) {
+        this.history.splice(index, 1);
+        this.history.splice(this.findInsertIndex(updatedItem, signal), 0, updatedItem);
+      }
+      await this.saveHistory();
+      if (deleteAttachment) {
+        await HistoryStorage.deleteHistoryFile(current.type, current.profileHash);
+      }
+      this.notifyChange(updatedItem, 'update');
+      return true;
+    }, signal);
+  }
+
+  /** 拉取、SignalR 和首次上传确认共用桌面端的版本判定；在存储锁内读当前记录并提交。 */
+  public async mergeRemoteHistory(
+    records: RemoteHistoryItem[],
+    signal: AbortSignal,
+    sent?: HistoryItem
+  ): Promise<void> {
+    await this.withHistoryLock(async () => {
+      const positions = new Map<string, number>();
+      if (records.length === 1) {
+        const key = records[0].profileHash.toLowerCase();
+        const index = this.findHistoryIndex(key, signal);
+        if (index >= 0) {
+          positions.set(key, index);
+        }
+      } else {
+        await forEachInBatches(this.history, signal, (item, index) => {
+          positions.set(item.profileHash.toLowerCase(), index);
+        });
+      }
+      const added = new Set<string>();
+      const changed = new Map<string, HistoryItem>();
+      const deletedFiles = new Map<string, HistoryItem>();
+      let reorder = false;
+      await forEachInBatches(records, signal, (remote) => {
+        const key = remote.profileHash.toLowerCase();
+        const index = positions.get(key);
+        if (index === undefined) {
+          if (sent || remote.isDeleted) {
+            return;
+          }
+          this.hasPendingEdits = true;
+          positions.set(key, this.history.length);
+          const newItem = {
+            ...remote,
+            starred: remote.starred ?? false,
+            pinned: remote.pinned ?? false,
+            isDeleted: false,
+          };
+          this.history.push(newItem);
+          added.add(key);
+          changed.set(key, newItem);
+          reorder = true;
+          return;
+        }
+        const current = this.history[index];
+        if (sent) {
+          const sameRecord =
+            current.type === sent.type && Object.is(current.timestamp, sent.timestamp);
+          if (!sameRecord) {
+            return;
+          }
+        }
+        // 本地更新时保留已递增的版本用于 PATCH。平局或远端较新时采用远端属性。
+        const localWins = compareHistoryVersions(current, remote.version, remote.lastModified) > 0;
+        let next: HistoryItem;
+        if (localWins) {
+          next = { ...current, syncStatus: HistorySyncStatus.NeedSync };
+        } else {
+          const firstDeletion = remote.isDeleted && !current.isDeleted;
+          const undatedDeletion = firstDeletion && !remote.lastModified;
+          next = {
+            ...current,
+            version: remote.version,
+            lastModified: undatedDeletion ? 0 : remote.lastModified || current.lastModified,
+            lastAccessed: undatedDeletion ? Date.now() : current.lastAccessed,
+            starred: remote.starred ?? current.starred,
+            pinned: remote.pinned ?? current.pinned,
+            isDeleted: remote.isDeleted ?? current.isDeleted,
+            syncStatus: HistorySyncStatus.Synced,
+            fileUri: remote.isDeleted ? undefined : current.fileUri,
+          };
+        }
+        // 保留本地文件定位信息，仅合并同步属性。
+        next.text = current.text || remote.text;
+        const sameFlags =
+          next.starred === current.starred &&
+          next.pinned === current.pinned &&
+          next.isDeleted === current.isDeleted;
+        const sameContent = next.fileUri === current.fileUri && next.text === current.text;
+        if (sameFlags && sameContent && matchesSyncSnapshot(current, next)) {
+          return;
+        }
+        const orderChanged =
+          next.pinned !== current.pinned || next.lastAccessed !== current.lastAccessed;
+        if (orderChanged) {
+          reorder = true;
+        }
+        if (next.isDeleted && !localWins) {
+          deletedFiles.set(key, current);
+        } else if (!next.isDeleted) {
+          deletedFiles.delete(key);
+        }
+        this.hasPendingEdits = true;
+        this.history[index] = next;
+        changed.set(key, next);
+      });
+      if (!changed.size) {
+        return;
+      }
+      if (reorder) {
+        this.sortHistory(signal);
+      }
+      const removed = added.size ? await this.takeExcessItems(this.maxHistorySize, signal) : [];
+      throwIfAborted(signal);
+      await this.saveHistory();
+      this.flushPendingChanges();
+      this.notifyRemoved(removed);
+      const newItems: HistoryItem[] = [];
+      const updatedItems: HistoryItem[] = [];
+      for (const [key, item] of changed) {
+        (added.has(key) ? newItems : updatedItems).push(item);
+      }
+      if (newItems.length) {
+        this.notifyChangeBatch(newItems, 'add');
+      }
+      if (updatedItems.length) {
+        this.notifyChangeBatch(updatedItems, 'update');
+      }
+      await this.deleteHistoryFiles([...deletedFiles.values(), ...removed]);
     }, signal);
   }
 
@@ -949,7 +1129,8 @@ export class HistoryStorage {
 
       const expiredItems = this.history.filter((item) => {
         throwIfAborted(signal);
-        return item.isDeleted && item.lastModified && item.lastModified < cutoffTime;
+        const retentionStart = item.lastModified || item.lastAccessed;
+        return item.isDeleted && retentionStart && retentionStart < cutoffTime;
       });
 
       if (expiredItems.length === 0) {
