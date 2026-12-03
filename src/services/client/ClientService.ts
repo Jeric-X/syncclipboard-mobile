@@ -1,9 +1,7 @@
 import type { ClipboardContent } from '@/types/clipboard';
 import type { ProgressCallback } from '../history/HistoryTransferQueue';
 import { configService } from '../ConfigService';
-import type { ServerConfig } from '@/types/api';
-import { abortError } from '@/utils/async';
-import { createClientFromConfig } from '../ClientFactory';
+import { getAPIClient } from '../ClientFactory';
 import { contentToProfileDto } from '@/utils/clipboard/convert';
 import { downloadForStorage, uploadForStorage } from './StorageClient';
 import { downloadForSyncClipboard, uploadForSyncClipboard } from './SyncClipboardClient';
@@ -40,30 +38,38 @@ export class ClientService {
     return downloadForStorage(content, progress, signal);
   }
 
+  async uploadData(
+    content: ClipboardContent,
+    progress?: ProgressCallback,
+    signal?: AbortSignal
+  ): Promise<ClipboardContent | void> {
+    const server = await configService.getActiveServer();
+    if (!server) {
+      throw new Error('No active server configured');
+    }
+
+    if (server.type === 'syncclipboard') {
+      const config = await configService.getConfig();
+      if (!config.enableHistorySync) {
+        return uploadForStorage(content, progress, signal);
+      }
+      return uploadForSyncClipboard(content, server, progress, signal);
+    }
+    return uploadForStorage(content, progress, signal);
+  }
+
   async setRemoteClipboard(
     content: ClipboardContent,
-    progress: ProgressCallback | undefined,
-    signal: AbortSignal,
-    server: ServerConfig
+    progress?: ProgressCallback,
+    signal?: AbortSignal
   ): Promise<void> {
-    const api = createClientFromConfig(server);
     if (content.hasData) {
-      const useHistory =
-        server.type === 'syncclipboard' && (await configService.getConfig()).enableHistorySync;
-      if (signal.aborted) {
-        throw abortError();
-      }
-      if (useHistory) {
-        await uploadForSyncClipboard(content, server, progress, signal);
-      } else {
-        await uploadForStorage(content, api, progress, signal);
-      }
+      await this.uploadData(content, progress, signal);
     }
+
+    const apiClient = await getAPIClient();
     const profile = await contentToProfileDto(content, { signal });
-    if (signal.aborted) {
-      throw abortError();
-    }
-    await api.putClipboard(profile, signal);
+    await apiClient.putClipboard(profile, signal);
   }
 }
 

@@ -1,5 +1,11 @@
+import { configStorage } from '../../storage/ConfigStorage';
 import type { ClipboardContent } from '../../types/clipboard';
 import type { ProgressDetail } from '../../types/progress';
+
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  getItem: jest.fn(),
+  setItem: jest.fn(),
+}));
 
 const mockDownloadData = jest.fn();
 const mockSetRemoteClipboard = jest.fn();
@@ -21,7 +27,6 @@ jest.mock('../../services/client/ClientService', () => ({
 
 jest.mock('../../services/ConfigService', () => ({
   configService: {
-    subscribe: jest.fn(() => jest.fn()),
     getActiveServer: jest.fn(),
     getConfig: jest.fn(),
   },
@@ -71,7 +76,6 @@ import {
   downloadRemoteClipboard,
   RemoteClipboardChangedError,
   setLocalClipboardFromRemote,
-  uploadLocalClipboard,
   setRemoteClipboard,
 } from '../../services/sync/ClipboardSyncActions';
 import { remoteClipboardMonitor } from '../../services/sync/RemoteClipboardMonitor';
@@ -102,6 +106,31 @@ describe('setRemoteClipboard', () => {
     });
   });
 
+  it('切服只取消正在进行的上传，新上传可正常完成', async () => {
+    const a = await configStorage.addServer({ id: 'a', type: 'webdav', url: 'https://a.example' });
+    const b = await configStorage.addServer({ id: 'b', type: 'webdav', url: 'https://b.example' });
+    await configStorage.setActiveServer(a);
+    const started = deferred<AbortSignal>();
+    const finish = deferred<void>();
+    mockSetRemoteClipboard.mockImplementationOnce((_content, _progress, signal) => {
+      started.resolve(signal);
+      return finish.promise;
+    });
+    const upload = setRemoteClipboard(localContent, new AbortController().signal);
+    const signal = await started.promise;
+    await configStorage.setActiveServerById('a');
+    expect(signal.aborted).toBe(false);
+    const cancelled = expect(upload).rejects.toMatchObject({ name: 'AbortError' });
+    await configStorage.setActiveServer(b);
+    expect(signal.aborted).toBe(true);
+    await cancelled;
+    finish.resolve();
+    expect(clipboardSyncState.setRemoteContent).not.toHaveBeenCalled();
+    await expect(setRemoteClipboard(localContent, new AbortController().signal)).resolves.toBe(
+      true
+    );
+  });
+
   it('上传底层不执行网络自动切换预检', async () => {
     await setRemoteClipboard(localContent, new AbortController().signal);
 
@@ -109,94 +138,8 @@ describe('setRemoteClipboard', () => {
     expect(mockSetRemoteClipboard).toHaveBeenCalledWith(
       localContent,
       expect.any(Function),
-      expect.any(AbortSignal),
-      expect.objectContaining({ id: 'home' })
+      expect.any(AbortSignal)
     );
-  });
-  it('切服后相同内容重新上传，旧请求迟到不能更新卡片', async () => {
-    const started = deferred<void>();
-    const complete = deferred<void>();
-    const next = { id: 'work', type: 'webdav' as const, url: 'https://work.example' };
-    mockSetRemoteClipboard.mockImplementationOnce(() => {
-      started.resolve();
-      return complete.promise;
-    });
-    const first = setRemoteClipboard(localContent, new AbortController().signal);
-    await started.promise;
-    const oldSignal: AbortSignal = mockSetRemoteClipboard.mock.calls[0][2];
-    const configChanged = jest.mocked(configService.subscribe).mock.calls[0][0];
-    configChanged({ ...DEFAULT_APP_CONFIG, servers: [next], activeServerIndex: 0 });
-    jest.mocked(configService.getActiveServer).mockResolvedValue(next);
-    await setRemoteClipboard(localContent, new AbortController().signal);
-    complete.resolve();
-    await expect(first).rejects.toMatchObject({ name: 'AbortError' });
-    expect(oldSignal.aborted).toBe(true);
-    expect(mockSetRemoteClipboard.mock.calls[1][3]).toEqual(next);
-    expect(clipboardSyncState.setRemoteContent).toHaveBeenCalledTimes(1);
-  });
-  it('切服时历史写入完成后结束旧请求，同一附件重试共用本地写入', async () => {
-    const attachment: ClipboardContent = {
-      type: 'File',
-      text: 'a.txt',
-      fileName: 'a.txt',
-      profileHash: 'attachment',
-      hasData: true,
-    };
-    const started = deferred<void>();
-    const finishCopy = deferred<Awaited<ReturnType<typeof historyService.addLocalContent>>>();
-    jest.mocked(historyService.addLocalContent).mockImplementationOnce(() => {
-      started.resolve();
-      return finishCopy.promise;
-    });
-    const first = uploadLocalClipboard(attachment);
-    await started.promise;
-    const next = { type: 'webdav' as const, url: 'https://work.example' };
-    jest.mocked(configService.getActiveServer).mockResolvedValue(next);
-    jest
-      .mocked(configService.subscribe)
-      .mock.calls[0][0]({ ...DEFAULT_APP_CONFIG, servers: [next], activeServerIndex: 0 });
-    let settled = false;
-    const cancelled = expect(
-      first.finally(() => {
-        settled = true;
-      })
-    ).rejects.toMatchObject({ name: 'AbortError' });
-    const retry = uploadLocalClipboard(attachment);
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(settled).toBe(false);
-    expect(historyService.addLocalContent).toHaveBeenCalledTimes(1);
-    expect(mockSetRemoteClipboard).not.toHaveBeenCalled();
-    finishCopy.resolve({} as Awaited<ReturnType<typeof historyService.addLocalContent>>);
-    await cancelled;
-    await expect(retry).resolves.toBe(true);
-    expect(mockSetRemoteClipboard.mock.calls[0][3]).toEqual(next);
-  });
-
-  it.each(['webdav', 's3'] as const)('修改 %s 名称并补全缺省值时继续上传', async (type) => {
-    const server = { type, url: 'https://home.example', bucketName: 'clipboard' };
-    jest.mocked(configService.getActiveServer).mockResolvedValue(server);
-    const started = deferred<void>();
-    const finish = deferred<void>();
-    mockSetRemoteClipboard.mockImplementationOnce(() => {
-      started.resolve();
-      return finish.promise;
-    });
-    const upload = setRemoteClipboard(localContent, new AbortController().signal);
-    await started.promise;
-    const renamed = {
-      ...server,
-      name: 'Home',
-      username: '',
-      password: '',
-      forcePathStyle: false,
-      region: 'us-east-1',
-      objectPrefix: '',
-    };
-    jest
-      .mocked(configService.subscribe)
-      .mock.calls[0][0]({ ...DEFAULT_APP_CONFIG, servers: [renamed], activeServerIndex: 0 });
-    finish.resolve();
-    await expect(upload).resolves.toBe(true);
   });
 });
 

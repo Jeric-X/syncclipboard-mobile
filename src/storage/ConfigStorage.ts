@@ -25,6 +25,14 @@ export class ConfigStorage {
   private initializing: Promise<void> | null = null;
   private updates: Promise<void> = Promise.resolve();
 
+  private readonly serverChangeListeners = new Set<() => void>();
+
+  /** 活动服务器切换成功时通知订阅者。 */
+  subscribeActiveServerChange(listener: () => void): () => void {
+    this.serverChangeListeners.add(listener);
+    return () => this.serverChangeListeners.delete(listener);
+  }
+
   private constructor() {}
 
   /**
@@ -145,9 +153,14 @@ export class ConfigStorage {
       .catch(() => {})
       .then(async () => {
         await this.initialize();
-        const next = build(this.config!);
+        const previous = this.config!;
+        const next = build(previous);
         await this.saveConfig(next);
         this.config = next;
+        const previousId = previous.servers[previous.activeServerIndex]?.id;
+        if (previousId !== next.servers[next.activeServerIndex]?.id) {
+          this.serverChangeListeners.forEach((notify) => notify());
+        }
       });
     this.updates = operation;
     await operation;

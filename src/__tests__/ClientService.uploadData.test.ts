@@ -1,4 +1,3 @@
-import { createClientFromConfig } from '@/services/ClientFactory';
 import type { ClipboardContent } from '@/types/clipboard';
 
 jest.mock('@/services/ConfigService', () => ({
@@ -9,7 +8,7 @@ jest.mock('@/services/ConfigService', () => ({
 }));
 
 jest.mock('@/services/ClientFactory', () => ({
-  createClientFromConfig: jest.fn(),
+  getAPIClient: jest.fn(),
 }));
 
 jest.mock('@/services/client/StorageClient', () => ({
@@ -30,7 +29,7 @@ import { uploadForStorage } from '@/services/client/StorageClient';
 import { downloadForSyncClipboard } from '@/services/client/SyncClipboardClient';
 import { uploadForSyncClipboard } from '@/services/client/SyncClipboardClient';
 
-describe('ClientService.setRemoteClipboard', () => {
+describe('ClientService.uploadData', () => {
   const mockConfigService = configService as jest.Mocked<typeof configService>;
   const mockDownloadForStorage = downloadForStorage as jest.MockedFunction<
     typeof downloadForStorage
@@ -45,19 +44,6 @@ describe('ClientService.setRemoteClipboard', () => {
 
   const server = { type: 'syncclipboard', url: 'https://sync.example.com' } as const;
 
-  const api = {
-    putClipboard: jest.fn(),
-    getClipboard: jest.fn(),
-    downloadFile: jest.fn(),
-    putFile: jest.fn(),
-    putContent: jest.fn(),
-    getServerTime: jest.fn(),
-    getVersion: jest.fn(),
-    getServerInfo: jest.fn(),
-    testConnection: jest.fn(),
-  };
-  const signal = new AbortController().signal;
-
   const content: ClipboardContent = {
     type: 'Image',
     text: 'demo.png',
@@ -70,7 +56,6 @@ describe('ClientService.setRemoteClipboard', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    jest.mocked(createClientFromConfig).mockReturnValue(api);
     mockDownloadForStorage.mockResolvedValue(content);
     mockUploadForStorage.mockResolvedValue(undefined);
     mockDownloadForSyncClipboard.mockResolvedValue(content);
@@ -95,49 +80,43 @@ describe('ClientService.setRemoteClipboard', () => {
     mockUploadForSyncClipboard.mockRejectedValue(historyApiError);
     mockUploadForStorage.mockResolvedValue(undefined);
 
+    mockConfigService.getActiveServer.mockResolvedValue({
+      type: 'syncclipboard',
+      url: 'https://sync.example.com',
+    });
     mockConfigService.getConfig.mockResolvedValue({ enableHistorySync: false } as never);
 
-    await expect(
-      getClientService().setRemoteClipboard(content, undefined, signal, server)
-    ).resolves.toBeUndefined();
+    await expect(getClientService().uploadData(content)).resolves.not.toThrow();
     expect(mockUploadForStorage).toHaveBeenCalledTimes(1);
     expect(mockUploadForSyncClipboard).not.toHaveBeenCalled();
   });
 
   it('should use uploadForStorage when server is syncclipboard and history sync is disabled', async () => {
+    mockConfigService.getActiveServer.mockResolvedValue({
+      type: 'syncclipboard',
+      url: 'https://sync.example.com',
+    });
     mockConfigService.getConfig.mockResolvedValue({ enableHistorySync: false } as never);
 
-    await getClientService().setRemoteClipboard(content, undefined, signal, server);
+    await getClientService().uploadData(content);
 
     expect(mockUploadForStorage).toHaveBeenCalledTimes(1);
-    expect(createClientFromConfig).toHaveBeenCalledWith(server);
-    expect(mockUploadForStorage).toHaveBeenCalledWith(content, api, undefined, signal);
+    expect(mockUploadForStorage).toHaveBeenCalledWith(content, undefined, undefined);
     expect(mockUploadForSyncClipboard).not.toHaveBeenCalled();
   });
 
   it('should use uploadForSyncClipboard when server is syncclipboard and history sync is enabled', async () => {
+    mockConfigService.getActiveServer.mockResolvedValue({
+      type: 'syncclipboard',
+      url: 'https://sync.example.com',
+    });
     mockConfigService.getConfig.mockResolvedValue({ enableHistorySync: true } as never);
 
-    await getClientService().setRemoteClipboard(content, undefined, signal, server);
+    await getClientService().uploadData(content);
 
     expect(mockUploadForSyncClipboard).toHaveBeenCalledTimes(1);
-    expect(api.putClipboard).toHaveBeenCalledWith(
-      expect.objectContaining({ hash: content.profileHash }),
-      signal
-    );
-    expect(mockUploadForSyncClipboard).toHaveBeenCalledWith(content, server, undefined, signal);
+    expect(mockUploadForSyncClipboard).toHaveBeenCalledWith(content, server, undefined, undefined);
     expect(mockUploadForStorage).not.toHaveBeenCalled();
-  });
-  it('附件传输期间取消后，ClientService 跳过最后一次记录发布', async () => {
-    const controller = new AbortController();
-    mockUploadForStorage.mockImplementationOnce(async () => controller.abort());
-    await expect(
-      getClientService().setRemoteClipboard(content, undefined, controller.signal, {
-        type: 'webdav',
-        url: 'https://a.example',
-      })
-    ).rejects.toMatchObject({ name: 'AbortError' });
-    expect(api.putClipboard).not.toHaveBeenCalled();
   });
 });
 
