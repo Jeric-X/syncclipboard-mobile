@@ -30,7 +30,7 @@ export class ConfigStorage {
   private readonly listeners = new Set<ConfigSavedListener>();
 
   /** 成功保存后按写入顺序通知订阅者。 */
-  subscribeToWrites(listener: ConfigSavedListener): () => void {
+  onConfigSaved(listener: ConfigSavedListener): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
