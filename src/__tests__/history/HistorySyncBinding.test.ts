@@ -18,7 +18,11 @@ jest.mock('@/services/history/HistoryService', () => ({
   historyService: { addChangeCallback: jest.fn(), removeChangeCallback: jest.fn() },
 }));
 jest.mock('@/services/history/HistoryTransferQueue', () => ({
-  getHistoryTransferQueue: () => ({ start: jest.fn(), stop: jest.fn(), setHistoryAPI: jest.fn() }),
+  getHistoryTransferQueue: () => ({
+    start: jest.fn(),
+    stop: jest.fn(),
+    setHistoryAPI: mockSetHistoryAPI,
+  }),
 }));
 jest.mock('@/storage/ConfigStorage', () => ({
   configStorage: { getConfig: () => mockGetConfig(), setActiveServerById: jest.fn() },
@@ -48,6 +52,7 @@ const mockApis = new Map([
   [a.url, api()],
   [b.url, api()],
 ]);
+const mockSetHistoryAPI = jest.fn();
 const oldAPI = mockApis.get(a.url)!;
 const newAPI = mockApis.get(b.url)!;
 const mockGetConfig = jest.fn();
@@ -375,3 +380,17 @@ describe.each(['pull', 'push'])('desktop history merge through %s', (entry) => {
     }
   );
 });
+
+test.each(['syncclipboard', 'webdav', 's3'] as const)(
+  'switching to %s unbinds the transfer queue; refreshing the same account keeps it',
+  async (type) => {
+    await service.ensureInitialized(a);
+    expect(mockSetHistoryAPI.mock.calls).toEqual([[oldAPI]]);
+    active = { ...b, type };
+    await configService.setActiveServerById('b');
+    expect(mockSetHistoryAPI.mock.calls).toEqual([[oldAPI], [null]]);
+    await service.ensureInitialized(active);
+    const expected = type === 'syncclipboard' ? [[oldAPI], [null], [newAPI]] : [[oldAPI], [null]];
+    expect(mockSetHistoryAPI.mock.calls).toEqual(expected);
+  }
+);

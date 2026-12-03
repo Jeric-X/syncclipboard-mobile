@@ -119,6 +119,8 @@ export class HistorySyncService {
     const controller = new AbortController();
     this.binding = controller;
     const { signal } = controller;
+    const queue = getHistoryTransferQueue();
+    signal.addEventListener('abort', () => queue.setHistoryAPI(null), { once: true });
     const server = { ...config.serverConfig };
     this.initialServer ??= server;
     const version = this.syncVersion;
@@ -174,7 +176,6 @@ export class HistorySyncService {
         historyService.removeChangeCallback(onLocal);
       };
 
-      const queue = getHistoryTransferQueue();
       queue.setHistoryAPI(config.historyAPI);
       await queue.start();
       if (fullSync) {

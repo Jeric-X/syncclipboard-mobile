@@ -204,7 +204,15 @@ test('rapid server changes cancel the old request and sync only the latest serve
   network.resolve([]);
   await flush();
   expect(mockAPI.queryRecords).toHaveBeenCalledTimes(2);
-  expect(mockQueue.setHistoryAPI).toHaveBeenCalledTimes(4);
+  expect(mockQueue.setHistoryAPI.mock.calls.map(([api]) => api)).toEqual([
+    mockAPI,
+    null,
+    mockAPI,
+    null,
+    mockAPI,
+    null,
+    mockAPI,
+  ]);
   expect(mockStorage.cleanupExpiredSoftDeletes).toHaveBeenCalledTimes(1);
 });
 
