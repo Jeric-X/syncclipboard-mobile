@@ -123,8 +123,8 @@ describe('setRemoteClipboard', () => {
     const cancelled = expect(upload).rejects.toMatchObject({ name: 'AbortError' });
     await configStorage.setActiveServer(b);
     expect(signal.aborted).toBe(true);
-    await cancelled;
     finish.resolve();
+    await cancelled;
     expect(clipboardSyncState.setRemoteContent).not.toHaveBeenCalled();
     await expect(setRemoteClipboard(localContent, new AbortController().signal)).resolves.toBe(
       true

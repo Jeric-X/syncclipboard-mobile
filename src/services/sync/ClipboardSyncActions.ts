@@ -76,19 +76,13 @@ export async function setRemoteClipboard(
 
   return _uploadOp.execute(content, onProgress, signal, async (sig, notify) => {
     const server = await waitAsync(configService.getActiveServer(), sig);
-    if (sig.aborted) {
-      throw abortError();
-    }
     if (!server) {
       throw new Error(i18n.t('common.serverNotConfigured'));
     }
 
     await historyService.addLocalContent(content);
 
-    if (sig.aborted) {
-      throw abortError();
-    }
-    await waitAsync(getClientService().setRemoteClipboard(content, notify, sig), sig);
+    await getClientService().setRemoteClipboard(content, notify, sig);
     if (sig.aborted) {
       throw abortError();
     }
