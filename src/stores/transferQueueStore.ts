@@ -73,7 +73,9 @@ export const useTransferQueueStore = create<TransferQueueState>((set, get) => ({
       }
     };
 
-    queue.onTaskStatusChanged(handleTaskStatusChanged);
+    queue.onTaskStatusChanged(handleTaskStatusChanged, () => {
+      set({ tasks: [], pendingCount: 0, activeCount: 0, hasTasks: false });
+    });
 
     const activeTasks = queue.getActiveTasks();
     const initialTasks = activeTasks.filter(
