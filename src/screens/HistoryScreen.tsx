@@ -56,6 +56,7 @@ import { calculateTextHash } from '@/utils/hash';
 import { createContentFromFile } from '@/utils/clipboard/clipboardContentUtils';
 import { isHistorySyncEnabled } from '@/utils/config';
 import { updateScopedSelection } from '@/utils/historySelection';
+import { historyService } from '@/services/history/HistoryService';
 import { getHistorySyncService } from '@/services/history/HistorySyncService';
 import { getReadyHistorySyncService } from '@/services/history/historySyncReadiness';
 import { getHistoryTransferQueue } from '@/services/history/HistoryTransferQueue';
@@ -209,21 +210,13 @@ export function HistoryScreen() {
     }
   }, [lastAddedTimestamp]);
 
-  // 监听 HistoryStorage 变更，实时更新 UI
+  const pageReorganization = useRef<AbortController | null>(null);
   useEffect(() => {
-    const { historyService } = require('@/services/history');
-
-    const handleChange = (
-      items: HistoryItem[],
-      action: import('@/storage/HistoryStorage').HistoryChangeAction
-    ) => {
-      handleStorageChange(items, action);
-    };
-
-    historyService.addChangeCallback(handleChange);
-
+    historyService.addChangeCallback(handleStorageChange);
     return () => {
-      historyService.removeChangeCallback(handleChange);
+      pageReorganization.current?.abort();
+      pageReorganization.current = null;
+      historyService.removeChangeCallback(handleStorageChange);
     };
   }, [handleStorageChange]);
 
@@ -486,8 +479,7 @@ export function HistoryScreen() {
       });
 
       const content = await createContentFromFile(asset.uri, fileName, asset.mimeType, asset.size);
-      const { historyService: hs } = await import('@/services/history');
-      await hs.addLocalContent(content);
+      await historyService.addLocalContent(content);
 
       showMessage(t('history.fileAdded', { fileName }), 'success');
     } catch (error) {
@@ -533,8 +525,7 @@ export function HistoryScreen() {
         asset.mimeType,
         asset.fileSize
       );
-      const { historyService: hs } = await import('@/services/history');
-      await hs.addLocalContent(content);
+      await historyService.addLocalContent(content);
 
       showMessage(t('history.imageAdded', { fileName }), 'success');
     } catch (error) {
@@ -655,22 +646,22 @@ export function HistoryScreen() {
               .getState()
               .updateModule('history', { needsHistoryReorganize: false });
           } else {
-            setIsReorganizing(true);
-            console.log('[HistoryScreen] Starting history reorganization...');
-
-            const { HistoryStorage } = await import('@/storage/HistoryStorage');
-            const { historyService } = await import('@/services/history');
-            const historyStorage = HistoryStorage.getInstance();
             const syncService = getHistorySyncService();
+            if (pageReorganization.current) {
+              return;
+            }
 
             const abortController = new AbortController();
+            pageReorganization.current = abortController;
             syncService.setReorganizeAbortController(abortController);
-
-            historyService.beginSilentMode();
+            historyService.removeChangeCallback(handleStorageChange);
+            setIsReorganizing(true);
 
             try {
-              await syncService.cleanupRemoteHistorys(abortController.signal);
-              await historyStorage.cleanupByCount(undefined, abortController.signal);
+              await historyStorage.convertToLocalRecords(abortController.signal);
+              if (abortController.signal.aborted) {
+                return;
+              }
               console.log('[HistoryScreen] History reorganization completed');
               await useSettingsStore
                 .getState()
@@ -682,10 +673,15 @@ export function HistoryScreen() {
                 console.error('[HistoryScreen] History reorganization failed:', error);
               }
             } finally {
-              syncService.setReorganizeAbortController(null);
-              setIsReorganizing(false);
-              historyService.endSilentMode();
-              await useHistoryStore.getState().refresh();
+              if (syncService.getReorganizeAbortController() === abortController) {
+                syncService.setReorganizeAbortController(null);
+              }
+              if (pageReorganization.current === abortController) {
+                historyService.addChangeCallback(handleStorageChange);
+                await useHistoryStore.getState().refresh();
+                pageReorganization.current = null;
+                setIsReorganizing(false);
+              }
             }
           }
         }
@@ -736,7 +732,7 @@ export function HistoryScreen() {
       return () => {
         active = false;
       };
-    }, [historySyncEnabled, setError, t])
+    }, [historySyncEnabled, setError, t, handleStorageChange])
   );
 
   const generateRandomDebugText = useCallback(() => {
@@ -1147,32 +1143,33 @@ export function HistoryScreen() {
         shadowOpacity: 0,
         borderBottomWidth: 0,
       },
-      headerRight: () => (
-        <View style={styles.headerRightContainer}>
-          {hasTasks && (
-            <TouchableOpacity
-              style={styles.queueButton}
-              onPress={() => setShowTransferQueue(true)}
-              hitSlop={{ top: 10, right: 5, bottom: 10, left: 5 }}
-            >
-              <List width={20} height={20} color={theme.colors.primary} />
-              <View style={[styles.queueBadge, { backgroundColor: theme.colors.primary }]}>
-                <Text style={[styles.queueBadgeText, { color: theme.colors.white }]}>
-                  {activeCount + pendingCount}
-                </Text>
-              </View>
-            </TouchableOpacity>
-          )}
-          {isSyncing && (
-            <Animated.View
-              style={[styles.syncIndicator, { transform: [{ rotate: syncRotationInterpolate }] }]}
-            >
-              <RefreshCw width={18} height={18} color={theme.colors.primary} />
-            </Animated.View>
-          )}
-          {!isReorganizing && <TopRightMenu items={menuItems} />}
-        </View>
-      ),
+      headerRight: () =>
+        isReorganizing ? null : (
+          <View style={styles.headerRightContainer}>
+            {hasTasks && (
+              <TouchableOpacity
+                style={styles.queueButton}
+                onPress={() => setShowTransferQueue(true)}
+                hitSlop={{ top: 10, right: 5, bottom: 10, left: 5 }}
+              >
+                <List width={20} height={20} color={theme.colors.primary} />
+                <View style={[styles.queueBadge, { backgroundColor: theme.colors.primary }]}>
+                  <Text style={[styles.queueBadgeText, { color: theme.colors.white }]}>
+                    {activeCount + pendingCount}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            )}
+            {isSyncing && (
+              <Animated.View
+                style={[styles.syncIndicator, { transform: [{ rotate: syncRotationInterpolate }] }]}
+              >
+                <RefreshCw width={18} height={18} color={theme.colors.primary} />
+              </Animated.View>
+            )}
+            <TopRightMenu items={menuItems} />
+          </View>
+        ),
     });
   }, [
     navigation,
@@ -1188,17 +1185,19 @@ export function HistoryScreen() {
     isReorganizing,
   ]);
 
+  if (isReorganizing) {
+    return (
+      <View style={[styles.reorganizingContainer, { backgroundColor: theme.colors.background }]}>
+        <ActivityIndicator size="large" color={theme.colors.primary} />
+        <Text style={[styles.reorganizingText, { color: theme.colors.text }]}>
+          {t('history.reorganizing')}
+        </Text>
+      </View>
+    );
+  }
+
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      {/* 整理中提示 */}
-      {isReorganizing && (
-        <View style={[styles.reorganizingOverlay, { backgroundColor: theme.colors.background }]}>
-          <ActivityIndicator size="large" color={theme.colors.primary} />
-          <Text style={[styles.reorganizingText, { color: theme.colors.text }]}>
-            {t('history.reorganizing')}
-          </Text>
-        </View>
-      )}
       {/* 搜索栏 */}
       <View style={[styles.searchContainer, { backgroundColor: theme.colors.surface }]}>
         <TextInput
@@ -1356,15 +1355,10 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  reorganizingOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
+  reorganizingContainer: {
+    flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    zIndex: 1000,
   },
   reorganizingText: {
     marginTop: 16,
