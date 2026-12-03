@@ -173,7 +173,7 @@ class ClipboardChangedHandler {
     }
 
     try {
-      const result = await waitAsync(downloadRemoteClipboard(content, undefined, signal), signal);
+      const result = await downloadRemoteClipboard(content, undefined, signal);
       console.log('[ClipboardChangedHandler] Auto-download completed');
       return result;
     } catch (error) {
