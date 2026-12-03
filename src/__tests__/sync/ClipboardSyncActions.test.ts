@@ -158,6 +158,44 @@ describe('downloadRemoteClipboard', () => {
     mockDownloadData.mockResolvedValue({ ...remoteContent, fileUri: 'file:///remote.png' });
   });
 
+  it('切服取消首页和快捷入口共用的下载，允许重新下载相同附件', async () => {
+    const a = await configStorage.addServer({ type: 'webdav', url: 'https://download-a.example' });
+    const b = await configStorage.addServer({ type: 'webdav', url: 'https://download-b.example' });
+    await configStorage.setActiveServer(a);
+    const started = deferred<AbortSignal>();
+    const finish = deferred<ClipboardContent>();
+    mockDownloadData.mockImplementationOnce((_content, _progress, signal) => {
+      started.resolve(signal);
+      return finish.promise;
+    });
+    const home = downloadRemoteClipboard(remoteContent);
+    const signal = await started.promise;
+    const quick = setLocalClipboardFromRemote(undefined, undefined, remoteContent);
+    const results = Promise.allSettled([home, quick]);
+    try {
+      await configStorage.setActiveServer(a);
+      expect(signal.aborted).toBe(false);
+      expect(mockDownloadData).toHaveBeenCalledTimes(1);
+      await configStorage.setActiveServer(b);
+      expect(signal.aborted).toBe(true);
+      await expect(results).resolves.toEqual([
+        { status: 'fulfilled', value: null },
+        { status: 'rejected', reason: expect.objectContaining({ name: 'AbortError' }) },
+      ]);
+    } finally {
+      finish.resolve({ ...remoteContent, fileUri: 'file:///old.png' });
+      await results;
+    }
+    await expect(downloadRemoteClipboard(remoteContent)).resolves.toMatchObject({
+      fileUri: 'file:///remote.png',
+    });
+    expect(mockDownloadData).toHaveBeenCalledTimes(2);
+    expect(clipboardSyncState.setRemoteContent).toHaveBeenCalledTimes(1);
+    expect(clipboardSyncState.setRemoteContent).toHaveBeenCalledWith(
+      expect.objectContaining({ fileUri: 'file:///remote.png' })
+    );
+  });
+
   it('信任已获取的远程内容，下载前不重新拉取', async () => {
     await downloadRemoteClipboard(remoteContent);
 

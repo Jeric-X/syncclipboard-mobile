@@ -48,7 +48,10 @@ const downloadTask = new SingletonTask();
 
 // Actions 和 monitor 均为模块单例，所有下载共用这一个订阅。
 remoteClipboardMonitor.addCallback((content) => _downloadOp.abortIfDifferent(content));
-configStorage.subscribeActiveServerChange(cancelUploadLocalClipboard);
+configStorage.subscribeActiveServerChange(() => {
+  cancelUploadLocalClipboard();
+  cancelRemoteClipboardDownload();
+});
 
 /**
  * 上传文件到远程剪贴板，并将内容添加到本地历史记录。
@@ -193,7 +196,7 @@ async function downloadCurrentContent(
           }
         }, shared);
         const displayed = clipboardSyncState.getState().remoteContent;
-        if (!result) {
+        if (!result || shared.aborted) {
           throw abortError();
         }
         if (
