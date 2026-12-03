@@ -234,21 +234,19 @@ export class HistoryTransferQueue {
       return task;
     };
     const signal = immediate?.signal;
+    let existing = this.findTask(profileId, type);
+    let displayName = profileId;
+    if (!existing) {
+      const parsed = parseProfileId(profileId);
+      const item = parsed ? await this.historyStorage.getItem(parsed.hash, signal) : null;
+      displayName = item?.text || profileId;
+      existing = this.findTask(profileId, type);
+    }
     if (signal?.aborted) {
       throw abortError();
     }
-    const existing = this.findTask(profileId, type);
     if (existing) {
       return join(existing);
-    }
-    const parsed = parseProfileId(profileId);
-    const item = parsed ? await this.historyStorage.getItem(parsed.hash) : null;
-    if (signal?.aborted) {
-      throw abortError();
-    }
-    const concurrent = this.findTask(profileId, type);
-    if (concurrent) {
-      return join(concurrent);
     }
 
     // 用户重新提交失败的附件时，用新任务替换原来的重试计时器。
@@ -260,7 +258,7 @@ export class HistoryTransferQueue {
         this.notifyStatusChanged(retry);
       }
     }
-    const task = this.createTask(profileId, type, item?.text || profileId);
+    const task = this.createTask(profileId, type, displayName);
     if (immediate) {
       signal?.addEventListener('abort', () => task.abortController.abort(), { once: true });
       join(task);
@@ -495,9 +493,6 @@ export class HistoryTransferQueue {
 
     const signal = task.abortController.signal;
     const item = await this.historyStorage.getItem(parsed.hash, signal);
-    if (signal.aborted) {
-      throw abortError();
-    }
     if (!item) {
       console.error(`[HistoryTransferQueue] Item not found with hash: ${parsed.hash}`);
       throw new Error(`Item not found: ${parsed.hash}`);
@@ -520,9 +515,6 @@ export class HistoryTransferQueue {
     console.log(`[HistoryTransferQueue] Destination file: ${destinationUri}`);
 
     await api.downloadData(task.profileId, destinationUri, signal, (info) => {
-      if (signal.aborted) {
-        return;
-      }
       task.bytesTransferred = info.bytesTransferred;
       // 优先使用响应长度；未提供有效长度时，用历史记录的文件大小兜底。
       const totalBytes =
@@ -545,9 +537,6 @@ export class HistoryTransferQueue {
       }
     });
 
-    if (signal.aborted) {
-      throw abortError();
-    }
     const localClipboardHash =
       item.type === 'Image'
         ? await calculateFileHash(destinationUri, signal)
@@ -590,9 +579,6 @@ export class HistoryTransferQueue {
 
     const signal = task.abortController.signal;
     const item = await this.historyStorage.getItem(parsed.hash, signal);
-    if (signal.aborted) {
-      throw abortError();
-    }
     if (!item) {
       throw new Error(`Item not found: ${parsed.hash}`);
     }
@@ -600,9 +586,6 @@ export class HistoryTransferQueue {
     // 先检查服务器上是否已存在该记录
     try {
       const existingRecord = await api.getRecord(task.profileId, signal);
-      if (signal.aborted) {
-        throw abortError();
-      }
       // 如果服务器记录已删除，视为不存在，继续上传
       if (existingRecord.isDeleted) {
         console.log(
@@ -642,15 +625,9 @@ export class HistoryTransferQueue {
       throw new Error(`No file to upload: ${task.profileId}`);
     }
 
-    if (signal.aborted) {
-      throw abortError();
-    }
     const dto = historyItemToDto(item);
 
     await api.uploadRecord(dto, item.fileUri, signal, (info) => {
-      if (signal.aborted) {
-        return;
-      }
       task.bytesTransferred = info.bytesTransferred;
       task.totalBytes = info.totalBytes;
       if (info.progress >= 0) {
