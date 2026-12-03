@@ -32,8 +32,9 @@ jest.mock('@react-navigation/native', () => ({
   useNavigation: () => mockNavigation,
   useFocusEffect: (callback: () => void) => mockFocusEffect(callback),
 }));
+let mockFocused = true;
 function mockFocusEffect(callback: () => void) {
-  useEffect(callback, [callback]);
+  useEffect(() => (mockFocused ? callback() : undefined), [callback, mockFocused]);
 }
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: mockTranslate }) }));
 jest.mock('../hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } }) }));
@@ -76,13 +77,17 @@ jest.mock('../components/TransferQueueModal', () => ({ TransferQueueModal: () =>
 jest.mock('../components/MessageToast', () => ({ MessageToast: () => null }));
 jest.mock('../screens/WordPickerScreen', () => ({}));
 
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockConvert.mockReset();
+});
+
 it.each(['success', 'failure', 'cancel', 'unmount'])(
   '整理期间只有页面暂停订阅，并按 %s 结果恢复或清理列表',
   async (outcome) => {
     const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const previous = env.IS_REACT_ACT_ENVIRONMENT;
     env.IS_REACT_ACT_ENVIRONMENT = true;
-    jest.clearAllMocks();
     mockController = null;
     let finish!: () => void;
     const pending = new Promise<void>((resolve, reject) => {
@@ -145,6 +150,47 @@ it.each(['success', 'failure', 'cancel', 'unmount'])(
       finish();
       await act(async () => screen?.unmount());
       historyService.removeChangeCallback(listener);
+      env.IS_REACT_ACT_ENVIRONMENT = previous;
+    }
+  }
+);
+
+it.each([true, false])(
+  '取消后再次聚焦，收尾时按最新配置决定是否重试（需要整理：%s）',
+  async (stillNeeded) => {
+    const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const previous = env.IS_REACT_ACT_ENVIRONMENT;
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+    let finish!: () => void;
+    mockConvert
+      .mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        })
+      )
+      .mockResolvedValueOnce(undefined);
+    let screen: ReturnType<typeof TestRenderer.create>;
+    try {
+      await act(async () => {
+        screen = TestRenderer.create(<HistoryScreen />);
+      });
+      mockFocused = false;
+      await act(async () => screen.update(<HistoryScreen />));
+      mockSync.getReorganizeAbortController()?.abort();
+      mockFocused = true;
+      await act(async () => screen.update(<HistoryScreen />));
+      expect(mockConvert).toHaveBeenCalledTimes(1);
+      mockSettings.config = { needsHistoryReorganize: stillNeeded };
+      await act(async () => {
+        finish();
+      });
+      expect(mockConvert).toHaveBeenCalledTimes(stillNeeded ? 2 : 1);
+      expect(mockSettings.updateModule).toHaveBeenCalledTimes(stillNeeded ? 1 : 0);
+    } finally {
+      finish();
+      mockSettings.config = { needsHistoryReorganize: true };
+      mockFocused = true;
+      await act(async () => screen?.unmount());
       env.IS_REACT_ACT_ENVIRONMENT = previous;
     }
   }

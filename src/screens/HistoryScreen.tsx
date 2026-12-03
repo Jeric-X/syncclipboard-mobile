@@ -631,58 +631,62 @@ export function HistoryScreen() {
     [isSyncing, setError]
   );
 
+  const reorganizationDone = useRef<Promise<void> | null>(null);
+  const reorganizeHistory = useCallback(async () => {
+    const syncService = getHistorySyncService();
+
+    const abortController = new AbortController();
+    pageReorganization.current = abortController;
+    syncService.setReorganizeAbortController(abortController);
+    historyService.removeChangeCallback(handleStorageChange);
+    setIsReorganizing(true);
+
+    try {
+      await historyStorage.convertToLocalRecords(abortController.signal);
+      if (abortController.signal.aborted) {
+        return;
+      }
+      console.log('[HistoryScreen] History reorganization completed');
+      await useSettingsStore.getState().updateModule('history', { needsHistoryReorganize: false });
+    } catch (error) {
+      if (abortController.signal.aborted) {
+        console.log('[HistoryScreen] History reorganization cancelled');
+      } else {
+        console.error('[HistoryScreen] History reorganization failed:', error);
+      }
+    } finally {
+      if (syncService.getReorganizeAbortController() === abortController) {
+        syncService.setReorganizeAbortController(null);
+      }
+      if (pageReorganization.current === abortController) {
+        historyService.addChangeCallback(handleStorageChange);
+        await useHistoryStore.getState().refresh();
+        pageReorganization.current = null;
+        setIsReorganizing(false);
+      }
+    }
+  }, [handleStorageChange]);
+
   useFocusEffect(
     useCallback(() => {
       let active = true;
       const onScreenFocus = async () => {
+        if (reorganizationDone.current) {
+          await reorganizationDone.current;
+          if (!active) {
+            return;
+          }
+        }
         const currentConfig = useSettingsStore.getState().config;
         if (currentConfig?.needsHistoryReorganize) {
-          const latestConfig = useSettingsStore.getState().config;
-          const shouldReorganize = !isHistorySyncEnabled(latestConfig);
-
-          if (!shouldReorganize) {
+          if (isHistorySyncEnabled(currentConfig)) {
             console.log('[HistoryScreen] Skipped history reorganization (sync re-enabled)');
             await useSettingsStore
               .getState()
               .updateModule('history', { needsHistoryReorganize: false });
           } else {
-            const syncService = getHistorySyncService();
-            if (pageReorganization.current) {
-              return;
-            }
-
-            const abortController = new AbortController();
-            pageReorganization.current = abortController;
-            syncService.setReorganizeAbortController(abortController);
-            historyService.removeChangeCallback(handleStorageChange);
-            setIsReorganizing(true);
-
-            try {
-              await historyStorage.convertToLocalRecords(abortController.signal);
-              if (abortController.signal.aborted) {
-                return;
-              }
-              console.log('[HistoryScreen] History reorganization completed');
-              await useSettingsStore
-                .getState()
-                .updateModule('history', { needsHistoryReorganize: false });
-            } catch (error) {
-              if (abortController.signal.aborted) {
-                console.log('[HistoryScreen] History reorganization cancelled');
-              } else {
-                console.error('[HistoryScreen] History reorganization failed:', error);
-              }
-            } finally {
-              if (syncService.getReorganizeAbortController() === abortController) {
-                syncService.setReorganizeAbortController(null);
-              }
-              if (pageReorganization.current === abortController) {
-                historyService.addChangeCallback(handleStorageChange);
-                await useHistoryStore.getState().refresh();
-                pageReorganization.current = null;
-                setIsReorganizing(false);
-              }
-            }
+            reorganizationDone.current = reorganizeHistory();
+            await reorganizationDone.current;
           }
         }
 
@@ -732,7 +736,7 @@ export function HistoryScreen() {
       return () => {
         active = false;
       };
-    }, [historySyncEnabled, setError, t, handleStorageChange])
+    }, [historySyncEnabled, setError, t, reorganizeHistory])
   );
 
   const generateRandomDebugText = useCallback(() => {
