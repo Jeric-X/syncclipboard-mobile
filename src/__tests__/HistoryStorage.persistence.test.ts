@@ -341,3 +341,20 @@ test('多条过期软删除在同一次写盘中清理', async () => {
   expect(saves).toHaveBeenCalledTimes(1);
   expect(await restart().getAllItemsIncludingDeleted()).toMatchObject([{ profileHash: 'recent' }]);
 });
+
+test('数量清理取得存储锁后使用最新上限，显式指定的上限仍然生效', async () => {
+  const storage = new HistoryStorage(new HistoryDatabase(async () => connection));
+  await storage.addItems(
+    Array.from({ length: 12 }, (_, i) => ({
+      ...item(String(i)),
+      syncStatus: HistorySyncStatus.LocalOnly,
+    }))
+  );
+  storage.setMaxHistorySize(10);
+  const editing = storage.toggleStar('0');
+  const cleanup = storage.cleanupByCount();
+  storage.setMaxHistorySize(12);
+  await editing;
+  await expect(cleanup).resolves.toBe(0);
+  await expect(storage.cleanupByCount(10)).resolves.toBe(1);
+});

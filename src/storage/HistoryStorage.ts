@@ -1209,8 +1209,8 @@ export class HistoryStorage {
    * @param maxCount 最大保留数量，0 表示不限制
    * @returns 删除的记录数量
    */
-  public async cleanupByCount(maxCount: number = this.maxHistorySize): Promise<number> {
-    return this.withHistory(() => this.cleanupByCountLocked(maxCount));
+  public async cleanupByCount(maxCount?: number): Promise<number> {
+    return this.withHistory(() => this.cleanupByCountLocked(maxCount ?? this.maxHistorySize));
   }
 
   private async cleanupByCountLocked(maxCount: number): Promise<number> {
