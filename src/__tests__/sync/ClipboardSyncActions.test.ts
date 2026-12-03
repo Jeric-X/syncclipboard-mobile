@@ -134,7 +134,7 @@ describe('setRemoteClipboard', () => {
     expect(mockSetRemoteClipboard.mock.calls[1][3]).toEqual(next);
     expect(clipboardSyncState.setRemoteContent).toHaveBeenCalledTimes(1);
   });
-  it('切服后立即释放上传卡片，重试等待旧附件写入结束', async () => {
+  it('切服时历史写入完成后结束旧请求，同一附件重试共用本地写入', async () => {
     const attachment: ClipboardContent = {
       type: 'File',
       text: 'a.txt',
@@ -155,13 +155,19 @@ describe('setRemoteClipboard', () => {
     jest
       .mocked(configService.subscribe)
       .mock.calls[0][0]({ ...DEFAULT_APP_CONFIG, servers: [next], activeServerIndex: 0 });
-    await expect(first).rejects.toMatchObject({ name: 'AbortError' });
-    expect(clipboardSyncState.setUploadingClipboard).toHaveBeenLastCalledWith(false);
+    let settled = false;
+    const cancelled = expect(
+      first.finally(() => {
+        settled = true;
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' });
     const retry = uploadLocalClipboard(attachment);
     await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(settled).toBe(false);
     expect(historyService.addLocalContent).toHaveBeenCalledTimes(1);
     expect(mockSetRemoteClipboard).not.toHaveBeenCalled();
     finishCopy.resolve({} as Awaited<ReturnType<typeof historyService.addLocalContent>>);
+    await cancelled;
     await expect(retry).resolves.toBe(true);
     expect(mockSetRemoteClipboard.mock.calls[0][3]).toEqual(next);
   });

@@ -119,7 +119,8 @@ export async function setRemoteClipboard(
       if (!server) {
         throw new Error(i18n.t('common.serverNotConfigured'));
       }
-      await waitAsync(prepareUploadHistory(content), sig);
+      // 文件选择器可能在重试时覆盖同名暂存文件，先让正在读取它的历史写入收尾。
+      await prepareUploadHistory(content);
       if (sig.aborted) {
         throw abortError();
       }

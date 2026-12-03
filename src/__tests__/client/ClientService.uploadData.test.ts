@@ -112,10 +112,6 @@ describe('ClientService.setRemoteClipboard', () => {
     expect(mockUploadForStorage).toHaveBeenCalledTimes(1);
     expect(createClientFromConfig).toHaveBeenCalledWith(server);
     expect(mockUploadForStorage).toHaveBeenCalledWith(content, api, undefined, signal);
-    expect(api.putClipboard).toHaveBeenCalledWith(
-      expect.objectContaining({ hash: content.profileHash }),
-      signal
-    );
     expect(mockUploadForSyncClipboard).not.toHaveBeenCalled();
   });
 
@@ -125,6 +121,10 @@ describe('ClientService.setRemoteClipboard', () => {
     await getClientService().setRemoteClipboard(content, undefined, signal, server);
 
     expect(mockUploadForSyncClipboard).toHaveBeenCalledTimes(1);
+    expect(api.putClipboard).toHaveBeenCalledWith(
+      expect.objectContaining({ hash: content.profileHash }),
+      signal
+    );
     expect(mockUploadForSyncClipboard).toHaveBeenCalledWith(content, server, undefined, signal);
     expect(mockUploadForStorage).not.toHaveBeenCalled();
   });
