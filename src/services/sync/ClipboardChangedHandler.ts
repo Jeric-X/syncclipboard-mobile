@@ -119,11 +119,14 @@ class ClipboardChangedHandler {
     if (currentHash !== (displayed?.profileHash || displayed?.text)) {
       clipboardSyncState.setRemoteContent(content);
     }
-    const historyItem = content.profileHash ? historyService.addRemoteContent(content) : undefined;
-    const preparation = Promise.all([historyItem, configService.getConfig()]);
-    // 已开始的历史记录写入结束后，才让下一轮 handler 取得执行权。
-    const [item, config] = await waitAsync(preparation, signal).finally(() => historyItem);
-    const fileUri = item?.fileUri;
+    let fileUri: string | undefined;
+    if (content.profileHash) {
+      const item = await historyService.addRemoteContent(content);
+      fileUri = item.fileUri;
+    }
+    if (signal.aborted) return;
+
+    const config = await waitAsync(configService.getConfig(), signal);
     if (fileUri && !content.fileUri) {
       console.log('[ClipboardChangedHandler] Found existing file in history');
       content = { ...content, fileUri };
