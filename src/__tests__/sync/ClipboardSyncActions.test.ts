@@ -1,10 +1,16 @@
-import type { ClipboardContent } from '../types/clipboard';
-import type { ProgressDetail } from '../types/progress';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { ClipboardContent } from '../../types/clipboard';
+import type { ProgressDetail } from '../../types/progress';
+
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  getItem: jest.fn(),
+  setItem: jest.fn(),
+}));
 
 const mockDownloadData = jest.fn();
 const mockSetRemoteClipboard = jest.fn();
 
-jest.mock('../services/history/HistoryService', () => ({
+jest.mock('../../services/history/HistoryService', () => ({
   historyService: {
     addLocalContent: jest.fn(),
     addRemoteContent: jest.fn(async () => ({})),
@@ -12,34 +18,27 @@ jest.mock('../services/history/HistoryService', () => ({
   },
 }));
 
-jest.mock('../services/client/ClientService', () => ({
+jest.mock('../../services/client/ClientService', () => ({
   getClientService: () => ({
     downloadData: mockDownloadData,
     setRemoteClipboard: mockSetRemoteClipboard,
   }),
 }));
 
-jest.mock('../services/ConfigService', () => ({
-  configService: {
-    getActiveServer: jest.fn(),
-    getConfig: jest.fn(),
-  },
-}));
-
-jest.mock('../services/NetworkAutoSwitchService', () => ({
+jest.mock('../../services/NetworkAutoSwitchService', () => ({
   networkAutoSwitchService: {
     ensureCurrentServer: jest.fn(async () => undefined),
   },
 }));
 
 const mockGetClipboard = jest.fn();
-jest.mock('../services/ClientFactory', () => ({
+jest.mock('../../services/ClientFactory', () => ({
   getAPIClient: () => ({ getClipboard: mockGetClipboard }),
 }));
 jest.mock('native-timer', () => ({ setTimer: jest.fn(), clearTimer: jest.fn() }));
 jest.mock('signalr-client', () => ({ getSignalRClient: jest.fn() }));
 
-jest.mock('../services/sync/SyncState', () => ({
+jest.mock('../../services/sync/SyncState', () => ({
   clipboardSyncState: {
     getState: jest.fn(() => ({ remoteContent: null })),
     setState: jest.fn(),
@@ -53,14 +52,14 @@ jest.mock('../services/sync/SyncState', () => ({
   },
 }));
 
-jest.mock('../services/clipboard/ClipboardMonitor', () => ({
+jest.mock('../../services/clipboard/ClipboardMonitor', () => ({
   clipboardMonitor: {
     getLastContent: jest.fn(),
     triggerCheck: jest.fn(),
   },
 }));
 
-jest.mock('../services/clipboard/LocalClipboard', () => ({
+jest.mock('../../services/clipboard/LocalClipboard', () => ({
   localClipboard: {
     setClipboardContent: jest.fn(),
   },
@@ -71,17 +70,29 @@ import {
   RemoteClipboardChangedError,
   setLocalClipboardFromRemote,
   setRemoteClipboard,
-} from '../services/sync/ClipboardSyncActions';
-import { remoteClipboardMonitor } from '../services/sync/RemoteClipboardMonitor';
-import { getClipboardChangedHandler } from '../services/sync/ClipboardChangedHandler';
-import { AsyncSemaphore, waitAsync } from '../utils/async';
-import { clipboardSyncState } from '../services/sync/SyncState';
-import { localClipboard } from '../services/clipboard/LocalClipboard';
-import { historyService } from '../services/history/HistoryService';
-import * as startupClock from '../services/StartupTiming';
-import { DEFAULT_APP_CONFIG } from '../types/storage';
-import { configService } from '../services/ConfigService';
-import { networkAutoSwitchService } from '../services/NetworkAutoSwitchService';
+} from '../../services/sync/ClipboardSyncActions';
+import { remoteClipboardMonitor } from '../../services/sync/RemoteClipboardMonitor';
+import { getClipboardChangedHandler } from '../../services/sync/ClipboardChangedHandler';
+import { AsyncSemaphore, waitAsync } from '../../utils/async';
+import { clipboardSyncState } from '../../services/sync/SyncState';
+import { localClipboard } from '../../services/clipboard/LocalClipboard';
+import { historyService } from '../../services/history/HistoryService';
+import * as startupClock from '../../services/StartupTiming';
+import { DEFAULT_APP_CONFIG } from '../../types/storage';
+import { configService } from '../../services/ConfigService';
+import { networkAutoSwitchService } from '../../services/NetworkAutoSwitchService';
+
+async function configureTwoServers() {
+  await configService.importConfig(
+    JSON.stringify({
+      servers: [
+        { id: 'a', type: 'webdav', url: 'https://a.example' },
+        { id: 'b', type: 'webdav', url: 'https://b.example' },
+      ],
+      activeServerIndex: 0,
+    })
+  );
+}
 
 describe('setRemoteClipboard', () => {
   const localContent: ClipboardContent = {
@@ -93,11 +104,37 @@ describe('setRemoteClipboard', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    (configService.getActiveServer as jest.Mock).mockResolvedValue({
+    jest.spyOn(configService, 'getActiveServer').mockResolvedValue({
       id: 'home',
       type: 'syncclipboard',
       url: 'https://home.example',
     });
+  });
+
+  it('切服只取消正在进行的上传，新上传可正常完成', async () => {
+    await configureTwoServers();
+    const started = deferred<AbortSignal>();
+    const finish = deferred<void>();
+    mockSetRemoteClipboard.mockImplementationOnce((_content, _progress, signal) => {
+      started.resolve(signal);
+      return finish.promise;
+    });
+    const upload = setRemoteClipboard(localContent, new AbortController().signal);
+    const signal = await started.promise;
+    await configService.setActiveServerById('a');
+    expect(signal.aborted).toBe(false);
+    jest.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error('save failed'));
+    await expect(configService.setActiveServer(1)).rejects.toThrow('save failed');
+    expect(signal.aborted).toBe(false);
+    const cancelled = expect(upload).rejects.toMatchObject({ name: 'AbortError' });
+    await configService.setActiveServer(1);
+    expect(signal.aborted).toBe(true);
+    finish.resolve();
+    await cancelled;
+    expect(clipboardSyncState.setRemoteContent).not.toHaveBeenCalled();
+    await expect(setRemoteClipboard(localContent, new AbortController().signal)).resolves.toBe(
+      true
+    );
   });
 
   it('上传底层不执行网络自动切换预检', async () => {
@@ -125,6 +162,42 @@ describe('downloadRemoteClipboard', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockDownloadData.mockResolvedValue({ ...remoteContent, fileUri: 'file:///remote.png' });
+  });
+
+  it('切服取消首页和快捷入口共用的下载，允许重新下载相同附件', async () => {
+    await configureTwoServers();
+    const started = deferred<AbortSignal>();
+    const finish = deferred<ClipboardContent>();
+    mockDownloadData.mockImplementationOnce((_content, _progress, signal) => {
+      started.resolve(signal);
+      return finish.promise;
+    });
+    const home = downloadRemoteClipboard(remoteContent);
+    const signal = await started.promise;
+    const quick = setLocalClipboardFromRemote(undefined, undefined, remoteContent);
+    const results = Promise.allSettled([home, quick]);
+    try {
+      await configService.setActiveServer(0);
+      expect(signal.aborted).toBe(false);
+      expect(mockDownloadData).toHaveBeenCalledTimes(1);
+      await configService.setActiveServer(1);
+      expect(signal.aborted).toBe(true);
+      await expect(results).resolves.toEqual([
+        { status: 'fulfilled', value: null },
+        { status: 'rejected', reason: expect.objectContaining({ name: 'AbortError' }) },
+      ]);
+    } finally {
+      finish.resolve({ ...remoteContent, fileUri: 'file:///old.png' });
+      await results;
+    }
+    await expect(downloadRemoteClipboard(remoteContent)).resolves.toMatchObject({
+      fileUri: 'file:///remote.png',
+    });
+    expect(mockDownloadData).toHaveBeenCalledTimes(2);
+    expect(clipboardSyncState.setRemoteContent).toHaveBeenCalledTimes(1);
+    expect(clipboardSyncState.setRemoteContent).toHaveBeenCalledWith(
+      expect.objectContaining({ fileUri: 'file:///remote.png' })
+    );
   });
 
   it('信任已获取的远程内容，下载前不重新拉取', async () => {
@@ -164,7 +237,7 @@ describe('当前剪贴板下载被新内容取代', () => {
     handler.resetHashes();
     remoteClipboardMonitor.setLastContentHash(null);
     jest.spyOn(startupClock, 'getStartupElapsedMs').mockReturnValue(3000);
-    jest.mocked(configService.getActiveServer).mockResolvedValue({
+    jest.spyOn(configService, 'getActiveServer').mockResolvedValue({
       id: 'server',
       type: 'syncclipboard',
       url: 'https://example.com',
@@ -277,7 +350,7 @@ describe('当前剪贴板下载被新内容取代', () => {
     '%s 后加入同一下载也能取消底层传输',
     async (joined) => {
       jest
-        .mocked(configService.getConfig)
+        .spyOn(configService, 'getConfig')
         .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
       const started = deferred<AbortSignal>();
       const finished = deferred<ClipboardContent>();
@@ -316,7 +389,7 @@ describe('当前剪贴板下载被新内容取代', () => {
   it('启动时连续收到两个不同文本，只复制第二个', async () => {
     jest.spyOn(startupClock, 'getStartupElapsedMs').mockReturnValue(500);
     jest
-      .mocked(configService.getConfig)
+      .spyOn(configService, 'getConfig')
       .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
     const first = handler.processRemoteClipboardContent({
       ...text,
@@ -331,7 +404,7 @@ describe('当前剪贴板下载被新内容取代', () => {
 
   it('A 的历史写完后跳过 B，最后复制 C', async () => {
     jest
-      .mocked(configService.getConfig)
+      .spyOn(configService, 'getConfig')
       .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
     const started = deferred<void>();
     const release = deferred<void>();
@@ -374,7 +447,7 @@ describe('当前剪贴板下载被新内容取代', () => {
 
   it('已开始写剪贴板的旧操作先收尾，新文本最后写入', async () => {
     jest
-      .mocked(configService.getConfig)
+      .spyOn(configService, 'getConfig')
       .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
     handler.setLastLocalProfileHash(text.profileHash!);
     const started = deferred<void>();

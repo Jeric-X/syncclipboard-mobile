@@ -19,6 +19,8 @@ type ConfigChangeListener = (config: AppConfig) => void;
 
 class ConfigServiceClass {
   private _listeners = new Set<ConfigChangeListener>();
+  private serverChangeListeners = new Set<() => void>();
+  private pendingWrite: Promise<unknown> = Promise.resolve();
 
   // ─── 发布订阅 ────────────────────────────────────────────────
 
@@ -28,19 +30,46 @@ class ConfigServiceClass {
     return () => this._listeners.delete(listener);
   }
 
-  private _emit(config: AppConfig): void {
-    this._listeners.forEach((l) => l(config));
+  /** 当前选中的服务器 ID 变化时通知订阅者。 */
+  subscribeActiveServerChange(listener: () => void): () => void {
+    this.serverChangeListeners.add(listener);
+    return () => this.serverChangeListeners.delete(listener);
+  }
+
+  /** 将读取、写入和通知作为一次操作排队，确保连续切服不会跳过中间的服务器。 */
+  private write(save: () => Promise<unknown>): Promise<AppConfig> {
+    const operation = this.pendingWrite.then(async () => {
+      const previous = await configStorage.getConfig();
+      await save();
+      const current = await configStorage.getConfig();
+      const previousId = previous.servers[previous.activeServerIndex]?.id;
+      if (previousId !== current.servers[current.activeServerIndex]?.id) {
+        for (const listener of this.serverChangeListeners) {
+          try {
+            listener();
+          } catch (error) {
+            console.error('[ConfigService] Active server listener failed:', error);
+          }
+        }
+      }
+      this._listeners.forEach((listener) => listener(current));
+      return current;
+    });
+    this.pendingWrite = operation.catch(() => {});
+    return operation;
   }
 
   // ─── 读取 ────────────────────────────────────────────────────
 
-  /** 读取完整配置 */
+  /** 等待已请求的写入完成通知后，读取对业务可见的配置。 */
   async getConfig(): Promise<AppConfig> {
+    await this.pendingWrite;
     return configStorage.getConfig();
   }
 
   /** 获取当前激活的服务器配置 */
   async getActiveServer(): Promise<ServerConfig | null> {
+    await this.pendingWrite;
     return configStorage.getActiveServer();
   }
 
@@ -51,83 +80,57 @@ class ConfigServiceClass {
     module: K,
     updates: ConfigModuleUpdates<K>
   ): Promise<AppConfig> {
-    await configStorage.updateModule(module, updates);
-    const config = await configStorage.getConfig();
-    this._emit(config);
-    return config;
+    return this.write(() => configStorage.updateModule(module, updates));
   }
 
   /** 网络自动切换只合并提交的子字段，不回写其他配置。 */
   async updateNetworkAutoSwitch(updates: NetworkAutoSwitchUpdate): Promise<AppConfig> {
-    await configStorage.updateNetworkAutoSwitch(updates);
-    const config = await configStorage.getConfig();
-    this._emit(config);
-    return config;
+    return this.write(() => configStorage.updateNetworkAutoSwitch(updates));
   }
 
   /** 重置为默认配置 */
   async resetConfig(): Promise<AppConfig> {
-    await configStorage.resetConfig();
-    const config = await configStorage.getConfig();
-    this._emit(config);
-    return config;
+    return this.write(() => configStorage.resetConfig());
   }
 
   // ─── 服务器管理 ──────────────────────────────────────────────
 
   /** 添加服务器 */
   async addServer(server: ServerConfig): Promise<AppConfig> {
-    await configStorage.addServer(server);
-    const config = await configStorage.getConfig();
-    this._emit(config);
-    return config;
+    return this.write(() => configStorage.addServer(server));
   }
 
   /** 更新服务器 */
   async updateServer(index: number, updates: Partial<ServerConfig>): Promise<AppConfig> {
-    await configStorage.updateServer(index, updates);
-    const config = await configStorage.getConfig();
-    this._emit(config);
-    return config;
+    return this.write(() => configStorage.updateServer(index, updates));
   }
 
   /** 删除服务器 */
   async deleteServer(index: number): Promise<AppConfig> {
-    await configStorage.deleteServer(index);
-    const config = await configStorage.getConfig();
-    this._emit(config);
-    return config;
+    return this.write(() => configStorage.deleteServer(index));
   }
 
   /** 设置激活的服务器 */
   async setActiveServer(index: number): Promise<AppConfig> {
-    await configStorage.setActiveServer(index);
-    const config = await configStorage.getConfig();
-    this._emit(config);
-    return config;
+    return this.write(() => configStorage.setActiveServer(index));
   }
 
   /** 使用稳定服务器 ID 切换，null 表示不使用服务器。 */
   async setActiveServerById(serverId: string | null): Promise<AppConfig> {
-    await configStorage.setActiveServerById(serverId);
-    const config = await configStorage.getConfig();
-    this._emit(config);
-    return config;
+    return this.write(() => configStorage.setActiveServerById(serverId));
   }
 
   // ─── 导入/导出 ───────────────────────────────────────────────
 
   /** 导出配置为 JSON */
   async exportConfig(): Promise<string> {
+    await this.pendingWrite;
     return configStorage.exportConfig();
   }
 
   /** 从 JSON 导入配置 */
   async importConfig(json: string): Promise<AppConfig> {
-    await configStorage.importConfig(json);
-    const config = await configStorage.getConfig();
-    this._emit(config);
-    return config;
+    return this.write(() => configStorage.importConfig(json));
   }
 }
 
