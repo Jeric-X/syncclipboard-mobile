@@ -11,8 +11,6 @@ import { createStableId } from '../utils/id';
 import { ConfigModule, ConfigModuleUpdates, pickModuleUpdates } from '../types/configModules';
 import type { NetworkAutoSwitchUpdate } from '../types/networkAutoSwitch';
 
-type ConfigSavedListener = (current: AppConfig, previous: AppConfig) => void;
-
 function createDefaultConfig(): AppConfig {
   return migrateAppConfig(DEFAULT_APP_CONFIG, DEFAULT_APP_CONFIG);
 }
@@ -26,14 +24,6 @@ export class ConfigStorage {
   private initialized = false;
   private initializing: Promise<void> | null = null;
   private updates: Promise<void> = Promise.resolve();
-
-  private readonly listeners = new Set<ConfigSavedListener>();
-
-  /** 成功保存后按写入顺序通知订阅者。 */
-  onConfigSaved(listener: ConfigSavedListener): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  }
 
   private constructor() {}
 
@@ -155,17 +145,9 @@ export class ConfigStorage {
       .catch(() => {})
       .then(async () => {
         await this.initialize();
-        const previous = this.config!;
-        const next = build(previous);
+        const next = build(this.config!);
         await this.saveConfig(next);
         this.config = next;
-        for (const listener of this.listeners) {
-          try {
-            listener({ ...next }, { ...previous });
-          } catch (error) {
-            console.error('[ConfigStorage] Config change listener failed:', error);
-          }
-        }
       });
     this.updates = operation;
     await operation;
