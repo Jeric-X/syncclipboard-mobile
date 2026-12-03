@@ -3,7 +3,7 @@
  * 历史记录传输队列 - 管理数据上传/下载任务
  */
 
-import { abortError, waitAsync } from '@/utils/async';
+import { abortError } from '@/utils/async';
 import type { IHistoryAPI } from '@/api/history';
 import { HistoryAPINotInitializedError, RecordNotFoundError } from '@/errors';
 import { HistoryStorage } from '../../storage/HistoryStorage';
@@ -69,7 +69,6 @@ export class HistoryTransferQueue {
   private pendingTasks: TransferTask[] = [];
   private activeTasks: Map<string, TransferTask> = new Map();
   private taskStatusCallbacks = new Map<TaskStatusChangedCallback, (() => void) | undefined>();
-  private activeDownloads = new Map<string, Promise<string>>();
   private retryTimers = new Map<TransferTask, ReturnType<typeof setTimeout>>();
   private taskCompletionResolvers: WeakMap<
     TransferTask,
@@ -520,36 +519,31 @@ export class HistoryTransferQueue {
     console.log(`[HistoryTransferQueue] Destination directory: ${historyDir.uri}`);
     console.log(`[HistoryTransferQueue] Destination file: ${destinationUri}`);
 
-    await this.writeDownload(destinationUri, signal, () =>
-      api.downloadData(task.profileId, destinationUri, signal, (info) => {
-        if (signal.aborted) {
-          return;
-        }
-        task.bytesTransferred = info.bytesTransferred;
-        // 优先使用响应长度；未提供有效长度时，用历史记录的文件大小兜底。
-        const totalBytes =
-          Number.isFinite(info.totalBytes) && info.totalBytes > 0
-            ? info.totalBytes
-            : (item.size ?? 0);
-        task.totalBytes = Number.isFinite(totalBytes) && totalBytes > 0 ? totalBytes : 0;
-        task.progress =
-          task.totalBytes > 0
-            ? Math.min(
-                100,
-                Math.max(0, Math.round((info.bytesTransferred / task.totalBytes) * 100))
-              )
-            : -1;
-        this.notifyStatusChanged(task);
+    await api.downloadData(task.profileId, destinationUri, signal, (info) => {
+      if (signal.aborted) {
+        return;
+      }
+      task.bytesTransferred = info.bytesTransferred;
+      // 优先使用响应长度；未提供有效长度时，用历史记录的文件大小兜底。
+      const totalBytes =
+        Number.isFinite(info.totalBytes) && info.totalBytes > 0
+          ? info.totalBytes
+          : (item.size ?? 0);
+      task.totalBytes = Number.isFinite(totalBytes) && totalBytes > 0 ? totalBytes : 0;
+      task.progress =
+        task.totalBytes > 0
+          ? Math.min(100, Math.max(0, Math.round((info.bytesTransferred / task.totalBytes) * 100)))
+          : -1;
+      this.notifyStatusChanged(task);
 
-        if (task.externalProgressReporter) {
-          task.externalProgressReporter({
-            progress: task.progress >= 0 ? task.progress / 100 : -1,
-            bytesTransferred: task.bytesTransferred,
-            totalBytes: task.totalBytes || 0,
-          });
-        }
-      })
-    );
+      if (task.externalProgressReporter) {
+        task.externalProgressReporter({
+          progress: task.progress >= 0 ? task.progress / 100 : -1,
+          bytesTransferred: task.bytesTransferred,
+          totalBytes: task.totalBytes || 0,
+        });
+      }
+    });
 
     if (signal.aborted) {
       throw abortError();
@@ -574,32 +568,6 @@ export class HistoryTransferQueue {
       fileUri: destinationUri,
       localClipboardHash,
     };
-  }
-
-  /** 同一路径在旧的原生下载完成清理后才能交给下一个写入者。 */
-  private async writeDownload(
-    uri: string,
-    signal: AbortSignal,
-    download: () => Promise<string>
-  ): Promise<void> {
-    let previous = this.activeDownloads.get(uri);
-    while (previous) {
-      await waitAsync(
-        previous.catch(() => {}),
-        signal
-      );
-      previous = this.activeDownloads.get(uri);
-    }
-    if (signal.aborted) {
-      throw abortError();
-    }
-    const writing = download();
-    this.activeDownloads.set(uri, writing);
-    try {
-      await writing;
-    } finally {
-      this.activeDownloads.delete(uri);
-    }
   }
 
   /**

@@ -269,28 +269,3 @@ test('clearing the queue cancels an upload, a pending download and a delayed ret
     jest.restoreAllMocks();
   }
 });
-
-test('a replacement download waits for the old native writer to finish cleanup', async () => {
-  mockStorage.getItem.mockResolvedValue(item);
-  const queue = new HistoryTransferQueue();
-  const started = deferred<void>();
-  const released = deferred<string>();
-  const first = jest.fn(() => {
-    started.resolve();
-    return released.promise;
-  });
-  const second = jest.fn().mockResolvedValue('file://history/file');
-  queue.setHistoryAPI({ downloadData: first } as unknown as IHistoryAPI);
-  const old = queue.executeImmediateDownload(item);
-  await started.promise;
-  queue.setHistoryAPI(null);
-  await expect(old).rejects.toMatchObject({ name: 'AbortError' });
-  queue.setHistoryAPI({ downloadData: second } as unknown as IHistoryAPI);
-  const fresh = queue.executeImmediateDownload(item);
-  await new Promise<void>((resolve) => setTimeout(resolve, 0));
-  expect(second).not.toHaveBeenCalled();
-  released.resolve('file://history/file');
-  await expect(fresh).resolves.toMatchObject({ profileHash: 'same' });
-  expect(second).toHaveBeenCalledTimes(1);
-  expect(mockStorage.updateItem).toHaveBeenCalledTimes(1);
-});
