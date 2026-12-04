@@ -1,6 +1,7 @@
 {
-  "platforms": ["android"],
+  "platforms": ["android", "apple"],
   "name": "signalr-client",
+  "apple": { "modules": ["SignalRClientModule"] },
   "android": {
     "modules": ["expo.modules.signalrclient.SignalRClientModule"]
   }
