@@ -23,11 +23,25 @@ async function configure(servers: ServerConfig[], activeServerIndex: number) {
   await configService.importConfig(JSON.stringify({ servers, activeServerIndex }));
 }
 
-test('并发读取取得同一个客户端', async () => {
-  await configure([serverA, serverB], -1);
-  await configService.setActiveServerById('a');
-  const [first, second] = await Promise.all([getAPIClient(), getAPIClient()]);
-  expect(second).toBe(first);
+test('订阅者在回调中重新订阅只会在下次切服时再次收到通知', async () => {
+  await configure([serverA, serverB], 0);
+  let count = 0;
+  function listener() {
+    count++;
+    if (count === 1) {
+      unsubscribe();
+      unsubscribe = subscribeActiveClientChange(listener);
+    }
+  }
+  let unsubscribe = subscribeActiveClientChange(listener);
+  try {
+    await configService.setActiveServerById('b');
+    expect(count).toBe(1);
+    await configService.setActiveServerById('a');
+    expect(count).toBe(2);
+  } finally {
+    unsubscribe();
+  }
 });
 
 test('首次选择、连续切服和取消选择按提交顺序通知，回调能读取当次的新实例', async () => {

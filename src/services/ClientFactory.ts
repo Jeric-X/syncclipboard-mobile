@@ -106,7 +106,7 @@ function replaceActiveClient(server: ServerConfig | null): void {
     return;
   }
 
-  for (const listener of listeners) {
+  for (const listener of [...listeners]) {
     try {
       listener(activeClient);
     } catch (error) {
