@@ -49,10 +49,10 @@ private final class ClipboardHubConnection: SharedObject {
     let timeout = DispatchWorkItem { [weak self] in self?.retryConnection(attempt) }
     deadline = timeout
     queue.asyncAfter(deadline: .now() + 30, execute: timeout)
-    startup = Task { [weak self, endpoint] in
+    let hub = endpoint.makeHub()
+    self.hub = hub
+    startup = Task { [weak self] in
       do {
-        let hub = try await endpoint.negotiate()
-        guard self?.attach(hub, attempt) == true else { return }
         await hub.on("RemoteProfileChanged") { [weak self] (event: ClipboardHubEvent) in
           self?.publish("onProfileChanged", event.profile, attempt)
         }
@@ -69,14 +69,6 @@ private final class ClipboardHubConnection: SharedObject {
       } catch {
         self?.failed(attempt)
       }
-    }
-  }
-
-  private func attach(_ hub: HubConnection, _ attempt: Int) -> Bool {
-    queue.sync {
-      guard generation == attempt else { return false }
-      self.hub = hub
-      return true
     }
   }
 
