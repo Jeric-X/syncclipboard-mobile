@@ -7,7 +7,7 @@
  */
 
 import { Platform } from 'react-native';
-import { requireNativeModule, type EventSubscription } from 'expo-modules-core';
+import { requireNativeModule, type SharedObject } from 'expo-modules-core';
 import * as SignalR from '@microsoft/signalr';
 
 // ========== Types (self-contained, no cross-module imports) ==========
@@ -68,100 +68,120 @@ export interface RemoteHistoryChangedCallback {
 
 type NativeStateChangedEvent = { state: ConnectionState };
 
-type NativeEvents = {
-  onProfileChanged: (event: ProfileChangedEvent) => void;
-  onHistoryChanged: (event: HistoryChangedEvent) => void;
-  onStateChanged: (event: NativeStateChangedEvent) => void;
+type NativeEventPayloads = {
+  onProfileChanged: ProfileChangedEvent;
+  onHistoryChanged: HistoryChangedEvent;
+  onStateChanged: NativeStateChangedEvent;
 };
 
+type NativeEvents = {
+  [K in keyof NativeEventPayloads]: (event: NativeEventPayloads[K]) => void;
+};
+
+interface NativeConnection extends InstanceType<SharedObject<NativeEvents>> {
+  connect(): void;
+  getState(): ConnectionState;
+}
+
 interface NativeSignalRModule {
-  connect(url: string, username: string, password: string): void;
-  disconnect(): void;
-  isConnected(): boolean;
-  getState(): string;
-  addListener<K extends keyof NativeEvents>(
-    eventName: K,
-    listener: NativeEvents[K]
-  ): EventSubscription;
+  Connection: new (url: string, username: string, password: string) => NativeConnection;
+}
+
+// Expo 用发出事件的 SharedObject 作为 this。原生持有的函数不应强引用该对象。
+const nativeHandlers = new WeakMap<NativeConnection, NativeEvents>();
+
+function forwardNativeEvent<K extends keyof NativeEvents>(name: K) {
+  return function (this: NativeConnection, event: NativeEventPayloads[K]) {
+    nativeHandlers.get(this)?.[name](event);
+  };
 }
 
 // ========== Unified SignalR Client ==========
 
 class NativeSignalRClient {
-  private nativeModule: NativeSignalRModule;
-  private profileSub: EventSubscription | null = null;
-  private historySub: EventSubscription | null = null;
-  private stateSub: EventSubscription | null = null;
+  private current: {
+    connection: NativeConnection;
+    url: string;
+    username: string;
+    password: string;
+  } | null = null;
   private profileCallbacks = new Set<RemoteClipboardChangedCallback>();
   private historyCallbacks = new Set<RemoteHistoryChangedCallback>();
   private stateCallbacks = new Set<(state: ConnectionState) => void>();
 
-  constructor(nativeModule: NativeSignalRModule) {
-    this.nativeModule = nativeModule;
-  }
+  constructor(private readonly nativeModule: NativeSignalRModule) {}
 
   async connect(serverConfig: ServerConfig): Promise<void> {
     if (serverConfig.type !== 'syncclipboard') {
       throw new Error('SignalR is only supported for SyncClipboard server type');
     }
 
-    // Register native event listeners
-    this.profileSub?.remove();
-    this.profileSub = this.nativeModule.addListener('onProfileChanged', (event) => {
-      this.profileCallbacks.forEach((cb) => {
-        try {
-          cb(event);
-        } catch (e) {
-          console.error('[NativeSignalRClient] Error in profile callback:', e);
-        }
-      });
-    });
+    const { url } = serverConfig;
+    const username = serverConfig.username ?? '';
+    const password = serverConfig.password ?? '';
+    const current = this.current;
+    const sameAccount =
+      current?.url === url && current.username === username && current.password === password;
+    if (sameAccount) {
+      current.connection.connect();
+      return;
+    }
 
-    this.historySub?.remove();
-    this.historySub = this.nativeModule.addListener('onHistoryChanged', (event) => {
-      this.historyCallbacks.forEach((cb) => {
-        try {
-          cb(event);
-        } catch (e) {
-          console.error('[NativeSignalRClient] Error in history callback:', e);
-        }
+    this.releaseConnection();
+    const connection = new this.nativeModule.Connection(url, username, password);
+    this.current = { connection, url, username, password };
+    try {
+      nativeHandlers.set(connection, {
+        onProfileChanged: (event) => this.dispatch(connection, this.profileCallbacks, event),
+        onHistoryChanged: (event) => this.dispatch(connection, this.historyCallbacks, event),
+        onStateChanged: ({ state }) => this.dispatch(connection, this.stateCallbacks, state),
       });
-    });
+      connection.addListener('onProfileChanged', forwardNativeEvent('onProfileChanged'));
+      connection.addListener('onHistoryChanged', forwardNativeEvent('onHistoryChanged'));
+      connection.addListener('onStateChanged', forwardNativeEvent('onStateChanged'));
+      connection.connect();
+    } catch (error) {
+      this.releaseConnection();
+      throw error;
+    }
+  }
 
-    this.stateSub?.remove();
-    this.stateSub = this.nativeModule.addListener('onStateChanged', (event) => {
-      this.stateCallbacks.forEach((cb) => {
-        try {
-          cb(event.state);
-        } catch (e) {
-          console.error('[NativeSignalRClient] Error in state callback:', e);
-        }
-      });
-    });
+  private dispatch<T>(
+    source: NativeConnection,
+    callbacks: Set<(value: T) => void>,
+    value: T
+  ): void {
+    for (const callback of callbacks) {
+      if (source !== this.current?.connection) {
+        return;
+      }
+      try {
+        callback(value);
+      } catch (error) {
+        console.error('[NativeSignalRClient] Error in event callback:', error);
+      }
+    }
+  }
 
-    this.nativeModule.connect(
-      serverConfig.url,
-      serverConfig.username || '',
-      serverConfig.password || ''
-    );
+  private releaseConnection(): void {
+    const connection = this.current?.connection;
+    this.current = null;
+    if (connection) {
+      nativeHandlers.delete(connection);
+      connection.release();
+    }
   }
 
   async disconnect(): Promise<void> {
-    this.profileSub?.remove();
-    this.profileSub = null;
-    this.historySub?.remove();
-    this.historySub = null;
-    this.stateSub?.remove();
-    this.stateSub = null;
-    this.nativeModule.disconnect();
+    this.releaseConnection();
   }
 
   isConnected(): boolean {
-    return this.nativeModule.isConnected();
+    return this.getConnectionState() === 'CONNECTED';
   }
 
   getConnectionState(): ConnectionState {
-    return this.nativeModule.getState() as ConnectionState;
+    return this.current?.connection.getState() ?? 'DISCONNECTED';
   }
 
   onRemoteClipboardChanged(callback: RemoteClipboardChangedCallback): void {
@@ -362,15 +382,17 @@ export type SignalRClient = NativeSignalRClient | JSSignalRClient;
 
 let signalRClientInstance: SignalRClient | null = null;
 
-export function getSignalRClient(): SignalRClient {
-  if (!signalRClientInstance) {
-    if (Platform.OS === 'android') {
-      const nativeModule: NativeSignalRModule = requireNativeModule('SignalRClientModule');
-      signalRClientInstance = new NativeSignalRClient(nativeModule);
-    } else {
-      signalRClientInstance = new JSSignalRClient();
-    }
+/** 创建拥有独立连接、订阅与重连生命周期的客户端。 */
+export function createSignalRClient(): SignalRClient {
+  if (Platform.OS === 'android') {
+    const nativeModule = requireNativeModule<NativeSignalRModule>('SignalRClientModule');
+    return new NativeSignalRClient(nativeModule);
   }
+  return new JSSignalRClient();
+}
+
+export function getSignalRClient(): SignalRClient {
+  signalRClientInstance ??= createSignalRClient();
   return signalRClientInstance;
 }
 
