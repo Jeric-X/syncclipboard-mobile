@@ -20,6 +20,7 @@ type ConfigChangeListener = (config: AppConfig) => void;
 class ConfigServiceClass {
   private _listeners = new Set<ConfigChangeListener>();
   private serverChangeListeners = new Set<() => void>();
+  private activeServerController = new AbortController();
   private pendingWrite: Promise<unknown> = Promise.resolve();
 
   // ─── 发布订阅 ────────────────────────────────────────────────
@@ -42,8 +43,14 @@ class ConfigServiceClass {
       const previous = await configStorage.getConfig();
       await save();
       const current = await configStorage.getConfig();
-      const previousId = previous.servers[previous.activeServerIndex]?.id;
-      if (previousId !== current.servers[current.activeServerIndex]?.id) {
+      const previousServer = previous.servers[previous.activeServerIndex];
+      const currentServer = current.servers[current.activeServerIndex];
+      if (JSON.stringify(previousServer) !== JSON.stringify(currentServer)) {
+        const expired = this.activeServerController;
+        this.activeServerController = new AbortController();
+        expired.abort();
+      }
+      if (previousServer?.id !== currentServer?.id) {
         for (const listener of this.serverChangeListeners) {
           try {
             listener();
@@ -71,6 +78,17 @@ class ConfigServiceClass {
   async getActiveServer(): Promise<ServerConfig | null> {
     await this.pendingWrite;
     return configStorage.getActiveServer();
+  }
+
+  /** 返回活动服务器和本次选择的有效期。读取期间若切服，重新取得配对的快照。 */
+  async getActiveServerBinding(): Promise<{ server: ServerConfig | null; signal: AbortSignal }> {
+    let signal: AbortSignal;
+    let server: ServerConfig | null;
+    do {
+      signal = this.activeServerController.signal;
+      server = await this.getActiveServer();
+    } while (signal.aborted);
+    return { server, signal };
   }
 
   // ─── 写入（均返回最新 AppConfig 并通知订阅者）────────────────

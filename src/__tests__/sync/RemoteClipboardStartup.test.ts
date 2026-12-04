@@ -1,15 +1,19 @@
-import { RemoteClipboardMonitorTask } from '../longRunningTask/RemoteClipboardMonitorTask';
-import { remoteClipboardMonitor } from '../services/sync/RemoteClipboardMonitor';
-import { configService } from '../services/ConfigService';
-import { getAPIClient } from '../services/ClientFactory';
+import { RemoteClipboardMonitorTask } from '../../longRunningTask/RemoteClipboardMonitorTask';
+import { remoteClipboardMonitor } from '../../services/sync/RemoteClipboardMonitor';
+import { configService } from '../../services/ConfigService';
+import { getAPIClient } from '../../services/ClientFactory';
 import { getSignalRClient } from 'signalr-client';
-import { clipboardSyncState } from '../services/sync/SyncState';
+import { clipboardSyncState } from '../../services/sync/SyncState';
 
-jest.mock('../services/ConfigService', () => ({
-  configService: { getConfig: jest.fn(), getActiveServer: jest.fn() },
+jest.mock('../../services/ConfigService', () => ({
+  configService: {
+    getConfig: jest.fn(),
+    getActiveServer: jest.fn(),
+    getActiveServerBinding: jest.fn(),
+  },
 }));
-jest.mock('../services/ClientFactory', () => ({ getAPIClient: jest.fn() }));
-jest.mock('../services/sync/SyncState', () => ({
+jest.mock('../../services/ClientFactory', () => ({ getAPIClient: jest.fn() }));
+jest.mock('../../services/sync/SyncState', () => ({
   clipboardSyncState: {
     setRemoteContent: jest.fn(),
     setSyncError: jest.fn(),
@@ -35,6 +39,10 @@ let getClipboard: jest.Mock;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  jest.mocked(configService.getActiveServerBinding).mockImplementation(async () => ({
+    server: await configService.getActiveServer(),
+    signal: new AbortController().signal,
+  }));
   client.connect.mockReset().mockResolvedValue(undefined);
   client.disconnect.mockResolvedValue(undefined);
   client.isConnected.mockReturnValue(true);

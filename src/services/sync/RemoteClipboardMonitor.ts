@@ -99,13 +99,17 @@ class RemoteClipboardMonitor {
     if (this.connecting) return this.connecting;
     const version = this.connectionVersion;
     const operation = (async () => {
-      const server = await configService.getActiveServer();
+      const { server, signal } = await configService.getActiveServerBinding();
       if (!server || version !== this.connectionVersion) return;
       const config = await configService.getConfig();
       if (version !== this.connectionVersion) return;
       logStartupPoint('remote.connect', { serverType: server.type });
       if (server.type === 'syncclipboard') {
-        await this._connectSignalR(server, version);
+        const isCurrent = () => version === this.connectionVersion && !signal.aborted;
+        await this._connectSignalR(server, isCurrent);
+        if (!isCurrent()) {
+          return;
+        }
       } else {
         this._startPolling(config?.remotePollingInterval);
       }
@@ -271,31 +275,29 @@ class RemoteClipboardMonitor {
     console.log('[RemoteClipboardMonitor] Polling stopped');
   }
 
-  private async _connectSignalR(server: ServerConfig, version: number): Promise<void> {
+  private async _connectSignalR(server: ServerConfig, isCurrent: () => boolean): Promise<void> {
     if (this._signalRConnected) return;
     try {
       await measureStartup('remote.connectSignalR', async () => {
         const client = getSignalRClient();
-        const onProfile = (event: ProfileChangedEvent) => {
-          if (version === this.connectionVersion) this._signalREventCallback(event);
-        };
-        const onState = (state: ConnectionState) => {
-          if (version === this.connectionVersion) this._signalRStateCallback(state);
-        };
         this.unsubscribeSignalR?.();
-        client.onRemoteClipboardChanged(onProfile);
-        client.onConnectionStateChanged(onState);
+        client.onRemoteClipboardChanged(this._signalREventCallback);
+        client.onConnectionStateChanged(this._signalRStateCallback);
         this.unsubscribeSignalR = () => {
-          client.offRemoteClipboardChanged(onProfile);
-          client.offConnectionStateChanged(onState);
+          client.offRemoteClipboardChanged(this._signalREventCallback);
+          client.offConnectionStateChanged(this._signalRStateCallback);
         };
-        await client.connect(server);
+        await client.connect(server, isCurrent);
       });
-      if (version !== this.connectionVersion) return;
+      if (!isCurrent()) {
+        return;
+      }
       this._signalRConnected = true;
       console.log('[RemoteClipboardMonitor] SignalR connected');
     } catch (e) {
-      if (version !== this.connectionVersion) return;
+      if (!isCurrent()) {
+        return;
+      }
       console.error('[RemoteClipboardMonitor] Failed to connect SignalR:', e);
       clipboardSyncState.setSyncError({ title: '服务器连接断开' });
     }

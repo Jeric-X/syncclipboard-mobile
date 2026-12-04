@@ -1,36 +1,41 @@
-import '../longRunningTask/registerTasks';
+import '../../longRunningTask/registerTasks';
 import { AppState, type AppStateStatus } from 'react-native';
-import { clipboardMonitor } from '../services/clipboard/ClipboardMonitor';
+import { clipboardMonitor } from '../../services/clipboard/ClipboardMonitor';
 import { setTimer } from 'native-timer';
-import { longRunningTaskManager } from '../longRunningTask/LongRunningTaskManager';
+import { longRunningTaskManager } from '../../longRunningTask/LongRunningTaskManager';
 import {
   getHistorySyncService,
   resetHistorySyncService,
-} from '../services/history/HistorySyncService';
-import { remoteClipboardMonitor } from '../services/sync/RemoteClipboardMonitor';
-import { configService } from '../services/ConfigService';
-import { getAPIClient } from '../services/ClientFactory';
-import { localClipboard } from '../services/clipboard/LocalClipboard';
-import { getClipboardChangedHandler } from '../services/sync/ClipboardChangedHandler';
-import { DEFAULT_APP_CONFIG } from '../types/storage';
-import type { ServerConfig } from '../types/api';
+} from '../../services/history/HistorySyncService';
+import { remoteClipboardMonitor } from '../../services/sync/RemoteClipboardMonitor';
+import { configService } from '../../services/ConfigService';
+import { getAPIClient } from '../../services/ClientFactory';
+import { localClipboard } from '../../services/clipboard/LocalClipboard';
+import { getClipboardChangedHandler } from '../../services/sync/ClipboardChangedHandler';
+import { DEFAULT_APP_CONFIG } from '../../types/storage';
+import type { ServerConfig } from '../../types/api';
 
 jest.mock('react-native', () => ({
   AppState: { currentState: 'active', addEventListener: jest.fn() },
   Platform: { OS: 'ios' },
 }));
-jest.mock('../services/ConfigService', () => ({
-  configService: { getConfig: jest.fn(), getActiveServer: jest.fn(), subscribe: jest.fn() },
+jest.mock('../../services/ConfigService', () => ({
+  configService: {
+    getConfig: jest.fn(),
+    getActiveServer: jest.fn(),
+    getActiveServerBinding: jest.fn(),
+    subscribe: jest.fn(),
+  },
 }));
-jest.mock('../services/ClientFactory', () => ({ getAPIClient: jest.fn() }));
-jest.mock('../services/clipboard/LocalClipboard', () => ({
+jest.mock('../../services/ClientFactory', () => ({ getAPIClient: jest.fn() }));
+jest.mock('../../services/clipboard/LocalClipboard', () => ({
   localClipboard: {
     getClipboardContent: jest.fn(),
     registerRemoteCopiedCallback: jest.fn(),
     registerCopyLifecycleCallbacks: jest.fn(),
   },
 }));
-jest.mock('../services/sync/ClipboardChangedHandler', () => {
+jest.mock('../../services/sync/ClipboardChangedHandler', () => {
   const handler = {
     resetLastRemoteProfileHash: jest.fn(),
     handleAutoUpload: jest.fn(),
@@ -38,14 +43,14 @@ jest.mock('../services/sync/ClipboardChangedHandler', () => {
   };
   return { getClipboardChangedHandler: () => handler };
 });
-jest.mock('../services/history/HistoryTransferQueue', () => {
+jest.mock('../../services/history/HistoryTransferQueue', () => {
   const queue = { onTaskStatusChanged: jest.fn(), offTaskStatusChanged: jest.fn() };
   return { getHistoryTransferQueue: () => queue };
 });
-jest.mock('../services/history/HistoryService', () => ({
+jest.mock('../../services/history/HistoryService', () => ({
   historyService: { addChangeCallback: jest.fn(), removeChangeCallback: jest.fn() },
 }));
-jest.mock('../services/sync/SyncState', () => ({
+jest.mock('../../services/sync/SyncState', () => ({
   clipboardSyncState: {
     setRemoteContent: jest.fn(),
     clearSyncError: jest.fn(),
@@ -53,21 +58,21 @@ jest.mock('../services/sync/SyncState', () => ({
   },
 }));
 jest.mock('shizuku-clipboard', () => ({}));
-jest.mock('../utils/clipboardProxy', () => ({}));
+jest.mock('../../utils/clipboardProxy', () => ({}));
 jest.mock('native-timer', () => ({ setTimer: jest.fn(), clearTimer: jest.fn() }));
 jest.mock('signalr-client', () => ({ getSignalRClient: jest.fn() }));
-jest.mock('../longRunningTask/NetworkAutoSwitchTask', () => ({}));
-jest.mock('../longRunningTask/ShizukuRecoveryTask', () => ({}));
-jest.mock('../longRunningTask/ForegroundServiceTask', () => ({}));
-jest.mock('../longRunningTask/SmsForwardingTask', () => ({}));
-jest.mock('../services/history/HistorySyncService', () => {
+jest.mock('../../longRunningTask/NetworkAutoSwitchTask', () => ({}));
+jest.mock('../../longRunningTask/ShizukuRecoveryTask', () => ({}));
+jest.mock('../../longRunningTask/ForegroundServiceTask', () => ({}));
+jest.mock('../../longRunningTask/SmsForwardingTask', () => ({}));
+jest.mock('../../services/history/HistorySyncService', () => {
   const service = { ensureInitialized: jest.fn().mockResolvedValue(true) };
   return { getHistorySyncService: () => service, resetHistorySyncService: jest.fn() };
 });
-jest.mock('../services/sync/historyChangedHandler', () => ({
+jest.mock('../../services/sync/historyChangedHandler', () => ({
   createHistoryChangedHandler: jest.fn(),
 }));
-jest.mock('../services/sync/historyTransferQueueChangedHandler', () => ({
+jest.mock('../../services/sync/historyTransferQueueChangedHandler', () => ({
   createTransferQueueChangedHandler: jest.fn(),
 }));
 
@@ -83,6 +88,10 @@ const server: ServerConfig = { id: 'web', type: 'webdav', url: 'http://localhost
 const getClipboard = jest.fn();
 beforeEach(() => {
   jest.clearAllMocks();
+  jest.mocked(configService.getActiveServerBinding).mockImplementation(async () => ({
+    server: await configService.getActiveServer(),
+    signal: new AbortController().signal,
+  }));
   setAppState('active');
   jest.mocked(configService.getConfig).mockResolvedValue({
     ...DEFAULT_APP_CONFIG,

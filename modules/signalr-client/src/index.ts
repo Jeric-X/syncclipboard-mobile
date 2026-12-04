@@ -100,7 +100,7 @@ class NativeSignalRClient {
     this.nativeModule = nativeModule;
   }
 
-  async connect(serverConfig: ServerConfig): Promise<void> {
+  async connect(serverConfig: ServerConfig, isCurrent: () => boolean = () => true): Promise<void> {
     if (serverConfig.type !== 'syncclipboard') {
       throw new Error('SignalR is only supported for SyncClipboard server type');
     }
@@ -130,6 +130,9 @@ class NativeSignalRClient {
 
     this.stateSub?.remove();
     this.stateSub = this.nativeModule.addListener('onStateChanged', (event) => {
+      if (!isCurrent()) {
+        return;
+      }
       this.stateCallbacks.forEach((cb) => {
         try {
           cb(event.state);
@@ -205,7 +208,7 @@ class JSSignalRClient {
   private reconnectAttempts = 0;
   private maxReconnectAttempts = 5;
 
-  async connect(serverConfig: ServerConfig): Promise<void> {
+  async connect(serverConfig: ServerConfig, isCurrent: () => boolean = () => true): Promise<void> {
     if (serverConfig.type !== 'syncclipboard') {
       throw new Error('SignalR is only supported for SyncClipboard server type');
     }
@@ -272,16 +275,25 @@ class JSSignalRClient {
       });
 
       this.connection.onreconnecting(() => {
+        if (!isCurrent()) {
+          return;
+        }
         this.reconnectAttempts++;
         this.stateCallbacks.forEach((cb) => cb('RECONNECTING'));
       });
 
       this.connection.onreconnected(() => {
+        if (!isCurrent()) {
+          return;
+        }
         this.reconnectAttempts = 0;
         this.stateCallbacks.forEach((cb) => cb('CONNECTED'));
       });
 
       this.connection.onclose(() => {
+        if (!isCurrent()) {
+          return;
+        }
         this.stateCallbacks.forEach((cb) => cb('DISCONNECTED'));
       });
 
