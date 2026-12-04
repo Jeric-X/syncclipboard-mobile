@@ -68,27 +68,31 @@ it('routes clipboard, history and connection state to their originating account 
   await b.disconnect();
 });
 
-it('releases the old channel on credential change and keeps subscriptions across reconnects', async () => {
-  const client = getSignalRClient();
-  const profile = jest.fn();
-  client.onRemoteClipboardChanged(profile);
-  await client.connect(server);
-  await client.connect({ ...server });
-  expect(createConnection).toHaveBeenCalledTimes(1);
-  const first = createConnection.mock.results[0].value;
-  const [queued] = first.listeners('onProfileChanged');
+it.each(['android', 'ios'] as const)(
+  '%s releases the old channel on credential change and keeps subscriptions across reconnects',
+  async (platform) => {
+    jest.replaceProperty(Platform, 'OS', platform);
+    const client = getSignalRClient();
+    const profile = jest.fn();
+    client.onRemoteClipboardChanged(profile);
+    await client.connect(server);
+    await client.connect({ ...server });
+    expect(createConnection).toHaveBeenCalledTimes(1);
+    const first = createConnection.mock.results[0].value;
+    const [queued] = first.listeners('onProfileChanged');
 
-  await client.connect({ ...server, password: 'changed' });
-  expect(first.release).toHaveBeenCalledTimes(1);
-  queued.call(first, { text: 'old' });
-  expect(profile).not.toHaveBeenCalled();
-  const second = createConnection.mock.results[1].value;
-  second.emit('onProfileChanged', { text: 'new' });
-  expect(profile).toHaveBeenCalledWith({ text: 'new' });
-  await client.disconnect();
-  await client.disconnect();
-  expect(second.release).toHaveBeenCalledTimes(1);
-});
+    await client.connect({ ...server, password: 'changed' });
+    expect(first.release).toHaveBeenCalledTimes(1);
+    queued.call(first, { text: 'old' });
+    expect(profile).not.toHaveBeenCalled();
+    const second = createConnection.mock.results[1].value;
+    second.emit('onProfileChanged', { text: 'new' });
+    expect(profile).toHaveBeenCalledWith({ text: 'new' });
+    await client.disconnect();
+    await client.disconnect();
+    expect(second.release).toHaveBeenCalledTimes(1);
+  }
+);
 
 it('stops dispatching an old event when a subscriber replaces the connection', async () => {
   const client = createSignalRClient();

@@ -2,7 +2,7 @@
  * SignalR Client Module
  *
  * 统一的 SignalR 客户端接口，对外不体现平台差异：
- * - Android: 使用 native Java SignalR 客户端（前后台均可靠运行）
+ * - Android / iOS: 使用各自的原生 SignalR 客户端
  * - 其他平台: 使用 JS @microsoft/signalr 库
  */
 
@@ -384,7 +384,7 @@ let signalRClientInstance: SignalRClient | null = null;
 
 /** 创建拥有独立连接、订阅与重连生命周期的客户端。 */
 export function createSignalRClient(): SignalRClient {
-  if (Platform.OS === 'android') {
+  if (Platform.OS === 'android' || Platform.OS === 'ios') {
     const nativeModule = requireNativeModule<NativeSignalRModule>('SignalRClientModule');
     return new NativeSignalRClient(nativeModule);
   }
