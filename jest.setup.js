@@ -1,3 +1,5 @@
+jest.mock('expo-modules-core', () => ({ requireNativeModule: jest.fn() }));
+
 jest.mock('expo-crypto', () => ({
   digestStringAsync: jest.fn(),
   CryptoDigestAlgorithm: {

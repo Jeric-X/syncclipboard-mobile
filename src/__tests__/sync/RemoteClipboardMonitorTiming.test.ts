@@ -1,21 +1,15 @@
-import { remoteClipboardMonitor } from '../services/sync/RemoteClipboardMonitor';
-import { clipboardSyncState } from '../services/sync/SyncState';
+import { remoteClipboardMonitor } from '@/services/sync/RemoteClipboardMonitor';
+import { clipboardSyncState } from '@/services/sync/SyncState';
+import { SyncClipboardClient } from '@/api/clients/SyncClipboardClient';
+import { getAPIClient } from '@/services/ClientFactory';
 
-jest.mock('signalr-client', () => ({
-  getSignalRClient: () => ({
-    onRemoteClipboardChanged: jest.fn(),
-    onConnectionStateChanged: jest.fn(),
-    connect: async () => {
-      throw new Error('unauthorized');
-    },
-  }),
-}));
+jest.mock('@/api/clients/SyncClipboardClient', () => ({ SyncClipboardClient: class {} }));
 jest.mock('native-timer', () => ({ setTimer: jest.fn(), clearTimer: jest.fn() }));
-jest.mock('../services/ClientFactory', () => ({ getAPIClient: jest.fn() }));
-jest.mock('../services/sync/SyncState', () => ({
+jest.mock('@/services/ClientFactory', () => ({ getAPIClient: jest.fn() }));
+jest.mock('@/services/sync/SyncState', () => ({
   clipboardSyncState: { setSyncError: jest.fn() },
 }));
-jest.mock('../services/ConfigService', () => ({
+jest.mock('@/services/ConfigService', () => ({
   configService: {
     getConfig: async () => ({}),
     getActiveServer: async () => ({ type: 'syncclipboard' }),
@@ -23,6 +17,13 @@ jest.mock('../services/ConfigService', () => ({
 }));
 
 it('连接异常仍由监听器处理，但启动日志必须记录失败', async () => {
+  jest.mocked(getAPIClient).mockResolvedValue(
+    Object.assign(new SyncClipboardClient({ baseURL: 'https://a.example' }), {
+      subscribeRemoteClipboardChanged: () => () => {},
+      connectSignalR: jest.fn().mockRejectedValue(new Error('unauthorized')),
+      getClipboard: jest.fn(),
+    })
+  );
   const info = jest.spyOn(console, 'info').mockImplementation(() => {});
   const error = jest.spyOn(console, 'error').mockImplementation(() => {});
   try {

@@ -9,11 +9,18 @@ import {
   nativeUploadMultipart,
   ProgressInfo,
 } from 'native-util';
-import { APIClient, APIClientConfig, PutContentOptions, ISyncClipboardAPI } from './APIClient';
+import {
+  createSignalRClient,
+  type ConnectionState,
+  type RemoteClipboardChangedCallback,
+  type RemoteHistoryChangedCallback,
+  type SignalRClient,
+} from 'signalr-client';
+import { APIClient, PutContentOptions, ISyncClipboardAPI } from './APIClient';
 import { ProfileDto, ServerInfo, ClipboardContentType } from '@/types/api';
 import type { ClipboardContent } from '@/types/clipboard';
 import { ValidationError, ServerError } from '@/errors';
-import { isTextInvalid } from '@/utils/index';
+import { isTextInvalid } from '@/utils/textUtils';
 import {
   HistoryRecordDto,
   HistoryRecordUpdateDto,
@@ -31,8 +38,66 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
   private static readonly PROFILE_ENDPOINT = '/SyncClipboard.json';
   private static readonly HISTORY_API_PREFIX = '/api/history';
 
-  constructor(config: APIClientConfig) {
-    super(config);
+  private signalR?: SignalRClient;
+  private disposed = false;
+
+  private getSignalR(): SignalRClient {
+    if (this.disposed) {
+      throw new Error('SyncClipboard client has been disposed');
+    }
+    return (this.signalR ??= createSignalRClient());
+  }
+
+  /** 订阅本客户端连接产生的历史事件。 */
+  subscribeRemoteHistoryChanged(listener: RemoteHistoryChangedCallback): () => void {
+    const connection = this.getSignalR();
+    connection.onRemoteHistoryChanged(listener);
+    return () => connection.offRemoteHistoryChanged(listener);
+  }
+
+  /** 剪贴板监听与历史订阅共用此账号的连接，各自退订。 */
+  subscribeRemoteClipboardChanged(
+    onProfile: RemoteClipboardChangedCallback,
+    onState: (state: ConnectionState) => void
+  ): () => void {
+    const connection = this.getSignalR();
+    connection.onRemoteClipboardChanged(onProfile);
+    connection.onConnectionStateChanged(onState);
+    return () => {
+      connection.offRemoteClipboardChanged(onProfile);
+      connection.offConnectionStateChanged(onState);
+    };
+  }
+
+  async connectSignalR(): Promise<void> {
+    const connection = this.getSignalR();
+    try {
+      await connection.connect({
+        type: 'syncclipboard',
+        url: this.baseURL,
+        ...this.authService?.getCredentials(),
+      });
+    } finally {
+      if (this.disposed) {
+        await connection.disconnect();
+      }
+    }
+  }
+
+  isSignalRConnected(): boolean {
+    return this.signalR?.isConnected() ?? false;
+  }
+
+  async disconnectSignalR(): Promise<void> {
+    await this.signalR?.disconnect();
+  }
+
+  async dispose(): Promise<void> {
+    this.disposed = true;
+    const connection = this.signalR;
+    this.signalR = undefined;
+    connection?.clearCallbacks();
+    await connection?.disconnect();
   }
 
   /**

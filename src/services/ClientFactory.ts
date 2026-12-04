@@ -92,7 +92,6 @@ function replaceActiveClient(server: ServerConfig | null): void {
     return;
   }
 
-  const previous = activeClient;
   serializedActiveClientConfig = serializedConfig;
   creationError = undefined;
   try {
@@ -102,7 +101,19 @@ function replaceActiveClient(server: ServerConfig | null): void {
     activeClient = null;
     creationError = error;
   }
-  if (activeClient === previous) {
+}
+
+configService.subscribe((config, previous) => {
+  const server = config.servers[config.activeServerIndex] ?? null;
+  const oldClient = activeClient;
+  const previousServer = previous?.servers[previous.activeServerIndex] ?? null;
+  const previousConfig =
+    serializedActiveClientConfig === undefined
+      ? serializeClientConfig(previousServer)
+      : serializedActiveClientConfig;
+  replaceActiveClient(server);
+  // 首次提交无关设置也可能加载磁盘上的服务器；只有实际的连接变化才通知。
+  if (previousConfig === serializedActiveClientConfig || oldClient === activeClient) {
     return;
   }
 
@@ -113,13 +124,9 @@ function replaceActiveClient(server: ServerConfig | null): void {
       console.error('[ClientFactory] Active client listener failed:', error);
     }
   }
-  if (previous) {
-    void disposeClient(previous);
+  if (oldClient) {
+    void disposeClient(oldClient);
   }
-}
-
-configService.subscribe((config) => {
-  replaceActiveClient(config.servers[config.activeServerIndex] ?? null);
 });
 
 /** 订阅活动客户端实例变更；回调收到新实例，取消选择或配置无效时收到 null。 */
@@ -133,6 +140,7 @@ export async function getAPIClient(): Promise<ISyncClipboardAPI> {
   if (serializedActiveClientConfig === undefined) {
     const server = await configService.getActiveServer();
     if (serializedActiveClientConfig === undefined) {
+      // 读取持久化配置只用于初始化，显式切服由配置提交路径通知。
       replaceActiveClient(server);
     }
   }
