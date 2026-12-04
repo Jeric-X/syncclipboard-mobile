@@ -56,6 +56,9 @@ export interface DownloadProgressCallback {
 }
 
 export interface ISyncClipboardAPI {
+  /** 释放客户端实例持有的资源。 */
+  dispose?(): void | Promise<void>;
+
   /** 获取剪贴板配置 */
   getClipboard(signal?: AbortSignal): Promise<ProfileDto>;
 
