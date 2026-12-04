@@ -72,7 +72,7 @@ import {
   setRemoteClipboard,
 } from '../../services/sync/ClipboardSyncActions';
 import { remoteClipboardMonitor } from '../../services/sync/RemoteClipboardMonitor';
-import { getClipboardChangedHandler } from '../../services/sync/ClipboardChangedHandler';
+import { ClipboardChangedHandler } from '../../services/sync/ClipboardChangedHandler';
 import { AsyncSemaphore, waitAsync } from '../../utils/async';
 import { clipboardSyncState } from '../../services/sync/SyncState';
 import { localClipboard } from '../../services/clipboard/LocalClipboard';
@@ -230,11 +230,11 @@ describe('当前剪贴板下载被新内容取代', () => {
     profileHash: 'image-A',
   };
   const text: ClipboardContent = { type: 'Text', text: 'B', hasData: false, profileHash: 'text-B' };
-  const handler = getClipboardChangedHandler();
+  let handler: ClipboardChangedHandler;
 
   beforeEach(() => {
     jest.clearAllMocks();
-    handler.resetHashes();
+    handler = new ClipboardChangedHandler();
     remoteClipboardMonitor.setLastContentHash(null);
     jest.spyOn(startupClock, 'getStartupElapsedMs').mockReturnValue(3000);
     jest.spyOn(configService, 'getActiveServer').mockResolvedValue({
@@ -387,7 +387,7 @@ describe('当前剪贴板下载被新内容取代', () => {
   );
 
   it('启动时连续收到两个不同文本，只复制第二个', async () => {
-    jest.spyOn(startupClock, 'getStartupElapsedMs').mockReturnValue(500);
+    const getUptime = jest.spyOn(startupClock, 'getStartupElapsedMs').mockReturnValue(500);
     jest
       .spyOn(configService, 'getConfig')
       .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
@@ -398,6 +398,7 @@ describe('当前剪贴板下载被新内容取代', () => {
     });
     const second = handler.processRemoteClipboardContent(text);
     await Promise.all([first, second]);
+    expect(getUptime).toHaveBeenCalledTimes(1);
     expect(localClipboard.setClipboardContent).toHaveBeenCalledTimes(1);
     expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(text, true);
   });

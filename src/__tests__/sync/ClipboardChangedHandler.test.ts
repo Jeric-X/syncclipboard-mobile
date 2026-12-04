@@ -1,6 +1,6 @@
 import type { ClipboardContent } from '@/types/clipboard';
 import { AppState } from 'react-native';
-import { DEFAULT_APP_CONFIG } from '../types/storage';
+import { DEFAULT_APP_CONFIG } from '../../types/storage';
 
 jest.mock('react-native', () => ({
   AppState: { currentState: 'active' },
@@ -8,49 +8,49 @@ jest.mock('react-native', () => ({
   ToastAndroid: { SHORT: 0, show: jest.fn() },
 }));
 
-jest.mock('../services/ConfigService', () => ({
+jest.mock('../../services/ConfigService', () => ({
   configService: {
     getConfig: jest.fn(),
     getActiveServer: jest.fn(),
   },
 }));
 
-jest.mock('../services/sync/ClipboardSyncActions', () => ({
+jest.mock('../../services/sync/ClipboardSyncActions', () => ({
   uploadLocalClipboard: jest.fn(),
   downloadRemoteClipboard: jest.fn(),
 }));
 
-jest.mock('../services/sync/JustSetHash', () => ({
+jest.mock('../../services/sync/JustSetHash', () => ({
   getJustUploadedHash: jest.fn(() => null),
   clearJustUploadedHash: jest.fn(),
   getJustSetLocalHash: jest.fn(() => null),
   clearJustSetLocalHash: jest.fn(),
 }));
 
-jest.mock('../services/notification/ForegroundNotification', () => ({
+jest.mock('../../services/notification/ForegroundNotification', () => ({
   updateForegroundNotification: jest.fn(),
 }));
 
-jest.mock('../services/history/HistoryService', () => ({
+jest.mock('../../services/history/HistoryService', () => ({
   historyService: {
     addRemoteContent: jest.fn(),
   },
 }));
 
-jest.mock('../services/sync/SyncState', () => ({
+jest.mock('../../services/sync/SyncState', () => ({
   clipboardSyncState: {
     getState: jest.fn(() => ({ remoteContent: null })),
     setRemoteContent: jest.fn(),
   },
 }));
 
-jest.mock('../services/sync/RemoteClipboardMonitor', () => ({
+jest.mock('../../services/sync/RemoteClipboardMonitor', () => ({
   remoteClipboardMonitor: {
     refresh: jest.fn(() => Promise.resolve()),
   },
 }));
 
-jest.mock('../services/clipboard/LocalClipboard', () => ({
+jest.mock('../../services/clipboard/LocalClipboard', () => ({
   localClipboard: {
     setClipboardContent: jest.fn(),
   },
@@ -61,16 +61,16 @@ jest.mock('@/i18n', () => ({
   default: { t: (key: string) => key },
 }));
 
-import { configService } from '../services/ConfigService';
-import { historyService } from '../services/history/HistoryService';
-import { clipboardSyncState } from '../services/sync/SyncState';
+import { configService } from '../../services/ConfigService';
+import { historyService } from '../../services/history/HistoryService';
+import { clipboardSyncState } from '../../services/sync/SyncState';
 import {
   uploadLocalClipboard,
   downloadRemoteClipboard,
-} from '../services/sync/ClipboardSyncActions';
-import { localClipboard } from '../services/clipboard/LocalClipboard';
-import { getClipboardChangedHandler } from '../services/sync/ClipboardChangedHandler';
-import * as startupClock from '../services/StartupTiming';
+} from '../../services/sync/ClipboardSyncActions';
+import { localClipboard } from '../../services/clipboard/LocalClipboard';
+import { ClipboardChangedHandler } from '../../services/sync/ClipboardChangedHandler';
+import * as startupClock from '../../services/StartupTiming';
 
 const SYSTEM_START_TIME_MS = 2_728_733_964;
 
@@ -82,7 +82,7 @@ const content: ClipboardContent = {
 };
 
 describe('ClipboardChangedHandler 启动基线窗口', () => {
-  const handler = getClipboardChangedHandler();
+  let handler: ClipboardChangedHandler;
   let copyToLocalClipboard: jest.SpyInstance;
 
   beforeEach(() => {
@@ -91,7 +91,7 @@ describe('ClipboardChangedHandler 启动基线窗口', () => {
     jest
       .spyOn(startupClock, 'getStartupElapsedMs')
       .mockImplementation(startupClock.createStartupClock(() => performance.now()));
-    handler.resetHashes();
+    handler = new ClipboardChangedHandler();
     copyToLocalClipboard = jest
       .spyOn(
         handler as unknown as {
@@ -187,10 +187,29 @@ describe('ClipboardChangedHandler 启动基线窗口', () => {
     expect(copyToLocalClipboard).toHaveBeenCalledTimes(1);
     expect(copyToLocalClipboard).toHaveBeenCalledWith(next);
   });
+  it('启动期内切服后仍复制 B 的当前内容', async () => {
+    const fromA = { ...content, text: 'A', profileHash: 'hash-a' };
+    const fromB = { ...content, text: 'B', profileHash: 'hash-b' };
+    await handler.processRemoteClipboardContent(fromB);
+    await handler.processRemoteClipboardContent(fromA);
+    handler.resetLastRemoteProfileHash();
+    await handler.processRemoteClipboardContent(fromB);
+
+    expect(copyToLocalClipboard.mock.calls).toEqual([[fromA], [fromB]]);
+  });
+
+  it('清除本地去重哈希后仍上传下一条内容', async () => {
+    await handler.handleAutoUpload(content);
+    handler.resetLastLocalProfileHash();
+    const next = { ...content, text: 'next', profileHash: 'next-hash' };
+    await handler.handleAutoUpload(next);
+
+    expect(jest.mocked(uploadLocalClipboard).mock.calls).toEqual([[next]]);
+  });
 });
 
 describe('远程图片自动复制', () => {
-  const handler = getClipboardChangedHandler();
+  let handler: ClipboardChangedHandler;
   const image: ClipboardContent = {
     type: 'Image',
     text: '',
@@ -203,7 +222,7 @@ describe('远程图片自动复制', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    handler.resetHashes();
+    handler = new ClipboardChangedHandler();
     AppState.currentState = 'active';
     jest.spyOn(startupClock, 'getStartupElapsedMs').mockReturnValue(3_000);
     (configService.getConfig as jest.Mock).mockResolvedValue({
