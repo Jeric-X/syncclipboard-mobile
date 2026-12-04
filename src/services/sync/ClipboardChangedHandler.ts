@@ -30,37 +30,31 @@ import { logStartupPoint, getStartupElapsedMs } from '../StartupTiming';
 
 const STARTUP_BASELINE_WINDOW_MS = 2_000;
 
-/** 判断下一次剪贴板内容是否应仅作为应用启动基线。 */
-function shouldUseStartupBaseline(
-  previousHash: string | null,
-  direction: 'local' | 'remote'
-): boolean {
-  const appUptimeMs = getStartupElapsedMs();
-  const useBaseline =
-    previousHash === null && appUptimeMs >= 0 && appUptimeMs < STARTUP_BASELINE_WINDOW_MS;
-  logStartupPoint(`${direction}.firstBaselineDecision`, {
-    decisionUptimeMs: Math.round(appUptimeMs),
-    windowMs: STARTUP_BASELINE_WINDOW_MS,
-    hadPreviousHash: previousHash !== null,
-    useBaseline,
-    appState: AppState.currentState,
-  });
-  return useBaseline;
-}
-
-class ClipboardChangedHandler {
-  private static instance: ClipboardChangedHandler | null = null;
+export class ClipboardChangedHandler {
   private readonly remoteClipboardProcessingTask = new SingletonTask();
   private lastRemoteProfileHash: string | null = null;
   private lastLocalProfileHash: string | null = null;
+  private readonly checkedStartupBaseline = new Set<'local' | 'remote'>();
 
-  private constructor() {}
-
-  static getInstance(): ClipboardChangedHandler {
-    if (!ClipboardChangedHandler.instance) {
-      ClipboardChangedHandler.instance = new ClipboardChangedHandler();
+  private shouldUseStartupBaseline(
+    previousHash: string | null,
+    direction: 'local' | 'remote'
+  ): boolean {
+    if (this.checkedStartupBaseline.has(direction)) {
+      return false;
     }
-    return ClipboardChangedHandler.instance;
+    this.checkedStartupBaseline.add(direction);
+    const appUptimeMs = getStartupElapsedMs();
+    const useBaseline =
+      previousHash === null && appUptimeMs >= 0 && appUptimeMs < STARTUP_BASELINE_WINDOW_MS;
+    logStartupPoint(`${direction}.firstBaselineDecision`, {
+      decisionUptimeMs: Math.round(appUptimeMs),
+      windowMs: STARTUP_BASELINE_WINDOW_MS,
+      hadPreviousHash: previousHash !== null,
+      useBaseline,
+      appState: AppState.currentState,
+    });
+    return useBaseline;
   }
 
   resetLastRemoteProfileHash(): void {
@@ -97,7 +91,7 @@ class ClipboardChangedHandler {
     ) {
       return;
     }
-    const isStartupBaseline = shouldUseStartupBaseline(this.lastRemoteProfileHash, 'remote');
+    const isStartupBaseline = this.shouldUseStartupBaseline(this.lastRemoteProfileHash, 'remote');
     this.lastRemoteProfileHash = remoteHashOrText;
     await this.remoteClipboardProcessingTask.run((signal) =>
       this.handleRemoteContent(content, signal, isStartupBaseline)
@@ -243,7 +237,7 @@ class ClipboardChangedHandler {
   }
 
   async handleAutoUpload(content: ClipboardContent): Promise<void> {
-    const isStartupBaseline = shouldUseStartupBaseline(this.lastLocalProfileHash, 'local');
+    const isStartupBaseline = this.shouldUseStartupBaseline(this.lastLocalProfileHash, 'local');
     const config = await configService.getConfig();
 
     const autoSync = config?.autoSync ?? false;
@@ -291,6 +285,8 @@ class ClipboardChangedHandler {
   }
 }
 
+const clipboardChangedHandler = new ClipboardChangedHandler();
+
 export function getClipboardChangedHandler(): ClipboardChangedHandler {
-  return ClipboardChangedHandler.getInstance();
+  return clipboardChangedHandler;
 }
