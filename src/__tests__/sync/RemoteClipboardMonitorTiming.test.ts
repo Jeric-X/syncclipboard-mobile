@@ -1,5 +1,5 @@
-import { remoteClipboardMonitor } from '../services/sync/RemoteClipboardMonitor';
-import { clipboardSyncState } from '../services/sync/SyncState';
+import { remoteClipboardMonitor } from '../../services/sync/RemoteClipboardMonitor';
+import { clipboardSyncState } from '../../services/sync/SyncState';
 
 jest.mock('signalr-client', () => ({
   getSignalRClient: () => ({
@@ -11,14 +11,18 @@ jest.mock('signalr-client', () => ({
   }),
 }));
 jest.mock('native-timer', () => ({ setTimer: jest.fn(), clearTimer: jest.fn() }));
-jest.mock('../services/ClientFactory', () => ({ getAPIClient: jest.fn() }));
-jest.mock('../services/sync/SyncState', () => ({
+jest.mock('../../services/ClientFactory', () => ({ getAPIClient: jest.fn() }));
+jest.mock('../../services/sync/SyncState', () => ({
   clipboardSyncState: { setSyncError: jest.fn() },
 }));
-jest.mock('../services/ConfigService', () => ({
+jest.mock('../../services/ConfigService', () => ({
   configService: {
     getConfig: async () => ({}),
     getActiveServer: async () => ({ type: 'syncclipboard' }),
+    getActiveServerBinding: async () => ({
+      server: { type: 'syncclipboard' },
+      signal: new AbortController().signal,
+    }),
   },
 }));
 

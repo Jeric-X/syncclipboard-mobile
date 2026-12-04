@@ -1,15 +1,20 @@
-import { RemoteClipboardMonitorTask } from '../longRunningTask/RemoteClipboardMonitorTask';
-import { remoteClipboardMonitor } from '../services/sync/RemoteClipboardMonitor';
-import { configService } from '../services/ConfigService';
-import { getAPIClient } from '../services/ClientFactory';
+import { RemoteClipboardMonitorTask } from '../../longRunningTask/RemoteClipboardMonitorTask';
+import { remoteClipboardMonitor } from '../../services/sync/RemoteClipboardMonitor';
+import { configService } from '../../services/ConfigService';
+import { getAPIClient } from '../../services/ClientFactory';
+import { setTimer, clearTimer } from 'native-timer';
 import { getSignalRClient } from 'signalr-client';
-import { clipboardSyncState } from '../services/sync/SyncState';
+import { clipboardSyncState } from '../../services/sync/SyncState';
 
-jest.mock('../services/ConfigService', () => ({
-  configService: { getConfig: jest.fn(), getActiveServer: jest.fn() },
+jest.mock('../../services/ConfigService', () => ({
+  configService: {
+    getConfig: jest.fn(),
+    getActiveServer: jest.fn(),
+    getActiveServerBinding: jest.fn(),
+  },
 }));
-jest.mock('../services/ClientFactory', () => ({ getAPIClient: jest.fn() }));
-jest.mock('../services/sync/SyncState', () => ({
+jest.mock('../../services/ClientFactory', () => ({ getAPIClient: jest.fn() }));
+jest.mock('../../services/sync/SyncState', () => ({
   clipboardSyncState: {
     setRemoteContent: jest.fn(),
     setSyncError: jest.fn(),
@@ -35,6 +40,11 @@ let getClipboard: jest.Mock;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  jest.mocked(setTimer).mockReturnValue('handshake-timer');
+  jest.mocked(configService.getActiveServerBinding).mockImplementation(async () => ({
+    server: await configService.getActiveServer(),
+    signal: new AbortController().signal,
+  }));
   client.connect.mockReset().mockResolvedValue(undefined);
   client.disconnect.mockResolvedValue(undefined);
   client.isConnected.mockReturnValue(true);
@@ -134,4 +144,51 @@ it('SignalR 断线但 HTTP 仍可用时，回到前台仍拉取最新内容', as
   await task.onForeground();
   await flush();
   expect(getClipboard).toHaveBeenCalledTimes(2);
+});
+
+it('Android 原生连接启动后等待 CONNECTED，握手期间切服则跳过读取', async () => {
+  client.connect.mockResolvedValue('awaitingConnectedEvent');
+  await task.start();
+  await flush();
+  expect(getClipboard).not.toHaveBeenCalled();
+  client.isConnected.mockReturnValue(false);
+  await task.onForeground();
+  await flush();
+  expect(getClipboard).not.toHaveBeenCalled();
+  const onState = client.onConnectionStateChanged.mock.calls[0][0];
+  jest.mocked(configService.getActiveServer).mockResolvedValue({ ...server, id: 'b' });
+  onState('CONNECTED');
+  await flush();
+  expect(getClipboard).not.toHaveBeenCalled();
+  await task.onConfigChanged();
+  await flush();
+  const listeners = client.onConnectionStateChanged.mock.calls;
+  listeners[listeners.length - 1][0]('CONNECTED');
+  await flush();
+  expect(getClipboard).toHaveBeenCalledTimes(1);
+});
+
+it('Android 初次握手失败仍回退到 HTTP，同一连接重复断线不重复读取', async () => {
+  client.connect.mockResolvedValue('awaitingConnectedEvent');
+  await task.start();
+  await flush();
+  const onState = client.onConnectionStateChanged.mock.calls[0][0];
+  onState('DISCONNECTED');
+  await flush();
+  onState('DISCONNECTED');
+  await flush();
+  expect(getClipboard).toHaveBeenCalledTimes(1);
+});
+
+it('原生建连没有回报时，超时仍能取得当前服务器的 HTTP 快照', async () => {
+  client.connect.mockResolvedValue('awaitingConnectedEvent');
+  await task.start();
+  await flush();
+  expect(getClipboard).not.toHaveBeenCalled();
+  const [[tick, interval]] = jest.mocked(setTimer).mock.calls;
+  expect(interval).toBe(30_000);
+  tick();
+  await flush();
+  expect(clearTimer).toHaveBeenCalledWith('handshake-timer');
+  expect(getClipboard).toHaveBeenCalledTimes(1);
 });
