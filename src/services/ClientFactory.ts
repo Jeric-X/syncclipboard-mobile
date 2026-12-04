@@ -61,11 +61,11 @@ type ActiveClientListener = (client: ISyncClipboardAPI | null) => void;
 
 const listeners = new Set<ActiveClientListener>();
 // undefined 表示尚未读取持久化配置，null 表示已确认无活动服务器。
-let activeServerKey: string | null | undefined;
+let serializedActiveClientConfig: string | null | undefined;
 let activeClient: ISyncClipboardAPI | null = null;
 let creationError: unknown;
 
-function connectionKey(server: ServerConfig | null): string | null {
+function serializeClientConfig(server: ServerConfig | null): string | null {
   if (!server) {
     return null;
   }
@@ -87,13 +87,13 @@ async function disposeClient(client: ISyncClipboardAPI): Promise<void> {
 }
 
 function replaceActiveClient(server: ServerConfig | null): void {
-  const key = connectionKey(server);
-  if (key === activeServerKey) {
+  const serializedConfig = serializeClientConfig(server);
+  if (serializedConfig === serializedActiveClientConfig) {
     return;
   }
 
   const previous = activeClient;
-  activeServerKey = key;
+  serializedActiveClientConfig = serializedConfig;
   creationError = undefined;
   try {
     activeClient = server ? createClientFromConfig(server) : null;
@@ -130,9 +130,9 @@ export function subscribeActiveClientChange(listener: ActiveClientListener): () 
 
 /** 获取当前活动客户端；首次读取期间若已有配置提交，以已提交的新实例为准。 */
 export async function getAPIClient(): Promise<ISyncClipboardAPI> {
-  if (activeServerKey === undefined) {
+  if (serializedActiveClientConfig === undefined) {
     const server = await configService.getActiveServer();
-    if (activeServerKey === undefined) {
+    if (serializedActiveClientConfig === undefined) {
       replaceActiveClient(server);
     }
   }
