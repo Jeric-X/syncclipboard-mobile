@@ -17,6 +17,7 @@
       "zh-Hans": "./src/i18n/native/zh-Hans.json"
     },
     "ios": {
+      "icon": "./assets/SyncClipboard.icon",
       "bundleIdentifier": "com.jericx.syncclipboardmobile",
       "buildNumber": "1",
       "supportsTablet": true,
