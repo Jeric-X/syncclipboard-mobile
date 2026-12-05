@@ -825,7 +825,8 @@ export function HistoryScreen() {
       try {
         const accepted = await getHistorySyncService().enqueueTransfer(type, item);
         if (!accepted) {
-          showMessage(t('history.syncNotEnabled'), 'error');
+          const enabled = isHistorySyncEnabled(useSettingsStore.getState().config);
+          showMessage(t(enabled ? 'history.syncFailedTitle' : 'history.syncNotEnabled'), 'error');
         }
       } catch (error) {
         showMessage(
