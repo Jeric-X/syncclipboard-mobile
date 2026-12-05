@@ -23,7 +23,7 @@ import { initLogger } from './src/utils/Logger';
 import { useTheme } from './src/hooks/useTheme';
 import { setDynamicShortcuts } from 'shortcut';
 import { moveTaskToBack, setExcludeFromRecents } from 'native-util';
-import { requestServiceRuntime } from './src/services/ServiceRuntime';
+import { requestServiceRuntime, useForegroundRecovery } from './src/services/ServiceRuntime';
 import { networkAutoSwitchService } from './src/services/NetworkAutoSwitchService';
 
 const QUICK_UPLOAD_URL = 'syncclipboard://quick-upload';
@@ -173,7 +173,7 @@ export default function App() {
       <ThemeProvider>
         <I18nProvider>
           <ThemedStatusBar />
-          {appMode === 'checking' ? null : <AppNavigator />}
+          <HomeNavigation mode={appMode} />
           {shareRequest && (
             <View style={StyleSheet.absoluteFill}>
               <DirectShareReceiveScreen
@@ -203,6 +203,11 @@ export default function App() {
       </ThemeProvider>
     </GestureHandlerRootView>
   );
+}
+
+function HomeNavigation({ mode }: { mode: AppMode }) {
+  const recovering = useForegroundRecovery(Boolean);
+  return mode === 'checking' || recovering ? null : <AppNavigator />;
 }
 
 function ThemedStatusBar() {
