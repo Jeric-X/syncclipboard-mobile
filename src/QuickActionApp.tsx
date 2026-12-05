@@ -21,7 +21,8 @@ import { DirectShareReceiveScreen } from './screens/DirectShareReceiveScreen';
 import { SyncDirection } from './types/sync';
 import { useSettingsStore } from './stores';
 import { initLogger } from './utils/Logger';
-import { requestServiceRuntime } from './services/ServiceRuntime';
+import { RuntimeRecoverySplash } from './components/RuntimeRecoverySplash';
+import { requestServiceRuntime, useForegroundRecovery } from './services/ServiceRuntime';
 import { networkAutoSwitchService } from './services/NetworkAutoSwitchService';
 
 export interface ShareData {
@@ -43,13 +44,24 @@ interface QuickActionAppProps {
   systemTheme?: 'light' | 'dark';
 }
 
-export default function QuickActionApp({
+export default function QuickActionApp(props: QuickActionAppProps) {
+  const recovering = useForegroundRecovery(Boolean);
+  return (
+    <>
+      <QuickActionContent {...props} recovering={recovering} />
+      {recovering && <RuntimeRecoverySplash overlay />}
+    </>
+  );
+}
+
+function QuickActionContent({
   direction,
   text,
   shareMode,
   shareData,
   systemTheme,
-}: QuickActionAppProps) {
+  recovering,
+}: QuickActionAppProps & { recovering: boolean }) {
   const syncDirection = direction === 'upload' ? SyncDirection.Upload : SyncDirection.Download;
   const { loadConfig, isLoaded } = useSettingsStore();
   const [isServerSelectionComplete, setIsServerSelectionComplete] = useState(
@@ -102,10 +114,12 @@ export default function QuickActionApp({
 
   if (!isLoaded || !isServerSelectionComplete) return null;
 
+  const rootStyle = recovering ? styles.hidden : styles.container;
+  // display: none also removes the native subtree from accessibility and hit testing.
   // Share mode: receive shared content from other apps (direct data, not via expo-sharing)
   if (shareMode && shareData) {
     return (
-      <GestureHandlerRootView style={styles.container}>
+      <GestureHandlerRootView style={rootStyle}>
         <I18nProvider>
           <ThemeProvider systemColorSchemeOverride={systemTheme}>
             <StatusBar backgroundColor="transparent" translucent barStyle="light-content" />
@@ -123,7 +137,7 @@ export default function QuickActionApp({
   // Process text mode: upload selected text
   if (text) {
     return (
-      <GestureHandlerRootView style={styles.container}>
+      <GestureHandlerRootView style={rootStyle}>
         <I18nProvider>
           <ThemeProvider systemColorSchemeOverride={systemTheme}>
             <StatusBar backgroundColor="transparent" translucent barStyle="light-content" />
@@ -136,7 +150,7 @@ export default function QuickActionApp({
 
   // Quick tile mode: download/upload
   return (
-    <GestureHandlerRootView style={styles.container}>
+    <GestureHandlerRootView style={rootStyle}>
       <I18nProvider>
         <ThemeProvider systemColorSchemeOverride={systemTheme}>
           <StatusBar backgroundColor="transparent" translucent barStyle="light-content" />
@@ -152,6 +166,7 @@ export default function QuickActionApp({
 }
 
 const styles = StyleSheet.create({
+  hidden: { display: 'none' },
   container: {
     flex: 1,
   },

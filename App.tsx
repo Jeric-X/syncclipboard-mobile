@@ -23,7 +23,8 @@ import { initLogger } from './src/utils/Logger';
 import { useTheme } from './src/hooks/useTheme';
 import { setDynamicShortcuts } from 'shortcut';
 import { moveTaskToBack, setExcludeFromRecents } from 'native-util';
-import { requestServiceRuntime } from './src/services/ServiceRuntime';
+import { RuntimeRecoverySplash } from './src/components/RuntimeRecoverySplash';
+import { requestServiceRuntime, useForegroundRecovery } from './src/services/ServiceRuntime';
 import { networkAutoSwitchService } from './src/services/NetworkAutoSwitchService';
 
 const QUICK_UPLOAD_URL = 'syncclipboard://quick-upload';
@@ -65,6 +66,7 @@ async function runOverlayNetworkPreflight(): Promise<void> {
 type AppMode = 'checking' | 'home';
 
 export default function App() {
+  const recovering = useForegroundRecovery(Boolean);
   const [appMode, setAppMode] = useState<AppMode>('checking');
   // 快速操作覆盖层：始终以 overlay 形式显示，不卸载 AppNavigator/HomeScreen
   const [shareRequest, setShareRequest] = useState<ShareData | null>(null);
@@ -102,6 +104,13 @@ export default function App() {
     await requestServiceRuntime('ui');
     setShareRequest(shareData);
   }, []);
+
+  const closeQuickAction = useCallback(() => {
+    setQuickActionOverlay(null);
+    if (quickActionOverlay?.exitAfterSync) {
+      moveTaskToBack();
+    }
+  }, [quickActionOverlay]);
 
   const closeSharedContent = useCallback(() => {
     setShareRequest(null);
@@ -173,9 +182,13 @@ export default function App() {
       <ThemeProvider>
         <I18nProvider>
           <ThemedStatusBar />
-          {appMode === 'checking' ? null : <AppNavigator />}
+          {appMode === 'home' && !recovering && <AppNavigator />}
           {shareRequest && (
-            <View style={StyleSheet.absoluteFill}>
+            <View
+              style={StyleSheet.absoluteFill}
+              importantForAccessibility={recovering ? 'no-hide-descendants' : 'auto'}
+              accessibilityElementsHidden={recovering}
+            >
               <DirectShareReceiveScreen
                 key={shareRequest.uri ?? shareRequest.text}
                 shareData={shareRequest}
@@ -184,21 +197,19 @@ export default function App() {
             </View>
           )}
           {quickActionOverlay && (
-            <View style={StyleSheet.absoluteFill}>
+            <View
+              style={StyleSheet.absoluteFill}
+              importantForAccessibility={recovering ? 'no-hide-descendants' : 'auto'}
+              accessibilityElementsHidden={recovering}
+            >
               <QuickTileLoadingScreen
                 direction={quickActionOverlay.direction}
-                onLoadingComplete={() => {
-                  const shouldExit = quickActionOverlay.exitAfterSync;
-                  setQuickActionOverlay(null);
-                  if (shouldExit) {
-                    // 将快捷操作任务移到后台，保留返回主界面的导航状态
-                    moveTaskToBack();
-                  }
-                }}
+                onLoadingComplete={closeQuickAction}
                 overlayMode
               />
             </View>
           )}
+          {recovering && <RuntimeRecoverySplash />}
         </I18nProvider>
       </ThemeProvider>
     </GestureHandlerRootView>

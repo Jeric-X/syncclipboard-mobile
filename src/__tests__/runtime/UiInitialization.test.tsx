@@ -7,6 +7,7 @@ import { Linking, Platform } from 'react-native';
 import App from '../../../App';
 import { readIosShareData } from '@/utils/iosSharing';
 import QuickActionApp from '@/QuickActionApp';
+import { RuntimeRecoverySplash } from '@/components/RuntimeRecoverySplash';
 import { AppNavigator } from '@/navigation/AppNavigator';
 import { DirectShareReceiveScreen } from '@/screens/DirectShareReceiveScreen';
 import { ProcessTextScreen } from '@/screens/ProcessTextScreen';
@@ -21,6 +22,9 @@ jest.mock('@/hooks/useTheme', () => ({
   useTheme: () => ({ theme: { isDark: false, colors: { surface: 'white' } } }),
 }));
 jest.mock('@/i18n', () => ({}));
+jest.mock('@/components/RuntimeRecoverySplash', () => ({
+  RuntimeRecoverySplash: 'RecoverySplash',
+}));
 jest.mock('@/navigation/AppNavigator', () => ({ AppNavigator: 'AppNavigator' }));
 jest.mock('@/screens/QuickTileLoadingScreen', () => ({ QuickTileLoadingScreen: 'QuickTile' }));
 jest.mock('@/utils/iosSharing', () => ({ readIosShareData: jest.fn() }));
@@ -34,6 +38,8 @@ jest.mock('@/services/AppFoundation', () => ({ prepareAppFoundation: jest.fn() }
 jest.mock('@/longRunningTask/LongRunningTaskManager', () => ({ longRunningTaskManager: {} }));
 jest.mock('shortcut', () => ({ setDynamicShortcuts: jest.fn() }));
 jest.mock('@/services/ServiceRuntime', () => ({
+  useForegroundRecovery: (selector: (pending: Promise<void> | null) => boolean) =>
+    mockRecovery(selector),
   requestServiceRuntime: jest.fn(),
   startServiceRuntime: jest.fn(),
 }));
@@ -46,6 +52,7 @@ const actualRuntime = jest.requireActual<typeof import('@/services/ServiceRuntim
   '@/services/ServiceRuntime'
 );
 
+const mockRecovery = create<Promise<void> | null>(() => null);
 const mockLoadConfig = jest.fn(async () => {
   mockSettingsStore.setState({ isLoaded: true });
 });
@@ -61,6 +68,7 @@ let root: ReturnType<typeof TestRenderer.create>;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockRecovery.setState(null, true);
   Platform.OS = 'android';
   originalActEnvironment = testGlobal.IS_REACT_ACT_ENVIRONMENT;
   testGlobal.IS_REACT_ACT_ENVIRONMENT = true;
@@ -210,4 +218,37 @@ it('快捷页仍等待服务器选择完成后显示', async () => {
     finish();
   });
   expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(1);
+});
+
+it('恢复期间卸载主导航，恢复后重新挂载且不重放冷启动深链', async () => {
+  const subscribe = jest.spyOn(Linking, 'addEventListener');
+  jest.mocked(Linking.getInitialURL).mockResolvedValue('syncclipboard://quick-upload');
+  await act(async () => {
+    root = TestRenderer.create(<App />);
+  });
+  const original = root.root.findByType(AppNavigator);
+  const onComplete = root.root.findByType(QuickTileLoadingScreen).props.onLoadingComplete;
+  await act(async () => mockRecovery.setState(Promise.resolve(), true));
+  expect(root.root.findByType(QuickTileLoadingScreen).props.onLoadingComplete).toBe(onComplete);
+  expect(root.root.findAllByType(AppNavigator)).toHaveLength(0);
+  expect(root.root.findAllByType(RuntimeRecoverySplash)).toHaveLength(1);
+  await act(async () => mockRecovery.setState(null, true));
+  expect(root.root.findByType(AppNavigator)).not.toBe(original);
+  expect(root.root.findByType(QuickTileLoadingScreen).props.onLoadingComplete).toBe(onComplete);
+  expect(root.root.findAllByType(RuntimeRecoverySplash)).toHaveLength(0);
+  expect(Linking.getInitialURL).toHaveBeenCalledTimes(1);
+  const onUrl = subscribe.mock.calls.find(([event]) => event === 'url')![1];
+  await act(async () => onUrl({ url: 'syncclipboard://quick-upload' }));
+  expect(root.root.findByType(QuickTileLoadingScreen).props.onLoadingComplete).not.toBe(onComplete);
+});
+
+it('快捷入口恢复期间显示启动画面，已开始的操作只挂载一次', async () => {
+  await act(async () => {
+    root = TestRenderer.create(<QuickActionApp text="selection" />);
+  });
+  const operation = root.root.findByType(ProcessTextScreen);
+  await act(async () => mockRecovery.setState(Promise.resolve(), true));
+  expect(root.root.findByType(RuntimeRecoverySplash).props.overlay).toBe(true);
+  await act(async () => mockRecovery.setState(null, true));
+  expect(root.root.findByType(ProcessTextScreen)).toBe(operation);
 });
