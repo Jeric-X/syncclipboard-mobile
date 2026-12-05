@@ -79,15 +79,16 @@ export default function QuickActionApp({
       }
 
       if (cancelled) return;
-      // 后台任务由 Headless 初始化；请求失败或未就绪不阻塞用户操作界面。
-      void requestServiceRuntime().catch((error) => {
-        console.error('[QuickActionApp] Runtime initialization failed:', error);
-      });
-      setIsServerSelectionComplete(true);
+      await requestServiceRuntime('ui');
+      if (!cancelled) {
+        setIsServerSelectionComplete(true);
+      }
     };
 
     prepareQuickAction().catch(() => {
-      if (!cancelled) setIsServerSelectionComplete(true);
+      if (!cancelled) {
+        setIsServerSelectionComplete(true);
+      }
     });
 
     return () => {

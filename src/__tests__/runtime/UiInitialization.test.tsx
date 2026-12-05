@@ -1,0 +1,213 @@
+import React from 'react';
+// @ts-expect-error React Native 的 Jest 依赖提供 renderer，但未附带类型声明。
+import TestRenderer, { act } from 'react-test-renderer';
+import { create } from 'zustand';
+import { startHeadlessRuntime } from 'foreground-service';
+import { Linking, Platform } from 'react-native';
+import App from '../../../App';
+import { readIosShareData } from '@/utils/iosSharing';
+import QuickActionApp from '@/QuickActionApp';
+import { AppNavigator } from '@/navigation/AppNavigator';
+import { DirectShareReceiveScreen } from '@/screens/DirectShareReceiveScreen';
+import { ProcessTextScreen } from '@/screens/ProcessTextScreen';
+import { QuickTileLoadingScreen } from '@/screens/QuickTileLoadingScreen';
+import { startServiceRuntime, requestServiceRuntime } from '@/services/ServiceRuntime';
+import { networkAutoSwitchService } from '@/services/NetworkAutoSwitchService';
+
+jest.mock('react-native-gesture-handler', () => ({ GestureHandlerRootView: 'Root' }));
+jest.mock('@/contexts/ThemeContext', () => ({ ThemeProvider: 'ThemeProvider' }));
+jest.mock('@/contexts/I18nContext', () => ({ I18nProvider: 'I18nProvider' }));
+jest.mock('@/hooks/useTheme', () => ({
+  useTheme: () => ({ theme: { isDark: false, colors: { surface: 'white' } } }),
+}));
+jest.mock('@/i18n', () => ({}));
+jest.mock('@/navigation/AppNavigator', () => ({ AppNavigator: 'AppNavigator' }));
+jest.mock('@/screens/QuickTileLoadingScreen', () => ({ QuickTileLoadingScreen: 'QuickTile' }));
+jest.mock('@/utils/iosSharing', () => ({ readIosShareData: jest.fn() }));
+jest.mock('@/screens/ProcessTextScreen', () => ({ ProcessTextScreen: 'ProcessText' }));
+jest.mock('@/screens/DirectShareReceiveScreen', () => ({
+  DirectShareReceiveScreen: 'DirectShare',
+}));
+jest.mock('@/utils/Logger', () => ({ initLogger: jest.fn() }));
+jest.mock('foreground-service', () => ({ startHeadlessRuntime: jest.fn() }));
+jest.mock('@/services/AppFoundation', () => ({ prepareAppFoundation: jest.fn() }));
+jest.mock('@/longRunningTask/LongRunningTaskManager', () => ({ longRunningTaskManager: {} }));
+jest.mock('shortcut', () => ({ setDynamicShortcuts: jest.fn() }));
+jest.mock('@/services/ServiceRuntime', () => ({
+  requestServiceRuntime: jest.fn(),
+  startServiceRuntime: jest.fn(),
+}));
+jest.mock('@/services/NetworkAutoSwitchService', () => ({
+  networkAutoSwitchService: { ensureCurrentServer: jest.fn() },
+}));
+jest.mock('@/stores', () => ({ useSettingsStore: () => mockSettingsStore() }));
+
+const actualRuntime = jest.requireActual<typeof import('@/services/ServiceRuntime')>(
+  '@/services/ServiceRuntime'
+);
+
+const mockLoadConfig = jest.fn(async () => {
+  mockSettingsStore.setState({ isLoaded: true });
+});
+const mockSettingsStore = create(() => ({
+  config: { hideFromRecents: false, debugUrlScheme: false },
+  isLoaded: false,
+  loadConfig: mockLoadConfig,
+}));
+
+const testGlobal = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+let originalActEnvironment: boolean | undefined;
+let root: ReturnType<typeof TestRenderer.create>;
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  Platform.OS = 'android';
+  originalActEnvironment = testGlobal.IS_REACT_ACT_ENVIRONMENT;
+  testGlobal.IS_REACT_ACT_ENVIRONMENT = true;
+  mockSettingsStore.setState({ isLoaded: false });
+  jest.spyOn(Linking, 'getInitialURL').mockResolvedValue('syncclipboard://home');
+  (networkAutoSwitchService.ensureCurrentServer as jest.Mock).mockResolvedValue(undefined);
+  jest.mocked(requestServiceRuntime).mockResolvedValue(undefined);
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+});
+
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  jest.restoreAllMocks();
+  testGlobal.IS_REACT_ACT_ENVIRONMENT = originalActEnvironment;
+});
+
+it.each([
+  ['主界面', <App />, AppNavigator],
+  ['快捷磁贴', <QuickActionApp />, QuickTileLoadingScreen],
+  [
+    '分享',
+    <QuickActionApp shareMode shareData={{ type: 'text', text: 'shared' }} />,
+    DirectShareReceiveScreen,
+  ],
+  ['文本处理', <QuickActionApp text="selected" />, ProcessTextScreen],
+] as const)('%s 等待运行时完成启动后才挂载业务页面', async (_name, element, page) => {
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  jest.mocked(requestServiceRuntime).mockReturnValue(pending);
+  await act(async () => {
+    root = TestRenderer.create(element);
+  });
+  expect(root.root.findAllByType(page)).toHaveLength(0);
+  expect(requestServiceRuntime).toHaveBeenCalledWith('ui');
+  expect(mockLoadConfig).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    finish();
+  });
+  expect(root.root.findAllByType(page)).toHaveLength(1);
+  expect(startServiceRuntime).not.toHaveBeenCalled();
+});
+
+it('主界面冷启动深链等待运行时后执行磁贴操作', async () => {
+  jest.mocked(Linking.getInitialURL).mockResolvedValue('syncclipboard://quick-upload');
+  let finish!: () => void;
+  jest.mocked(requestServiceRuntime).mockReturnValue(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    })
+  );
+  await act(async () => {
+    root = TestRenderer.create(<App />);
+  });
+  expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(0);
+  await act(async () => {
+    finish();
+  });
+  expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(1);
+});
+
+it('iOS 冷启动期间收到的分享在就绪后交给接收页', async () => {
+  Platform.OS = 'ios';
+  const shareData = { type: 'text', text: 'shared' } as const;
+  jest.mocked(readIosShareData).mockReturnValueOnce(shareData);
+  let finish!: () => void;
+  jest.mocked(requestServiceRuntime).mockReturnValue(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    })
+  );
+  await act(async () => {
+    root = TestRenderer.create(<App />);
+  });
+  expect(root.root.findAllByType(DirectShareReceiveScreen)).toHaveLength(0);
+  await act(async () => {
+    finish();
+  });
+  expect(root.root.findByType(DirectShareReceiveScreen).props.shareData).toBe(shareData);
+});
+
+it('主界面已挂载时新收到的深链也等待本次运行时请求', async () => {
+  const subscribe = jest.spyOn(Linking, 'addEventListener');
+  await act(async () => {
+    root = TestRenderer.create(<App />);
+  });
+  expect(root.root.findAllByType(AppNavigator)).toHaveLength(1);
+  let finish!: () => void;
+  jest.mocked(requestServiceRuntime).mockReturnValue(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    })
+  );
+  const onUrl = subscribe.mock.calls.find(([event]) => event === 'url')![1];
+  await act(async () => {
+    onUrl({ url: 'syncclipboard://quick-download' });
+  });
+  expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(0);
+  await act(async () => {
+    finish();
+  });
+  expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(1);
+});
+
+it.each([
+  ['主界面深链', <App />],
+  ['快捷页', <QuickActionApp />],
+] as const)('启动失败后，%s 仍然显示操作页', async (_name, element) => {
+  jest.mocked(Linking.getInitialURL).mockResolvedValue('syncclipboard://quick-upload');
+  const failure = new Error('Headless unavailable');
+  jest.mocked(startHeadlessRuntime).mockRejectedValueOnce(failure);
+  jest.mocked(requestServiceRuntime).mockImplementation(actualRuntime.requestServiceRuntime);
+  await act(async () => {
+    root = TestRenderer.create(element);
+  });
+  expect(startHeadlessRuntime).toHaveBeenCalledTimes(1);
+  expect(console.error).toHaveBeenCalledWith('[ServiceRuntime] Startup failed:', failure);
+  if (element.type === App) {
+    expect(root.root.findAllByType(AppNavigator)).toHaveLength(1);
+  }
+  expect(requestServiceRuntime).toHaveBeenCalledWith('ui');
+  expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(1);
+});
+
+it('快捷入口准备流程意外拒绝时仍显示操作页', async () => {
+  jest.mocked(requestServiceRuntime).mockRejectedValueOnce(new Error('unexpected rejection'));
+  await act(async () => {
+    root = TestRenderer.create(<QuickActionApp />);
+  });
+  expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(1);
+});
+
+it('快捷页仍等待服务器选择完成后显示', async () => {
+  mockSettingsStore.setState({ isLoaded: true });
+  let finish!: () => void;
+  (networkAutoSwitchService.ensureCurrentServer as jest.Mock).mockReturnValue(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    })
+  );
+  await act(async () => {
+    root = TestRenderer.create(<QuickActionApp />);
+  });
+  expect(root.toJSON()).toBeNull();
+  await act(async () => {
+    finish();
+  });
+  expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(1);
+});

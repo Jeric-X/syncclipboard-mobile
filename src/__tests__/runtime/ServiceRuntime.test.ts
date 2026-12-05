@@ -166,6 +166,31 @@ describe('service runtime bootstrap', () => {
     expect(longRunningTaskManager.startAll).not.toHaveBeenCalled();
   });
 
+  it('Headless 初始化卡住时，原生会话结束也能唤醒回前台的等待者', async () => {
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    jest.mocked(prepareAppFoundation).mockImplementationOnce(() => blocked);
+    const headless = headlessRuntimeInitialization.initialize('runtime-1', startServiceRuntime);
+    const cleanup = headless.catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const resumed = requestServiceRuntime(true);
+    const result = resumed.catch((error: Error) => error.message);
+    try {
+      const listener = jest.mocked(ForegroundService.addSessionStoppedListener).mock.lastCall?.[0];
+      expect(listener).toBeDefined();
+      jest.mocked(ForegroundService.getSessionId).mockReturnValue(null);
+      listener?.({ sessionId: 'runtime-1' });
+      expect(await result).toContain('ended before initialization');
+      expect(ForegroundService.startHeadlessRuntime).not.toHaveBeenCalled();
+    } finally {
+      release();
+      await cleanup;
+      await result;
+    }
+  });
+
   it('does not wait indefinitely when native session creation is refused', async () => {
     (ForegroundService.startHeadlessRuntime as jest.Mock).mockResolvedValue(null);
     await expect(requestServiceRuntime()).rejects.toThrow('could not be started');
@@ -274,6 +299,19 @@ describe('service runtime bootstrap', () => {
     }
   );
 
+  it('Web 的后续运行时请求仍走直接初始化', async () => {
+    const originalPlatform = Platform.OS;
+    Platform.OS = 'web';
+    try {
+      await requestServiceRuntime();
+      await requestServiceRuntime();
+      expect(longRunningTaskManager.startAll).toHaveBeenCalledTimes(2);
+      expect(ForegroundService.startHeadlessRuntime).not.toHaveBeenCalled();
+    } finally {
+      Platform.OS = originalPlatform;
+    }
+  });
+
   it('iOS 启动失败后，并发请求可以重试并共享一次初始化', async () => {
     const originalPlatform = Platform.OS;
     Platform.OS = 'ios';
@@ -296,21 +334,47 @@ describe('service runtime bootstrap', () => {
     AppState.currentState = 'active';
     try {
       installServiceRuntime();
-      expect(AppState.addEventListener).toHaveBeenCalledTimes(1);
-      await requestServiceRuntime(true);
-      expect(longRunningTaskManager.startAll).toHaveBeenCalledTimes(1);
-
       installServiceRuntime();
       expect(AppState.addEventListener).toHaveBeenCalledTimes(1);
+      const startup = requestServiceRuntime('ui');
+      expect(requestServiceRuntime('ui')).toBe(startup);
+      await expect(startup).resolves.toBeUndefined();
+      await requestServiceRuntime('ui');
+      expect(longRunningTaskManager.startAll).toHaveBeenCalledTimes(1);
+
       const onChange = (AppState.addEventListener as jest.Mock).mock.calls[0][1];
-      (configService.getConfig as jest.Mock).mockClear();
       AppState.currentState = 'background';
       onChange();
-      expect(configService.getConfig).not.toHaveBeenCalled();
+      expect(longRunningTaskManager.startAll).toHaveBeenCalledTimes(1);
       AppState.currentState = 'active';
       onChange();
-      await requestServiceRuntime(true);
+      const resumed = requestServiceRuntime('ui');
+      expect(resumed).not.toBe(startup);
+      await expect(resumed).resolves.toBeUndefined();
       expect(longRunningTaskManager.startAll).toHaveBeenCalledTimes(1);
+      AppState.currentState = 'background';
+      onChange();
+      const earlyLinkFinished = jest.fn();
+      const earlyLink = requestServiceRuntime('ui').then(earlyLinkFinished);
+      let rejectStartup!: (error: Error) => void;
+      jest.mocked(configService.getConfig).mockReturnValueOnce(
+        new Promise((_resolve, reject) => {
+          rejectStartup = reject;
+        })
+      );
+      AppState.currentState = 'active';
+      onChange();
+      const failed = requestServiceRuntime('ui');
+      expect(requestServiceRuntime('ui')).toBe(failed);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(earlyLinkFinished).not.toHaveBeenCalled();
+      rejectStartup(new Error('config unavailable'));
+      await expect(failed).resolves.toBeUndefined();
+      await expect(earlyLink).resolves.toBeUndefined();
+      const retried = requestServiceRuntime('ui');
+      expect(retried).not.toBe(failed);
+      await retried;
+
       AppState.currentState = 'background';
       jest.mocked(ForegroundService.getSessionId).mockReturnValue(null);
       await stopServiceRuntimeIfIdle();
