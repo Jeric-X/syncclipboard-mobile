@@ -577,18 +577,23 @@ export function HistoryScreen() {
     showMessage(t('history.syncStarted'), 'info');
 
     try {
-      const syncService = await getReadyHistorySyncService();
-      if (!syncService) {
-        showMessage(t('history.syncNotEnabled'), 'error');
-        return;
-      }
-      await syncService.syncAll((progress: { message?: string }) => {
+      const result = await getHistorySyncService().syncAll((progress) => {
         if (progress.message) {
           console.log(`[HistoryScreen] Sync progress: ${progress.message}`);
         }
       });
+      if (result === 'unavailable') {
+        showMessage(t('history.syncNotEnabled'), 'error');
+        return;
+      }
+      if (result === 'cancelled') {
+        return;
+      }
       showMessage(t('history.syncCompleted'), 'success');
     } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') {
+        return;
+      }
       console.error('[HistoryScreen] Failed to resync history:', error);
       const errorMessage = error instanceof Error ? error.message : t('common.unknownError');
       setError({
@@ -611,10 +616,11 @@ export function HistoryScreen() {
       }
 
       try {
-        const syncService = await getReadyHistorySyncService();
-        if (!syncService) return;
-        await syncService.syncIncremental();
+        await getHistorySyncService().syncIncremental();
       } catch (error) {
+        if (error instanceof Error && error.name === 'AbortError') {
+          return;
+        }
         console.error('[HistoryScreen] Failed to incremental sync:', error);
         const errorMessage = error instanceof Error ? error.message : t('common.unknownError');
         setError({
