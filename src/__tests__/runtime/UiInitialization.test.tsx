@@ -7,7 +7,6 @@ import { Linking, Platform } from 'react-native';
 import App from '../../../App';
 import { readIosShareData } from '@/utils/iosSharing';
 import QuickActionApp from '@/QuickActionApp';
-import { RuntimeRecoverySplash } from '@/components/RuntimeRecoverySplash';
 import { AppNavigator } from '@/navigation/AppNavigator';
 import { DirectShareReceiveScreen } from '@/screens/DirectShareReceiveScreen';
 import { ProcessTextScreen } from '@/screens/ProcessTextScreen';
@@ -22,9 +21,6 @@ jest.mock('@/hooks/useTheme', () => ({
   useTheme: () => ({ theme: { isDark: false, colors: { surface: 'white' } } }),
 }));
 jest.mock('@/i18n', () => ({}));
-jest.mock('@/components/RuntimeRecoverySplash', () => ({
-  RuntimeRecoverySplash: 'RecoverySplash',
-}));
 jest.mock('@/navigation/AppNavigator', () => ({ AppNavigator: 'AppNavigator' }));
 jest.mock('@/screens/QuickTileLoadingScreen', () => ({ QuickTileLoadingScreen: 'QuickTile' }));
 jest.mock('@/utils/iosSharing', () => ({ readIosShareData: jest.fn() }));
@@ -231,24 +227,41 @@ it('恢复期间卸载主导航，恢复后重新挂载且不重放冷启动深�
   await act(async () => mockRecovery.setState(Promise.resolve(), true));
   expect(root.root.findByType(QuickTileLoadingScreen).props.onLoadingComplete).toBe(onComplete);
   expect(root.root.findAllByType(AppNavigator)).toHaveLength(0);
-  expect(root.root.findAllByType(RuntimeRecoverySplash)).toHaveLength(1);
   await act(async () => mockRecovery.setState(null, true));
   expect(root.root.findByType(AppNavigator)).not.toBe(original);
   expect(root.root.findByType(QuickTileLoadingScreen).props.onLoadingComplete).toBe(onComplete);
-  expect(root.root.findAllByType(RuntimeRecoverySplash)).toHaveLength(0);
   expect(Linking.getInitialURL).toHaveBeenCalledTimes(1);
   const onUrl = subscribe.mock.calls.find(([event]) => event === 'url')![1];
   await act(async () => onUrl({ url: 'syncclipboard://quick-upload' }));
   expect(root.root.findByType(QuickTileLoadingScreen).props.onLoadingComplete).not.toBe(onComplete);
 });
 
-it('快捷入口恢复期间显示启动画面，已开始的操作只挂载一次', async () => {
+it('主页恢复期间复用冷启动的等待画面', async () => {
+  let finish!: () => void;
+  jest.mocked(requestServiceRuntime).mockReturnValue(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    })
+  );
+  await act(async () => {
+    root = TestRenderer.create(<App />);
+  });
+  const initialView = root.toJSON();
+  await act(async () => finish());
+  expect(root.root.findAllByType(AppNavigator)).toHaveLength(1);
+  await act(async () => mockRecovery.setState(Promise.resolve(), true));
+  expect(root.toJSON()).toEqual(initialView);
+  await act(async () => mockRecovery.setState(null, true));
+  expect(root.root.findAllByType(AppNavigator)).toHaveLength(1);
+});
+
+it('主页恢复期间独立快捷操作维持相同的界面和操作实例', async () => {
   await act(async () => {
     root = TestRenderer.create(<QuickActionApp text="selection" />);
   });
   const operation = root.root.findByType(ProcessTextScreen);
+  const quickView = root.toJSON();
   await act(async () => mockRecovery.setState(Promise.resolve(), true));
-  expect(root.root.findByType(RuntimeRecoverySplash).props.overlay).toBe(true);
-  await act(async () => mockRecovery.setState(null, true));
+  expect(root.toJSON()).toEqual(quickView);
   expect(root.root.findByType(ProcessTextScreen)).toBe(operation);
 });
