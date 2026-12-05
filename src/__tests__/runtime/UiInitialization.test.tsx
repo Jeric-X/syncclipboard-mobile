@@ -186,6 +186,14 @@ it.each([
   expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(1);
 });
 
+it('快捷入口准备流程意外拒绝时仍显示操作页', async () => {
+  jest.mocked(requestServiceRuntime).mockRejectedValueOnce(new Error('unexpected rejection'));
+  await act(async () => {
+    root = TestRenderer.create(<QuickActionApp />);
+  });
+  expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(1);
+});
+
 it('快捷页仍等待服务器选择完成后显示', async () => {
   mockSettingsStore.setState({ isLoaded: true });
   let finish!: () => void;

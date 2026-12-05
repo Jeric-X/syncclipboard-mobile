@@ -31,7 +31,17 @@ const pendingForegroundEntries: ((startup: Promise<void>) => void)[] = [];
  * true 用于显式恢复后台策略，无参数请求保留当前策略并向调用方报告失败。
  */
 export function requestServiceRuntime(entry: boolean | 'ui' = false): Promise<void> {
-  const request = Platform.OS === 'android' ? requestAndroidRuntime : requestIosRuntime;
+  function request(resume: boolean): Promise<void> {
+    switch (Platform.OS) {
+      case 'android':
+        return requestAndroidRuntime(resume);
+      case 'ios':
+        return requestIosRuntime(resume);
+      default:
+        return prepareRuntimeRequest(resume, () => initializing).then(startServiceRuntime);
+    }
+  }
+
   if (entry !== 'ui') {
     return request(entry);
   }

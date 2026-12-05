@@ -299,6 +299,19 @@ describe('service runtime bootstrap', () => {
     }
   );
 
+  it('Web 的后续运行时请求仍走直接初始化', async () => {
+    const originalPlatform = Platform.OS;
+    Platform.OS = 'web';
+    try {
+      await requestServiceRuntime();
+      await requestServiceRuntime();
+      expect(longRunningTaskManager.startAll).toHaveBeenCalledTimes(2);
+      expect(ForegroundService.startHeadlessRuntime).not.toHaveBeenCalled();
+    } finally {
+      Platform.OS = originalPlatform;
+    }
+  });
+
   it('iOS 启动失败后，并发请求可以重试并共享一次初始化', async () => {
     const originalPlatform = Platform.OS;
     Platform.OS = 'ios';

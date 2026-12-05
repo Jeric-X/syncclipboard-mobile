@@ -85,7 +85,11 @@ export default function QuickActionApp({
       }
     };
 
-    void prepareQuickAction();
+    prepareQuickAction().catch(() => {
+      if (!cancelled) {
+        setIsServerSelectionComplete(true);
+      }
+    });
 
     return () => {
       cancelled = true;
