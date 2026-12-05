@@ -3,6 +3,7 @@ import type { ProgressInfo } from '@/types/progress';
 import type { ProgressDetail } from '@/types/progress';
 import { historyService } from '../history/HistoryService';
 import { getClientService } from '../client/ClientService';
+import { subscribeActiveClientChange } from '../ClientFactory';
 import { configService } from '../ConfigService';
 import { remoteClipboardMonitor } from './RemoteClipboardMonitor';
 import { clipboardSyncState } from './SyncState';
@@ -47,7 +48,7 @@ const downloadTask = new SingletonTask();
 
 // Actions 和 monitor 均为模块单例，所有下载共用这一个订阅。
 remoteClipboardMonitor.addCallback((content) => _downloadOp.abortIfDifferent(content));
-configService.subscribeActiveServerChange(() => {
+subscribeActiveClientChange(() => {
   cancelUploadLocalClipboard();
   cancelRemoteClipboardDownload();
 });
