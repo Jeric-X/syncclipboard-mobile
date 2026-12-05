@@ -979,8 +979,8 @@ export class HistorySyncService {
     return this.whenReady(() => true, signal).then(Boolean);
   }
 
-  /** 剪贴板附件等待任务完成，等待期间历史传输失效则取消本次请求。 */
-  async enqueueAttachmentAndWait(
+  /** 等待当前历史客户端就绪，执行剪贴板数据上传或下载并返回传输结果。 */
+  async executeImmediateTransfer(
     type: TransferType,
     content: ClipboardContent,
     progress?: ProgressCallback,

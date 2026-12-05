@@ -9,7 +9,7 @@ export function downloadForSyncClipboard(
   progress?: ProgressCallback,
   signal?: AbortSignal
 ): Promise<ClipboardContent> {
-  return getHistorySyncService().enqueueAttachmentAndWait(
+  return getHistorySyncService().executeImmediateTransfer(
     'download',
     remoteContent,
     progress,
@@ -23,5 +23,5 @@ export function uploadForSyncClipboard(
   progress?: ProgressCallback,
   signal?: AbortSignal
 ): Promise<ClipboardContent> {
-  return getHistorySyncService().enqueueAttachmentAndWait('upload', content, progress, signal);
+  return getHistorySyncService().executeImmediateTransfer('upload', content, progress, signal);
 }
