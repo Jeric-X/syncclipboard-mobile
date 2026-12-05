@@ -14,6 +14,7 @@ jest.mock('@/services/ConfigService', () => ({
   configService: { getConfig: jest.fn(), updateModule: jest.fn() },
 }));
 jest.mock('@/services/BackgroundRuntimeState', () => ({
+  ...jest.requireActual('@/services/BackgroundRuntimeState'),
   backgroundRuntimeState: { setTempDisabled: jest.fn() },
 }));
 jest.mock('@/longRunningTask/LongRunningTaskManager', () => ({
@@ -35,7 +36,10 @@ import {
   stopServiceRuntime,
 } from '@/services/ServiceRuntime';
 import { configService } from '@/services/ConfigService';
-import { backgroundRuntimeState } from '@/services/BackgroundRuntimeState';
+import {
+  backgroundRuntimeState,
+  getPendingRuntimeStartup,
+} from '@/services/BackgroundRuntimeState';
 import { longRunningTaskManager } from '@/longRunningTask/LongRunningTaskManager';
 import { dismissOverlay } from '@/utils/clipboardProxy';
 import { prepareAppFoundation } from '@/services/AppFoundation';
@@ -74,7 +78,9 @@ describe('service runtime bootstrap', () => {
     const first = startServiceRuntime();
     const second = startServiceRuntime();
     expect(first).toBe(second);
+    expect(getPendingRuntimeStartup()).toBeDefined();
     await Promise.all([first, second]);
+    expect(getPendingRuntimeStartup()).toBeUndefined();
     expect(longRunningTaskManager.startAll).toHaveBeenCalledTimes(1);
   });
 
@@ -158,10 +164,12 @@ describe('service runtime bootstrap', () => {
     });
     (ForegroundService.startHeadlessRuntime as jest.Mock).mockResolvedValue('runtime-1');
     const pending = requestServiceRuntime();
+    expect(getPendingRuntimeStartup()).toBeDefined();
     const failure = expect(pending).rejects.toThrow('ended before initialization');
     await new Promise((resolve) => setTimeout(resolve, 0));
     stopped({ sessionId: 'runtime-1' });
     await failure;
+    expect(getPendingRuntimeStartup()).toBeUndefined();
     expect(remove).toHaveBeenCalled();
     expect(longRunningTaskManager.startAll).not.toHaveBeenCalled();
   });

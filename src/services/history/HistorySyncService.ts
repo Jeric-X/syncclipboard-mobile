@@ -21,6 +21,8 @@ import type { HistoryChangedEvent } from 'signalr-client';
 import { historyService } from './HistoryService';
 import type { HistoryChangeAction } from '@/storage/HistoryStorage';
 import { configService } from '../ConfigService';
+import { getPendingRuntimeStartup } from '../BackgroundRuntimeState';
+import { abortError, subscribeToAbort } from '@/utils/async';
 import { getHistoryTransferQueue } from './HistoryTransferQueue';
 import { getAPIClient, subscribeActiveClientChange } from '../ClientFactory';
 
@@ -59,12 +61,15 @@ export class HistorySyncService {
   private started = false;
   private enabled?: boolean;
   private queueStop?: Promise<void>;
+  private initializationFailed = false;
+  private selectionChanged = new AbortController();
+  private initializing: Promise<boolean> | null = null;
   private pendingBind: Promise<boolean> | null = null;
   private needsFullSync = false;
   private lastSyncTime: number | null = null;
   private isSyncing = false;
   private syncOperationBinding: AbortController | null = null;
-  private syncOperation: Promise<void> | null = null;
+  private syncOperation: Promise<boolean> | null = null;
   private syncVersion = 0;
   private syncAbortController: AbortController | null = null;
   private reorganizeAbortController: AbortController | null = null;
@@ -79,12 +84,15 @@ export class HistorySyncService {
         return;
       }
       this.enabled = enableHistorySync;
+      this.notifySelectionChanged();
       if (!this.started) {
         return;
       }
       if (enableHistorySync) {
         this.refreshBinding();
       } else {
+        this.initializing = null;
+        this.initializationFailed = false;
         this.pendingBind = null;
         this.detach();
         this.stopIdleQueue();
@@ -93,17 +101,19 @@ export class HistorySyncService {
     this.unsubscribeClient = subscribeActiveClientChange((client) => {
       // Factory 只在配置提交时通知，下一次绑定需重新读取该服务器的历史。
       this.needsFullSync = true;
+      this.notifySelectionChanged();
       this.selectClient(client);
       this.refreshBinding();
     });
   }
 
   isRunning(): boolean {
-    return this.started;
+    return this.started && !this.initializationFailed;
   }
 
   private refreshBinding(): void {
     if (this.started && this.enabled) {
+      this.initializing = null;
       void this.ensureInitialized().catch((error) => {
         console.error('[HistorySyncService] Failed to bind active client:', error);
       });
@@ -130,6 +140,8 @@ export class HistorySyncService {
     this.unsubscribeSettings();
     this.unsubscribeClient?.();
     this.unsubscribeClient = undefined;
+    this.notifySelectionChanged();
+    this.initializing = null;
     this.activeClient = undefined;
     this.pendingBind = null;
     this.needsFullSync = false;
@@ -189,7 +201,7 @@ export class HistorySyncService {
       }
       if (fullSync) {
         this.needsFullSync = false;
-        void this.syncAll().catch((error) => {
+        void this.runSync(true).catch((error) => {
           console.error('[HistorySyncService] Background server sync failed:', error);
         });
       }
@@ -207,15 +219,21 @@ export class HistorySyncService {
   /**
    * 全量同步
    */
-  async syncAll(progressCallback?: SyncProgressCallback): Promise<void> {
-    return this.runSync(true, progressCallback);
+  async syncAll(
+    progressCallback?: SyncProgressCallback
+  ): Promise<'completed' | 'cancelled' | 'unavailable'> {
+    const completed = await this.whenReady(() => this.runSync(true, progressCallback));
+    if (completed === null) {
+      return 'unavailable';
+    }
+    return completed ? 'completed' : 'cancelled';
   }
 
   async syncIncremental(progressCallback?: SyncProgressCallback): Promise<void> {
-    return this.runSync(false, progressCallback);
+    await this.whenReady(() => this.runSync(false, progressCallback));
   }
 
-  private runSync(isFullSync: boolean, progressCallback?: SyncProgressCallback): Promise<void> {
+  private runSync(isFullSync: boolean, progressCallback?: SyncProgressCallback): Promise<boolean> {
     const binding = this.binding;
     if (!binding) {
       return Promise.reject(new HistoryAPINotInitializedError());
@@ -231,6 +249,7 @@ export class HistorySyncService {
           if (!binding.signal.aborted && this.syncVersion === version) {
             return this.runSync(isFullSync, progressCallback);
           }
+          return false;
         });
     }
     this.syncOperationBinding = binding;
@@ -247,10 +266,10 @@ export class HistorySyncService {
   private async executeSync(
     isFullSync: boolean,
     progressCallback?: SyncProgressCallback
-  ): Promise<void> {
+  ): Promise<boolean> {
     if (this.isSyncing) {
       console.log('[HistorySyncService] Sync already in progress');
-      return;
+      return false;
     }
 
     if (!this.historyAPI) {
@@ -267,7 +286,7 @@ export class HistorySyncService {
 
     try {
       if (!this.enabled || controller.signal.aborted) {
-        return;
+        return false;
       }
       // 等待迁移和所有历史写入，再读取对应游标。
       await this.loadLastSyncTime(controller.signal);
@@ -318,10 +337,12 @@ export class HistorySyncService {
 
       this.throwIfSyncAborted(controller.signal);
       await this.notifyProgress({ phase: 'completed', message: '同步完成' });
+      return true;
     } catch (error) {
       if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
         console.log('[HistorySyncService] Sync cancelled');
         await this.notifyProgress({ phase: 'error', message: '同步已取消' });
+        return false;
       } else {
         console.error('[HistorySyncService] Sync failed:', error);
         await this.notifyProgress({
@@ -902,40 +923,110 @@ export class HistorySyncService {
     return this.syncRecordUpdate(type, hash, { isDelete: true });
   }
 
-  /** 只在启动时读取活动实例，此后的切服由 Factory 同步通知。 */
-  async ensureInitialized(): Promise<boolean> {
+  /** 所有异步准备结束后，在同一次调用中确认绑定并提交操作。 */
+  private async whenReady<T>(
+    operation: () => T | Promise<T>,
+    signal?: AbortSignal
+  ): Promise<T | null> {
+    for (;;) {
+      if (signal?.aborted || !this.unsubscribeClient) {
+        throw abortError();
+      }
+      if (this.enabled === false) {
+        return null;
+      }
+      // 只有实际失败过的启动才按需重试，已停止的任务由运行时启动。
+      let pending: Promise<unknown> | undefined | null =
+        this.initializing ?? (this.initializationFailed ? this.ensureInitialized() : null);
+      if (!pending && !this.started) {
+        pending = getPendingRuntimeStartup();
+      }
+      if (pending) {
+        const selection = this.selectionChanged.signal;
+        let unsubscribe: (() => void) | undefined;
+        const changed = new Promise<void>((resolve) => {
+          unsubscribe = subscribeToAbort([selection, signal], resolve);
+        });
+        try {
+          await Promise.race([pending, changed]);
+        } catch (error) {
+          if (!selection.aborted) {
+            throw error;
+          }
+        } finally {
+          unsubscribe?.();
+        }
+        continue;
+      }
+      if (!this.historyAPI) {
+        return null;
+      }
+      return operation();
+    }
+  }
+
+  waitUntilReady(signal?: AbortSignal): Promise<boolean> {
+    return this.whenReady(() => true, signal).then(Boolean);
+  }
+
+  ensureInitialized(): Promise<boolean> {
     if (!this.unsubscribeClient) {
-      return false;
+      return Promise.resolve(false);
+    }
+    if (this.initializing) {
+      return this.initializing;
+    }
+    if (!this.started) {
+      // 已在等待运行时的请求现在可以直接等历史任务，无需等待后面的任务。
+      this.notifySelectionChanged();
     }
     this.started = true;
-    try {
-      if (this.enabled === undefined) {
-        const settings = await configService.getModule('history');
-        this.enabled ??= settings.enableHistorySync;
-      }
+    const pending = this.initialize()
+      .catch((error) => {
+        if (this.initializing === pending) {
+          this.started = false;
+        }
+        throw error;
+      })
+      .finally(() => {
+        if (this.initializing === pending) {
+          this.initializationFailed = !this.started;
+          this.initializing = null;
+        }
+      });
+    this.initializing = pending;
+    return pending;
+  }
+
+  /** 只在启动时读取活动实例，此后的切服由 Factory 同步通知。 */
+  private async initialize(): Promise<boolean> {
+    if (this.enabled === undefined) {
+      const settings = await configService.getModule('history');
+      this.enabled ??= settings.enableHistorySync;
+    }
+    if (!this.started || !this.enabled) {
+      return false;
+    }
+    if (this.activeClient === undefined) {
+      const initial = await getAPIClient().catch((error) => {
+        if (error instanceof ConfigurationError) {
+          return null;
+        }
+        throw error;
+      });
       if (!this.started || !this.enabled) {
         return false;
       }
       if (this.activeClient === undefined) {
-        const initial = await getAPIClient().catch((error) => {
-          if (error instanceof ConfigurationError) {
-            return null;
-          }
-          throw error;
-        });
-        if (!this.started || !this.enabled) {
-          return false;
-        }
-        if (this.activeClient === undefined) {
-          this.selectClient(initial);
-        }
+        this.selectClient(initial);
       }
-      return await this.bindActiveClient();
-    } catch (error) {
-      // 协调器或历史页可以在下次启动时重试初始化。
-      this.started = false;
-      throw error;
     }
+    return this.bindActiveClient();
+  }
+
+  private notifySelectionChanged(): void {
+    this.selectionChanged.abort();
+    this.selectionChanged = new AbortController();
   }
 
   private selectClient(client: ISyncClipboardAPI | null): void {

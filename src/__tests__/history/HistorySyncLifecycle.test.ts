@@ -1,3 +1,5 @@
+import { trackRuntimeStartup } from '@/services/BackgroundRuntimeState';
+import { ConfigurationError } from '@/errors';
 import { getAPIClient } from '@/services/ClientFactory';
 import { SyncClipboardClient } from '@/api/clients/SyncClipboardClient';
 import { getReadyHistorySyncService } from '@/services/history/historySyncReadiness';
@@ -145,8 +147,10 @@ test('a switch committed during the initial task settings read resets the previo
   mockGetConfig.mockReturnValueOnce(settings.promise);
   const starting = historySyncTask.start();
   selectServer('https://second.test');
+  const ready = getHistorySyncService().waitUntilReady();
   settings.resolve({ enableHistorySync: true });
   await starting;
+  await expect(ready).resolves.toBe(true);
   expect(mockQueue.start).toHaveBeenCalledTimes(1);
   expect(mockQueue.setHistoryAPI.mock.lastCall?.[0]).toBe(mockClient);
   expect(mockStorage.setLastSyncTime).toHaveBeenCalledWith(null, expect.anything());
@@ -224,7 +228,7 @@ test('stopping during the cursor read prevents any later network request', async
   const syncing = getHistorySyncService().syncAll();
   await historySyncTask.stop();
   cursor.resolve(null);
-  await syncing;
+  await expect(syncing).resolves.toBe('cancelled');
   expect(mockAPI.queryRecords).not.toHaveBeenCalled();
 });
 
@@ -300,4 +304,147 @@ test('history-page retry recovers sync through the coordinator after storage sta
   expect(mockRefresh).toHaveBeenCalledWith(true);
   expect(mockQueue.start).toHaveBeenCalledTimes(1);
   await coordinator.stopAll();
+});
+
+test('连续切服期间发起的同步直接等待最新绑定', async () => {
+  await historySyncTask.start();
+  const second = deferred<void>();
+  const third = deferred<void>();
+  mockStorage.setLastSyncTime
+    .mockReturnValueOnce(second.promise)
+    .mockReturnValueOnce(third.promise);
+  selectServer('https://second.test');
+  const syncing = getHistorySyncService().syncAll();
+  const settled = jest.fn();
+  void syncing.then(settled, settled);
+  try {
+    await flush();
+    selectServer('https://third.test');
+    await flush();
+    expect(settled).not.toHaveBeenCalled();
+    expect(mockAPI.queryRecords).not.toHaveBeenCalled();
+    third.resolve();
+    await expect(syncing).resolves.toBe('completed');
+    expect(mockQueue.setHistoryAPI).toHaveBeenLastCalledWith(mockClient);
+    expect(mockAPI.queryRecords).toHaveBeenCalledTimes(1);
+  } finally {
+    third.resolve();
+    second.resolve();
+  }
+});
+
+test('运行时启动期间手动同步等待历史绑定，其余任务可以继续启动', async () => {
+  const gate = deferred<void>();
+  const remaining = deferred<void>();
+  const startup = trackRuntimeStartup(
+    gate.promise.then(async () => {
+      await historySyncTask.start();
+      await remaining.promise;
+    })
+  );
+  const service = getHistorySyncService();
+  const sync = service.syncAll();
+  const controller = new AbortController();
+  const cancelled = service.waitUntilReady(controller.signal);
+  controller.abort();
+  try {
+    await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+    expect(mockQueue.start).not.toHaveBeenCalled();
+    expect(mockAPI.queryRecords).not.toHaveBeenCalled();
+    gate.resolve();
+    await expect(sync).resolves.toBe('completed');
+    expect(mockAPI.queryRecords).toHaveBeenCalledTimes(1);
+  } finally {
+    gate.resolve();
+    remaining.resolve();
+    await startup;
+  }
+});
+
+test('绑定失败时等待者收到原始错误，下次请求共用一次重试', async () => {
+  await historySyncTask.start();
+  const binding = deferred<void>();
+  mockStorage.setLastSyncTime.mockReturnValueOnce(binding.promise);
+  selectServer('https://next.test');
+  const service = getHistorySyncService();
+  const error = new Error('cursor write failed');
+  const full = expect(service.syncAll()).rejects.toBe(error);
+  const incremental = expect(service.syncIncremental()).rejects.toBe(error);
+  await flush();
+  binding.reject(error);
+  await Promise.all([full, incremental]);
+  await expect(Promise.all([service.waitUntilReady(), service.waitUntilReady()])).resolves.toEqual([
+    true,
+    true,
+  ]);
+  expect(mockQueue.start).toHaveBeenCalledTimes(2);
+});
+
+test('历史服务重试绑定时，任务协调器等待同一次初始化', async () => {
+  const coordinator = new LongRunningTaskCoordinator(
+    async () => ({ foreground: true, backgroundEnabled: true }),
+    jest.fn()
+  );
+  coordinator.register(historySyncTask, true);
+  mockStorage.getLastSyncTime.mockRejectedValueOnce(new Error('migration failed'));
+  await coordinator.startAll();
+  const cursor = deferred<number | null>();
+  mockStorage.getLastSyncTime.mockReturnValueOnce(cursor.promise);
+  const ready = getHistorySyncService().waitUntilReady();
+  mockRefresh.mockImplementation((changed: boolean) => coordinator.refresh(changed));
+  const legacy = getReadyHistorySyncService();
+  const settled = jest.fn();
+  void legacy.then(settled, settled);
+  try {
+    await flush();
+    expect(settled).not.toHaveBeenCalled();
+  } finally {
+    cursor.resolve(null);
+  }
+  await expect(ready).resolves.toBe(true);
+  await expect(legacy).resolves.toBe(getHistorySyncService());
+  expect(mockQueue.start).toHaveBeenCalledTimes(1);
+  await coordinator.stopAll();
+});
+
+test('停止服务会取消绑定等待，后续手动同步不会重启任务', async () => {
+  await historySyncTask.start();
+  const binding = deferred<void>();
+  mockStorage.setLastSyncTime.mockReturnValueOnce(binding.promise);
+  selectServer('https://next.test');
+  const cancelled = expect(getHistorySyncService().syncAll()).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  try {
+    await historySyncTask.stop();
+    await cancelled;
+    await expect(getHistorySyncService().syncAll()).resolves.toBe('unavailable');
+    expect(mockQueue.start).toHaveBeenCalledTimes(1);
+  } finally {
+    binding.resolve();
+  }
+});
+
+test('关闭历史同步或没有活动服务器时手动同步返回不可用', async () => {
+  mockGetConfig.mockResolvedValueOnce({ enableHistorySync: false });
+  await historySyncTask.start();
+  await expect(getHistorySyncService().syncAll()).resolves.toBe('unavailable');
+  expect(getAPIClient).not.toHaveBeenCalled();
+  await historySyncTask.stop();
+  jest
+    .mocked(getAPIClient)
+    .mockRejectedValueOnce(new ConfigurationError('No active server configured'));
+  await historySyncTask.start();
+  await expect(getHistorySyncService().syncAll()).resolves.toBe('unavailable');
+  expect(mockQueue.start).not.toHaveBeenCalled();
+});
+
+test('运行时在历史任务启动前失败，等待中的同步收到启动错误', async () => {
+  const startup = deferred<void>();
+  trackRuntimeStartup(startup.promise);
+  const error = new Error('runtime configuration unavailable');
+  const failed = expect(getHistorySyncService().syncAll()).rejects.toBe(error);
+  startup.reject(error);
+  await failed;
+  expect(mockQueue.start).not.toHaveBeenCalled();
 });

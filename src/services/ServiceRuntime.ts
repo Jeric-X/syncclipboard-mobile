@@ -6,7 +6,7 @@ import { AppState, Platform } from 'react-native';
 import { headlessRuntimeInitialization } from './headless/headlessRuntimeInitialization';
 import * as ForegroundService from 'foreground-service';
 import { configService } from './ConfigService';
-import { backgroundRuntimeState } from './BackgroundRuntimeState';
+import { backgroundRuntimeState, trackRuntimeStartup } from './BackgroundRuntimeState';
 import { longRunningTaskManager } from '../longRunningTask/LongRunningTaskManager';
 import { useSettingsStore } from '../stores/settingsStore';
 import { initLogger } from '../utils/Logger';
@@ -43,12 +43,12 @@ export function requestServiceRuntime(entry: boolean | 'ui' = false): Promise<vo
   }
 
   if (entry !== 'ui') {
-    return request(entry);
+    return trackRuntimeStartup(request(entry));
   }
   if (installed && AppState.currentState !== 'active') {
     return new Promise((resolve) => pendingForegroundEntries.push(resolve));
   }
-  return foregroundStartup ?? observeForegroundStartup(request(false));
+  return foregroundStartup ?? observeForegroundStartup(trackRuntimeStartup(request(false)));
 }
 
 async function requestIosRuntime(foregroundEntry: boolean): Promise<void> {
@@ -138,7 +138,7 @@ export function startServiceRuntime(): Promise<void> {
   })().finally(() => {
     initializing = null;
   });
-  return initializing;
+  return trackRuntimeStartup(initializing);
 }
 
 /** 前台恢复先处理停止偏好，不直接初始化或重复启动后台任务。 */
