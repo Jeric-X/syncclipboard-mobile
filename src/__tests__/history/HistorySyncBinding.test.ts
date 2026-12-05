@@ -1,5 +1,11 @@
+import type { HistoryChangedEvent, RemoteHistoryChangedCallback } from 'signalr-client';
+import axios, { type InternalAxiosRequestConfig } from 'axios';
 import { HistorySyncService } from '@/services/history/HistorySyncService';
 import { historyService } from '@/services/history/HistoryService';
+import { S3Client } from '@/api/clients/S3Client';
+import { SyncClipboardClient } from '@/api/clients/SyncClipboardClient';
+import { getAPIClient, subscribeActiveClientChange } from '@/services/ClientFactory';
+import { configStorage } from '@/storage/ConfigStorage';
 import { configService } from '@/services/ConfigService';
 import { HistoryDatabase } from '@/storage/HistoryDatabase';
 import { HistoryStorage } from '@/storage/HistoryStorage';
@@ -10,61 +16,89 @@ import type { HistoryRecordDto } from '@/types/history';
 import { createHistorySqlite } from '../../../test/helpers/historySqlite';
 
 jest.mock('expo-modules-core', () => ({ requireNativeModule: jest.fn() }));
-jest.mock('@/api/history/HistoryAPIFactory', () => ({
-  createHistoryAPI: (server: ServerConfig) =>
-    server.type === 'syncclipboard' ? mockApis.get(server.url) : null,
-}));
+jest.mock('expo-application', () => ({ nativeApplicationVersion: '1.0.0' }));
+jest.mock('@/utils/index', () => ({ isTextInvalid: jest.fn() }));
 jest.mock('@/services/history/HistoryService', () => ({
   historyService: { addChangeCallback: jest.fn(), removeChangeCallback: jest.fn() },
 }));
 jest.mock('@/services/history/HistoryTransferQueue', () => ({
   getHistoryTransferQueue: () => ({
     start: jest.fn(),
-    stop: jest.fn(),
+    stop: mockStopQueue,
     setHistoryAPI: mockSetHistoryAPI,
   }),
 }));
 jest.mock('@/storage/ConfigStorage', () => ({
-  configStorage: { getConfig: () => mockGetConfig(), setActiveServerById: jest.fn() },
+  configStorage: {
+    getConfig: () => mockGetConfig(),
+    getActiveServer: async () => (await mockGetConfig()).servers[0],
+    setActiveServerById: jest.fn(),
+    updateModule: jest.fn(async (_module, updates) => {
+      mockEnabled = updates.enableHistorySync ?? mockEnabled;
+    }),
+    importConfig: jest.fn(async (json) => {
+      mockEnabled = JSON.parse(json).enableHistorySync;
+    }),
+  },
 }));
 jest.mock('@/utils/fileStorage', () => ({
   deleteHistoryFileDir: jest.fn(),
   initFileStorage: jest.fn(),
   HISTORY_BASE_DIR: { exists: false },
 }));
+function mockHistoryChannel() {
+  const listeners = new Set<RemoteHistoryChangedCallback>();
+  return {
+    onRemoteHistoryChanged: (listener: RemoteHistoryChangedCallback) => {
+      mockOnRemote(listener);
+      listeners.add(listener);
+    },
+    offRemoteHistoryChanged: (listener: RemoteHistoryChangedCallback) => listeners.delete(listener),
+    connect: jest.fn().mockResolvedValue(undefined),
+    clearCallbacks: () => listeners.clear(),
+    disconnect: jest.fn().mockResolvedValue(undefined),
+    emit: async (event: HistoryChangedEvent) => {
+      await Promise.all([...listeners].map((listener) => listener(event)));
+    },
+  };
+}
+let mockLastChannel: ReturnType<typeof mockHistoryChannel>;
 jest.mock('signalr-client', () => ({
-  getSignalRClient: () => ({
-    onRemoteHistoryChanged: mockOnRemote,
-    offRemoteHistoryChanged: jest.fn(),
-  }),
+  createSignalRClient: () => (mockLastChannel = mockHistoryChannel()),
 }));
 
 function api() {
   return {
+    getServerTime: jest.fn().mockImplementation(async () => new Date()),
     queryRecords: jest.fn().mockResolvedValue([]),
     updateRecord: jest.fn().mockResolvedValue({ version: 12 }),
     uploadRecord: jest.fn().mockResolvedValue({ version: 12 }),
   };
 }
-const a: ServerConfig = { type: 'syncclipboard', url: 'https://a.test' };
-const b: ServerConfig = { type: 'syncclipboard', url: 'https://b.test' };
-const mockApis = new Map([
-  [a.url, api()],
-  [b.url, api()],
-]);
+const a: ServerConfig = {
+  id: 'a',
+  type: 'syncclipboard',
+  url: 'https://a.test',
+  username: 'user',
+  password: 'old-password',
+};
+const b: ServerConfig = { id: 'b', type: 'syncclipboard', url: 'https://b.test' };
 const mockSetHistoryAPI = jest.fn();
-const oldAPI = mockApis.get(a.url)!;
-const newAPI = mockApis.get(b.url)!;
+const mockStopQueue = jest.fn().mockResolvedValue(undefined);
+const oldAPI = api();
+const newAPI = api();
 const mockGetConfig = jest.fn();
 const mockOnRemote = jest.fn();
+const s3Options = { bucketName: 'history-test', username: 'key', password: 'secret' };
 let active: ServerConfig;
+let mockEnabled = true;
 let database: HistoryDatabase;
 let storage: HistoryStorage;
 let service: HistorySyncService;
 const config = () => ({
   servers: [active],
   activeServerIndex: 0,
-  enableHistorySync: true,
+  enableHistorySync: mockEnabled,
   maxHistoryItems: 0,
 });
 
@@ -78,8 +112,41 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+let startupNotifications = 0;
+let persistedClient: Awaited<ReturnType<typeof getAPIClient>>;
+
+beforeAll(async () => {
+  active = a;
+  mockGetConfig.mockImplementation(async () => config());
+  const unsubscribe = subscribeActiveClientChange(() => {
+    startupNotifications++;
+  });
+  const persisted = deferred<ServerConfig>();
+  const read = jest.spyOn(configService, 'getActiveServer').mockReturnValueOnce(persisted.promise);
+  try {
+    const client = getAPIClient();
+    await configService.updateModule('appearance', { theme: 'dark' });
+    persisted.resolve(a);
+    persistedClient = await client;
+  } finally {
+    read.mockRestore();
+    unsubscribe();
+  }
+});
+
+test('initializing the persisted client during an appearance write does not publish a switch', () => {
+  expect(persistedClient).toBeInstanceOf(SyncClipboardClient);
+  expect(startupNotifications).toBe(0);
+});
+
 beforeEach(async () => {
   jest.clearAllMocks();
+  mockSetHistoryAPI.mockReset();
+  jest
+    .spyOn(SyncClipboardClient.prototype, 'getServerTime')
+    .mockImplementation(newAPI.getServerTime);
+  jest.spyOn(SyncClipboardClient.prototype, 'queryRecords').mockImplementation(newAPI.queryRecords);
+  mockEnabled = true;
   active = a;
   mockGetConfig.mockImplementation(async () => config());
   const { connection } = await createHistorySqlite();
@@ -91,8 +158,10 @@ beforeEach(async () => {
   jest.spyOn(HistoryStorage, 'getInstance').mockReturnValue(storage);
   jest.spyOn(storage, 'cleanupOrphanedData').mockResolvedValue(0);
   jest.spyOn(console, 'log').mockImplementation(() => {});
+  await configService.setActiveServerById('a');
+  Object.assign(await getAPIClient(), oldAPI);
   service = new HistorySyncService();
-  await service.ensureInitialized(a);
+  await service.ensureInitialized();
 });
 afterEach(async () => {
   await service.destroy();
@@ -117,17 +186,19 @@ function pendingItem() {
 }
 
 test.each(['webdav', 's3'] as const)(
-  'switching to %s detaches a callback already waiting on config',
+  'switching to %s detaches a callback already waiting on its local record',
   async (type) => {
     const item = await storage.addItem(pendingItem());
     const callback = changeCallback();
-    const waiting = deferred<ReturnType<typeof config>>();
-    mockGetConfig.mockReturnValueOnce(waiting.promise);
+    const waiting = deferred<typeof item>();
+    const readRecord = jest.spyOn(storage, 'getSyncSnapshot').mockReturnValueOnce(waiting.promise);
     const running = callback([item], 'update');
-    active = { type, url: 'https://storage.test' };
-    await service.ensureInitialized(active);
-    waiting.resolve(config());
+    active = { ...s3Options, type, url: 'https://storage.test' };
+    await configService.setActiveServerById('storage');
+    await service.ensureInitialized();
+    waiting.resolve(item);
     await running;
+    expect(readRecord).toHaveBeenCalledTimes(1);
     expect(service.isInitialized()).toBe(false);
     expect(historyService.removeChangeCallback).toHaveBeenCalledWith(callback);
     expect(oldAPI.updateRecord).not.toHaveBeenCalled();
@@ -182,7 +253,9 @@ test('a committed edit can sync to B while the request to A is still returning',
   const running = changeCallback()([item], 'update');
   await started.promise;
   active = b;
-  await service.ensureInitialized(b);
+  await configService.setActiveServerById('b');
+  Object.assign(await getAPIClient(), newAPI);
+  await service.ensureInitialized();
   await service.syncAll();
   expect(newAPI.updateRecord).toHaveBeenCalled();
   response.resolve({ hash: item.profileHash, type: item.type, version: 99 });
@@ -244,8 +317,9 @@ test.each(['webdav', 's3'] as const)(
   async (type) => {
     const item = await storage.addItem({ ...pendingItem(), type: 'Image', hasData: true });
     const oldCallback = changeCallback();
-    active = { type, url: 'https://storage.test' };
-    await service.ensureInitialized(active);
+    active = { ...s3Options, type, url: 'https://storage.test' };
+    await configService.setActiveServerById('storage');
+    await service.ensureInitialized();
     const listeners = new Set(
       jest.mocked(historyService.addChangeCallback).mock.calls.map(([fn]) => fn)
     );
@@ -384,13 +458,181 @@ describe.each(['pull', 'push'])('desktop history merge through %s', (entry) => {
 test.each(['syncclipboard', 'webdav', 's3'] as const)(
   'switching to %s unbinds the transfer queue; refreshing the same account keeps it',
   async (type) => {
-    await service.ensureInitialized(a);
-    expect(mockSetHistoryAPI.mock.calls).toEqual([[oldAPI]]);
-    active = { ...b, type };
+    await service.ensureInitialized();
+    const previous = await getAPIClient();
+    expect(mockSetHistoryAPI.mock.calls).toEqual([[previous]]);
+    active = { ...b, ...s3Options, type };
     await configService.setActiveServerById('b');
-    expect(mockSetHistoryAPI.mock.calls).toEqual([[oldAPI], [null]]);
-    await service.ensureInitialized(active);
-    const expected = type === 'syncclipboard' ? [[oldAPI], [null], [newAPI]] : [[oldAPI], [null]];
-    expect(mockSetHistoryAPI.mock.calls).toEqual(expected);
+    expect(mockSetHistoryAPI.mock.calls).toEqual([[previous], [null]]);
+    if (type === 'syncclipboard') {
+      const current = await getAPIClient();
+      Object.assign(current, newAPI);
+      await service.ensureInitialized();
+      expect(mockSetHistoryAPI).toHaveBeenLastCalledWith(current);
+      await service.syncAll();
+    } else {
+      if (type === 's3') {
+        expect(await getAPIClient()).toBeInstanceOf(S3Client);
+      }
+      await expect(service.ensureInitialized()).resolves.toBe(false);
+      expect(mockStopQueue).toHaveBeenCalled();
+      expect(mockSetHistoryAPI.mock.calls).toEqual([[previous], [null]]);
+    }
   }
 );
+
+test('disabling history sync immediately revokes the queue without switching clients', async () => {
+  const previous = await getAPIClient();
+  await configService.updateModule('history', { enableHistorySync: false });
+  expect(await getAPIClient()).toBe(previous);
+  expect(service.isInitialized()).toBe(false);
+  expect(mockSetHistoryAPI).toHaveBeenLastCalledWith(null);
+});
+
+test('a sync after re-enabling waits for an old cancelled query and fetches its own records', async () => {
+  const started = deferred<void>();
+  const oldResponse = deferred<HistoryRecordDto[]>();
+  oldAPI.queryRecords.mockImplementationOnce(() => {
+    started.resolve();
+    return oldResponse.promise;
+  });
+  const previous = service.syncIncremental();
+  await started.promise;
+  await configService.updateModule('history', { enableHistorySync: false });
+  await configService.updateModule('history', { enableHistorySync: true });
+  await service.ensureInitialized();
+  const current = service.syncIncremental();
+  expect(oldAPI.queryRecords).toHaveBeenCalledTimes(1);
+  oldResponse.resolve([]);
+  await Promise.all([previous, current]);
+  expect(oldAPI.queryRecords).toHaveBeenCalledTimes(2);
+});
+
+test('replacing credentials at the same URL binds history queries and transfers to the new active client', async () => {
+  const previous = await getAPIClient();
+  const oldListener = mockOnRemote.mock.lastCall?.[0];
+  expect(mockSetHistoryAPI.mock.lastCall?.[0]).toBe(previous);
+  const adapter = jest.fn(async (config: InternalAxiosRequestConfig) => ({
+    data: { version: 12 },
+    status: 200,
+    statusText: 'OK',
+    headers: {},
+    config,
+  }));
+  jest.replaceProperty(axios.defaults, 'adapter', adapter);
+  active = { ...a, password: 'new-password' };
+  await configService.setActiveServerById('a');
+  const current = await getAPIClient();
+
+  // 通知立即解绑，任务恢复前历史页和旧连接均不能处理 B 的数据。
+  expect(service.isInitialized()).toBe(false);
+  expect(mockSetHistoryAPI).toHaveBeenLastCalledWith(null);
+  expect(newAPI.queryRecords).not.toHaveBeenCalled();
+  // 旧连接还未经过任务刷新，此时旧回调失效，新回调尚未注册。
+  expect(mockOnRemote).toHaveBeenCalledTimes(1);
+  await oldListener({ type: 'Text', hash: 'obsolete', version: 1 });
+  expect(await storage.getItem('obsolete')).toBeNull();
+  await service.ensureInitialized();
+  expect(mockOnRemote).toHaveBeenCalledTimes(2);
+  await service.syncAll();
+  const item = await storage.addItem(pendingItem());
+  await service.syncPinStatus('Text', item.profileHash, true);
+
+  expect(current).not.toBe(previous);
+  expect(mockSetHistoryAPI.mock.lastCall?.[0]).toBe(current);
+  expect(newAPI.queryRecords).toHaveBeenCalled();
+  expect(oldAPI.queryRecords).not.toHaveBeenCalled();
+  expect(adapter).toHaveBeenCalledWith(
+    expect.objectContaining({
+      baseURL: a.url,
+      url: '/api/history/Text/sample',
+      headers: expect.objectContaining({ Authorization: `Basic ${btoa('user:new-password')}` }),
+    })
+  );
+});
+
+test('failed SignalR subscription releases the client and queue so initialization can retry', async () => {
+  active = b;
+  await configService.setActiveServerById('b');
+  mockOnRemote.mockImplementationOnce(() => {
+    throw new Error('native unavailable');
+  });
+  await expect(service.ensureInitialized()).rejects.toThrow('native unavailable');
+  expect(service.isInitialized()).toBe(false);
+  expect(mockSetHistoryAPI).toHaveBeenLastCalledWith(null);
+  expect(mockStopQueue).toHaveBeenCalled();
+  await expect(service.ensureInitialized()).resolves.toBe(true);
+  await service.syncAll();
+});
+
+test('only committed history changes reach the module listener and the running service on import', async () => {
+  const notify = jest.fn();
+  const unsubscribe = configService.subscribeModule('history', notify);
+  try {
+    await configService.updateModule('appearance', { theme: 'dark' });
+    jest.mocked(configStorage.importConfig).mockRejectedValueOnce(new Error('disk full'));
+    await expect(configService.importConfig('{}')).rejects.toThrow('disk full');
+    expect(notify).not.toHaveBeenCalled();
+    expect(service.isInitialized()).toBe(true);
+
+    await configService.importConfig(JSON.stringify({ enableHistorySync: false }));
+    expect(service.isInitialized()).toBe(false);
+    expect(notify).toHaveBeenCalledTimes(1);
+    const [history] = notify.mock.calls[0];
+    expect(history.enableHistorySync).toBe(false);
+    expect(history).not.toHaveProperty('servers');
+
+    const rebound = deferred<void>();
+    mockSetHistoryAPI.mockImplementationOnce(() => rebound.resolve());
+    await configService.importConfig(JSON.stringify({ enableHistorySync: true }));
+    await rebound.promise;
+    expect(service.isInitialized()).toBe(true);
+  } finally {
+    unsubscribe();
+  }
+});
+
+test('同一 URL 切换账号时，旧连接断开前的历史推送只属于旧客户端', async () => {
+  const first = await getAPIClient();
+  if (!(first instanceof SyncClipboardClient)) {
+    throw new Error('Expected SyncClipboard client A');
+  }
+  await first.connectSignalR();
+  const channelA = mockLastChannel;
+  const disconnecting = deferred<void>();
+  channelA.disconnect.mockReturnValueOnce(disconnecting.promise);
+  try {
+    active = { ...a, id: 'b', username: 'second' };
+    await configService.setActiveServerById('b');
+    await service.ensureInitialized();
+    await service.syncAll();
+    expect(channelA.disconnect).toHaveBeenCalledTimes(1);
+    const second = await getAPIClient();
+    if (!(second instanceof SyncClipboardClient)) {
+      throw new Error('Expected SyncClipboard client B');
+    }
+    await second.connectSignalR();
+    const channelB = mockLastChannel;
+    expect(channelB).not.toBe(channelA);
+    expect(channelB.connect).toHaveBeenCalledWith(
+      expect.objectContaining({ url: a.url, username: 'second' })
+    );
+    const event = {
+      type: 'Text',
+      hash: 'source-test',
+      text: 'from A',
+      hasData: false,
+      size: 0,
+      starred: false,
+      pinned: false,
+      version: 1,
+      isDeleted: false,
+    };
+    await channelA.emit(event);
+    expect(await storage.getItem(event.hash)).toBeNull();
+    await channelB.emit({ ...event, text: 'from B' });
+    expect(await storage.getItem(event.hash)).toMatchObject({ text: 'from B' });
+  } finally {
+    disconnecting.resolve();
+  }
+});

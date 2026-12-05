@@ -6,18 +6,23 @@
 import type { IHistoryAPI } from '@/api/history';
 import { HistoryRecordDto, HistoryRecordUpdateDto, ProfileTypeFilter } from '@/types/history';
 import { dtoToHistoryItem, historyItemToDto } from '@/utils/clipboard/convert';
-import { HistoryAPINotInitializedError, SyncConflictError, RecordNotFoundError } from '@/errors';
+import {
+  ConfigurationError,
+  HistoryAPINotInitializedError,
+  SyncConflictError,
+  RecordNotFoundError,
+} from '@/errors';
 import { HistoryStorage } from '../../storage/HistoryStorage';
 import { HistoryItem, HistorySyncStatus, isLocalFileReady } from '@/types/clipboard';
-import type { AppConfig } from '@/types/storage';
-import { ClipboardContentType, ServerConfig } from '@/types/api';
-import { getSignalRClient, type HistoryChangedEvent } from 'signalr-client';
+import type { ISyncClipboardAPI } from '@/api/clients/APIClient';
+import { SyncClipboardClient } from '@/api/clients/SyncClipboardClient';
+import { ClipboardContentType } from '@/types/api';
+import type { HistoryChangedEvent } from 'signalr-client';
 import { historyService } from './HistoryService';
 import type { HistoryChangeAction } from '@/storage/HistoryStorage';
 import { configService } from '../ConfigService';
-import { configStorage } from '../../storage/ConfigStorage';
 import { getHistoryTransferQueue } from './HistoryTransferQueue';
-import { createHistoryAPI } from '../../api/history/HistoryAPIFactory';
+import { getAPIClient, subscribeActiveClientChange } from '../ClientFactory';
 
 const MAX_TIME_DIFFERENCE_MS = 5 * 60 * 1000; // 5 分钟
 
@@ -34,19 +39,8 @@ export interface SyncProgressCallback {
 }
 
 export interface HistorySyncConfig {
-  serverConfig: ServerConfig;
-  historyAPI: IHistoryAPI;
-}
-
-function sameServer(a: ServerConfig, b?: ServerConfig): boolean {
-  return (
-    !!b &&
-    a.type === b.type &&
-    a.id === b.id &&
-    a.url === b.url &&
-    a.username === b.username &&
-    a.password === b.password
-  );
+  historyAPI: IHistoryAPI & Pick<SyncClipboardClient, 'subscribeRemoteHistoryChanged'>;
+  fullSync: boolean;
 }
 
 // 短文本随历史记录自动上传。需要传文件的记录（hasData）留给用户手动上传，以节省移动流量。
@@ -59,35 +53,61 @@ function shouldAutoUploadLocalRecord(item: HistoryItem): boolean {
 export class HistorySyncService {
   private historyStorage: HistoryStorage;
   private historyAPI: IHistoryAPI | null = null;
-  private initialServer: ServerConfig | null = null;
-  private lastBoundServer: ServerConfig | null = null;
+  private activeClient: ISyncClipboardAPI | null | undefined;
+  private unsubscribeClient?: () => void;
+  private unsubscribeSettings: () => void;
+  private started = false;
+  private enabled?: boolean;
+  private queueStop?: Promise<void>;
+  private pendingBind: Promise<boolean> | null = null;
+  private needsFullSync = false;
   private lastSyncTime: number | null = null;
   private isSyncing = false;
+  private syncOperationBinding: AbortController | null = null;
   private syncOperation: Promise<void> | null = null;
   private syncVersion = 0;
   private syncAbortController: AbortController | null = null;
   private reorganizeAbortController: AbortController | null = null;
   private progressCallbacks: Set<SyncProgressCallback> = new Set();
   private binding: AbortController | null = null;
-  private unsubscribe?: () => void;
+  private unsubscribeHistory?: () => void;
 
   constructor() {
     this.historyStorage = HistoryStorage.getInstance();
+    this.unsubscribeSettings = configService.subscribeModule('history', ({ enableHistorySync }) => {
+      if (this.enabled === enableHistorySync) {
+        return;
+      }
+      this.enabled = enableHistorySync;
+      if (!this.started) {
+        return;
+      }
+      if (enableHistorySync) {
+        this.refreshBinding();
+      } else {
+        this.pendingBind = null;
+        this.detach();
+        this.stopIdleQueue();
+      }
+    });
+    this.unsubscribeClient = subscribeActiveClientChange((client) => {
+      // Factory 只在配置提交时通知，下一次绑定需重新读取该服务器的历史。
+      this.needsFullSync = true;
+      this.selectClient(client);
+      this.refreshBinding();
+    });
   }
 
-  /**
-   * 检查历史记录同步是否启用
-   */
-  private async isHistorySyncEnabled(): Promise<boolean> {
-    const config = await configStorage.getConfig();
-    return config?.enableHistorySync ?? false;
+  isRunning(): boolean {
+    return this.started;
   }
 
-  /**
-   * 初始化同步服务
-   */
-  async initialize(config: HistorySyncConfig): Promise<void> {
-    await this.bind(config, false);
+  private refreshBinding(): void {
+    if (this.started && this.enabled) {
+      void this.ensureInitialized().catch((error) => {
+        console.error('[HistorySyncService] Failed to bind active client:', error);
+      });
+    }
   }
 
   isInitialized(): boolean {
@@ -100,50 +120,35 @@ export class HistorySyncService {
     this.binding = null;
     this.historyAPI = null;
     this.lastSyncTime = null;
-    this.unsubscribe?.();
-    this.unsubscribe = undefined;
+    this.unsubscribeHistory?.();
+    this.unsubscribeHistory = undefined;
     this.cancelSync();
   }
 
   async destroy(): Promise<void> {
+    this.started = false;
+    this.unsubscribeSettings();
+    this.unsubscribeClient?.();
+    this.unsubscribeClient = undefined;
+    this.activeClient = undefined;
+    this.pendingBind = null;
+    this.needsFullSync = false;
     this.detach();
-    await getHistoryTransferQueue().stop();
+    await this.stopTransferQueue();
   }
 
-  async switchServer(config: HistorySyncConfig): Promise<void> {
-    await this.bind(config, true);
-  }
-
-  private async bind(config: HistorySyncConfig, fullSync: boolean): Promise<void> {
-    this.detach();
+  private async bind({ historyAPI, fullSync }: HistorySyncConfig): Promise<boolean> {
     const controller = new AbortController();
     this.binding = controller;
     const { signal } = controller;
     const queue = getHistoryTransferQueue();
     signal.addEventListener('abort', () => queue.setHistoryAPI(null), { once: true });
-    const server = { ...config.serverConfig };
-    this.initialServer ??= server;
     const version = this.syncVersion;
-    const matchesConfig = (current: AppConfig) =>
-      current.enableHistorySync && sameServer(server, current.servers[current.activeServerIndex]);
-    const unsubscribeConfig = configService.subscribe((current) => {
-      if (!matchesConfig(current)) {
-        controller.abort();
-        this.historyAPI = null;
-        this.cancelSync();
-      }
-    });
-    this.unsubscribe = unsubscribeConfig;
 
     try {
-      // 配置可能在生命周期任务读取服务器后、注册订阅前已经变化。
-      const current = await configService.getConfig();
+      await this.queueStop;
       if (signal.aborted) {
-        return;
-      }
-      if (!matchesConfig(current)) {
-        this.detach();
-        return;
+        return false;
       }
       if (fullSync) {
         await this.historyStorage.setLastSyncTime(null, signal);
@@ -153,12 +158,13 @@ export class HistorySyncService {
           this.lastSyncTime = lastSyncTime;
         }
       }
-      if (signal.aborted || this.syncVersion !== version) {
-        return;
+      if (signal.aborted) {
+        return false;
       }
-      this.lastBoundServer = server;
-      this.historyAPI = config.historyAPI;
-      const client = getSignalRClient();
+      if (this.syncVersion !== version) {
+        this.detach();
+        return false;
+      }
       const onRemote = (event: HistoryChangedEvent) => {
         return this.handleNativeHistoryChanged(event, signal).catch((error) => {
           if (!signal.aborted) {
@@ -166,35 +172,34 @@ export class HistorySyncService {
           }
         });
       };
+      const unsubscribeRemote = historyAPI.subscribeRemoteHistoryChanged(onRemote);
+      this.historyAPI = historyAPI;
       const onLocal = (items: HistoryItem[], action: HistoryChangeAction) =>
         this.handleLocalHistoryChanged(items, action, signal);
-      client.onRemoteHistoryChanged(onRemote);
       historyService.addChangeCallback(onLocal);
-      this.unsubscribe = () => {
-        unsubscribeConfig();
-        client.offRemoteHistoryChanged(onRemote);
+      this.unsubscribeHistory = () => {
+        unsubscribeRemote();
         historyService.removeChangeCallback(onLocal);
       };
 
-      queue.setHistoryAPI(config.historyAPI);
+      queue.setHistoryAPI(historyAPI);
       await queue.start();
+      if (signal.aborted) {
+        return false;
+      }
       if (fullSync) {
-        // 先让旧的全量同步退出，配置刷新无需等待网络。
-        const previous = this.syncOperation;
-        void (async () => {
-          await previous?.catch(() => {});
-          if (!signal.aborted && this.syncVersion === version) {
-            await this.syncAll();
-          }
-        })().catch((error) => {
+        this.needsFullSync = false;
+        void this.syncAll().catch((error) => {
           console.error('[HistorySyncService] Background server sync failed:', error);
         });
       }
+      return true;
     } catch (error) {
       if (signal.aborted) {
-        return;
+        return false;
       }
-      await this.destroy();
+      this.detach();
+      await this.stopTransferQueue();
       throw error;
     }
   }
@@ -211,9 +216,29 @@ export class HistorySyncService {
   }
 
   private runSync(isFullSync: boolean, progressCallback?: SyncProgressCallback): Promise<void> {
-    if (this.syncOperation) return this.syncOperation;
+    const binding = this.binding;
+    if (!binding) {
+      return Promise.reject(new HistoryAPINotInitializedError());
+    }
+    if (this.syncOperation) {
+      if (this.syncOperationBinding === binding) {
+        return this.syncOperation;
+      }
+      const version = this.syncVersion;
+      return this.syncOperation
+        .catch(() => {})
+        .then(() => {
+          if (!binding.signal.aborted && this.syncVersion === version) {
+            return this.runSync(isFullSync, progressCallback);
+          }
+        });
+    }
+    this.syncOperationBinding = binding;
     const operation = this.executeSync(isFullSync, progressCallback).finally(() => {
-      if (this.syncOperation === operation) this.syncOperation = null;
+      if (this.syncOperation === operation) {
+        this.syncOperation = null;
+        this.syncOperationBinding = null;
+      }
     });
     this.syncOperation = operation;
     return operation;
@@ -241,7 +266,9 @@ export class HistorySyncService {
     }
 
     try {
-      if (!(await this.isHistorySyncEnabled()) || controller.signal.aborted) return;
+      if (!this.enabled || controller.signal.aborted) {
+        return;
+      }
       // 等待迁移和所有历史写入，再读取对应游标。
       await this.loadLastSyncTime(controller.signal);
       this.throwIfSyncAborted(controller.signal);
@@ -649,7 +676,7 @@ export class HistorySyncService {
     action: HistoryChangeAction,
     signal: AbortSignal
   ): Promise<void> => {
-    if (signal.aborted || !(await this.isHistorySyncEnabled())) {
+    if (signal.aborted || !this.enabled) {
       return;
     }
     for (const changed of items) {
@@ -875,29 +902,91 @@ export class HistorySyncService {
     return this.syncRecordUpdate(type, hash, { isDelete: true });
   }
 
-  async ensureInitialized(serverConfig: ServerConfig): Promise<boolean> {
-    if (
-      this.isInitialized() &&
-      this.lastBoundServer &&
-      sameServer(this.lastBoundServer, serverConfig)
-    ) {
-      return true;
-    }
-    const historyAPI = createHistoryAPI(serverConfig);
-    if (!historyAPI) {
-      if (this.binding) {
-        this.detach();
-      }
+  /** 只在启动时读取活动实例，此后的切服由 Factory 同步通知。 */
+  async ensureInitialized(): Promise<boolean> {
+    if (!this.unsubscribeClient) {
       return false;
     }
-    const changedDuringStartup =
-      this.initialServer && !sameServer(this.initialServer, serverConfig);
-    if (this.lastBoundServer || changedDuringStartup) {
-      await this.switchServer({ serverConfig, historyAPI });
-    } else {
-      await this.initialize({ serverConfig, historyAPI });
+    this.started = true;
+    try {
+      if (this.enabled === undefined) {
+        const settings = await configService.getModule('history');
+        this.enabled ??= settings.enableHistorySync;
+      }
+      if (!this.started || !this.enabled) {
+        return false;
+      }
+      if (this.activeClient === undefined) {
+        const initial = await getAPIClient().catch((error) => {
+          if (error instanceof ConfigurationError) {
+            return null;
+          }
+          throw error;
+        });
+        if (!this.started || !this.enabled) {
+          return false;
+        }
+        if (this.activeClient === undefined) {
+          this.selectClient(initial);
+        }
+      }
+      return await this.bindActiveClient();
+    } catch (error) {
+      // 协调器或历史页可以在下次启动时重试初始化。
+      this.started = false;
+      throw error;
     }
-    return this.isInitialized() && this.historyAPI === historyAPI;
+  }
+
+  private selectClient(client: ISyncClipboardAPI | null): void {
+    if (client === this.activeClient) {
+      return;
+    }
+    const hadHistory = this.activeClient instanceof SyncClipboardClient;
+    this.activeClient = client;
+    this.pendingBind = null;
+    this.detach();
+    if (hadHistory) {
+      this.stopIdleQueue();
+    }
+  }
+
+  private stopIdleQueue(): void {
+    void this.stopTransferQueue().catch((error) => {
+      console.error('[HistorySyncService] Failed to stop transfer queue:', error);
+    });
+  }
+
+  private stopTransferQueue(): Promise<void> {
+    this.queueStop ??= getHistoryTransferQueue()
+      .stop()
+      .finally(() => {
+        this.queueStop = undefined;
+      });
+    return this.queueStop;
+  }
+
+  private bindActiveClient(): Promise<boolean> {
+    if (this.pendingBind) {
+      return this.pendingBind;
+    }
+    if (!(this.activeClient instanceof SyncClipboardClient)) {
+      return Promise.resolve(false);
+    }
+    if (this.historyAPI === this.activeClient) {
+      return Promise.resolve(true);
+    }
+
+    const pending = this.bind({
+      historyAPI: this.activeClient,
+      fullSync: this.needsFullSync,
+    }).finally(() => {
+      if (this.pendingBind === pending) {
+        this.pendingBind = null;
+      }
+    });
+    this.pendingBind = pending;
+    return pending;
   }
 }
 
@@ -911,9 +1000,8 @@ export function getHistorySyncService(): HistorySyncService {
   return historySyncServiceInstance;
 }
 
-export function resetHistorySyncService(): void {
-  if (historySyncServiceInstance) {
-    historySyncServiceInstance.destroy();
-    historySyncServiceInstance = null;
-  }
+export async function resetHistorySyncService(): Promise<void> {
+  const service = historySyncServiceInstance;
+  historySyncServiceInstance = null;
+  await service?.destroy();
 }

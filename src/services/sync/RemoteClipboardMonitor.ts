@@ -5,9 +5,9 @@
  */
 
 import type { ClipboardContent } from '../../types/clipboard';
-import type { ClipboardContentType, ProfileDto, ServerConfig } from '../../types/api';
+import type { ClipboardContentType, ProfileDto } from '../../types/api';
 import type { ProfileChangedEvent, ConnectionState } from 'signalr-client';
-import { getSignalRClient } from 'signalr-client';
+import { SyncClipboardClient } from '../../api/clients/SyncClipboardClient';
 import { setTimer, clearTimer } from 'native-timer';
 import { getAPIClient } from '../ClientFactory';
 import { profileDtoToContent } from '../../utils/clipboard/convert';
@@ -27,6 +27,7 @@ class RemoteClipboardMonitor {
   private _signalRConnected = false;
   private connectionVersion = 0;
   private connecting: Promise<void> | null = null;
+  private signalRClient: SyncClipboardClient | null = null;
   private unsubscribeSignalR: (() => void) | null = null;
   /** 上次触发回调时的内容哈希，用于过滤重复通知 */
   private _lastContentHash: string | null = null;
@@ -105,7 +106,7 @@ class RemoteClipboardMonitor {
       if (version !== this.connectionVersion) return;
       logStartupPoint('remote.connect', { serverType: server.type });
       if (server.type === 'syncclipboard') {
-        await this._connectSignalR(server, version);
+        await this._connectSignalR(version);
       } else {
         this._startPolling(config?.remotePollingInterval);
       }
@@ -158,7 +159,7 @@ class RemoteClipboardMonitor {
   isSignalRConnected(): boolean {
     if (!this._signalRConnected) return false;
     try {
-      return getSignalRClient().isConnected();
+      return this.signalRClient?.isSignalRConnected() ?? false;
     } catch {
       return false;
     }
@@ -271,11 +272,14 @@ class RemoteClipboardMonitor {
     console.log('[RemoteClipboardMonitor] Polling stopped');
   }
 
-  private async _connectSignalR(server: ServerConfig, version: number): Promise<void> {
+  private async _connectSignalR(version: number): Promise<void> {
     if (this._signalRConnected) return;
     try {
       await measureStartup('remote.connectSignalR', async () => {
-        const client = getSignalRClient();
+        const client = await getAPIClient();
+        if (version !== this.connectionVersion || !(client instanceof SyncClipboardClient)) {
+          return;
+        }
         const onProfile = (event: ProfileChangedEvent) => {
           if (version === this.connectionVersion) this._signalREventCallback(event);
         };
@@ -283,17 +287,14 @@ class RemoteClipboardMonitor {
           if (version === this.connectionVersion) this._signalRStateCallback(state);
         };
         this.unsubscribeSignalR?.();
-        client.onRemoteClipboardChanged(onProfile);
-        client.onConnectionStateChanged(onState);
-        this.unsubscribeSignalR = () => {
-          client.offRemoteClipboardChanged(onProfile);
-          client.offConnectionStateChanged(onState);
-        };
-        await client.connect(server);
+        this.signalRClient = client;
+        this.unsubscribeSignalR = client.subscribeRemoteClipboardChanged(onProfile, onState);
+        await client.connectSignalR();
+        if (version === this.connectionVersion) {
+          this._signalRConnected = true;
+          console.log('[RemoteClipboardMonitor] SignalR connected');
+        }
       });
-      if (version !== this.connectionVersion) return;
-      this._signalRConnected = true;
-      console.log('[RemoteClipboardMonitor] SignalR connected');
     } catch (e) {
       if (version !== this.connectionVersion) return;
       console.error('[RemoteClipboardMonitor] Failed to connect SignalR:', e);
@@ -303,12 +304,15 @@ class RemoteClipboardMonitor {
 
   private async _disconnectSignalR(): Promise<void> {
     this._signalRConnected = false;
-    if (!this.unsubscribeSignalR) return;
+    const client = this.signalRClient;
+    if (!client) {
+      return;
+    }
+    this.signalRClient = null;
     try {
-      const client = getSignalRClient();
-      this.unsubscribeSignalR();
+      this.unsubscribeSignalR?.();
       this.unsubscribeSignalR = null;
-      await client.disconnect();
+      await client.disconnectSignalR();
       console.log('[RemoteClipboardMonitor] SignalR disconnected');
     } catch {}
   }

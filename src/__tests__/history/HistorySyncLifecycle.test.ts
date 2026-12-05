@@ -1,3 +1,5 @@
+import { getAPIClient } from '@/services/ClientFactory';
+import { SyncClipboardClient } from '@/api/clients/SyncClipboardClient';
 import { getReadyHistorySyncService } from '@/services/history/historySyncReadiness';
 import { historySyncTask } from '@/longRunningTask/HistorySyncTask';
 import {
@@ -15,26 +17,31 @@ jest.mock('@/services/history/HistoryService', () => ({
   historyService: { addChangeCallback: jest.fn(), removeChangeCallback: jest.fn() },
 }));
 jest.mock('@/storage/ConfigStorage', () => ({
-  configStorage: { getConfig: () => mockGetConfig() },
+  configStorage: {
+    getConfig: () => mockGetConfig(),
+  },
 }));
 jest.mock('@/services/ConfigService', () => ({
   configService: {
     subscribe: jest.fn(() => () => {}),
-    getActiveServer: () => mockServer,
+    subscribeModule: jest.fn(() => () => {}),
+    getModule: () => mockGetConfig(),
     getConfig: () => ({ enableHistorySync: true, servers: [mockServer], activeServerIndex: 0 }),
   },
 }));
-jest.mock('@/api/history/HistoryAPIFactory', () => ({ createHistoryAPI: () => mockAPI }));
+jest.mock('@/api/clients/SyncClipboardClient', () => ({ SyncClipboardClient: jest.fn() }));
+jest.mock('@/services/ClientFactory', () => ({
+  getAPIClient: jest.fn(async () => mockClient),
+  subscribeActiveClientChange: (listener: (client: SyncClipboardClient) => void) => {
+    mockNotifyClient = listener;
+    return () => {
+      mockNotifyClient = undefined;
+    };
+  },
+}));
 jest.mock('@/services/history/HistoryTransferQueue', () => ({
   getHistoryTransferQueue: () => mockQueue,
 }));
-jest.mock('signalr-client', () => ({
-  getSignalRClient: () => ({
-    onRemoteHistoryChanged: jest.fn(),
-    offRemoteHistoryChanged: jest.fn(),
-  }),
-}));
-
 jest.mock('@/services/ServiceRuntime', () => ({ requestServiceRuntime: async () => {} }));
 jest.mock('@/longRunningTask/LongRunningTaskManager', () => ({
   longRunningTaskManager: { refresh: (...args: unknown[]) => mockRefresh(...args) },
@@ -49,10 +56,22 @@ const mockStorage = {
   getLocalOnlyItems: jest.fn().mockResolvedValue([]),
   cleanupExpiredSoftDeletes: jest.fn().mockResolvedValue(0),
 };
-const mockQueue = { start: jest.fn(), stop: jest.fn(), setHistoryAPI: jest.fn() };
+const mockQueue = {
+  start: jest.fn(),
+  stop: jest.fn().mockResolvedValue(undefined),
+  setHistoryAPI: jest.fn(),
+};
 const mockGetConfig = jest.fn();
-const mockAPI = { queryRecords: jest.fn() };
+const mockAPI = { queryRecords: jest.fn(), subscribeRemoteHistoryChanged: () => () => {} };
 let mockServer: ServerConfig;
+let mockClient: SyncClipboardClient;
+let mockNotifyClient: ((client: SyncClipboardClient) => void) | undefined;
+
+function selectServer(url: string) {
+  mockServer = { type: 'syncclipboard', url };
+  mockClient = Object.assign(new SyncClipboardClient({ baseURL: url }), mockAPI);
+  mockNotifyClient?.(mockClient);
+}
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -71,7 +90,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockStorage.getLastSyncTime.mockResolvedValue(null);
   mockStorage.setLastSyncTime.mockResolvedValue(undefined);
-  mockServer = { type: 'syncclipboard', url: 'https://first.test' };
+  selectServer('https://first.test');
   mockGetConfig.mockResolvedValue({ enableHistorySync: true });
   mockAPI.queryRecords.mockResolvedValue([]);
   jest.spyOn(console, 'log').mockImplementation(() => {});
@@ -99,13 +118,48 @@ test('a failed final history/cursor commit fails sync and retains the previous c
   expect(getHistorySyncService().getLastSyncTime()).toBe(100);
 });
 
+test.each(['old', 'new'])(
+  'a switch notification wins when the initial read returns the %s client',
+  async (result) => {
+    const first = mockClient;
+    mockStorage.getLastSyncTime.mockResolvedValue(100);
+    const lookup = deferred<SyncClipboardClient>();
+    jest.mocked(getAPIClient).mockReturnValueOnce(lookup.promise);
+    const service = getHistorySyncService();
+    const initializing = service.ensureInitialized();
+    await flush();
+    selectServer('https://second.test');
+    lookup.resolve(result === 'old' ? first : mockClient);
+    await expect(initializing).resolves.toBe(true);
+    await expect(service.ensureInitialized()).resolves.toBe(true);
+    expect(mockQueue.setHistoryAPI).toHaveBeenCalledTimes(1);
+    expect(mockQueue.setHistoryAPI.mock.lastCall?.[0]).toBe(mockClient);
+    expect(mockStorage.setLastSyncTime).toHaveBeenCalledWith(null, expect.anything());
+    await flush();
+    expect(mockAPI.queryRecords.mock.calls[0][0]).not.toHaveProperty('modifiedAfter');
+  }
+);
+
+test('a switch committed during the initial task settings read resets the previous cursor', async () => {
+  const settings = deferred<{ enableHistorySync: boolean }>();
+  mockGetConfig.mockReturnValueOnce(settings.promise);
+  const starting = historySyncTask.start();
+  selectServer('https://second.test');
+  settings.resolve({ enableHistorySync: true });
+  await starting;
+  expect(mockQueue.start).toHaveBeenCalledTimes(1);
+  expect(mockQueue.setHistoryAPI.mock.lastCall?.[0]).toBe(mockClient);
+  expect(mockStorage.setLastSyncTime).toHaveBeenCalledWith(null, expect.anything());
+  await getHistorySyncService().syncAll();
+});
+
 test('failed history migration leaves sync uninitialized and a retry starts the transfer queue', async () => {
   const service = getHistorySyncService();
   mockStorage.getLastSyncTime.mockRejectedValueOnce(new Error('migration failed'));
-  await expect(service.ensureInitialized(mockServer)).rejects.toThrow('migration failed');
+  await expect(service.ensureInitialized()).rejects.toThrow('migration failed');
   expect(service.isInitialized()).toBe(false);
   expect(mockQueue.start).not.toHaveBeenCalled();
-  await expect(service.ensureInitialized(mockServer)).resolves.toBe(true);
+  await expect(service.ensureInitialized()).resolves.toBe(true);
   expect(mockQueue.start).toHaveBeenCalledTimes(1);
   expect(service.isInitialized()).toBe(true);
   expect(mockStorage.setLastSyncTime).not.toHaveBeenCalled();
@@ -115,7 +169,7 @@ test('destroy during migration prevents late initialization from restarting the 
   const service = getHistorySyncService();
   const migration = deferred<number | null>();
   mockStorage.getLastSyncTime.mockReturnValueOnce(migration.promise);
-  const initializing = service.ensureInitialized(mockServer);
+  const initializing = service.ensureInitialized();
   await flush();
   await service.destroy();
   migration.resolve(null);
@@ -125,7 +179,7 @@ test('destroy during migration prevents late initialization from restarting the 
 });
 afterEach(async () => {
   await historySyncTask.stop();
-  resetHistorySyncService();
+  await resetHistorySyncService();
   jest.restoreAllMocks();
 });
 
@@ -142,7 +196,7 @@ test('configuration refresh returns while history network sync is pending, allow
     signal = value;
     return network.promise;
   });
-  mockServer = { ...mockServer, url: 'https://second.test' };
+  selectServer('https://second.test');
   let refreshed = false;
   const refresh = coordinator.refresh(true).then(() => {
     refreshed = true;
@@ -163,23 +217,22 @@ test('configuration refresh returns while history network sync is pending, allow
   }
 });
 
-test('stopping during the async sync-enabled check prevents any later network request', async () => {
+test('stopping during the cursor read prevents any later network request', async () => {
   await historySyncTask.start();
-  const config = deferred<{ enableHistorySync: boolean }>();
-  mockGetConfig.mockReturnValueOnce(config.promise);
+  const cursor = deferred<number | null>();
+  mockStorage.getLastSyncTime.mockReturnValueOnce(cursor.promise);
   const syncing = getHistorySyncService().syncAll();
   await historySyncTask.stop();
-  config.resolve({ enableHistorySync: true });
+  cursor.resolve(null);
   await syncing;
   expect(mockAPI.queryRecords).not.toHaveBeenCalled();
 });
 
-test('background switch sync failures are reported without rejecting configuration refresh', async () => {
+test('a switch notification starts sync and reports background failures', async () => {
   await historySyncTask.start();
   const error = new Error('offline');
   mockAPI.queryRecords.mockRejectedValueOnce(error);
-  mockServer = { ...mockServer, url: 'https://second.test' };
-  await expect(historySyncTask.onConfigChanged()).resolves.toBeUndefined();
+  selectServer('https://second.test');
   await flush();
   expect(console.error).toHaveBeenCalledWith('[HistorySyncService] Sync failed:', error);
 });
@@ -192,26 +245,25 @@ test('rapid server changes cancel the old request and sync only the latest serve
     signal = value;
     return network.promise;
   });
-  mockServer = { ...mockServer, url: 'https://second.test' };
-  await historySyncTask.onConfigChanged();
+  selectServer('https://second.test');
   await flush();
-  mockServer = { ...mockServer, url: 'https://third.test' };
-  await historySyncTask.onConfigChanged();
-  mockServer = { ...mockServer, url: 'https://fourth.test' };
-  await historySyncTask.onConfigChanged();
+  selectServer('https://third.test');
+  await flush();
+  selectServer('https://fourth.test');
+  await flush();
   expect(signal.aborted).toBe(true);
   expect(mockAPI.queryRecords).toHaveBeenCalledTimes(1);
   network.resolve([]);
   await flush();
   expect(mockAPI.queryRecords).toHaveBeenCalledTimes(2);
   expect(mockQueue.setHistoryAPI.mock.calls.map(([api]) => api)).toEqual([
-    mockAPI,
+    expect.any(SyncClipboardClient),
     null,
-    mockAPI,
+    expect.any(SyncClipboardClient),
     null,
-    mockAPI,
+    expect.any(SyncClipboardClient),
     null,
-    mockAPI,
+    expect.any(SyncClipboardClient),
   ]);
   expect(mockStorage.cleanupExpiredSoftDeletes).toHaveBeenCalledTimes(1);
 });
@@ -222,8 +274,8 @@ test('stop discards a pending replacement sync and ignores a late response from 
   mockAPI.queryRecords.mockReturnValueOnce(network.promise);
   const syncing = getHistorySyncService().syncAll();
   await flush();
-  mockServer = { ...mockServer, url: 'https://second.test' };
-  await historySyncTask.onConfigChanged();
+  selectServer('https://second.test');
+  await flush();
   await historySyncTask.stop();
   network.resolve([]);
   await syncing;

@@ -12,10 +12,25 @@ import { configStorage } from '../storage/ConfigStorage';
 import type { AppConfig } from '../types/storage';
 import type { ServerConfig } from '../types/api';
 
-import type { ConfigModule, ConfigModuleUpdates } from '../types/configModules';
+import {
+  CONFIG_MODULE_FIELDS,
+  type ConfigModule,
+  type ConfigModuleUpdates,
+} from '../types/configModules';
 import type { NetworkAutoSwitchUpdate } from '../types/networkAutoSwitch';
 
-type ConfigChangeListener = (config: AppConfig) => void;
+type ConfigChangeListener = (config: AppConfig, previous?: AppConfig) => void;
+
+type ModuleConfig<K extends ConfigModule> = Pick<
+  AppConfig,
+  (typeof CONFIG_MODULE_FIELDS)[K][number]
+>;
+
+function moduleConfig<K extends ConfigModule>(module: K, config: AppConfig): ModuleConfig<K> {
+  return Object.fromEntries(
+    CONFIG_MODULE_FIELDS[module].map((key) => [key, config[key]])
+  ) as ModuleConfig<K>;
+}
 
 class ConfigServiceClass {
   private _listeners = new Set<ConfigChangeListener>();
@@ -28,6 +43,22 @@ class ConfigServiceClass {
   subscribe(listener: ConfigChangeListener): () => void {
     this._listeners.add(listener);
     return () => this._listeners.delete(listener);
+  }
+
+  /** 只在模块字段提交变化后通知，回调仅接收该模块的配置。 */
+  subscribeModule<K extends ConfigModule>(
+    module: K,
+    listener: (config: ModuleConfig<K>) => void
+  ): () => void {
+    return this.subscribe((current, previous) => {
+      if (
+        previous &&
+        CONFIG_MODULE_FIELDS[module].every((key) => Object.is(current[key], previous[key]))
+      ) {
+        return;
+      }
+      listener(moduleConfig(module, current));
+    });
   }
 
   /** 当前选中的服务器 ID 变化时通知订阅者。 */
@@ -52,7 +83,7 @@ class ConfigServiceClass {
           }
         }
       }
-      this._listeners.forEach((listener) => listener(current));
+      this._listeners.forEach((listener) => listener(current, previous));
       return current;
     });
     this.pendingWrite = operation.catch(() => {});
@@ -65,6 +96,11 @@ class ConfigServiceClass {
   async getConfig(): Promise<AppConfig> {
     await this.pendingWrite;
     return configStorage.getConfig();
+  }
+
+  /** 读取指定模块已提交的配置。 */
+  async getModule<K extends ConfigModule>(module: K): Promise<ModuleConfig<K>> {
+    return moduleConfig(module, await this.getConfig());
   }
 
   /** 获取当前激活的服务器配置 */
