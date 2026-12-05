@@ -979,6 +979,28 @@ export class HistorySyncService {
     return this.whenReady(() => true, signal).then(Boolean);
   }
 
+  /** 等待当前客户端就绪，接受历史页的上传或下载请求。 */
+  async enqueueTransfer(
+    type: TransferType,
+    item: Pick<ClipboardContent, 'type' | 'profileHash' | 'text'>,
+    signal?: AbortSignal
+  ): Promise<boolean> {
+    const task = await this.whenReady(() => this.enqueue(type, item), signal);
+    return task !== null;
+  }
+
+  private enqueue(
+    type: TransferType,
+    item: Pick<ClipboardContent, 'type' | 'profileHash' | 'text'>,
+    immediate?: { progress?: ProgressCallback; signal?: AbortSignal }
+  ) {
+    if (!item.profileHash) {
+      throw new Error('No profileHash in content');
+    }
+    const profileId = getProfileId(item.type, item.profileHash);
+    return getHistoryTransferQueue().enqueue(profileId, type, item.text || profileId, immediate);
+  }
+
   /** 等待当前历史客户端就绪，执行剪贴板数据上传或下载并返回传输结果。 */
   async executeImmediateTransfer(
     type: TransferType,
@@ -1000,16 +1022,10 @@ export class HistorySyncService {
         console.error('[HistorySyncService] Failed to add history item before download:', error);
       }
     }
-    const task = await this.whenReady(() => {
-      if (!content.profileHash) {
-        throw new Error('No profileHash in content');
-      }
-      const profileId = getProfileId(content.type, content.profileHash);
-      return getHistoryTransferQueue().enqueue(profileId, type, content.text || profileId, {
-        progress,
-        signal,
-      });
-    }, signal);
+    const task = await this.whenReady(
+      () => this.enqueue(type, content, { progress, signal }),
+      signal
+    );
     if (!task) {
       throw abortError();
     }

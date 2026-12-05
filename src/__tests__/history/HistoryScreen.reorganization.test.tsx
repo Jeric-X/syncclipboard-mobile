@@ -2,9 +2,9 @@ import React, { useEffect } from 'react';
 // @ts-expect-error React Native 提供了 renderer，但未提供类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
 import { Text, TextInput } from 'react-native';
-import { HistoryScreen } from '../screens/HistoryScreen';
-import { historyService } from '../services/history/HistoryService';
-import type { HistoryChangeCallback } from '../storage/HistoryStorage';
+import { HistoryScreen } from '@/screens/HistoryScreen';
+import { historyService } from '@/services/history/HistoryService';
+import type { HistoryChangeCallback } from '@/storage/HistoryStorage';
 
 const mockNavigation = { addListener: jest.fn(), setOptions: jest.fn() };
 const mockTranslate = (key: string) => key;
@@ -37,18 +37,18 @@ function mockFocusEffect(callback: () => void) {
   useEffect(() => (mockFocused ? callback() : undefined), [callback, mockFocused]);
 }
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: mockTranslate }) }));
-jest.mock('../hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } }) }));
-jest.mock('../hooks/useHistoryDisplaySettings', () => ({ useHistoryDisplaySettings: () => ({}) }));
-jest.mock('../stores/historyStore', () => ({
+jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } }) }));
+jest.mock('@/hooks/useHistoryDisplaySettings', () => ({ useHistoryDisplaySettings: () => ({}) }));
+jest.mock('@/stores/historyStore', () => ({
   useHistoryStore: Object.assign(() => mockHistory, { getState: () => mockHistory }),
 }));
-jest.mock('../stores', () => ({
+jest.mock('@/stores', () => ({
   useSettingsStore: Object.assign(() => mockSettings, { getState: () => mockSettings }),
 }));
-jest.mock('../stores/transferQueueStore', () => ({
+jest.mock('@/stores/transferQueueStore', () => ({
   useTransferQueueStore: () => ({ subscribe: mockSubscribeQueue }),
 }));
-jest.mock('../storage', () => ({
+jest.mock('@/storage', () => ({
   historyStorage: {
     setOnChangeCallback: (callback: HistoryChangeCallback) => {
       mockNotify = callback;
@@ -56,26 +56,25 @@ jest.mock('../storage', () => ({
     convertToLocalRecords: (signal: AbortSignal) => mockConvert(signal),
   },
 }));
-jest.mock('../services/history/HistorySyncService', () => ({
+jest.mock('@/services/history/HistorySyncService', () => ({
   getHistorySyncService: () => mockSync,
 }));
-jest.mock('../services/history/historySyncReadiness', () => ({}));
-jest.mock('../services/history/HistoryTransferQueue', () => ({}));
-jest.mock('../utils/index', () => ({}));
-jest.mock('../utils/fileActions', () => ({}));
-jest.mock('../utils/fileStorage', () => ({}));
-jest.mock('../utils/clipboard/clipboardContentUtils', () => ({}));
-jest.mock('../utils/clipboard/convert', () => ({}));
+jest.mock('@/services/history/HistoryTransferQueue', () => ({}));
+jest.mock('@/utils/index', () => ({}));
+jest.mock('@/utils/fileActions', () => ({}));
+jest.mock('@/utils/fileStorage', () => ({}));
+jest.mock('@/utils/clipboard/clipboardContentUtils', () => ({}));
+jest.mock('@/utils/clipboard/convert', () => ({}));
 jest.mock('react-native-tab-view', () => ({ TabView: 'TabView' }));
 jest.mock('@shopify/flash-list', () => ({}));
 jest.mock('@expo/vector-icons/Ionicons', () => 'Ionicons');
 jest.mock('expo-document-picker', () => ({}));
 jest.mock('expo-image-picker', () => ({}));
 jest.mock('expo-file-system/legacy', () => ({}));
-jest.mock('../components/HistoryListItem', () => ({}));
-jest.mock('../components/TransferQueueModal', () => ({ TransferQueueModal: () => null }));
-jest.mock('../components/MessageToast', () => ({ MessageToast: () => null }));
-jest.mock('../screens/WordPickerScreen', () => ({}));
+jest.mock('@/components/HistoryListItem', () => ({}));
+jest.mock('@/components/TransferQueueModal', () => ({ TransferQueueModal: () => null }));
+jest.mock('@/components/MessageToast', () => ({ MessageToast: () => null }));
+jest.mock('@/screens/WordPickerScreen', () => ({}));
 
 beforeEach(() => {
   jest.clearAllMocks();

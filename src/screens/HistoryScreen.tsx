@@ -32,12 +32,7 @@ import { useSettingsStore } from '@/stores';
 import { historyStorage } from '@/storage';
 import { useTransferQueueStore } from '@/stores/transferQueueStore';
 import { useHistoryDisplaySettings } from '@/hooks/useHistoryDisplaySettings';
-import {
-  HistoryItem,
-  ClipboardContent,
-  createHistoryItem,
-  isLocalFileReady,
-} from '@/types/clipboard';
+import { HistoryItem, ClipboardContent, createHistoryItem } from '@/types/clipboard';
 import { HistoryFilter } from '@/types/storage';
 import { HistoryListItem } from '@/components/HistoryListItem';
 import { MessageToast } from '@/components/MessageToast';
@@ -58,9 +53,7 @@ import { isHistorySyncEnabled } from '@/utils/config';
 import { updateScopedSelection } from '@/utils/historySelection';
 import { historyService } from '@/services/history/HistoryService';
 import { getHistorySyncService } from '@/services/history/HistorySyncService';
-import { getReadyHistorySyncService } from '@/services/history/historySyncReadiness';
-import { getHistoryTransferQueue } from '@/services/history/HistoryTransferQueue';
-import { getProfileId } from '@/utils/clipboard/profileId';
+import type { TransferType } from '@/services/history/HistoryTransferQueue';
 import { File } from 'expo-file-system';
 
 export function HistoryScreen() {
@@ -698,9 +691,10 @@ export function HistoryScreen() {
 
         if (historySyncEnabled) {
           console.log('[HistoryScreen] Screen focused, starting incremental sync');
-          const syncService = await getReadyHistorySyncService();
+          const syncService = getHistorySyncService();
+          const ready = await syncService.waitUntilReady();
           if (!active) return;
-          if (syncService) {
+          if (ready) {
             if (syncService.isSyncInProgress()) {
               console.log('[HistoryScreen] Sync already in progress, showing indicator');
               setIsSyncing(true);
@@ -826,67 +820,37 @@ export function HistoryScreen() {
     await setShowHistoryDebugInfo(!showHistoryDebugInfo);
   }, [showHistoryDebugInfo, setShowHistoryDebugInfo]);
 
-  const prepareTransfer = useCallback(async () => {
-    try {
-      if (await getReadyHistorySyncService()) return true;
-      showMessage(t('history.syncNotEnabled'), 'error');
-    } catch (error) {
-      showMessage(
-        error instanceof Error ? error.message : t('history.syncNotInitialized'),
-        'error'
-      );
-    }
-    return false;
-  }, [showMessage, t]);
+  const enqueueTransfer = useCallback(
+    async (type: TransferType, item: HistoryItem) => {
+      try {
+        const accepted = await getHistorySyncService().enqueueTransfer(type, item);
+        if (!accepted) {
+          showMessage(t('history.syncNotEnabled'), 'error');
+        }
+      } catch (error) {
+        showMessage(
+          error instanceof Error ? error.message : t('history.syncNotInitialized'),
+          'error'
+        );
+      }
+    },
+    [showMessage, t]
+  );
 
   const handleDownload = useCallback(
-    async (item: HistoryItem) => {
-      console.log(`[HistoryScreen] ========== Download Button Clicked ==========`);
-      console.log(`[HistoryScreen] Item profileHash: ${item.profileHash}`);
-      console.log(`[HistoryScreen] Item type: ${item.type}`);
-      console.log(`[HistoryScreen] Item dataName: ${item.dataName}`);
-      console.log(`[HistoryScreen] Item isLocalFileReady: ${isLocalFileReady(item)}`);
-
-      if (!(await prepareTransfer())) return;
-
-      const profileId = getProfileId(item.type, item.profileHash);
-      console.log(`[HistoryScreen] Generated profileId: ${profileId}`);
-
-      const queue = getHistoryTransferQueue();
-      queue.start();
-      await queue.addDownloadTask(profileId);
-    },
-    [prepareTransfer]
+    (item: HistoryItem) => enqueueTransfer('download', item),
+    [enqueueTransfer]
   );
 
   const handleUpload = useCallback(
     async (item: HistoryItem) => {
-      console.log(`[HistoryScreen] ========== Upload Button Clicked ==========`);
-      console.log(`[HistoryScreen] Item profileHash: ${item.profileHash}`);
-      console.log(`[HistoryScreen] Item type: ${item.type}`);
-      console.log(`[HistoryScreen] Item isLocalFileReady: ${isLocalFileReady(item)}`);
-      console.log(`[HistoryScreen] Item syncStatus: ${item.syncStatus}`);
-
-      if (!(await prepareTransfer())) return;
-
-      // 验证本地文件是否存在
-      if (item.fileUri) {
-        const file = new File(item.fileUri);
-        if (!file.exists) {
-          console.warn(`[HistoryScreen] Local file not found: ${item.fileUri}`);
-          showMessage(t('history.localFileNotFound'), 'error');
-          return;
-        }
+      if (item.fileUri && !new File(item.fileUri).exists) {
+        showMessage(t('history.localFileNotFound'), 'error');
+        return;
       }
-
-      const profileId = getProfileId(item.type, item.profileHash);
-      console.log(`[HistoryScreen] Generated profileId: ${profileId}`);
-
-      const queue = getHistoryTransferQueue();
-      queue.start();
-      await queue.addUploadTask(profileId);
+      await enqueueTransfer('upload', item);
     },
-    [prepareTransfer, showMessage, t]
+    [enqueueTransfer, showMessage, t]
   );
 
   const renderItem = useCallback(

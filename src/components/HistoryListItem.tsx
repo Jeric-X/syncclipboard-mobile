@@ -12,6 +12,8 @@ import { ClipboardTypeIcon } from './ClipboardTypeIcon';
 import { useTheme } from '@/hooks/useTheme';
 import { HistoryItem, isLocalFileReady } from '@/types/clipboard';
 import { useTransferQueueStore } from '@/stores/transferQueueStore';
+import NetInfo from '@react-native-community/netinfo';
+import { getHistorySyncService } from '@/services/history/HistorySyncService';
 import { getHistoryTransferQueue } from '@/services/history/HistoryTransferQueue';
 import { getProfileId, formatSizeWithType, formatFileSize } from '@/utils';
 import { useSettingsStore } from '@/stores';
@@ -83,35 +85,46 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
     );
 
     // 组件挂载或 item/设置 变化时触发自动下载（FlashList 复用场景）
-    const autoDownloadTriggered = useRef(false);
+    const autoDownloadAttempt = useRef<AbortController | null>(null);
     useEffect(() => {
-      autoDownloadTriggered.current = false;
-    }, [item.profileHash, imageAutoDownload]);
+      return () => {
+        autoDownloadAttempt.current?.abort();
+        autoDownloadAttempt.current = null;
+      };
+    }, [item.type, item.profileHash, imageAutoDownload, enableHistorySync, localFileReady]);
 
     useEffect(() => {
-      if (autoDownloadTriggered.current) return;
-      if (item.type !== 'Image' || localFileReady) return;
-      if (!enableHistorySync) return;
-      if (imageAutoDownload === 'off') return;
+      if (autoDownloadAttempt.current || item.type !== 'Image' || localFileReady) {
+        return;
+      }
+      if (!enableHistorySync || imageAutoDownload === 'off') {
+        return;
+      }
 
       const doAutoDownload = async () => {
-        autoDownloadTriggered.current = true;
+        const attempt = new AbortController();
+        autoDownloadAttempt.current = attempt;
+        let queued = false;
 
         try {
-          const netInfo = await (await import('@react-native-community/netinfo')).default.fetch();
+          const netInfo = await NetInfo.fetch();
+          if (attempt.signal.aborted) {
+            return;
+          }
           const isWifiNow = netInfo.type === 'wifi';
-          if (imageAutoDownload === 'wifi' && !isWifiNow) return;
+          if (imageAutoDownload === 'wifi' && !isWifiNow) {
+            return;
+          }
 
-          const pid = getProfileId(item.type, item.profileHash);
-          const queue = getHistoryTransferQueue();
-          queue.start();
-          await queue.addDownloadTask(pid);
-        } catch {
-          autoDownloadTriggered.current = false;
+          queued = await getHistorySyncService().enqueueTransfer('download', item, attempt.signal);
+        } finally {
+          if (!queued && autoDownloadAttempt.current === attempt) {
+            autoDownloadAttempt.current = null;
+          }
         }
       };
-      doAutoDownload();
-    }, [item.profileHash, localFileReady, item.type, enableHistorySync, imageAutoDownload]);
+      void doAutoDownload().catch(() => {});
+    }, [item, localFileReady, enableHistorySync, imageAutoDownload]);
 
     const profileId = getProfileId(item.type, item.profileHash);
     const activeTask = tasks.find(
