@@ -33,6 +33,7 @@ jest.mock('../../services/NetworkAutoSwitchService', () => ({
 
 const mockGetClipboard = jest.fn();
 jest.mock('../../services/ClientFactory', () => ({
+  ...jest.requireActual('../../services/ClientFactory'),
   getAPIClient: () => ({ getClipboard: mockGetClipboard }),
 }));
 jest.mock('native-timer', () => ({ setTimer: jest.fn(), clearTimer: jest.fn() }));
@@ -111,7 +112,7 @@ describe('setRemoteClipboard', () => {
     });
   });
 
-  it('切服只取消正在进行的上传，新上传可正常完成', async () => {
+  it('同 ID 修改活动服务器地址只取消正在进行的上传，新上传可正常完成', async () => {
     await configureTwoServers();
     const started = deferred<AbortSignal>();
     const finish = deferred<void>();
@@ -127,7 +128,7 @@ describe('setRemoteClipboard', () => {
     await expect(configService.setActiveServer(1)).rejects.toThrow('save failed');
     expect(signal.aborted).toBe(false);
     const cancelled = expect(upload).rejects.toMatchObject({ name: 'AbortError' });
-    await configService.setActiveServer(1);
+    await configService.updateServer(0, { url: 'https://new.example' });
     expect(signal.aborted).toBe(true);
     finish.resolve();
     await cancelled;
