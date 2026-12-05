@@ -21,7 +21,7 @@ import { DirectShareReceiveScreen } from './screens/DirectShareReceiveScreen';
 import { SyncDirection } from './types/sync';
 import { useSettingsStore } from './stores';
 import { initLogger } from './utils/Logger';
-import { requestServiceRuntime } from './services/ServiceRuntime';
+import { waitForForegroundRuntime } from './services/ServiceRuntime';
 import { networkAutoSwitchService } from './services/NetworkAutoSwitchService';
 
 export interface ShareData {
@@ -79,16 +79,13 @@ export default function QuickActionApp({
       }
 
       if (cancelled) return;
-      // 后台任务由 Headless 初始化；请求失败或未就绪不阻塞用户操作界面。
-      void requestServiceRuntime().catch((error) => {
-        console.error('[QuickActionApp] Runtime initialization failed:', error);
-      });
-      setIsServerSelectionComplete(true);
+      await waitForForegroundRuntime();
+      if (!cancelled) {
+        setIsServerSelectionComplete(true);
+      }
     };
 
-    prepareQuickAction().catch(() => {
-      if (!cancelled) setIsServerSelectionComplete(true);
-    });
+    void prepareQuickAction();
 
     return () => {
       cancelled = true;

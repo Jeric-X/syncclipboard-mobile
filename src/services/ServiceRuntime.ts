@@ -73,6 +73,21 @@ async function applyStopPolicy(foregroundEntry: boolean): Promise<string | null>
 let requesting: Promise<void> | null = null;
 let resuming: Promise<void> | null = null;
 
+/** 原生会话可以在 JS 初始化完成前结束，此时及时释放界面等待。 */
+async function waitForHeadlessSession(sessionId: string | null): Promise<void> {
+  const subscription = ForegroundService.addSessionStoppedListener((event) =>
+    headlessRuntimeInitialization.end(event.sessionId)
+  );
+  try {
+    if (!sessionId || ForegroundService.getSessionId() !== sessionId) {
+      throw new Error('Headless runtime could not be started');
+    }
+    await headlessRuntimeInitialization.wait(sessionId);
+  } finally {
+    subscription?.remove();
+  }
+}
+
 /** UI 请求会话并等待就绪；原生创建调用本身不等待 JS，避免相互等待。 */
 export async function requestServiceRuntime(foregroundEntry = false): Promise<void> {
   // 用户回到主界面时，必须等上一轮 Headless 自行清理完成，才能恢复新会话。
@@ -80,7 +95,12 @@ export async function requestServiceRuntime(foregroundEntry = false): Promise<vo
   if (foregroundEntry) {
     if (!resuming) {
       resuming = (async () => {
-        await initializing;
+        const sessionId = Platform.OS === 'android' ? ForegroundService.getSessionId() : null;
+        if (initializing && sessionId) {
+          await waitForHeadlessSession(sessionId);
+        } else {
+          await initializing;
+        }
         if (stopping) await stopping.catch(() => {});
         await configService.getConfig();
         await applyStopPolicy(true);
@@ -93,24 +113,39 @@ export async function requestServiceRuntime(foregroundEntry = false): Promise<vo
   if (resuming) await resuming;
   if (Platform.OS !== 'android') return startServiceRuntime();
   if (!requesting) {
-    requesting = (async () => {
-      const subscription = ForegroundService.addSessionStoppedListener(({ sessionId }) =>
-        headlessRuntimeInitialization.end(sessionId)
-      );
-      try {
-        const sessionId = await ForegroundService.startHeadlessRuntime();
-        if (!sessionId || ForegroundService.getSessionId() !== sessionId) {
-          throw new Error('Headless runtime could not be started');
-        }
-        await headlessRuntimeInitialization.wait(sessionId);
-      } finally {
-        subscription?.remove();
-      }
-    })().finally(() => {
-      requesting = null;
-    });
+    requesting = ForegroundService.startHeadlessRuntime()
+      .then(waitForHeadlessSession)
+      .finally(() => {
+        requesting = null;
+      });
   }
   await requesting;
+}
+
+let foregroundStartup: Promise<boolean> | undefined;
+// 深链可能先于 active 事件到达，交给同一次前台恢复请求处理。
+const pendingForegroundEntries: ((startup: Promise<boolean>) => void)[] = [];
+
+function tryRequestServiceRuntime(foregroundEntry: boolean): Promise<boolean> {
+  const startup = requestServiceRuntime(foregroundEntry).then(
+    () => true,
+    (error) => {
+      if (foregroundStartup === startup) {
+        foregroundStartup = undefined;
+      }
+      console.error('[ServiceRuntime] Startup failed:', error);
+      return false;
+    }
+  );
+  return startup;
+}
+
+/** 主界面与深链等待同一次前台启动；只有真正的前台事件才恢复暂停策略。 */
+export function waitForForegroundRuntime(): Promise<boolean> {
+  if (installed && AppState.currentState !== 'active') {
+    return new Promise((resolve) => pendingForegroundEntries.push(resolve));
+  }
+  return foregroundStartup ?? tryRequestServiceRuntime(false);
 }
 
 /** 从 index 安装进程级前台入口；短信 Headless 加载 bundle 时不会误启同步。 */
@@ -118,10 +153,15 @@ export function installServiceRuntime(): void {
   if (installed) return;
   installed = true;
   const onForeground = (): void => {
-    if (AppState.currentState !== 'active') return;
-    requestServiceRuntime(true).catch((error) =>
-      console.error('[ServiceRuntime] Startup failed:', error)
-    );
+    if (AppState.currentState !== 'active') {
+      foregroundStartup = undefined;
+      return;
+    }
+    foregroundStartup = tryRequestServiceRuntime(true);
+    for (const resolve of pendingForegroundEntries) {
+      resolve(foregroundStartup);
+    }
+    pendingForegroundEntries.length = 0;
   };
   AppState.addEventListener('change', onForeground);
   onForeground();
@@ -131,7 +171,13 @@ export function installServiceRuntime(): void {
 export async function stopServiceRuntimeIfIdle(): Promise<void> {
   // 就绪等待结束不代表底层初始化已结束；失败也需清理可能已启动的任务。
   await initializing?.catch(() => {});
-  if (AppState.currentState === 'active' || ForegroundService.getSessionId()) return;
+  if (ForegroundService.getSessionId()) {
+    return;
+  }
+  foregroundStartup = undefined;
+  if (AppState.currentState === 'active') {
+    return;
+  }
   iosRuntimeReady = false;
   await longRunningTaskManager.stopAll();
   await dismissOverlay();
@@ -141,6 +187,7 @@ export async function stopServiceRuntimeIfIdle(): Promise<void> {
 export function stopServiceRuntime(sessionId: string, reason: string): Promise<void> {
   if (ForegroundService.getSessionId() !== sessionId) return Promise.resolve();
   if (stopping) return stopping;
+  foregroundStartup = undefined;
   // 立即取消前台服务的等待与重试，不排在任务管理器的初始化后面。
   backgroundRuntimeState.setTempDisabled(true);
   stopping = (async () => {

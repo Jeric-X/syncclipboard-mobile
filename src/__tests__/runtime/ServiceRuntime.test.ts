@@ -29,6 +29,7 @@ import { AppState, Platform } from 'react-native';
 import * as ForegroundService from 'foreground-service';
 import {
   installServiceRuntime,
+  waitForForegroundRuntime,
   startServiceRuntime,
   requestServiceRuntime,
   stopServiceRuntimeIfIdle,
@@ -166,6 +167,31 @@ describe('service runtime bootstrap', () => {
     expect(longRunningTaskManager.startAll).not.toHaveBeenCalled();
   });
 
+  it('Headless 初始化卡住时，原生会话结束也能唤醒回前台的等待者', async () => {
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    jest.mocked(prepareAppFoundation).mockImplementationOnce(() => blocked);
+    const headless = headlessRuntimeInitialization.initialize('runtime-1', startServiceRuntime);
+    const cleanup = headless.catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const resumed = requestServiceRuntime(true);
+    const result = resumed.catch((error: Error) => error.message);
+    try {
+      const listener = jest.mocked(ForegroundService.addSessionStoppedListener).mock.lastCall?.[0];
+      expect(listener).toBeDefined();
+      jest.mocked(ForegroundService.getSessionId).mockReturnValue(null);
+      listener?.({ sessionId: 'runtime-1' });
+      expect(await result).toContain('ended before initialization');
+      expect(ForegroundService.startHeadlessRuntime).not.toHaveBeenCalled();
+    } finally {
+      release();
+      await cleanup;
+      await result;
+    }
+  });
+
   it('does not wait indefinitely when native session creation is refused', async () => {
     (ForegroundService.startHeadlessRuntime as jest.Mock).mockResolvedValue(null);
     await expect(requestServiceRuntime()).rejects.toThrow('could not be started');
@@ -296,21 +322,36 @@ describe('service runtime bootstrap', () => {
     AppState.currentState = 'active';
     try {
       installServiceRuntime();
-      expect(AppState.addEventListener).toHaveBeenCalledTimes(1);
-      await requestServiceRuntime(true);
-      expect(longRunningTaskManager.startAll).toHaveBeenCalledTimes(1);
-
       installServiceRuntime();
       expect(AppState.addEventListener).toHaveBeenCalledTimes(1);
+      const startup = waitForForegroundRuntime();
+      expect(waitForForegroundRuntime()).toBe(startup);
+      await expect(startup).resolves.toBe(true);
+      await waitForForegroundRuntime();
+      expect(longRunningTaskManager.startAll).toHaveBeenCalledTimes(1);
+
       const onChange = (AppState.addEventListener as jest.Mock).mock.calls[0][1];
-      (configService.getConfig as jest.Mock).mockClear();
       AppState.currentState = 'background';
       onChange();
-      expect(configService.getConfig).not.toHaveBeenCalled();
+      expect(longRunningTaskManager.startAll).toHaveBeenCalledTimes(1);
       AppState.currentState = 'active';
       onChange();
-      await requestServiceRuntime(true);
+      const resumed = waitForForegroundRuntime();
+      expect(resumed).not.toBe(startup);
+      await expect(resumed).resolves.toBe(true);
       expect(longRunningTaskManager.startAll).toHaveBeenCalledTimes(1);
+      AppState.currentState = 'background';
+      onChange();
+      const earlyLink = waitForForegroundRuntime();
+      jest.mocked(configService.getConfig).mockRejectedValueOnce(new Error('config unavailable'));
+      AppState.currentState = 'active';
+      onChange();
+      const failed = waitForForegroundRuntime();
+      expect(waitForForegroundRuntime()).toBe(failed);
+      await expect(failed).resolves.toBe(false);
+      await expect(earlyLink).resolves.toBe(false);
+      await expect(waitForForegroundRuntime()).resolves.toBe(true);
+
       AppState.currentState = 'background';
       jest.mocked(ForegroundService.getSessionId).mockReturnValue(null);
       await stopServiceRuntimeIfIdle();
