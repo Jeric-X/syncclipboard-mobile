@@ -980,7 +980,7 @@ export class HistorySyncService {
   }
 
   /** 剪贴板附件等待任务完成，等待期间历史传输失效则取消本次请求。 */
-  async transferAttachment(
+  async enqueueAttachmentAndWait(
     type: TransferType,
     content: ClipboardContent,
     progress?: ProgressCallback,
