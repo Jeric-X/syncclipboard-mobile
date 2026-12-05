@@ -5,7 +5,11 @@
 
 import type { IHistoryAPI } from '@/api/history';
 import { HistoryRecordDto, HistoryRecordUpdateDto, ProfileTypeFilter } from '@/types/history';
-import { dtoToHistoryItem, historyItemToDto } from '@/utils/clipboard/convert';
+import {
+  clipboardContentToItem,
+  dtoToHistoryItem,
+  historyItemToDto,
+} from '@/utils/clipboard/convert';
 import {
   ConfigurationError,
   HistoryAPINotInitializedError,
@@ -13,7 +17,12 @@ import {
   RecordNotFoundError,
 } from '@/errors';
 import { HistoryStorage } from '../../storage/HistoryStorage';
-import { HistoryItem, HistorySyncStatus, isLocalFileReady } from '@/types/clipboard';
+import {
+  type ClipboardContent,
+  HistoryItem,
+  HistorySyncStatus,
+  isLocalFileReady,
+} from '@/types/clipboard';
 import type { ISyncClipboardAPI } from '@/api/clients/APIClient';
 import { SyncClipboardClient } from '@/api/clients/SyncClipboardClient';
 import { ClipboardContentType } from '@/types/api';
@@ -21,8 +30,13 @@ import type { HistoryChangedEvent } from 'signalr-client';
 import { historyService } from './HistoryService';
 import type { HistoryChangeAction } from '@/storage/HistoryStorage';
 import { configService } from '../ConfigService';
+import {
+  getHistoryTransferQueue,
+  type ProgressCallback,
+  type TransferType,
+} from './HistoryTransferQueue';
 import { abortError, subscribeToAbort } from '@/utils/async';
-import { getHistoryTransferQueue } from './HistoryTransferQueue';
+import { getProfileId } from '@/utils/clipboard/profileId';
 import { getAPIClient, subscribeActiveClientChange } from '../ClientFactory';
 
 const MAX_TIME_DIFFERENCE_MS = 5 * 60 * 1000; // 5 分钟
@@ -963,6 +977,43 @@ export class HistorySyncService {
 
   waitUntilReady(signal?: AbortSignal): Promise<boolean> {
     return this.whenReady(() => true, signal).then(Boolean);
+  }
+
+  /** 剪贴板附件等待任务完成，等待期间历史传输失效则取消本次请求。 */
+  async transferAttachment(
+    type: TransferType,
+    content: ClipboardContent,
+    progress?: ProgressCallback,
+    signal?: AbortSignal
+  ): Promise<ClipboardContent> {
+    if (type === 'download') {
+      if (!(await this.waitUntilReady(signal))) {
+        throw abortError();
+      }
+      if (!content.profileHash) {
+        throw new Error('No profileHash in remoteContent');
+      }
+      try {
+        const item = clipboardContentToItem(content, { syncStatus: HistorySyncStatus.NeedSync });
+        await historyService.addItem(item);
+      } catch (error) {
+        console.error('[HistorySyncService] Failed to add history item before download:', error);
+      }
+    }
+    const task = await this.whenReady(() => {
+      if (!content.profileHash) {
+        throw new Error('No profileHash in content');
+      }
+      const profileId = getProfileId(content.type, content.profileHash);
+      return getHistoryTransferQueue().enqueue(profileId, type, content.text || profileId, {
+        progress,
+        signal,
+      });
+    }, signal);
+    if (!task) {
+      throw abortError();
+    }
+    return task.awaiter;
   }
 
   ensureInitialized(): Promise<boolean> {

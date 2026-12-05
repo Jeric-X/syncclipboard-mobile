@@ -224,6 +224,22 @@ export class HistoryTransferQueue {
     type: TransferType,
     immediate?: { progress?: ProgressCallback; signal?: AbortSignal }
   ): Promise<TransferTask> {
+    const parsed = parseProfileId(profileId);
+    let displayName = profileId;
+    if (parsed && !this.findTask(profileId, type)) {
+      const item = await this.historyStorage.getItem(parsed.hash, immediate?.signal);
+      displayName = item?.text || profileId;
+    }
+    return this.enqueue(profileId, type, displayName, immediate);
+  }
+
+  /** 将任务同步加入当前已绑定的队列，相同任务复用同一份完成结果。 */
+  enqueue(
+    profileId: string,
+    type: TransferType,
+    displayName: string,
+    immediate?: { progress?: ProgressCallback; signal?: AbortSignal }
+  ): TransferTask {
     const join = (task: TransferTask) => {
       if (immediate) {
         task.isImmediateTask = true;
@@ -234,14 +250,7 @@ export class HistoryTransferQueue {
       return task;
     };
     const signal = immediate?.signal;
-    let existing = this.findTask(profileId, type);
-    let displayName = profileId;
-    if (!existing) {
-      const parsed = parseProfileId(profileId);
-      const item = parsed ? await this.historyStorage.getItem(parsed.hash, signal) : null;
-      displayName = item?.text || profileId;
-      existing = this.findTask(profileId, type);
-    }
+    const existing = this.findTask(profileId, type);
     if (signal?.aborted) {
       throw abortError();
     }
