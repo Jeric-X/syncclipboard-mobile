@@ -17,9 +17,9 @@ if (Platform.OS === 'android') {
   longRunningTaskManager.register(smsForwardingTask, true);
   // 历史订阅必须先就绪，才能接住监听器启动时发出的首条内容。
   longRunningTaskManager.register(historyTrackerTask, true);
+  longRunningTaskManager.register(historySyncTask, true);
   longRunningTaskManager.register(clipboardMonitorTask, true);
   longRunningTaskManager.register(remoteClipboardMonitorTask, true);
-  longRunningTaskManager.register(historySyncTask, true);
   longRunningTaskManager.register(foregroundServiceTask);
   longRunningTaskManager.register(shizukuRecoveryTask);
 } else if (Platform.OS === 'ios') {
