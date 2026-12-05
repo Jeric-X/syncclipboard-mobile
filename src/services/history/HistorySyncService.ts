@@ -21,7 +21,6 @@ import type { HistoryChangedEvent } from 'signalr-client';
 import { historyService } from './HistoryService';
 import type { HistoryChangeAction } from '@/storage/HistoryStorage';
 import { configService } from '../ConfigService';
-import { getPendingRuntimeStartup } from '../BackgroundRuntimeState';
 import { abortError, subscribeToAbort } from '@/utils/async';
 import { getHistoryTransferQueue } from './HistoryTransferQueue';
 import { getAPIClient, subscribeActiveClientChange } from '../ClientFactory';
@@ -935,12 +934,9 @@ export class HistorySyncService {
       if (this.enabled === false) {
         return null;
       }
-      // 只有实际失败过的启动才按需重试，已停止的任务由运行时启动。
-      let pending: Promise<unknown> | undefined | null =
+      // 绑定失败后由下一次操作重试，已停止的历史任务保持停止。
+      const pending =
         this.initializing ?? (this.initializationFailed ? this.ensureInitialized() : null);
-      if (!pending && !this.started) {
-        pending = getPendingRuntimeStartup();
-      }
       if (pending) {
         const selection = this.selectionChanged.signal;
         let unsubscribe: (() => void) | undefined;
@@ -975,10 +971,6 @@ export class HistorySyncService {
     }
     if (this.initializing) {
       return this.initializing;
-    }
-    if (!this.started) {
-      // 已在等待运行时的请求现在可以直接等历史任务，无需等待后面的任务。
-      this.notifySelectionChanged();
     }
     this.started = true;
     const pending = this.initialize()

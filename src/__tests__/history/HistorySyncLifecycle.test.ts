@@ -1,4 +1,3 @@
-import { trackRuntimeStartup } from '@/services/BackgroundRuntimeState';
 import { ConfigurationError } from '@/errors';
 import { getAPIClient } from '@/services/ClientFactory';
 import { SyncClipboardClient } from '@/api/clients/SyncClipboardClient';
@@ -333,15 +332,10 @@ test('连续切服期间发起的同步直接等待最新绑定', async () => {
   }
 });
 
-test('运行时启动期间手动同步等待历史绑定，其余任务可以继续启动', async () => {
-  const gate = deferred<void>();
-  const remaining = deferred<void>();
-  const startup = trackRuntimeStartup(
-    gate.promise.then(async () => {
-      await historySyncTask.start();
-      await remaining.promise;
-    })
-  );
+test('单个请求取消等待不会打断历史绑定或其他同步请求', async () => {
+  const cursor = deferred<number | null>();
+  mockStorage.getLastSyncTime.mockReturnValueOnce(cursor.promise);
+  const starting = historySyncTask.start();
   const service = getHistorySyncService();
   const sync = service.syncAll();
   const controller = new AbortController();
@@ -350,15 +344,12 @@ test('运行时启动期间手动同步等待历史绑定，其余任务可以�
   try {
     await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
     expect(mockQueue.start).not.toHaveBeenCalled();
-    expect(mockAPI.queryRecords).not.toHaveBeenCalled();
-    gate.resolve();
-    await expect(sync).resolves.toBe('completed');
-    expect(mockAPI.queryRecords).toHaveBeenCalledTimes(1);
   } finally {
-    gate.resolve();
-    remaining.resolve();
-    await startup;
+    cursor.resolve(null);
+    await starting;
   }
+  await expect(sync).resolves.toBe('completed');
+  expect(mockAPI.queryRecords).toHaveBeenCalledTimes(1);
 });
 
 test('绑定失败时等待者收到原始错误，下次请求共用一次重试', async () => {
@@ -436,15 +427,5 @@ test('关闭历史同步或没有活动服务器时手动同步返回不可用',
     .mockRejectedValueOnce(new ConfigurationError('No active server configured'));
   await historySyncTask.start();
   await expect(getHistorySyncService().syncAll()).resolves.toBe('unavailable');
-  expect(mockQueue.start).not.toHaveBeenCalled();
-});
-
-test('运行时在历史任务启动前失败，等待中的同步收到启动错误', async () => {
-  const startup = deferred<void>();
-  trackRuntimeStartup(startup.promise);
-  const error = new Error('runtime configuration unavailable');
-  const failed = expect(getHistorySyncService().syncAll()).rejects.toBe(error);
-  startup.reject(error);
-  await failed;
   expect(mockQueue.start).not.toHaveBeenCalled();
 });

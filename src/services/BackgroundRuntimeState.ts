@@ -53,20 +53,6 @@ class BackgroundRuntimeStateClass {
 
 export const backgroundRuntimeState = new BackgroundRuntimeStateClass();
 
-// UI 请求和 Headless 初始化可能重叠；这里只观察它们何时结束，不启动服务。
-const pendingStartups = new Set<Promise<void>>();
-
-export function trackRuntimeStartup(startup: Promise<void>): Promise<void> {
-  pendingStartups.add(startup);
-  const finished = () => pendingStartups.delete(startup);
-  void startup.then(finished, finished);
-  return startup;
-}
-
-export function getPendingRuntimeStartup(): Promise<void> | undefined {
-  return pendingStartups.values().next().value;
-}
-
 /** 设置界面更新临时暂停状态时使用的原生与内存依赖。 */
 export interface BackgroundTaskPauseDependencies {
   getStopReason: () => string | null;
