@@ -34,6 +34,8 @@ jest.mock('@/services/AppFoundation', () => ({ prepareAppFoundation: jest.fn() }
 jest.mock('@/longRunningTask/LongRunningTaskManager', () => ({ longRunningTaskManager: {} }));
 jest.mock('shortcut', () => ({ setDynamicShortcuts: jest.fn() }));
 jest.mock('@/services/ServiceRuntime', () => ({
+  useForegroundRecovery: (selector: (pending: Promise<void> | null) => boolean) =>
+    mockRecovery(selector),
   requestServiceRuntime: jest.fn(),
   startServiceRuntime: jest.fn(),
 }));
@@ -46,6 +48,7 @@ const actualRuntime = jest.requireActual<typeof import('@/services/ServiceRuntim
   '@/services/ServiceRuntime'
 );
 
+const mockRecovery = create<Promise<void> | null>(() => null);
 const mockLoadConfig = jest.fn(async () => {
   mockSettingsStore.setState({ isLoaded: true });
 });
@@ -61,6 +64,7 @@ let root: ReturnType<typeof TestRenderer.create>;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockRecovery.setState(null, true);
   Platform.OS = 'android';
   originalActEnvironment = testGlobal.IS_REACT_ACT_ENVIRONMENT;
   testGlobal.IS_REACT_ACT_ENVIRONMENT = true;
@@ -210,4 +214,54 @@ it('快捷页仍等待服务器选择完成后显示', async () => {
     finish();
   });
   expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(1);
+});
+
+it('恢复期间卸载主导航，恢复后重新挂载且不重放冷启动深链', async () => {
+  const subscribe = jest.spyOn(Linking, 'addEventListener');
+  jest.mocked(Linking.getInitialURL).mockResolvedValue('syncclipboard://quick-upload');
+  await act(async () => {
+    root = TestRenderer.create(<App />);
+  });
+  const original = root.root.findByType(AppNavigator);
+  const onComplete = root.root.findByType(QuickTileLoadingScreen).props.onLoadingComplete;
+  await act(async () => mockRecovery.setState(Promise.resolve(), true));
+  expect(root.root.findByType(QuickTileLoadingScreen).props.onLoadingComplete).toBe(onComplete);
+  expect(root.root.findAllByType(AppNavigator)).toHaveLength(0);
+  await act(async () => mockRecovery.setState(null, true));
+  expect(root.root.findByType(AppNavigator)).not.toBe(original);
+  expect(root.root.findByType(QuickTileLoadingScreen).props.onLoadingComplete).toBe(onComplete);
+  expect(Linking.getInitialURL).toHaveBeenCalledTimes(1);
+  const onUrl = subscribe.mock.calls.find(([event]) => event === 'url')![1];
+  await act(async () => onUrl({ url: 'syncclipboard://quick-upload' }));
+  expect(root.root.findByType(QuickTileLoadingScreen).props.onLoadingComplete).not.toBe(onComplete);
+});
+
+it('主页恢复期间复用冷启动的等待画面', async () => {
+  let finish!: () => void;
+  jest.mocked(requestServiceRuntime).mockReturnValue(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    })
+  );
+  await act(async () => {
+    root = TestRenderer.create(<App />);
+  });
+  const initialView = root.toJSON();
+  await act(async () => finish());
+  expect(root.root.findAllByType(AppNavigator)).toHaveLength(1);
+  await act(async () => mockRecovery.setState(Promise.resolve(), true));
+  expect(root.toJSON()).toEqual(initialView);
+  await act(async () => mockRecovery.setState(null, true));
+  expect(root.root.findAllByType(AppNavigator)).toHaveLength(1);
+});
+
+it('主页恢复期间独立快捷操作维持相同的界面和操作实例', async () => {
+  await act(async () => {
+    root = TestRenderer.create(<QuickActionApp text="selection" />);
+  });
+  const operation = root.root.findByType(ProcessTextScreen);
+  const quickView = root.toJSON();
+  await act(async () => mockRecovery.setState(Promise.resolve(), true));
+  expect(root.toJSON()).toEqual(quickView);
+  expect(root.root.findByType(ProcessTextScreen)).toBe(operation);
 });
