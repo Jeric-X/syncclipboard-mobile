@@ -3,6 +3,7 @@ package com.jericx.syncclipboardmobile.share
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import expo.modules.nativeutil.NativeLogger
 import java.io.File
@@ -94,7 +95,7 @@ class ShareActivity : ReactActivity() {
         }
         
         // Check if it's a file share
-        val uri = intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        val uri = getStreamUri(intent)
         if (uri != null) {
             NativeLogger.d(TAG, "File share URI: $uri")
             
@@ -118,7 +119,7 @@ class ShareActivity : ReactActivity() {
     }
 
     private fun parseSendMultipleAction(intent: Intent, type: String?): Bundle {
-        val uris = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        val uris = getStreamUris(intent)
         if (uris.isNullOrEmpty()) {
             NativeLogger.w(TAG, "No files found in SEND_MULTIPLE intent")
             return Bundle()
@@ -167,6 +168,24 @@ class ShareActivity : ReactActivity() {
         bundle.putStringArrayList("fileNames", fileNames)
         bundle.putString("mimeType", type ?: "application/octet-stream")
         return bundle
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getStreamUri(intent: Intent): Uri? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getStreamUris(intent: Intent): ArrayList<Uri>? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+        }
     }
 
     /**
