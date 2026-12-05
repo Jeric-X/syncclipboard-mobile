@@ -15,11 +15,15 @@ import { logStartupPoint, measureStartup, getStartupElapsedMs } from './StartupT
 import { prepareAppFoundation } from './AppFoundation';
 
 let initializing: Promise<void> | null = null;
+let iosRuntimeReady = false;
 let installed = false;
 let stopping: Promise<void> | null = null;
 
 /** Android 只由 Headless 任务调用；其他平台保留直接初始化入口。 */
 export function startServiceRuntime(): Promise<void> {
+  if (Platform.OS === 'ios' && iosRuntimeReady) {
+    return Promise.resolve();
+  }
   if (initializing) return initializing;
   initializing = (async () => {
     const entryUptimeMs = getStartupElapsedMs();
@@ -41,6 +45,7 @@ export function startServiceRuntime(): Promise<void> {
     useSettingsStore.setState({ config, isLoaded: true });
     logStartupPoint('runtime.configApplied', { stopReason });
     await measureStartup('runtime.startTasks', () => longRunningTaskManager.startAll());
+    iosRuntimeReady = Platform.OS === 'ios';
     logStartupPoint('runtime.ready');
   })().finally(() => {
     initializing = null;
@@ -127,6 +132,7 @@ export async function stopServiceRuntimeIfIdle(): Promise<void> {
   // 就绪等待结束不代表底层初始化已结束；失败也需清理可能已启动的任务。
   await initializing?.catch(() => {});
   if (AppState.currentState === 'active' || ForegroundService.getSessionId()) return;
+  iosRuntimeReady = false;
   await longRunningTaskManager.stopAll();
   await dismissOverlay();
 }
