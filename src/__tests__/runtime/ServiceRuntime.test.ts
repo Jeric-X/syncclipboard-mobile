@@ -10,21 +10,21 @@ jest.mock('foreground-service', () => ({
   getSessionId: jest.fn(),
   finishHeadlessRuntime: jest.fn(),
 }));
-jest.mock('../services/ConfigService', () => ({
+jest.mock('@/services/ConfigService', () => ({
   configService: { getConfig: jest.fn(), updateModule: jest.fn() },
 }));
-jest.mock('../services/BackgroundRuntimeState', () => ({
+jest.mock('@/services/BackgroundRuntimeState', () => ({
   backgroundRuntimeState: { setTempDisabled: jest.fn() },
 }));
-jest.mock('../longRunningTask/LongRunningTaskManager', () => ({
+jest.mock('@/longRunningTask/LongRunningTaskManager', () => ({
   longRunningTaskManager: { startAll: jest.fn(), stopAll: jest.fn() },
 }));
-jest.mock('../stores/settingsStore', () => ({ useSettingsStore: { setState: jest.fn() } }));
-jest.mock('../utils/Logger', () => ({ initLogger: jest.fn() }));
-jest.mock('../utils/clipboardProxy', () => ({ dismissOverlay: jest.fn() }));
-jest.mock('../services/AppFoundation', () => ({ prepareAppFoundation: jest.fn() }));
+jest.mock('@/stores/settingsStore', () => ({ useSettingsStore: { setState: jest.fn() } }));
+jest.mock('@/utils/Logger', () => ({ initLogger: jest.fn() }));
+jest.mock('@/utils/clipboardProxy', () => ({ dismissOverlay: jest.fn() }));
+jest.mock('@/services/AppFoundation', () => ({ prepareAppFoundation: jest.fn() }));
 
-import { headlessRuntimeInitialization } from '../services/headless/headlessRuntimeInitialization';
+import { headlessRuntimeInitialization } from '@/services/headless/headlessRuntimeInitialization';
 import { AppState, Platform } from 'react-native';
 import * as ForegroundService from 'foreground-service';
 import {
@@ -33,12 +33,12 @@ import {
   requestServiceRuntime,
   stopServiceRuntimeIfIdle,
   stopServiceRuntime,
-} from '../services/ServiceRuntime';
-import { configService } from '../services/ConfigService';
-import { backgroundRuntimeState } from '../services/BackgroundRuntimeState';
-import { longRunningTaskManager } from '../longRunningTask/LongRunningTaskManager';
-import { dismissOverlay } from '../utils/clipboardProxy';
-import { prepareAppFoundation } from '../services/AppFoundation';
+} from '@/services/ServiceRuntime';
+import { configService } from '@/services/ConfigService';
+import { backgroundRuntimeState } from '@/services/BackgroundRuntimeState';
+import { longRunningTaskManager } from '@/longRunningTask/LongRunningTaskManager';
+import { dismissOverlay } from '@/utils/clipboardProxy';
+import { prepareAppFoundation } from '@/services/AppFoundation';
 
 describe('service runtime bootstrap', () => {
   let stopReason: string | null;
@@ -274,7 +274,23 @@ describe('service runtime bootstrap', () => {
     }
   );
 
-  it('initializes shared tasks on non-Android foregrounds and installs only once', async () => {
+  it('iOS 启动失败后，并发请求可以重试并共享一次初始化', async () => {
+    const originalPlatform = Platform.OS;
+    Platform.OS = 'ios';
+    try {
+      jest.mocked(longRunningTaskManager.startAll).mockRejectedValueOnce(new Error('init failed'));
+      await expect(requestServiceRuntime()).rejects.toThrow('init failed');
+      await Promise.all([requestServiceRuntime(), requestServiceRuntime()]);
+      await requestServiceRuntime();
+      expect(longRunningTaskManager.startAll).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.mocked(ForegroundService.getSessionId).mockReturnValue(null);
+      await stopServiceRuntimeIfIdle();
+      Platform.OS = originalPlatform;
+    }
+  });
+
+  it('iOS 前后台切换复用已启动的服务，停止后才重新初始化', async () => {
     const originalPlatform = Platform.OS;
     Platform.OS = 'ios';
     AppState.currentState = 'active';
@@ -282,7 +298,7 @@ describe('service runtime bootstrap', () => {
       installServiceRuntime();
       expect(AppState.addEventListener).toHaveBeenCalledTimes(1);
       await requestServiceRuntime(true);
-      expect(longRunningTaskManager.startAll).toHaveBeenCalled();
+      expect(longRunningTaskManager.startAll).toHaveBeenCalledTimes(1);
 
       installServiceRuntime();
       expect(AppState.addEventListener).toHaveBeenCalledTimes(1);
@@ -294,7 +310,16 @@ describe('service runtime bootstrap', () => {
       AppState.currentState = 'active';
       onChange();
       await requestServiceRuntime(true);
+      expect(longRunningTaskManager.startAll).toHaveBeenCalledTimes(1);
+      AppState.currentState = 'background';
+      jest.mocked(ForegroundService.getSessionId).mockReturnValue(null);
+      await stopServiceRuntimeIfIdle();
+      await requestServiceRuntime();
+      expect(longRunningTaskManager.startAll).toHaveBeenCalledTimes(2);
     } finally {
+      AppState.currentState = 'background';
+      jest.mocked(ForegroundService.getSessionId).mockReturnValue(null);
+      await stopServiceRuntimeIfIdle();
       Platform.OS = originalPlatform;
     }
   });
