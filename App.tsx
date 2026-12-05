@@ -23,7 +23,7 @@ import { initLogger } from './src/utils/Logger';
 import { useTheme } from './src/hooks/useTheme';
 import { setDynamicShortcuts } from 'shortcut';
 import { moveTaskToBack, setExcludeFromRecents } from 'native-util';
-import { waitForForegroundRuntime } from './src/services/ServiceRuntime';
+import { requestServiceRuntime } from './src/services/ServiceRuntime';
 import { networkAutoSwitchService } from './src/services/NetworkAutoSwitchService';
 
 const QUICK_UPLOAD_URL = 'syncclipboard://quick-upload';
@@ -99,7 +99,7 @@ export default function App() {
     if (!shareData) return;
 
     await runOverlayNetworkPreflight();
-    await waitForForegroundRuntime();
+    await requestServiceRuntime('ui');
     setShareRequest(shareData);
   }, []);
 
@@ -126,7 +126,7 @@ export default function App() {
         ToastAndroid.show(`getInitialURL: ${url ?? 'null'}`, ToastAndroid.LONG);
       }
       const { isQuickTile, fromForeground, direction } = parseQuickTileUrl(url);
-      await waitForForegroundRuntime();
+      await requestServiceRuntime('ui');
       setAppMode('home');
       if (isQuickTile) {
         await runOverlayNetworkPreflight();
@@ -147,7 +147,7 @@ export default function App() {
       const { isQuickTile, fromForeground, direction } = parseQuickTileUrl(url);
       if (isQuickTile) {
         runOverlayNetworkPreflight().then(async () => {
-          await waitForForegroundRuntime();
+          await requestServiceRuntime('ui');
           // fg=1 完成后留在 app，fg=0/无fg 完成后退出
           setQuickActionOverlay({ direction, exitAfterSync: !fromForeground });
         });

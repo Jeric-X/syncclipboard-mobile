@@ -29,7 +29,6 @@ import { AppState, Platform } from 'react-native';
 import * as ForegroundService from 'foreground-service';
 import {
   installServiceRuntime,
-  waitForForegroundRuntime,
   startServiceRuntime,
   requestServiceRuntime,
   stopServiceRuntimeIfIdle,
@@ -324,10 +323,10 @@ describe('service runtime bootstrap', () => {
       installServiceRuntime();
       installServiceRuntime();
       expect(AppState.addEventListener).toHaveBeenCalledTimes(1);
-      const startup = waitForForegroundRuntime();
-      expect(waitForForegroundRuntime()).toBe(startup);
-      await expect(startup).resolves.toBe(true);
-      await waitForForegroundRuntime();
+      const startup = requestServiceRuntime('ui');
+      expect(requestServiceRuntime('ui')).toBe(startup);
+      await expect(startup).resolves.toBeUndefined();
+      await requestServiceRuntime('ui');
       expect(longRunningTaskManager.startAll).toHaveBeenCalledTimes(1);
 
       const onChange = (AppState.addEventListener as jest.Mock).mock.calls[0][1];
@@ -336,21 +335,32 @@ describe('service runtime bootstrap', () => {
       expect(longRunningTaskManager.startAll).toHaveBeenCalledTimes(1);
       AppState.currentState = 'active';
       onChange();
-      const resumed = waitForForegroundRuntime();
+      const resumed = requestServiceRuntime('ui');
       expect(resumed).not.toBe(startup);
-      await expect(resumed).resolves.toBe(true);
+      await expect(resumed).resolves.toBeUndefined();
       expect(longRunningTaskManager.startAll).toHaveBeenCalledTimes(1);
       AppState.currentState = 'background';
       onChange();
-      const earlyLink = waitForForegroundRuntime();
-      jest.mocked(configService.getConfig).mockRejectedValueOnce(new Error('config unavailable'));
+      const earlyLinkFinished = jest.fn();
+      const earlyLink = requestServiceRuntime('ui').then(earlyLinkFinished);
+      let rejectStartup!: (error: Error) => void;
+      jest.mocked(configService.getConfig).mockReturnValueOnce(
+        new Promise((_resolve, reject) => {
+          rejectStartup = reject;
+        })
+      );
       AppState.currentState = 'active';
       onChange();
-      const failed = waitForForegroundRuntime();
-      expect(waitForForegroundRuntime()).toBe(failed);
-      await expect(failed).resolves.toBe(false);
-      await expect(earlyLink).resolves.toBe(false);
-      await expect(waitForForegroundRuntime()).resolves.toBe(true);
+      const failed = requestServiceRuntime('ui');
+      expect(requestServiceRuntime('ui')).toBe(failed);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(earlyLinkFinished).not.toHaveBeenCalled();
+      rejectStartup(new Error('config unavailable'));
+      await expect(failed).resolves.toBeUndefined();
+      await expect(earlyLink).resolves.toBeUndefined();
+      const retried = requestServiceRuntime('ui');
+      expect(retried).not.toBe(failed);
+      await retried;
 
       AppState.currentState = 'background';
       jest.mocked(ForegroundService.getSessionId).mockReturnValue(null);

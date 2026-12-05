@@ -21,7 +21,7 @@ import { DirectShareReceiveScreen } from './screens/DirectShareReceiveScreen';
 import { SyncDirection } from './types/sync';
 import { useSettingsStore } from './stores';
 import { initLogger } from './utils/Logger';
-import { waitForForegroundRuntime } from './services/ServiceRuntime';
+import { requestServiceRuntime } from './services/ServiceRuntime';
 import { networkAutoSwitchService } from './services/NetworkAutoSwitchService';
 
 export interface ShareData {
@@ -79,7 +79,7 @@ export default function QuickActionApp({
       }
 
       if (cancelled) return;
-      await waitForForegroundRuntime();
+      await requestServiceRuntime('ui');
       if (!cancelled) {
         setIsServerSelectionComplete(true);
       }
