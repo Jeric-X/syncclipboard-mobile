@@ -1,5 +1,10 @@
 import { openDatabaseAsync } from 'expo-sqlite';
 import type { HistoryItem } from '../types/clipboard';
+import {
+  deserializeHistoryItem,
+  historyDirectoryUri,
+  serializeHistoryItem,
+} from './historyAttachmentPath';
 import { loadLegacyHistory } from './legacyHistory';
 
 /** 历史存储需要的 SQL 接口，测试可注入真实 SQLite 引擎。 */
@@ -44,6 +49,7 @@ export class HistoryDatabase {
       );
       if (migrated && migrated.value !== '1')
         throw new Error('Unsupported history database version');
+      const root = historyDirectoryUri();
       if (!migrated) {
         const items = await this.readInitialItems();
         await db.withTransactionAsync(async () => {
@@ -51,7 +57,7 @@ export class HistoryDatabase {
             await db.runAsync(
               'INSERT INTO history_records (profile_hash, payload) VALUES (?, ?)',
               item.profileHash.toLowerCase(),
-              JSON.stringify(item)
+              serializeHistoryItem(item, root)
             );
           }
           // 首次迁移后重新全量拉取，补回旧版读失败后可能已被覆盖的服务器历史。
@@ -61,8 +67,13 @@ export class HistoryDatabase {
       const rows = await db.getAllAsync<{ profile_hash: string; payload: string }>(
         'SELECT profile_hash, payload FROM history_records'
       );
-      const items = rows.map((row) => JSON.parse(row.payload) as HistoryItem);
-      this.persisted = new Map(rows.map((row) => [row.profile_hash, row.payload]));
+      const snapshots = new Map<string, string>();
+      const items = rows.map((row) => {
+        const { item, snapshot } = deserializeHistoryItem(row.payload, root);
+        snapshots.set(row.profile_hash, snapshot);
+        return item;
+      });
+      this.persisted = snapshots;
       return items;
     });
   }
@@ -70,8 +81,9 @@ export class HistoryDatabase {
   /** 最终历史快照和同步游标同事务提交，失败时继续沿用旧游标。 */
   save(items: HistoryItem[], lastSyncTime?: number | null): Promise<void> {
     // 在排队前固定快照，避免后续内存修改改变本次写入内容。
+    const root = historyDirectoryUri();
     const snapshot = new Map(
-      items.map((item) => [item.profileHash.toLowerCase(), JSON.stringify(item)])
+      items.map((item) => [item.profileHash.toLowerCase(), serializeHistoryItem(item, root)])
     );
     return this.enqueue(async () => {
       const db = this.requireConnection();
