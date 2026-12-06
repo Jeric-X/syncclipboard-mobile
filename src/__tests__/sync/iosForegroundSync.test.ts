@@ -22,7 +22,10 @@ jest.mock('react-native', () => ({
 jest.mock('@/services/ConfigService', () => ({
   configService: { getConfig: jest.fn(), getActiveServer: jest.fn(), subscribe: jest.fn() },
 }));
-jest.mock('@/services/ClientFactory', () => ({ getAPIClient: jest.fn() }));
+jest.mock('@/services/ClientFactory', () => ({
+  getAPIClient: jest.fn(),
+  subscribeActiveClientChange: jest.fn(() => () => {}),
+}));
 jest.mock('@/services/clipboard/LocalClipboard', () => ({
   localClipboard: {
     getClipboardContent: jest.fn(),

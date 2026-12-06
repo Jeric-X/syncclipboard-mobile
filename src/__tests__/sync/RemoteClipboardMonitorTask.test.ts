@@ -1,31 +1,36 @@
-jest.mock('../services/ConfigService', () => ({
+jest.mock('@/services/ConfigService', () => ({
   configService: {
     getActiveServer: jest.fn(),
     getConfig: jest.fn(),
   },
 }));
 
-jest.mock('../services/sync/RemoteClipboardMonitor', () => ({
+jest.mock('@/services/ClientFactory', () => ({ subscribeActiveClientChange: jest.fn() }));
+
+jest.mock('@/services/sync/RemoteClipboardMonitor', () => ({
   remoteClipboardMonitor: {
     connect: jest.fn(),
     disconnect: jest.fn(),
     isConnected: jest.fn(),
+    isPolling: jest.fn(),
+    detachClient: jest.fn(),
     handleBackground: jest.fn(),
     handleForeground: jest.fn(),
   },
 }));
 
-jest.mock('../services/sync/SyncState', () => ({
+jest.mock('@/services/sync/SyncState', () => ({
   clipboardSyncState: {
     setRemoteContent: jest.fn(),
   },
 }));
 
-import { RemoteClipboardMonitorTask } from '../longRunningTask/RemoteClipboardMonitorTask';
-import { configService } from '../services/ConfigService';
-import { remoteClipboardMonitor } from '../services/sync/RemoteClipboardMonitor';
-import { clipboardSyncState } from '../services/sync/SyncState';
-import type { ServerConfig } from '../types/api';
+import { RemoteClipboardMonitorTask } from '@/longRunningTask/RemoteClipboardMonitorTask';
+import { subscribeActiveClientChange } from '@/services/ClientFactory';
+import { configService } from '@/services/ConfigService';
+import { remoteClipboardMonitor } from '@/services/sync/RemoteClipboardMonitor';
+import { clipboardSyncState } from '@/services/sync/SyncState';
+import type { ServerConfig } from '@/types/api';
 
 describe('RemoteClipboardMonitorTask', () => {
   const server: ServerConfig = {
@@ -64,9 +69,11 @@ describe('RemoteClipboardMonitorTask', () => {
     const task = new RemoteClipboardMonitorTask();
 
     await task.start();
+    jest.mocked(subscribeActiveClientChange).mock.calls[0][0](null);
     await task.onConfigChanged();
 
-    expect(mockedMonitor.disconnect).toHaveBeenCalledTimes(1);
+    expect(mockedMonitor.detachClient).toHaveBeenCalledTimes(1);
+    expect(clipboardSyncState.setRemoteContent).toHaveBeenCalledWith(null);
     expect(task.isRunning()).toBe(true);
   });
 });

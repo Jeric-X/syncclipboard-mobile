@@ -139,14 +139,29 @@ class RemoteClipboardMonitor {
     await this.resumeAndRefresh();
   }
 
-  async disconnect(): Promise<void> {
+  /** 同步撤销旧客户端的监听与请求。切服时由 Factory 负责释放旧连接。 */
+  detachClient(): void {
     this.connectionVersion++;
     this.connecting = null;
     this._fetchOp.abort();
     this._fetchOp = new DedupedOperation<true, ClipboardContent>(() => true);
     this._lastContentHash = null;
     this._stopPolling();
-    await this._disconnectSignalR();
+    this._signalRConnected = false;
+    this.signalRClient = null;
+    this.unsubscribeSignalR?.();
+    this.unsubscribeSignalR = null;
+  }
+
+  async disconnect(): Promise<void> {
+    const client = this.signalRClient;
+    this.detachClient();
+    if (client) {
+      try {
+        await client.disconnectSignalR();
+        console.log('[RemoteClipboardMonitor] SignalR disconnected');
+      } catch {}
+    }
   }
 
   isPolling(): boolean {
@@ -206,12 +221,15 @@ class RemoteClipboardMonitor {
     try {
       const pollingInterval = interval ?? 3000;
       logStartupPoint('remote.pollingScheduled', { intervalMs: pollingInterval });
+      const version = this.connectionVersion;
       this.pollingTag = setTimer(
         () => {
-          this.fetchLatest().catch(() => {});
+          if (version === this.connectionVersion) {
+            this.fetchLatest().catch(() => {});
+          }
         },
         pollingInterval,
-        'remote_sync_poll'
+        `remote_sync_poll_${version}`
       );
       console.log('[RemoteClipboardMonitor] Polling started, interval:', pollingInterval);
     } catch (e) {
@@ -300,21 +318,6 @@ class RemoteClipboardMonitor {
       console.error('[RemoteClipboardMonitor] Failed to connect SignalR:', e);
       clipboardSyncState.setSyncError({ title: '服务器连接断开' });
     }
-  }
-
-  private async _disconnectSignalR(): Promise<void> {
-    this._signalRConnected = false;
-    const client = this.signalRClient;
-    if (!client) {
-      return;
-    }
-    this.signalRClient = null;
-    try {
-      this.unsubscribeSignalR?.();
-      this.unsubscribeSignalR = null;
-      await client.disconnectSignalR();
-      console.log('[RemoteClipboardMonitor] SignalR disconnected');
-    } catch {}
   }
 }
 
