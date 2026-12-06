@@ -10,6 +10,7 @@ import QuickActionApp from '@/QuickActionApp';
 import { AppNavigator } from '@/navigation/AppNavigator';
 import { DirectShareReceiveScreen } from '@/screens/DirectShareReceiveScreen';
 import { ProcessTextScreen } from '@/screens/ProcessTextScreen';
+import ServiceRestartApp from '@/ServiceRestartApp';
 import { QuickTileLoadingScreen } from '@/screens/QuickTileLoadingScreen';
 import { startServiceRuntime, requestServiceRuntime } from '@/services/ServiceRuntime';
 import { networkAutoSwitchService } from '@/services/NetworkAutoSwitchService';
@@ -20,7 +21,8 @@ jest.mock('@/contexts/I18nContext', () => ({ I18nProvider: 'I18nProvider' }));
 jest.mock('@/hooks/useTheme', () => ({
   useTheme: () => ({ theme: { isDark: false, colors: { surface: 'white' } } }),
 }));
-jest.mock('@/i18n', () => ({}));
+jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+jest.mock('@/i18n', () => ({ t: (key: string) => key }));
 jest.mock('@/navigation/AppNavigator', () => ({ AppNavigator: 'AppNavigator' }));
 jest.mock('@/screens/QuickTileLoadingScreen', () => ({ QuickTileLoadingScreen: 'QuickTile' }));
 jest.mock('@/utils/iosSharing', () => ({ readIosShareData: jest.fn() }));
@@ -196,6 +198,31 @@ it('快捷入口准备流程意外拒绝时仍显示操作页', async () => {
     root = TestRenderer.create(<QuickActionApp />);
   });
   expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(1);
+});
+
+it('恢复入口只在运行时就绪后显示恢复成功', async () => {
+  let finish!: () => void;
+  jest.mocked(requestServiceRuntime).mockReturnValue(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    })
+  );
+  await act(async () => {
+    root = TestRenderer.create(<ServiceRestartApp />);
+  });
+  expect(JSON.stringify(root.toJSON())).not.toContain('syncStatus.serviceRestored');
+  await act(async () => {
+    finish();
+  });
+  expect(JSON.stringify(root.toJSON())).toContain('syncStatus.serviceRestored');
+});
+
+it('恢复失败时显示失败提示', async () => {
+  jest.mocked(requestServiceRuntime).mockRejectedValueOnce(new Error('Headless unavailable'));
+  await act(async () => {
+    root = TestRenderer.create(<ServiceRestartApp />);
+  });
+  expect(JSON.stringify(root.toJSON())).toContain('common.operationFailed');
 });
 
 it('快捷页仍等待服务器选择完成后显示', async () => {
