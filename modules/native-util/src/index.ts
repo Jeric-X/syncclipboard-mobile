@@ -224,7 +224,7 @@ export async function nativeSaveClipboardImageToFile(
  * @returns 是否成功
  */
 export async function nativeSetClipboardImageFromFile(fileUri: string): Promise<boolean> {
-  return NativeUtilModule?.setClipboardImageFromFile?.(fileUri) ?? false;
+  return getNativeUtilModule().setClipboardImageFromFile(fileUri);
 }
 
 export async function nativeCopyFile(srcUri: string, destUri: string): Promise<void> {

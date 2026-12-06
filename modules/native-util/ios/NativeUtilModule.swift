@@ -62,6 +62,9 @@ public final class NativeUtilModule: Module {
     }
 
     AsyncFunction("copyFile", NativeFile.copy)
+    AsyncFunction("setClipboardImageFromFile") { (file: URL) async throws -> Bool in
+      try await NativeClipboardImage.copy(from: file)
+    }
   }
 
   func startJob(_ start: @escaping (String, @escaping JobCompletion) throws -> () -> Void) -> String {
