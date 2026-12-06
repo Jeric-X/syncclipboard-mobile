@@ -61,13 +61,19 @@ enum NativeClipboardImage {
     }
   }
 
+  private static func pixelDimensions(of source: CGImageSource) -> (Int, Int)? {
+    guard let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let width = info[kCGImagePropertyPixelWidth] as? Int,
+          let height = info[kCGImagePropertyPixelHeight] as? Int,
+          width > 0, height > 0 else { return nil }
+    return (width, height)
+  }
+
   private static func imageMetadata(at url: URL, identifier: String) -> (UTType, Int, Int)? {
     if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
        let sourceType = CGImageSourceGetType(source) as String?,
-       let format = UTType(sourceType), format.conforms(to: .image), CGImageSourceGetCount(source) > 0 {
-      let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-      let width = info?[kCGImagePropertyPixelWidth] as? Int ?? -1
-      let height = info?[kCGImagePropertyPixelHeight] as? Int ?? -1
+       let format = UTType(sourceType), format.conforms(to: .image), CGImageSourceGetCount(source) > 0,
+       let (width, height) = pixelDimensions(of: source) {
       return (format, width, height)
     }
     // A vector need not specify pixel dimensions.
