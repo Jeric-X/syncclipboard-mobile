@@ -1006,7 +1006,8 @@ export class HistorySyncService {
     type: TransferType,
     content: ClipboardContent,
     progress?: ProgressCallback,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    expectedClient?: SyncClipboardClient
   ): Promise<ClipboardContent> {
     if (type === 'download') {
       if (!(await this.waitUntilReady(signal))) {
@@ -1022,10 +1023,12 @@ export class HistorySyncService {
         console.error('[HistorySyncService] Failed to add history item before download:', error);
       }
     }
-    const task = await this.whenReady(
-      () => this.enqueue(type, content, { progress, signal }),
-      signal
-    );
+    const task = await this.whenReady(() => {
+      if (expectedClient && this.historyAPI !== expectedClient) {
+        throw abortError();
+      }
+      return this.enqueue(type, content, { progress, signal });
+    }, signal);
     if (!task) {
       throw abortError();
     }

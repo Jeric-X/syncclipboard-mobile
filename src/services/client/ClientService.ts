@@ -1,3 +1,6 @@
+import { SyncClipboardClient } from '@/api/clients/SyncClipboardClient';
+import type { ISyncClipboardAPI } from '@/api/clients/APIClient';
+import { abortError } from '@/utils/async';
 import type { ClipboardContent } from '@/types/clipboard';
 import type { ProgressCallback } from '../history/HistoryTransferQueue';
 import { configService } from '../ConfigService';
@@ -38,24 +41,20 @@ export class ClientService {
     return downloadForStorage(content, progress, signal);
   }
 
-  async uploadData(
+  private async uploadData(
+    apiClient: ISyncClipboardAPI,
     content: ClipboardContent,
     progress?: ProgressCallback,
     signal?: AbortSignal
-  ): Promise<ClipboardContent | void> {
-    const server = await configService.getActiveServer();
-    if (!server) {
-      throw new Error('No active server configured');
-    }
-
-    if (server.type === 'syncclipboard') {
-      const config = await configService.getConfig();
-      if (!config.enableHistorySync) {
-        return uploadForStorage(content, progress, signal);
+  ): Promise<void> {
+    if (apiClient instanceof SyncClipboardClient) {
+      const { enableHistorySync } = await configService.getModule('history');
+      if (enableHistorySync) {
+        await uploadForSyncClipboard(content, apiClient, progress, signal);
+        return;
       }
-      return uploadForSyncClipboard(content, server, progress, signal);
     }
-    return uploadForStorage(content, progress, signal);
+    await uploadForStorage(apiClient, content, progress, signal);
   }
 
   async setRemoteClipboard(
@@ -63,12 +62,18 @@ export class ClientService {
     progress?: ProgressCallback,
     signal?: AbortSignal
   ): Promise<void> {
+    const apiClient = await getAPIClient();
+    if (signal?.aborted) {
+      throw abortError();
+    }
     if (content.hasData) {
-      await this.uploadData(content, progress, signal);
+      await this.uploadData(apiClient, content, progress, signal);
     }
 
-    const apiClient = await getAPIClient();
     const profile = await contentToProfileDto(content, { signal });
+    if (signal?.aborted) {
+      throw abortError();
+    }
     await apiClient.putClipboard(profile, signal);
   }
 }
