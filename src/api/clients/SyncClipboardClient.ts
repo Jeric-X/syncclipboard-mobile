@@ -3,6 +3,7 @@
  * Implements SyncClipboard server API operations
  */
 
+import { contentToProfileDto } from '@/utils/clipboard/convert';
 import {
   nativeDownloadFile,
   nativeUploadFile,
@@ -206,7 +207,6 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
       fileName: content.fileName,
     });
 
-    const { contentToProfileDto } = await import('@/utils/clipboard/convert');
     const profile = await contentToProfileDto(content, { signal });
 
     if (!profile.hash) {

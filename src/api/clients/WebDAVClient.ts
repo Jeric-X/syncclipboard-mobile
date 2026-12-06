@@ -3,6 +3,7 @@
  * Implements SyncClipboard API using WebDAV protocol
  */
 
+import { contentToProfileDto } from '@/utils/clipboard/convert';
 import { nativeUploadFile, type ProgressInfo } from 'native-util';
 import { APIClient, ISyncClipboardAPI, PutContentOptions } from './APIClient';
 import { ProfileDto, ServerInfo } from '@/types/api';
@@ -327,7 +328,6 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
         fileName: content.fileName,
       });
 
-      const { contentToProfileDto } = await import('@/utils/clipboard/convert');
       const profile = await contentToProfileDto(content, { signal: options?.signal });
 
       if (profile.hasData && profile.dataName && content.fileUri) {
