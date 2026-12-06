@@ -13,7 +13,7 @@ import { historyItemToContent, historyItemToDto } from '@/utils/clipboard/conver
 import { File } from 'expo-file-system';
 import { calculateFileHash } from '@/utils/hash';
 import type { ProgressDetail } from '@/types/progress';
-import { getProfileId, parseProfileId } from '@/utils/clipboard/profileId';
+import { parseProfileId } from '@/utils/clipboard/profileId';
 
 export type TransferType = 'upload' | 'download';
 export type TransferTaskStatus =
@@ -179,58 +179,6 @@ export class HistoryTransferQueue {
     };
     this.taskCompletionResolvers.set(task, { resolve: resolveAwaiter, reject: rejectAwaiter });
     return task;
-  }
-
-  /**
-   * 添加下载任务
-   */
-  async addDownloadTask(profileId: string): Promise<TransferTask> {
-    return this.prepareTask(profileId, 'download');
-  }
-
-  async addUploadTask(profileId: string): Promise<TransferTask> {
-    return this.prepareTask(profileId, 'upload');
-  }
-
-  async executeImmediateDownload(
-    content: ClipboardContent,
-    progress?: ProgressCallback,
-    signal?: AbortSignal
-  ): Promise<ClipboardContent> {
-    return this.executeImmediate(content, 'download', progress, signal);
-  }
-
-  async executeImmediateUpload(
-    content: ClipboardContent,
-    progress?: ProgressCallback,
-    signal?: AbortSignal
-  ): Promise<ClipboardContent> {
-    return this.executeImmediate(content, 'upload', progress, signal);
-  }
-
-  private async executeImmediate(
-    content: ClipboardContent,
-    type: TransferType,
-    progress?: ProgressCallback,
-    signal?: AbortSignal
-  ): Promise<ClipboardContent> {
-    const profileId = getProfileId(content.type, content.profileHash!);
-    const task = await this.prepareTask(profileId, type, { progress, signal });
-    return task.awaiter;
-  }
-
-  private async prepareTask(
-    profileId: string,
-    type: TransferType,
-    immediate?: { progress?: ProgressCallback; signal?: AbortSignal }
-  ): Promise<TransferTask> {
-    const parsed = parseProfileId(profileId);
-    let displayName = profileId;
-    if (parsed && !this.findTask(profileId, type)) {
-      const item = await this.historyStorage.getItem(parsed.hash, immediate?.signal);
-      displayName = item?.text || profileId;
-    }
-    return this.enqueue(profileId, type, displayName, immediate);
   }
 
   /** 将任务同步加入当前已绑定的队列，相同任务复用同一份完成结果。 */

@@ -1,21 +1,24 @@
 import { ConfigurationError } from '@/errors';
 import { getAPIClient } from '@/services/ClientFactory';
 import { SyncClipboardClient } from '@/api/clients/SyncClipboardClient';
-import { getReadyHistorySyncService } from '@/services/history/historySyncReadiness';
 import { historySyncTask } from '@/longRunningTask/HistorySyncTask';
 import {
   getHistorySyncService,
   resetHistorySyncService,
 } from '@/services/history/HistorySyncService';
 import { LongRunningTaskCoordinator } from '@/longRunningTask/LongRunningTaskCoordinator';
-import type { ServerConfig } from '@/types/api';
 
 jest.mock('@/storage/HistoryStorage', () => ({
   HistoryStorage: { getInstance: () => mockStorage },
 }));
-jest.mock('@/utils/clipboard/convert', () => ({ dtoToHistoryItem: jest.fn() }));
+jest.mock('@/utils/clipboard/convert', () => ({
+  dtoToHistoryItem: jest.fn(),
+}));
 jest.mock('@/services/history/HistoryService', () => ({
-  historyService: { addChangeCallback: jest.fn(), removeChangeCallback: jest.fn() },
+  historyService: {
+    addChangeCallback: jest.fn(),
+    removeChangeCallback: jest.fn(),
+  },
 }));
 jest.mock('@/storage/ConfigStorage', () => ({
   configStorage: {
@@ -25,9 +28,16 @@ jest.mock('@/storage/ConfigStorage', () => ({
 jest.mock('@/services/ConfigService', () => ({
   configService: {
     subscribe: jest.fn(() => () => {}),
-    subscribeModule: jest.fn(() => () => {}),
+    subscribeModule: (
+      _module: string,
+      listener: (settings: { enableHistorySync: boolean }) => void
+    ) => {
+      mockNotifyHistorySettings = listener;
+      return () => {
+        mockNotifyHistorySettings = undefined;
+      };
+    },
     getModule: () => mockGetConfig(),
-    getConfig: () => ({ enableHistorySync: true, servers: [mockServer], activeServerIndex: 0 }),
   },
 }));
 jest.mock('@/api/clients/SyncClipboardClient', () => ({ SyncClipboardClient: jest.fn() }));
@@ -43,11 +53,6 @@ jest.mock('@/services/ClientFactory', () => ({
 jest.mock('@/services/history/HistoryTransferQueue', () => ({
   getHistoryTransferQueue: () => mockQueue,
 }));
-jest.mock('@/services/ServiceRuntime', () => ({ requestServiceRuntime: async () => {} }));
-jest.mock('@/longRunningTask/LongRunningTaskManager', () => ({
-  longRunningTaskManager: { refresh: (...args: unknown[]) => mockRefresh(...args) },
-}));
-const mockRefresh = jest.fn();
 
 const mockStorage = {
   getLastSyncTime: jest.fn().mockResolvedValue(null),
@@ -58,18 +63,18 @@ const mockStorage = {
   cleanupExpiredSoftDeletes: jest.fn().mockResolvedValue(0),
 };
 const mockQueue = {
+  enqueue: jest.fn(),
   start: jest.fn(),
   stop: jest.fn().mockResolvedValue(undefined),
   setHistoryAPI: jest.fn(),
 };
 const mockGetConfig = jest.fn();
 const mockAPI = { queryRecords: jest.fn(), subscribeRemoteHistoryChanged: () => () => {} };
-let mockServer: ServerConfig;
+let mockNotifyHistorySettings: ((settings: { enableHistorySync: boolean }) => void) | undefined;
 let mockClient: SyncClipboardClient;
 let mockNotifyClient: ((client: SyncClipboardClient) => void) | undefined;
 
 function selectServer(url: string) {
-  mockServer = { type: 'syncclipboard', url };
   mockClient = Object.assign(new SyncClipboardClient({ baseURL: url }), mockAPI);
   mockNotifyClient?.(mockClient);
 }
@@ -90,7 +95,7 @@ async function flush() {
 beforeEach(() => {
   jest.clearAllMocks();
   mockStorage.getLastSyncTime.mockResolvedValue(null);
-  mockStorage.setLastSyncTime.mockResolvedValue(undefined);
+  mockStorage.setLastSyncTime.mockReset().mockResolvedValue(undefined);
   selectServer('https://first.test');
   mockGetConfig.mockResolvedValue({ enableHistorySync: true });
   mockAPI.queryRecords.mockResolvedValue([]);
@@ -288,23 +293,6 @@ test('stop discards a pending replacement sync and ignores a late response from 
   expect(mockStorage.cleanupExpiredSoftDeletes).not.toHaveBeenCalled();
 });
 
-test('history-page retry recovers sync through the coordinator after storage startup failed', async () => {
-  const coordinator = new LongRunningTaskCoordinator(
-    async () => ({ foreground: true, backgroundEnabled: true }),
-    jest.fn()
-  );
-  coordinator.register(historySyncTask, true);
-  mockRefresh.mockImplementation((changed: boolean) => coordinator.refresh(changed));
-  mockStorage.getLastSyncTime.mockRejectedValueOnce(new Error('temporary storage failure'));
-  await coordinator.startAll();
-  expect(getHistorySyncService().isInitialized()).toBe(false);
-  expect(mockQueue.start).not.toHaveBeenCalled();
-  await expect(getReadyHistorySyncService()).resolves.toBe(getHistorySyncService());
-  expect(mockRefresh).toHaveBeenCalledWith(true);
-  expect(mockQueue.start).toHaveBeenCalledTimes(1);
-  await coordinator.stopAll();
-});
-
 test('连续切服期间发起的同步直接等待最新绑定', async () => {
   await historySyncTask.start();
   const second = deferred<void>();
@@ -382,10 +370,9 @@ test('历史服务重试绑定时，任务协调器等待同一次初始化', as
   const cursor = deferred<number | null>();
   mockStorage.getLastSyncTime.mockReturnValueOnce(cursor.promise);
   const ready = getHistorySyncService().waitUntilReady();
-  mockRefresh.mockImplementation((changed: boolean) => coordinator.refresh(changed));
-  const legacy = getReadyHistorySyncService();
+  const refresh = coordinator.refresh(true);
   const settled = jest.fn();
-  void legacy.then(settled, settled);
+  void refresh.then(settled, settled);
   try {
     await flush();
     expect(settled).not.toHaveBeenCalled();
@@ -393,7 +380,7 @@ test('历史服务重试绑定时，任务协调器等待同一次初始化', as
     cursor.resolve(null);
   }
   await expect(ready).resolves.toBe(true);
-  await expect(legacy).resolves.toBe(getHistorySyncService());
+  await refresh;
   expect(mockQueue.start).toHaveBeenCalledTimes(1);
   await coordinator.stopAll();
 });
@@ -428,4 +415,66 @@ test('关闭历史同步或没有活动服务器时手动同步返回不可用',
   await historySyncTask.start();
   await expect(getHistorySyncService().syncAll()).resolves.toBe('unavailable');
   expect(mockQueue.start).not.toHaveBeenCalled();
+});
+
+test('重新开启同步时，历史页等待尚未返回的活动客户端', async () => {
+  mockGetConfig.mockResolvedValueOnce({ enableHistorySync: false });
+  await historySyncTask.start();
+  const lookup = deferred<SyncClipboardClient>();
+  jest.mocked(getAPIClient).mockReturnValueOnce(lookup.promise);
+  mockNotifyHistorySettings?.({ enableHistorySync: true });
+  const ready = getHistorySyncService().waitUntilReady();
+  const settled = jest.fn();
+  void ready.then(settled, settled);
+  try {
+    await flush();
+    expect(settled).not.toHaveBeenCalled();
+    expect(mockQueue.start).not.toHaveBeenCalled();
+  } finally {
+    lookup.resolve(mockClient);
+  }
+  await expect(ready).resolves.toBe(true);
+  expect(mockQueue.start).toHaveBeenCalledTimes(1);
+});
+
+test('停止历史服务会立即结束待入队的请求', async () => {
+  await historySyncTask.start();
+  const binding = deferred<void>();
+  mockStorage.setLastSyncTime.mockReturnValueOnce(binding.promise);
+  selectServer('https://next.test');
+  const item = { type: 'Image', profileHash: 'abc', text: 'image' } as const;
+  const pending = getHistorySyncService().enqueueTransfer('download', item);
+  const cancelled = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  await flush();
+  await historySyncTask.stop();
+  try {
+    await cancelled;
+    expect(mockQueue.enqueue).not.toHaveBeenCalled();
+  } finally {
+    binding.resolve();
+  }
+});
+
+test('未启用同步或未选服务器时直接返回不可用', async () => {
+  mockGetConfig.mockResolvedValueOnce({ enableHistorySync: false });
+  await historySyncTask.start();
+  await expect(getHistorySyncService().waitUntilReady()).resolves.toBe(false);
+  expect(getAPIClient).not.toHaveBeenCalled();
+  await historySyncTask.stop();
+  jest
+    .mocked(getAPIClient)
+    .mockRejectedValueOnce(new ConfigurationError('No active server configured'));
+  await historySyncTask.start();
+  await expect(getHistorySyncService().waitUntilReady()).resolves.toBe(false);
+});
+
+test('已绑定的历史服务直接入队，无需请求运行时', async () => {
+  await historySyncTask.start();
+  const task = { profileId: 'Image-abc' };
+  mockQueue.enqueue.mockReturnValueOnce(task);
+  const item = { type: 'Image', text: 'demo', profileHash: 'abc' } as const;
+  await expect(
+    getHistorySyncService().enqueueTransfer('download', item, new AbortController().signal)
+  ).resolves.toBe(true);
+  expect(mockQueue.enqueue).toHaveBeenCalledWith('Image-abc', 'download', 'demo', undefined);
 });

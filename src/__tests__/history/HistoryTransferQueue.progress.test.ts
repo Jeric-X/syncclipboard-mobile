@@ -69,15 +69,8 @@ async function download(
   const snapshots: TransferTask[] = [];
   queue.onTaskStatusChanged((task) => snapshots.push({ ...task }));
   const report = jest.fn();
-  const result = await queue.executeImmediateDownload(
-    {
-      type,
-      profileHash: 'hash',
-      text: 'download',
-      hasData: true,
-    },
-    report
-  );
+  const result = await queue.enqueue(`${type}-hash`, 'download', 'download', { progress: report })
+    .awaiter;
   expect(result.fileUri).toBe('file://history/data');
   expect(queue.getActiveCount()).toBe(0);
   expect(snapshots.at(-1)?.status).toBe('completed');
@@ -159,7 +152,7 @@ it('keeps early image downloads pending until the history API is bound, then dra
   const states: string[] = [];
   queue.onTaskStatusChanged((task) => states.push(task.status));
   await queue.start();
-  const task = await queue.addDownloadTask('Image-early');
+  const task = queue.enqueue('Image-early', 'download', 'Image-early');
   void task.awaiter.catch(() => {});
   try {
     await jest.advanceTimersByTimeAsync(5000);
@@ -227,12 +220,12 @@ test('clearing the queue cancels an upload, a pending download and a delayed ret
   try {
     queue.setHistoryAPI(api as unknown as IHistoryAPI);
     await queue.start();
-    const retry = await queue.addDownloadTask('File-retry');
+    const retry = queue.enqueue('File-retry', 'download', 'File-retry');
     await expect(retry.awaiter).rejects.toThrow();
     expect(retry.status).toBe('waitForRetry');
-    const active = await queue.addUploadTask('File-same');
+    const active = queue.enqueue('File-same', 'upload', 'File-same');
     const signal = await started.promise;
-    const pending = await queue.addDownloadTask('File-pending');
+    const pending = queue.enqueue('File-pending', 'download', 'File-pending');
 
     queue.setHistoryAPI(null);
     expect(signal.aborted).toBe(true);
@@ -253,7 +246,7 @@ test('clearing the queue cancels an upload, a pending download and a delayed ret
         return newUpload.promise;
       },
     } as unknown as IHistoryAPI);
-    const replacement = await queue.addUploadTask('File-same');
+    const replacement = queue.enqueue('File-same', 'upload', 'File-same');
     await newStarted.promise;
     oldUpload.resolve();
     await jest.advanceTimersByTimeAsync(5000);
