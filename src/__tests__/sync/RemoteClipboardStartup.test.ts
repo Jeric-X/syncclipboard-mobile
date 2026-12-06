@@ -228,6 +228,42 @@ it('切服后已排队的旧轮询不能借用新客户端读取剪贴板', asyn
   expect(clientB.getClipboard).toHaveBeenCalledTimes(1);
 });
 
+it('无法创建客户端时报告错误，切换后端时不会遗留旧的轮询', async () => {
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    jest.mocked(getAPIClient).mockRejectedValue(new Error('Server URL is required'));
+    jest
+      .mocked(configService.getActiveServer)
+      .mockResolvedValue({ ...server, type: 'webdav', url: '' });
+    await task.start();
+    await flush();
+    expect(clipboardSyncState.setSyncError).toHaveBeenCalled();
+    jest.mocked(configService.getActiveServer).mockResolvedValue({ ...server, url: '' });
+    await task.onConfigChanged();
+    await flush();
+    expect(setTimer).not.toHaveBeenCalled();
+  } finally {
+    log.mockRestore();
+  }
+});
+
+it('退后台断开后忽略旧轮询客户端的初始化错误', async () => {
+  jest.mocked(configService.getActiveServer).mockResolvedValue({ ...server, type: 'webdav' });
+  let fail!: (error: Error) => void;
+  jest.mocked(getAPIClient).mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      })
+  );
+  await task.start();
+  await flush();
+  await task.onBackground();
+  fail(new Error('old client'));
+  await flush();
+  expect(clipboardSyncState.setSyncError).not.toHaveBeenCalled();
+});
+
 it('异步连接失败更新错误状态，不使任务启动失败', async () => {
   const log = jest.spyOn(console, 'error').mockImplementation(() => {});
   try {

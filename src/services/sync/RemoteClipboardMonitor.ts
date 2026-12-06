@@ -108,12 +108,25 @@ class RemoteClipboardMonitor {
       if (server.type === 'syncclipboard') {
         await this._connectSignalR(version);
       } else {
+        // 两个无效配置之间可能没有客户端替换通知，只为可用的客户端建立轮询。
+        await measureStartup('remote.getClient', () => getAPIClient());
+        if (version !== this.connectionVersion) {
+          return;
+        }
         this._startPolling(config?.remotePollingInterval);
       }
       if (version === this.connectionVersion) await this.refresh();
-    })().finally(() => {
-      if (this.connecting === operation) this.connecting = null;
-    });
+    })()
+      .catch((error) => {
+        if (version === this.connectionVersion) {
+          throw error;
+        }
+      })
+      .finally(() => {
+        if (this.connecting === operation) {
+          this.connecting = null;
+        }
+      });
     this.connecting = operation;
     return operation;
   }
