@@ -169,6 +169,7 @@ const en: DeepString<typeof zh> = {
 
   settings: {
     // Server config
+    generalSection: 'General',
     serverSection: 'Server Configuration',
     noServers: 'No servers configured',
     noServersHint: 'Tap the "Add" button in the top right to add your first server',
@@ -434,8 +435,6 @@ const en: DeepString<typeof zh> = {
     statusNone: 'No rule matched; no server will be used',
     statusIncomplete: 'Some network information is unavailable',
     statusManualOverride: 'Manually selected until the network changes',
-    summaryMatchedRule: 'Matched rule: {{rule}}',
-    summaryNoMatch: 'No rule matched',
     restoreAuto: 'Resume automatic selection',
     refresh: 'Detect again',
     behavior: 'No-match action',

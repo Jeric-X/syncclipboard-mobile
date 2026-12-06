@@ -57,7 +57,7 @@ export interface TaskStatusChangedCallback {
 }
 
 const DEFAULT_CONFIG: TransferQueueConfig = {
-  maxConcurrency: 3,
+  maxConcurrency: 10,
   maxConsecutiveFailures: 5,
   retryDelayMs: 3000,
 };
