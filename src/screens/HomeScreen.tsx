@@ -89,17 +89,6 @@ export function HomeScreen() {
     console.log(`[HomeScreen] ${logPrefix}Copy to local clipboard completed`);
   };
 
-  // 复制本地剪贴板内容（简单模式，直接设置到剪贴板）
-  const copyLocalToClipboard = async (content: ClipboardContent) => {
-    try {
-      await localClipboard.setClipboardContent(content);
-      showMessage(t('clipboard.copied'), 'success');
-    } catch (error) {
-      console.error('[HomeScreen] Failed to copy local content:', error);
-      showMessage(t('clipboard.copyFailed'), 'error');
-    }
-  };
-
   // 处理上传文件
   const handleUploadFile = useCallback(async () => {
     try {
@@ -373,7 +362,6 @@ export function HomeScreen() {
                 acting={uploadingClipboard}
                 actionProgress={uploadProgress}
                 onCancelAction={handleCancelClipboardUpload}
-                onCopy={copyLocalToClipboard}
                 onWordPick={setWordPickerText}
               />
 
@@ -421,7 +409,6 @@ export function HomeScreen() {
             <CurrentClipboardCard
               clipboard={currentContent}
               isRemote={false}
-              onCopy={copyLocalToClipboard}
               onWordPick={setWordPickerText}
             />
           </>
