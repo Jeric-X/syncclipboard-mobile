@@ -161,6 +161,7 @@ const zh = {
 
   settings: {
     // 服务器配置
+    generalSection: '通用',
     serverSection: '服务器配置',
     noServers: '还没有配置服务器',
     noServersHint: '点击右上角"添加"按钮添加第一个服务器',
@@ -417,8 +418,6 @@ const zh = {
     statusNone: '无规则匹配，不使用服务器',
     statusIncomplete: '部分网络信息不可用',
     statusManualOverride: '手动选择，网络变化后恢复自动选择',
-    summaryMatchedRule: '命中规则：{{rule}}',
-    summaryNoMatch: '不匹配任何规则',
     restoreAuto: '恢复自动选择',
     refresh: '重新检测',
     behavior: '无匹配动作',

@@ -11,7 +11,6 @@ import {
   Text,
   View,
   useWindowDimensions,
-  type LayoutRectangle,
   type ViewToken,
 } from 'react-native';
 import {
@@ -41,6 +40,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { fitRotatedImage, nearestQuarterTurn } from './historyImageRotation';
 import { hasImageAttachment, HistoryImage } from './HistoryImageTile';
+import type { PreviewSource } from './historyImagePreviewSource';
 import { ImagePreviewModal } from './ImagePreviewModal';
 import { StarIcon } from './StarIcon';
 import { MessageToast } from './MessageToast';
@@ -51,49 +51,6 @@ import { useTransferQueueStore } from '@/stores/transferQueueStore';
 import { getHistoryTransferQueue } from '@/services/history/HistoryTransferQueue';
 import { formatFileSize, getProfileId } from '@/utils';
 import { HistorySyncStatus, type HistoryItem } from '@/types/clipboard';
-
-/** 缩略图在窗口中的可见区域，以及裁切前图片容器的尺寸与中心。 */
-export interface PreviewSource extends LayoutRectangle {
-  imageWidth: number;
-  imageHeight: number;
-  centerX: number;
-  centerY: number;
-  radius: number;
-  resizeMode: 'contain' | 'cover';
-}
-
-/** 只用滚动区域内可见的缩略图部分作为进出预览的动画起点。 */
-export function measurePreviewSource(
-  image: Pick<View, 'getBoundingClientRect'> | null | undefined,
-  viewport: Pick<View, 'getBoundingClientRect'> | null | undefined,
-  radius: number,
-  resizeMode: PreviewSource['resizeMode']
-): PreviewSource | null {
-  const rect = image?.getBoundingClientRect();
-  const bounds = viewport?.getBoundingClientRect();
-  if (!rect || !bounds) {
-    return null;
-  }
-  const x = Math.max(rect.left, bounds.left);
-  const y = Math.max(rect.top, bounds.top);
-  const width = Math.min(rect.right, bounds.right) - x;
-  const height = Math.min(rect.bottom, bounds.bottom) - y;
-  if (width <= 0 || height <= 0) {
-    return null;
-  }
-  return {
-    x,
-    y,
-    width,
-    height,
-    radius,
-    resizeMode,
-    imageWidth: rect.width,
-    imageHeight: rect.height,
-    centerX: rect.x + rect.width / 2,
-    centerY: rect.y + rect.height / 2,
-  };
-}
 
 type ItemAction = (item: HistoryItem) => void;
 interface Props {

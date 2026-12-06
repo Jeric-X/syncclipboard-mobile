@@ -15,7 +15,8 @@ import { useLocalClipboardStore } from '@/stores/localClipboardStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useClipboardSyncServiceStore } from '@/serviceState/ClipboardSyncState';
 import { ClipboardContent } from '@/types/clipboard';
-import { HistoryImageViewer, measurePreviewSource } from '@/components/HistoryImageViewer';
+import { HistoryImageViewer } from '@/components/HistoryImageViewer';
+import { measurePreviewSource } from '@/components/historyImagePreviewSource';
 import { clipboardContentToItem } from '@/utils/clipboard/convert';
 import {
   CurrentClipboardCard,

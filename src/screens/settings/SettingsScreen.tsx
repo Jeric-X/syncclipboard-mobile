@@ -3,15 +3,17 @@
  * 各模块自行管理设置状态、权限检查和操作弹窗。
  */
 import { MessageToast } from '@/components';
-import { SettingItem } from '@/components/settings';
+import { SettingItem, SettingsSection, ThemedSwitch } from '@/components/settings';
 import { useMessageToast } from '@/hooks/useMessageToast';
+import { useNetworkAutoSwitch } from '@/hooks/useNetworkAutoSwitch';
 import { useTheme } from '@/hooks/useTheme';
 import type { SettingsDetailSection, SettingsStackParamList } from '@/navigation/types';
+import { networkAutoSwitchService } from '@/services/NetworkAutoSwitchService';
 import { useSettingsStore } from '@/stores';
 import type { StackScreenProps } from '@react-navigation/stack';
 import React, { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { ChevronRight } from 'react-native-feather';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AboutSettings } from './AboutSettings';
@@ -40,7 +42,7 @@ export const SettingsScreen = ({ navigation, route }: Props) => {
   const isMainPage = route.name === 'SettingsMain';
   const { theme } = useTheme();
   const { t } = useTranslation();
-  const { isLoaded, loadConfig } = useSettingsStore();
+  const { config, isLoaded, loadConfig } = useSettingsStore();
   const { message, showMessage, handleMessageShown } = useMessageToast();
 
   useEffect(() => {
@@ -56,26 +58,23 @@ export const SettingsScreen = ({ navigation, route }: Props) => {
         {isMainPage && (
           <>
             <ServerSettings showMessage={showMessage} />
-            <View
-              style={[
-                styles.detailMenu,
-                { backgroundColor: theme.colors.surface, borderColor: theme.colors.divider },
-              ]}
-            >
+            <SettingsSection title={t('settings.generalSection')}>
+              {!!config?.servers.length && (
+                <NetworkAutoSwitchItem onPress={() => navigation.navigate('NetworkAutoSwitch')} />
+              )}
               {detailSections
                 .filter((item) => !item.androidOnly || Platform.OS === 'android')
-                .map((item, index, items) => (
+                .map((item) => (
                   <SettingItem
                     key={item.section}
                     label={t(`settings.${item.section}`)}
-                    showBorder={index < items.length - 1}
                     pressFeedback="highlight"
                     onPress={() => navigation.navigate('SettingsDetail', { section: item.section })}
                   >
                     <ChevronRight color={theme.colors.textSecondary} width={20} height={20} />
                   </SettingItem>
                 ))}
-            </View>
+            </SettingsSection>
             <ShortcutSettings showMessage={showMessage} />
             <AppearanceSettings showMessage={showMessage} />
             <AboutSettings showMessage={showMessage} />
@@ -96,14 +95,53 @@ export const SettingsScreen = ({ navigation, route }: Props) => {
   );
 };
 
+/** 一级设置菜单中的自动切换入口。 */
+function NetworkAutoSwitchItem({ onPress }: { onPress: () => void }) {
+  const { theme } = useTheme();
+  const { t } = useTranslation();
+  const { config, updateNetworkAutoSwitch } = useSettingsStore();
+  const autoSwitchRuntime = useNetworkAutoSwitch();
+  const handleNetworkAutoSwitchToggle = (enabled: boolean) => {
+    if (enabled && !config?.servers.length) {
+      Alert.alert(t('networkAutoSwitch.title'), t('networkAutoSwitch.needServer'), [
+        { text: t('common.confirm') },
+      ]);
+      return;
+    }
+    void updateNetworkAutoSwitch({ enabled });
+  };
+  return (
+    <SettingItem
+      label={t('networkAutoSwitch.title')}
+      descriptionLink={
+        config?.networkAutoSwitch.enabled && autoSwitchRuntime.manualOverride
+          ? {
+              text: t('networkAutoSwitch.restoreAuto'),
+              onPress: () => void networkAutoSwitchService.clearManualOverride(),
+            }
+          : undefined
+      }
+      pressFeedback="highlight"
+      onPress={onPress}
+    >
+      <View style={styles.autoSwitchControls}>
+        <ThemedSwitch
+          testID="settings-network-auto-switch"
+          value={config?.networkAutoSwitch.enabled ?? false}
+          onValueChange={handleNetworkAutoSwitchToggle}
+        />
+        <ChevronRight color={theme.colors.textSecondary} width={20} height={20} />
+      </View>
+    </SettingItem>
+  );
+}
+
 const styles = StyleSheet.create({
   container: { flex: 1 },
   content: { paddingBottom: 40 },
-  detailMenu: {
-    marginTop: 20,
-    marginHorizontal: 16,
-    borderRadius: 12,
-    borderWidth: 1,
-    overflow: 'hidden',
+  autoSwitchControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
 });

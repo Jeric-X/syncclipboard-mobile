@@ -3,9 +3,13 @@
  */
 
 import React from 'react';
-import { Animated } from 'react-native';
+import { Animated, Platform } from 'react-native';
 import { NavigationContainer, DefaultTheme, DarkTheme } from '@react-navigation/native';
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import {
+  BottomTabBar,
+  createBottomTabNavigator,
+  type BottomTabBarProps,
+} from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from 'react-i18next';
@@ -20,6 +24,10 @@ import type { SettingsStackParamList } from './types';
 
 const Tab = createBottomTabNavigator();
 const SettingsStack = createStackNavigator<SettingsStackParamList>();
+
+function renderIOSTabBar({ insets, ...props }: BottomTabBarProps) {
+  return <BottomTabBar {...props} insets={{ ...insets, bottom: Math.min(insets.bottom, 20) }} />;
+}
 
 /** 仅做水平位移，页面和遮罩透明度始终保持不变。 */
 const forHorizontalSlide: StackCardStyleInterpolator = ({ current, inverted, layouts }) => ({
@@ -116,6 +124,7 @@ export const AppNavigator = () => {
   return (
     <NavigationContainer theme={navigationTheme}>
       <Tab.Navigator
+        tabBar={Platform.OS === 'ios' ? renderIOSTabBar : undefined}
         screenOptions={({ route }) => ({
           headerStyle: {
             backgroundColor: theme.colors.surface,

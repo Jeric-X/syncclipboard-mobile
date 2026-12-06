@@ -2,37 +2,47 @@ import React from 'react';
 // @ts-expect-error React Native 的 Jest 依赖提供 renderer，但未附带类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
 import { Platform } from 'react-native';
-import { SettingsScreen } from '../screens/settings/SettingsScreen';
-import type { SettingsDetailSection } from '../navigation/types';
+import { SettingsScreen } from '@/screens/settings/SettingsScreen';
+import type { SettingsDetailSection } from '@/navigation/types';
 
-jest.mock('../components', () => ({ MessageToast: 'MessageToast' }));
-jest.mock('../components/settings', () => ({ SettingItem: 'SettingItem' }));
+jest.mock('@/components', () => ({ MessageToast: 'MessageToast' }));
+jest.mock('@/components/settings', () => ({
+  SettingItem: 'SettingItem',
+  SettingsSection: 'SettingsSection',
+  ThemedSwitch: 'ThemedSwitch',
+}));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView' }));
 jest.mock('react-native-feather', () => ({ ChevronRight: 'ChevronRight' }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-jest.mock('../hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } }) }));
-jest.mock('../stores', () => ({
-  useSettingsStore: () => ({ isLoaded: true, loadConfig: jest.fn() }),
+jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } }) }));
+jest.mock('@/stores', () => ({
+  useSettingsStore: () => ({ isLoaded: true, loadConfig: jest.fn(), config: mockConfig }),
 }));
-jest.mock('../screens/settings/ServerSettings', () => ({ ServerSettings: 'ServerSettings' }));
-jest.mock('../screens/settings/SyncAndHistorySettings', () => ({
+jest.mock('@/services/NetworkAutoSwitchService', () => ({ networkAutoSwitchService: {} }));
+jest.mock('@/hooks/useNetworkAutoSwitch', () => ({
+  useNetworkAutoSwitch: () => ({ manualOverride: false }),
+}));
+jest.mock('@/screens/settings/ServerSettings', () => ({ ServerSettings: 'ServerSettings' }));
+jest.mock('@/screens/settings/SyncAndHistorySettings', () => ({
   SyncAndHistorySettings: 'SyncAndHistorySettings',
 }));
-jest.mock('../screens/settings/BackgroundSettings', () => ({
+jest.mock('@/screens/settings/BackgroundSettings', () => ({
   BackgroundSettings: 'BackgroundSettings',
 }));
-jest.mock('../screens/settings/PermissionsSettings', () => ({
+jest.mock('@/screens/settings/PermissionsSettings', () => ({
   PermissionsSettings: 'PermissionsSettings',
 }));
-jest.mock('../screens/settings/StorageSettings', () => ({ StorageSettings: 'StorageSettings' }));
-jest.mock('../screens/settings/LogsAndDebugSettings', () => ({
+jest.mock('@/screens/settings/StorageSettings', () => ({ StorageSettings: 'StorageSettings' }));
+jest.mock('@/screens/settings/LogsAndDebugSettings', () => ({
   LogsAndDebugSettings: 'LogsAndDebugSettings',
 }));
-jest.mock('../screens/settings/ShortcutSettings', () => ({ ShortcutSettings: 'ShortcutSettings' }));
-jest.mock('../screens/settings/AppearanceSettings', () => ({
+jest.mock('@/screens/settings/ShortcutSettings', () => ({ ShortcutSettings: 'ShortcutSettings' }));
+jest.mock('@/screens/settings/AppearanceSettings', () => ({
   AppearanceSettings: 'AppearanceSettings',
 }));
-jest.mock('../screens/settings/AboutSettings', () => ({ AboutSettings: 'AboutSettings' }));
+jest.mock('@/screens/settings/AboutSettings', () => ({ AboutSettings: 'AboutSettings' }));
+
+let mockConfig: { servers: { id: string }[]; networkAutoSwitch: { enabled: boolean } } | undefined;
 
 const details: [SettingsDetailSection, string][] = [
   ['syncAndHistorySection', 'SyncAndHistorySettings'],
@@ -60,6 +70,7 @@ function screen(section?: SettingsDetailSection) {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockConfig = undefined;
   previousPlatform = Platform.OS;
   Platform.OS = 'android';
   previousActEnvironment = testGlobal.IS_REACT_ACT_ENVIRONMENT;
@@ -87,6 +98,7 @@ it('一级页面只挂载常用模块，入口位于服务器之后并跳转到�
   }
   const content = root.toJSON().children[0].children[0].children;
   expect(content[0].type).toBe('ServerSettings');
+  expect(content[1].props.title).toBe('settings.generalSection');
   expect(content[1].children[0].props.label).toBe('settings.syncAndHistorySection');
 });
 
@@ -126,4 +138,17 @@ it('iOS 不显示后台任务和 Android 权限入口', async () => {
     'settings.storageSection',
     'settings.logsAndDebugSection',
   ]);
+});
+
+it('配置服务器后，自动切换入口位于同步和历史记录之前并打开对应页面', async () => {
+  mockConfig = { servers: [{ id: 'test' }], networkAutoSwitch: { enabled: true } };
+  await act(async () => {
+    root = TestRenderer.create(screen());
+  });
+  const [autoSwitch, sync] = root.root.findAllByType('SettingItem');
+  expect(autoSwitch.props.label).toBe('networkAutoSwitch.title');
+  expect(sync.props.label).toBe('settings.syncAndHistorySection');
+  expect(autoSwitch.findByType('ThemedSwitch').props.value).toBe(true);
+  await act(async () => autoSwitch.props.onPress());
+  expect(navigate).toHaveBeenCalledWith('NetworkAutoSwitch');
 });

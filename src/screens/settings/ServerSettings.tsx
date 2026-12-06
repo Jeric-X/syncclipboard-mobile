@@ -1,39 +1,23 @@
 import { ServerConfigModal, ServerListItem } from '@/components';
-import { SettingItem, ThemedSwitch } from '@/components/settings';
-import { useNetworkAutoSwitch } from '@/hooks/useNetworkAutoSwitch';
 import { useTheme } from '@/hooks/useTheme';
-import type { SettingsStackParamList } from '@/navigation/types';
 import { getHistorySyncService } from '@/services/history/HistorySyncService';
 import { networkAutoSwitchService } from '@/services/NetworkAutoSwitchService';
 import { useSettingsStore } from '@/stores';
 import { ServerConfig } from '@/types/api';
-import { getNetworkAutoSwitchDescription } from '@/utils/networkAutoSwitch';
-import { useNavigation } from '@react-navigation/native';
-import type { StackNavigationProp } from '@react-navigation/stack';
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { ChevronDown, ChevronRight, ChevronUp, Plus } from 'react-native-feather';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ChevronDown, ChevronUp, Plus } from 'react-native-feather';
 import type { SettingsModuleProps } from './types';
 
-/** 服务器列表、编辑弹窗和网络自动切换入口。 */
+/** 服务器列表和编辑弹窗。 */
 export const ServerSettings = ({ showMessage }: SettingsModuleProps) => {
-  const navigation = useNavigation<StackNavigationProp<SettingsStackParamList>>();
   const { theme } = useTheme();
 
   const { t } = useTranslation();
 
-  const autoSwitchRuntime = useNetworkAutoSwitch();
-
-  const {
-    config,
-    addServer,
-    updateServer,
-    deleteServer,
-    setActiveServer,
-    updateModule,
-    updateNetworkAutoSwitch,
-  } = useSettingsStore();
+  const { config, addServer, updateServer, deleteServer, setActiveServer, updateModule } =
+    useSettingsStore();
 
   const [showServerModal, setShowServerModal] = useState(false);
 
@@ -118,15 +102,6 @@ export const ServerSettings = ({ showMessage }: SettingsModuleProps) => {
     }
   };
 
-  const handleNetworkAutoSwitchToggle = (enabled: boolean) => {
-    if (enabled && servers.length === 0) {
-      Alert.alert(t('networkAutoSwitch.title'), t('networkAutoSwitch.needServer'), [
-        { text: t('common.confirm') },
-      ]);
-      return;
-    }
-    void updateNetworkAutoSwitch({ enabled });
-  };
   return (
     <>
       <View style={styles.section}>
@@ -179,56 +154,22 @@ export const ServerSettings = ({ showMessage }: SettingsModuleProps) => {
             />
           )
         ) : (
-          servers.map((server, index) => (
-            <ServerListItem
-              key={server.id ?? index}
-              config={server}
-              isActive={index === activeServerIndex}
-              onPress={() => handleSetActiveServer(index)}
-              onEdit={() => handleEditServer(index)}
-              onDelete={() => handleDeleteServer(index)}
-              affectedRuleCount={
-                config?.networkAutoSwitch.rules.filter((rule) => rule.targetServerId === server.id)
-                  .length
-              }
-            />
-          ))
-        )}
-        {servers.length > 0 && (
-          <View
-            style={[
-              styles.autoSwitchCard,
-              { backgroundColor: theme.colors.surface, borderColor: theme.colors.divider },
-            ]}
-          >
-            <SettingItem
-              label={t('networkAutoSwitch.title')}
-              description={
-                config?.networkAutoSwitch.enabled
-                  ? getNetworkAutoSwitchDescription(true, autoSwitchRuntime, t)
-                  : undefined
-              }
-              descriptionLink={
-                config?.networkAutoSwitch.enabled && autoSwitchRuntime.manualOverride
-                  ? {
-                      text: t('networkAutoSwitch.restoreAuto'),
-                      onPress: () => void networkAutoSwitchService.clearManualOverride(),
-                    }
-                  : undefined
-              }
-              showBorder={false}
-              pressFeedback="highlight"
-              onPress={() => navigation.navigate('NetworkAutoSwitch')}
-            >
-              <View style={styles.autoSwitchControls}>
-                <ThemedSwitch
-                  testID="settings-network-auto-switch"
-                  value={config?.networkAutoSwitch.enabled ?? false}
-                  onValueChange={handleNetworkAutoSwitchToggle}
-                />
-                <ChevronRight color={theme.colors.textSecondary} width={20} height={20} />
-              </View>
-            </SettingItem>
+          <View style={styles.serverList}>
+            {servers.map((server, index) => (
+              <ServerListItem
+                key={server.id ?? index}
+                config={server}
+                isActive={index === activeServerIndex}
+                onPress={() => handleSetActiveServer(index)}
+                onEdit={() => handleEditServer(index)}
+                onDelete={() => handleDeleteServer(index)}
+                affectedRuleCount={
+                  config?.networkAutoSwitch.rules.filter(
+                    (rule) => rule.targetServerId === server.id
+                  ).length
+                }
+              />
+            ))}
           </View>
         )}
       </View>
@@ -277,6 +218,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  serverList: { gap: 12 },
   emptyCard: {
     marginHorizontal: 16,
     borderRadius: 12,
@@ -291,17 +233,5 @@ const styles = StyleSheet.create({
   emptyHint: {
     fontSize: 14,
     textAlign: 'center',
-  },
-  autoSwitchControls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  autoSwitchCard: {
-    marginHorizontal: 16,
-    marginBottom: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    overflow: 'hidden',
   },
 });

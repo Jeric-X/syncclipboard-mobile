@@ -34,11 +34,8 @@ import { useTransferQueueStore } from '@/stores/transferQueueStore';
 import { useHistoryDisplaySettings } from '@/hooks/useHistoryDisplaySettings';
 import { HistoryItem, ClipboardContent, createHistoryItem } from '@/types/clipboard';
 import { HistoryFilter } from '@/types/storage';
-import {
-  HistoryImageViewer,
-  measurePreviewSource,
-  type PreviewSource,
-} from '@/components/HistoryImageViewer';
+import { HistoryImageViewer } from '@/components/HistoryImageViewer';
+import { measurePreviewSource, type PreviewSource } from '@/components/historyImagePreviewSource';
 import { HistoryImageGrid, type HistoryGridScrollRef } from '@/components/HistoryImageGrid';
 import { HistoryListItem } from '@/components/HistoryListItem';
 import { MessageToast } from '@/components/MessageToast';
