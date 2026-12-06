@@ -39,7 +39,7 @@ interface CurrentClipboardCardProps {
   acting?: boolean;
   actionProgress?: DownloadProgress | null;
   onCancelAction?: () => void;
-  onCopy: (content: ClipboardContent) => Promise<void>;
+  onCopy?: (content: ClipboardContent) => Promise<void>;
   onWordPick?: (text: string) => void;
 }
 
@@ -208,7 +208,11 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
     return false;
   };
 
-  const showActionButton = isRemote ? !!(onAction && needsFileDownload()) : !!onAction;
+  const needsDownload = needsFileDownload();
+  const showActionButton = !!onAction && (!isRemote || needsDownload);
+  const canCopyText = clipboard.type === 'Text' && !needsDownload;
+  const canCopyImage = clipboard.type === 'Image' && !!clipboard.fileUri;
+  const canCopy = isRemote && (canCopyText || canCopyImage);
 
   // 可以"打开"的非文本类型（有 fileUri）- Group类型不支持打开
   const canOpenFile =
@@ -448,26 +452,6 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
           </TouchableOpacity>
         )}
 
-        {/* 远程 Text 类型：只有在不需要下载时才显示复制按钮 */}
-        {isRemote && clipboard.type === 'Text' && !showActionButton && (
-          <TouchableOpacity
-            style={[
-              styles.actionButton,
-              styles.actionButtonLast,
-              { backgroundColor: theme.colors.primary },
-            ]}
-            onPress={() => onCopy(clipboard)}
-          >
-            <Text
-              style={[styles.actionButtonText, { color: theme.colors.white }]}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-            >
-              {t('common.copy')}
-            </Text>
-          </TouchableOpacity>
-        )}
-
         {/* 非文本且有文件：打开按钮 */}
         {canOpenFile && (
           <TouchableOpacity
@@ -519,6 +503,25 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
                 : isSaving
                   ? t('clipboard.saving')
                   : t('clipboard.save')}
+            </Text>
+          </TouchableOpacity>
+        )}
+
+        {canCopy && onCopy && (
+          <TouchableOpacity
+            style={[
+              styles.actionButton,
+              styles.actionButtonLast,
+              { backgroundColor: theme.colors.primary },
+            ]}
+            onPress={() => onCopy(clipboard)}
+          >
+            <Text
+              style={[styles.actionButtonText, { color: theme.colors.white }]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+            >
+              {t('common.copy')}
             </Text>
           </TouchableOpacity>
         )}
