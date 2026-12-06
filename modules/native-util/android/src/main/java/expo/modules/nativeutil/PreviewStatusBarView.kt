@@ -20,14 +20,22 @@ class PreviewStatusBarView(context: Context, appContext: AppContext) : ExpoView(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        post { if (isAttachedToWindow) applyVisibility() }
+        post {
+            if (isAttachedToWindow) {
+                applyVisibility()
+            }
+        }
     }
 
     @Suppress("DEPRECATION")
     private fun applyVisibility() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val bars = WindowInsets.Type.statusBars()
-            if (hidden) windowInsetsController?.hide(bars) else windowInsetsController?.show(bars)
+            if (hidden) {
+                windowInsetsController?.hide(bars)
+            } else {
+                windowInsetsController?.show(bars)
+            }
         } else {
             val root = rootView
             val flags = root.systemUiVisibility
