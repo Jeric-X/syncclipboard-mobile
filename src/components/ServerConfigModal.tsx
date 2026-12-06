@@ -15,8 +15,8 @@ import {
   KeyboardAvoidingView,
   Platform,
   Alert,
-  Switch,
 } from 'react-native';
+import { ThemedSwitch } from './settings/ThemedSwitch';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from 'react-i18next';
@@ -564,14 +564,7 @@ export const ServerConfigModal: React.FC<ServerConfigModalProps> = ({
                       <Text style={[styles.inputLabel, { color: theme.colors.text }]}>
                         {t('server.forcePathStyle')}
                       </Text>
-                      <Switch
-                        value={forcePathStyle}
-                        onValueChange={setForcePathStyle}
-                        trackColor={{ false: theme.colors.divider, true: theme.colors.primary }}
-                        thumbColor={
-                          forcePathStyle ? theme.colors.surface : theme.colors.textTertiary
-                        }
-                      />
+                      <ThemedSwitch value={forcePathStyle} onValueChange={setForcePathStyle} />
                     </View>
                     <Text style={[styles.hintText, { color: theme.colors.textTertiary }]}>
                       {t('server.forcePathStyleHint')}

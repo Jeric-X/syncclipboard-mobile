@@ -16,6 +16,7 @@ import {
   Dimensions,
   Easing,
   BackHandler,
+  Platform,
   Switch,
 } from 'react-native';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
@@ -78,6 +79,7 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
   const { theme } = useTheme();
   const { t } = useTranslation();
   const [splitAll, setSplitAll] = useState(false);
+  const androidThumbColor = splitAll ? theme.colors.primary : theme.colors.surface;
   const tokens = useMemo(
     () => (splitAll ? tokenizeByChar(text) : tokenize(text)),
     [text, splitAll]
@@ -243,7 +245,7 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
                 false: theme.colors.border,
                 true: theme.colors.primary + '80',
               }}
-              thumbColor={splitAll ? theme.colors.primary : theme.colors.surface}
+              thumbColor={Platform.OS === 'android' ? androidThumbColor : undefined}
               style={styles.switchStyle}
             />
             <TouchableOpacity onPress={close} style={styles.closeButton}>
