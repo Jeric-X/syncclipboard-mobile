@@ -16,6 +16,7 @@ import type { ClipboardContent } from '../../types/clipboard';
 import { clipboardMonitor } from '../clipboard/ClipboardMonitor';
 import { localClipboard } from '../clipboard/LocalClipboard';
 import { clipboardSyncState } from './SyncState';
+import { subscribeActiveClientChange } from '../ClientFactory';
 import { configService } from '../ConfigService';
 import type { AppConfig } from '../../types/storage';
 import { remoteClipboardMonitor } from './RemoteClipboardMonitor';
@@ -32,10 +33,12 @@ class ClipboardSyncService {
   private _isStarted = false;
   private _bgUploadEnabled = false;
   private _bgDownloadEnabled = false;
-  private _activeServerKey: string | null = null;
   private readonly _cleanups: Array<() => void> = [];
 
-  private constructor() {}
+  private constructor() {
+    // 同步服务暂停时，在途的远端处理仍可能继续；真实切服始终使其失效。
+    subscribeActiveClientChange(() => getClipboardChangedHandler().resetLastRemoteProfileHash());
+  }
 
   static getInstance(): ClipboardSyncService {
     if (!ClipboardSyncService.instance) {
@@ -76,13 +79,6 @@ class ClipboardSyncService {
   private _applyConfig(cfg: AppConfig | null): void {
     this._bgUploadEnabled = !!cfg?.enableBackgroundUpload;
     this._bgDownloadEnabled = !!cfg?.enableBackgroundDownload;
-
-    const activeServer = cfg?.servers?.[cfg.activeServerIndex] ?? null;
-    const newServerKey = activeServer ? JSON.stringify(activeServer) : null;
-    if (newServerKey !== this._activeServerKey) {
-      this._activeServerKey = newServerKey;
-      getClipboardChangedHandler().resetLastRemoteProfileHash();
-    }
   }
 
   clearSyncError(): void {

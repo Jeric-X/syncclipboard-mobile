@@ -55,6 +55,34 @@ afterEach(async () => {
   await task.stop();
 });
 
+it('无服务器启动后保持运行，选中服务器时建立监听', async () => {
+  jest.mocked(configService.getActiveServer).mockResolvedValue(null);
+  await task.start();
+  expect(task.isRunning()).toBe(true);
+  expect(clipboardSyncState.setRemoteContent).toHaveBeenCalledWith(null);
+  expect(client.connectSignalR).not.toHaveBeenCalled();
+
+  jest.mocked(configService.getActiveServer).mockResolvedValue(server);
+  jest.mocked(subscribeActiveClientChange).mock.calls[0][0](await getAPIClient());
+  await task.onConfigChanged();
+  await flush();
+  expect(task.isRunning()).toBe(true);
+  expect(client.connectSignalR).toHaveBeenCalledTimes(1);
+});
+
+it('取消选择服务器时移除监听并清空卡片，任务保持运行', async () => {
+  await task.start();
+  await flush();
+  expect(remoteClipboardMonitor.isConnected()).toBe(true);
+
+  jest.mocked(configService.getActiveServer).mockResolvedValue(null);
+  jest.mocked(subscribeActiveClientChange).mock.calls[0][0](null);
+  expect(remoteClipboardMonitor.isConnected()).toBe(false);
+  await task.onConfigChanged();
+  expect(clipboardSyncState.setRemoteContent).toHaveBeenCalledWith(null);
+  expect(task.isRunning()).toBe(true);
+});
+
 it('远程拉取未完成时启动和前台恢复立即完成，重复入口共用一次请求', async () => {
   let complete!: () => void;
   getClipboard.mockImplementation(
