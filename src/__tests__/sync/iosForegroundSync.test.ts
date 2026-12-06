@@ -9,7 +9,7 @@ import {
 } from '@/services/history/HistorySyncService';
 import { remoteClipboardMonitor } from '@/services/sync/RemoteClipboardMonitor';
 import { configService } from '@/services/ConfigService';
-import { getAPIClient } from '@/services/ClientFactory';
+import { getAPIClient, type subscribeActiveClientChange } from '@/services/ClientFactory';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { getClipboardChangedHandler } from '@/services/sync/ClipboardChangedHandler';
 import { DEFAULT_APP_CONFIG } from '@/types/storage';
@@ -22,7 +22,13 @@ jest.mock('react-native', () => ({
 jest.mock('@/services/ConfigService', () => ({
   configService: { getConfig: jest.fn(), getActiveServer: jest.fn(), subscribe: jest.fn() },
 }));
-jest.mock('@/services/ClientFactory', () => ({ getAPIClient: jest.fn() }));
+jest.mock('@/services/ClientFactory', () => ({
+  getAPIClient: jest.fn(),
+  subscribeActiveClientChange: (listener: Parameters<typeof subscribeActiveClientChange>[0]) => {
+    mockClientListeners.add(listener);
+    return () => mockClientListeners.delete(listener);
+  },
+}));
 jest.mock('@/services/clipboard/LocalClipboard', () => ({
   localClipboard: {
     getClipboardContent: jest.fn(),
@@ -71,6 +77,7 @@ jest.mock('@/services/sync/historyTransferQueueChangedHandler', () => ({
   createTransferQueueChangedHandler: jest.fn(),
 }));
 
+const mockClientListeners = new Set<Parameters<typeof subscribeActiveClientChange>[0]>();
 const onAppState = jest.mocked(AppState.addEventListener).mock.calls[0][1];
 const [onCopy] = jest.mocked(localClipboard.registerCopyLifecycleCallbacks).mock.calls[0];
 function setAppState(state: AppStateStatus) {
@@ -142,4 +149,25 @@ it('iOS 历史任务启动和停止服务，配置刷新无需由任务转发', 
   expect(getHistorySyncService().ensureInitialized).toHaveBeenCalledTimes(1);
   await longRunningTaskManager.stopAll();
   expect(resetHistorySyncService).toHaveBeenCalled();
+});
+
+it('重命名服务器时保留远端处理，客户端被替换时立即取消旧处理', async () => {
+  const config = { ...DEFAULT_APP_CONFIG, servers: [server], activeServerIndex: 0 };
+  jest.mocked(configService.getConfig).mockResolvedValue(config);
+  await longRunningTaskManager.startAll();
+  await drain();
+  const reset = jest.mocked(getClipboardChangedHandler().resetLastRemoteProfileHash);
+  reset.mockClear();
+
+  jest.mocked(configService.getConfig).mockResolvedValue({
+    ...config,
+    servers: [{ ...server, name: 'Home' }],
+  });
+  await longRunningTaskManager.refresh(true);
+  expect(reset).not.toHaveBeenCalled();
+
+  for (const listener of mockClientListeners) {
+    listener(null);
+  }
+  expect(reset).toHaveBeenCalledTimes(1);
 });
