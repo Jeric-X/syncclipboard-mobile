@@ -1,0 +1,119 @@
+import React, { useState } from 'react';
+import { Image, Pressable, StyleSheet, View, type ImageProps } from 'react-native';
+import { File } from 'expo-file-system';
+import { Ionicons } from '@expo/vector-icons';
+import { useTranslation } from 'react-i18next';
+import { useTheme } from '@/hooks/useTheme';
+import type { HistoryItem } from '@/types/clipboard';
+
+/** 仅在预览解码失败时检查附件，保留本地文件的分享和传输操作。 */
+export function hasImageAttachment(item: HistoryItem): boolean {
+  if (!item.fileUri) {
+    return false;
+  }
+  return new File(item.fileUri).exists;
+}
+
+/** 网格裁切为方形，全屏预览保留图片比例。 */
+export function HistoryImage({
+  item,
+  fullSize = false,
+  onLoad,
+  onError,
+}: {
+  item: HistoryItem;
+  fullSize?: boolean;
+  onLoad?: ImageProps['onLoad'];
+  onError?: (item: HistoryItem) => void;
+}) {
+  const [failedItem, setFailedItem] = useState<HistoryItem>();
+  const {
+    theme: { colors },
+  } = useTheme();
+  const { t } = useTranslation();
+  const label = item.dataName || item.text || t('common.typeImage');
+  if (item.fileUri && item !== failedItem) {
+    return (
+      <Image
+        accessible={fullSize}
+        accessibilityLabel={label}
+        style={StyleSheet.absoluteFill}
+        source={{ uri: item.fileUri }}
+        onLoad={onLoad}
+        resizeMethod={fullSize ? 'resize' : 'auto'}
+        resizeMode={fullSize ? 'contain' : 'cover'}
+        onError={() => {
+          setFailedItem(item);
+          onError?.(item);
+        }}
+      />
+    );
+  }
+  return (
+    <Ionicons
+      name="image-outline"
+      size={fullSize ? 40 : 24}
+      color={fullSize ? colors.textTertiary : colors.textSecondary}
+    />
+  );
+}
+
+interface TileProps {
+  previewRef?: React.Ref<View>;
+  item: HistoryItem;
+  selecting: boolean;
+  selected: boolean;
+  onPress: () => void;
+  onLongPress: () => void;
+}
+
+/** 可选择、可打开预览的历史图片缩略图。 */
+export function HistoryImageTile({
+  previewRef,
+  item,
+  selecting,
+  selected,
+  onPress,
+  onLongPress,
+}: TileProps) {
+  const {
+    theme: { colors },
+  } = useTheme();
+  const { t } = useTranslation();
+  return (
+    <View style={styles.cell}>
+      <Pressable
+        ref={previewRef}
+        style={[styles.tile, { backgroundColor: colors.imagePlaceholder }]}
+        accessibilityRole="button"
+        accessibilityLabel={item.dataName || item.text || t('common.typeImage')}
+        accessibilityState={{ selected }}
+        onPress={onPress}
+        onLongPress={onLongPress}
+      >
+        <HistoryImage item={item} />
+        {selecting && (
+          <View style={[styles.selection, { backgroundColor: colors.surface }]}>
+            <Ionicons
+              name={selected ? 'checkmark-circle' : 'ellipse-outline'}
+              size={22}
+              color={selected ? colors.primary : colors.textSecondary}
+            />
+          </View>
+        )}
+      </Pressable>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  cell: { width: '100%', aspectRatio: 1, padding: 2 },
+  tile: {
+    flex: 1,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 4,
+  },
+  selection: { position: 'absolute', right: 4, top: 4, borderRadius: 12 },
+});

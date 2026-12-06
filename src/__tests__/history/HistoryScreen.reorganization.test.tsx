@@ -71,6 +71,8 @@ jest.mock('@expo/vector-icons/Ionicons', () => 'Ionicons');
 jest.mock('expo-document-picker', () => ({}));
 jest.mock('expo-image-picker', () => ({}));
 jest.mock('expo-file-system/legacy', () => ({}));
+jest.mock('@/components/HistoryImageViewer', () => ({}));
+jest.mock('@/components/HistoryImageGrid', () => ({}));
 jest.mock('@/components/HistoryListItem', () => ({}));
 jest.mock('@/components/TransferQueueModal', () => ({ TransferQueueModal: () => null }));
 jest.mock('@/components/MessageToast', () => ({ MessageToast: () => null }));

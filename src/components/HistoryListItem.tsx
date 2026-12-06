@@ -7,6 +7,7 @@ import React, { useState, forwardRef, useMemo, useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, Pressable, Image, TouchableOpacity, Linking } from 'react-native';
 import { Copy, Download, Share, Link2, Scissors } from 'react-native-feather';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { hasImageAttachment, HistoryImageTile } from './HistoryImageTile';
 import { StarIcon } from './StarIcon';
 import { ClipboardTypeIcon } from './ClipboardTypeIcon';
 import { useTheme } from '@/hooks/useTheme';
@@ -34,6 +35,9 @@ interface HistoryListItemProps {
   onDownload?: (item: HistoryItem) => void;
   onUpload?: (item: HistoryItem) => void;
   onWordPick?: (text: string) => void;
+  previewRef?: React.Ref<View>;
+  onPreviewImage?: (item: HistoryItem) => void;
+  thumbnail?: boolean;
   showFullImage?: boolean;
   showDebugInfo?: boolean;
   enableHistorySync?: boolean;
@@ -62,6 +66,9 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
       onDownload,
       onUpload,
       onWordPick,
+      previewRef,
+      onPreviewImage,
+      thumbnail = false,
       showFullImage = false,
       showDebugInfo = false,
       enableHistorySync = true,
@@ -77,6 +84,10 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
     const { theme } = useTheme();
     const { t } = useTranslation();
     const tasks = useTransferQueueStore((state) => state.tasks);
+    const [failedImage, setFailedImage] = useState<{ item: HistoryItem; missing: boolean }>();
+    const imageAvailable = !!item.fileUri && failedImage?.item !== item;
+    const hasAttachment = !!item.fileUri && !(failedImage?.item === item && failedImage.missing);
+    const handlePreviewError = () => setFailedImage({ item, missing: !hasImageAttachment(item) });
     const localFileReady = isLocalFileReady(item);
 
     // 响应式读取自动下载设置，变化时触发 effect 重新执行
@@ -136,6 +147,8 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
     const bytesTransferred = activeTask?.bytesTransferred || 0;
     const totalBytes = activeTask?.totalBytes;
 
+    const canDownload = item.type === 'Image' ? !hasAttachment : !localFileReady;
+    const showDownload = enableHistorySync && !isTransferring && canDownload;
     const isSavingItem = activeSaveHash === item.profileHash;
 
     const handleCancelTransfer = () => {
@@ -186,10 +199,6 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
       if (item.type === 'Text') {
         return item.text || '';
       }
-      if (item.type === 'Image') {
-        // Image: isLocalFileReady 为 false 时显示 text，为 true 时不显示文本
-        return item.text || t('common.typeImage');
-      }
       if (item.type === 'File') {
         // File: 无论 isLocalFileReady 为 true 还是 false 都显示 text
         return item.text || t('common.typeFile');
@@ -210,10 +219,27 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
       return match ? match[0] : null;
     }, [item.type, item.text]);
 
+    const handlePress = isMultiSelectMode
+      ? onPress
+      : item.type === 'Image'
+        ? onPreviewImage
+        : undefined;
+    if (thumbnail) {
+      return (
+        <HistoryImageTile
+          previewRef={previewRef}
+          item={item}
+          selecting={isMultiSelectMode}
+          selected={isSelected}
+          onPress={() => handlePress?.(item)}
+          onLongPress={() => onLongPress(item)}
+        />
+      );
+    }
     return (
       <Pressable
         onLongPress={() => onLongPress(item)}
-        onPress={isMultiSelectMode ? () => onPress?.(item) : undefined}
+        onPress={handlePress ? () => handlePress(item) : undefined}
         style={({ pressed }) => [
           styles.touchable,
           isMultiSelectMode && styles.touchableMultiSelect,
@@ -272,8 +298,8 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
               </Text>
             </View>
 
-            {/* 预览文本 - 另起一行（非图片类型始终显示，图片类型在本地文件未就绪时显示） */}
-            {(item.type !== 'Image' || !localFileReady) && (
+            {/* 缺图时只显示图片类型和状态，文件名往往是哈希。 */}
+            {item.type !== 'Image' && (
               <Text
                 style={[styles.previewText, { color: theme.colors.text }]}
                 numberOfLines={10}
@@ -284,10 +310,11 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
             )}
 
             {/* 图片预览 - 占据整个宽度（仅当有本地文件时显示） */}
-            {item.type === 'Image' && item.fileUri && (
-              <View style={styles.imagePreviewContainer}>
+            {item.type === 'Image' && imageAvailable && (
+              <View ref={previewRef} collapsable={false} style={styles.imagePreviewContainer}>
                 {showFullImage ? (
                   <Image
+                    onError={handlePreviewError}
                     source={{ uri: item.fileUri }}
                     style={[
                       styles.imagePreview,
@@ -303,6 +330,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                   />
                 ) : (
                   <Image
+                    onError={handlePreviewError}
                     source={{ uri: item.fileUri }}
                     style={[styles.imagePreview, styles.imagePreviewLimited]}
                     resizeMode="cover"
@@ -413,7 +441,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                     </View>
                   )}
                 {/* 未下载标识 - 本地文件未就绪（所有类型通用），仅当启用同步且不在传输中时显示 */}
-                {enableHistorySync && !isTransferring && !localFileReady && (
+                {showDownload && (
                   <TouchableOpacity
                     style={styles.syncBadge}
                     onPress={() => onDownload?.(item)}
@@ -493,20 +521,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                 )}
                 {item.type === 'Image' && (
                   <>
-                    {item.fileUri && onOpen && (
-                      <TouchableOpacity
-                        style={styles.actionButton}
-                        onPress={() => onOpen(item)}
-                        hitSlop={{ top: 10, right: 10, bottom: 10, left: 10 }}
-                      >
-                        <MaterialCommunityIcons
-                          name="image-search-outline"
-                          size={15}
-                          color={theme.colors.primary}
-                        />
-                      </TouchableOpacity>
-                    )}
-                    {item.fileUri && onSave && (
+                    {hasAttachment && onSave && (
                       <TouchableOpacity
                         style={styles.actionButton}
                         onPress={isSavingItem ? onCancelSave : () => onSave(item)}
@@ -524,7 +539,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                         )}
                       </TouchableOpacity>
                     )}
-                    {localFileReady && (
+                    {hasAttachment && (
                       <TouchableOpacity
                         style={styles.actionButton}
                         onPress={() => onShare(item)}
@@ -533,7 +548,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                         <Share width={15} height={15} color={theme.colors.primary} />
                       </TouchableOpacity>
                     )}
-                    {item.fileUri && showImageCopyButton !== false && (
+                    {imageAvailable && showImageCopyButton !== false && (
                       <TouchableOpacity
                         style={styles.actionButton}
                         onPress={() => onCopy(item)}

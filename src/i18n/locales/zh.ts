@@ -156,6 +156,7 @@ const zh = {
     syncStatusNotDownloaded: '未下载',
     cancelUpload: '取消上传',
     cancelDownload: '取消下载',
+    downloadingProgress: '正在下载 {{progress}}',
   },
 
   settings: {
