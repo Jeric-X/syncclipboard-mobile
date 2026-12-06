@@ -210,7 +210,7 @@ export class ClipboardChangedHandler {
       if (remoteHash === this.lastLocalProfileHash) {
         return;
       }
-      await this.copyToLocalClipboard(content);
+      await this.copyToLocalClipboard(content, signal);
       if (Platform.OS === 'android') {
         const preview = this.getContentPreview(content);
         updateForegroundNotification(false, preview);
@@ -219,7 +219,9 @@ export class ClipboardChangedHandler {
         }
       }
     } catch (error) {
-      console.error('[ClipboardChangedHandler] Auto-copy failed:', error);
+      if ((error as Error)?.name !== 'AbortError') {
+        console.error('[ClipboardChangedHandler] Auto-copy failed:', error);
+      }
     }
   }
 
@@ -230,8 +232,11 @@ export class ClipboardChangedHandler {
     return content.fileName || content.type;
   }
 
-  private async copyToLocalClipboard(content: ClipboardContent): Promise<void> {
-    await localClipboard.setClipboardContent(content, true);
+  private async copyToLocalClipboard(
+    content: ClipboardContent,
+    signal: AbortSignal
+  ): Promise<void> {
+    await localClipboard.setClipboardContent(content, true, signal);
     this.lastLocalProfileHash = content.profileHash || content.text;
     console.log('[ClipboardChangedHandler] Copied to local clipboard');
   }

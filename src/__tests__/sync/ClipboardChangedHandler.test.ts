@@ -95,7 +95,7 @@ describe('ClipboardChangedHandler 启动基线窗口', () => {
     copyToLocalClipboard = jest
       .spyOn(
         handler as unknown as {
-          copyToLocalClipboard(value: ClipboardContent): Promise<void>;
+          copyToLocalClipboard(value: ClipboardContent, signal: AbortSignal): Promise<void>;
         },
         'copyToLocalClipboard'
       )
@@ -160,7 +160,7 @@ describe('ClipboardChangedHandler 启动基线窗口', () => {
 
     await handler.processRemoteClipboardContent({ ...content });
 
-    expect(copyToLocalClipboard).toHaveBeenCalledWith(content);
+    expect(copyToLocalClipboard).toHaveBeenCalledWith(content, expect.any(AbortSignal));
     expect(clipboardSyncState.setRemoteContent).toHaveBeenCalledWith(content);
   });
 
@@ -185,7 +185,7 @@ describe('ClipboardChangedHandler 启动基线窗口', () => {
     await handler.processRemoteClipboardContent(next);
 
     expect(copyToLocalClipboard).toHaveBeenCalledTimes(1);
-    expect(copyToLocalClipboard).toHaveBeenCalledWith(next);
+    expect(copyToLocalClipboard).toHaveBeenCalledWith(next, expect.any(AbortSignal));
   });
   it('启动期内切服后仍复制 B 的当前内容', async () => {
     const fromA = { ...content, text: 'A', profileHash: 'hash-a' };
@@ -195,7 +195,7 @@ describe('ClipboardChangedHandler 启动基线窗口', () => {
     handler.resetLastRemoteProfileHash();
     await handler.processRemoteClipboardContent(fromB);
 
-    expect(copyToLocalClipboard.mock.calls).toEqual([[fromA], [fromB]]);
+    expect(copyToLocalClipboard.mock.calls.map(([item]) => item)).toEqual([fromA, fromB]);
   });
 
   it('清除本地去重哈希后仍上传下一条内容', async () => {
@@ -245,7 +245,11 @@ describe('远程图片自动复制', () => {
 
     expect(downloadRemoteClipboard).toHaveBeenCalledTimes(1);
     expect(localClipboard.setClipboardContent).toHaveBeenCalledTimes(1);
-    expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(downloadedImage, true);
+    expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(
+      downloadedImage,
+      true,
+      expect.any(AbortSignal)
+    );
   });
 
   it('开启仅自动复制文字后仍下载图片，但不复制图片，文字仍正常复制', async () => {
@@ -262,7 +266,11 @@ describe('远程图片自动复制', () => {
     expect(localClipboard.setClipboardContent).not.toHaveBeenCalled();
 
     await handler.processRemoteClipboardContent({ ...content });
-    expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(content, true);
+    expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(
+      content,
+      true,
+      expect.any(AbortSignal)
+    );
   });
 
   it.each([false, true])('后台下载遵守仅自动复制文字开关：%s', async (textOnly) => {
@@ -300,7 +308,11 @@ describe('远程图片自动复制', () => {
     await handler.processRemoteClipboardContent({ ...image });
 
     expect(downloadRemoteClipboard).not.toHaveBeenCalled();
-    expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(downloadedImage, true);
+    expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(
+      downloadedImage,
+      true,
+      expect.any(AbortSignal)
+    );
   });
 
   it('超过大小限制的图片不下载也不复制', async () => {

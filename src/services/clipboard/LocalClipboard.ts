@@ -9,6 +9,7 @@ import * as FileSystem from 'expo-file-system';
 import { ClipboardContent } from '@/types';
 import { isLocalFileReady } from '@/types/clipboard';
 import { calculateTextHash, calculateFileHash } from '@/utils/hash';
+import { abortError } from '@/utils/async';
 import { isTextInvalid } from '@/utils/index';
 import { historyStorage } from '../../storage/HistoryStorage';
 import { prepareTempFilePath, CLIPBOARD_TEMP_DIR, getHistoryFileUri } from '@/utils/fileStorage';
@@ -335,25 +336,31 @@ export class LocalClipboard {
     await this.setClipboardContent({ type: 'Text', text, hasData: false });
   }
 
-  async setTextContent(content: ClipboardContent): Promise<ClipboardContent | undefined> {
-    try {
-      let text = content.text;
-      let readFullText = false;
-      if (content.type === 'Text' && content.fileUri && content.hasData) {
-        try {
-          text = await this.readTextFromFileUri(content.fileUri);
-          readFullText = true;
-          console.log(
-            `[ClipboardManager] Read complete text from file for profileHash: ${content.profileHash}, length: ${text.length}`
-          );
-        } catch (error) {
-          console.error('[ClipboardManager] Failed to read text file:', error);
-          if (isTextInvalid(content.text)) {
-            throw new Error(i18n.t('error.cannotReadFullText'));
-          }
-          // fallback to preview text
+  async setTextContent(
+    content: ClipboardContent,
+    signal?: AbortSignal
+  ): Promise<ClipboardContent | undefined> {
+    let text = content.text;
+    let readFullText = false;
+    if (content.type === 'Text' && content.fileUri && content.hasData) {
+      try {
+        text = await this.readTextFromFileUri(content.fileUri);
+        readFullText = true;
+        console.log(
+          `[ClipboardManager] Read complete text from file for profileHash: ${content.profileHash}, length: ${text.length}`
+        );
+      } catch (error) {
+        console.error('[ClipboardManager] Failed to read text file:', error);
+        if (isTextInvalid(content.text)) {
+          throw new Error(i18n.t('error.cannotReadFullText'));
         }
+        // fallback to preview text
       }
+      if (signal?.aborted) {
+        throw abortError();
+      }
+    }
+    try {
       if (isTextInvalid(text)) {
         return;
       }
@@ -413,13 +420,17 @@ export class LocalClipboard {
    * 设置剪贴板内容。写入期间自动暂停剪贴板监听，完成后恢复并立即触发一次检查。
    * 写入失败时直接抛出异常，由调用方处理。
    */
-  async setClipboardContent(content: ClipboardContent, isFromRemote = false): Promise<void> {
+  async setClipboardContent(
+    content: ClipboardContent,
+    isFromRemote = false,
+    textReadSignal?: AbortSignal
+  ): Promise<void> {
     let written: ClipboardContent | undefined;
     await this.copyLifecycleCallbacks?.onBeforeCopy();
     try {
       switch (content.type) {
         case 'Text':
-          written = await this.setTextContent(content);
+          written = await this.setTextContent(content, textReadSignal);
           break;
 
         case 'Image':

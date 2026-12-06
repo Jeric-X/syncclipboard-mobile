@@ -401,7 +401,11 @@ describe('当前剪贴板下载被新内容取代', () => {
     await Promise.all([first, second]);
     expect(getUptime).toHaveBeenCalledTimes(1);
     expect(localClipboard.setClipboardContent).toHaveBeenCalledTimes(1);
-    expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(text, true);
+    expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(
+      text,
+      true,
+      expect.any(AbortSignal)
+    );
   });
 
   it('A 的历史写完后跳过 B，最后复制 C', async () => {
