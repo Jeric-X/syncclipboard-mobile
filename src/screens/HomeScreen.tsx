@@ -3,7 +3,7 @@
  * 首页 - 显示当前剪贴板和同步状态
  */
 
-import React, { useState, useLayoutEffect, useMemo, useCallback, useEffect } from 'react';
+import React, { useState, useLayoutEffect, useRef, useMemo, useCallback, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, RefreshControl, TouchableOpacity } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useNavigation } from '@react-navigation/native';
@@ -15,7 +15,12 @@ import { useLocalClipboardStore } from '@/stores/localClipboardStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useClipboardSyncServiceStore } from '@/serviceState/ClipboardSyncState';
 import { ClipboardContent } from '@/types/clipboard';
-import { CurrentClipboardCard } from '@/components/CurrentClipboardCard';
+import { HistoryImageViewer, measurePreviewSource } from '@/components/HistoryImageViewer';
+import { clipboardContentToItem } from '@/utils/clipboard/convert';
+import {
+  CurrentClipboardCard,
+  type ClipboardImagePreview,
+} from '@/components/CurrentClipboardCard';
 import { MessageToast } from '@/components/MessageToast';
 import { TopRightMenu, type MenuItemConfig } from '@/components/TopRightMenu';
 import { WordPickerScreen } from '@/screens/WordPickerScreen';
@@ -49,6 +54,29 @@ export function HomeScreen() {
   const [wordPickerText, setWordPickerText] = useState<string | null>(null);
   const { error, setError, clearError } = useErrorStore();
   const { message, showMessage, clearMessage } = useMessageStore();
+
+  const scrollView = useRef<ScrollView>(null);
+  const [imagePreview, setImagePreview] = useState<Omit<
+    React.ComponentProps<typeof HistoryImageViewer>,
+    'onClose'
+  > | null>(null);
+  const openImagePreview = ({ content, thumbnail, ...actions }: ClipboardImagePreview) => {
+    if (!content.fileUri) {
+      return;
+    }
+    const image = clipboardContentToItem(content, {
+      profileHash: content.profileHash || content.fileUri,
+    });
+    const measureSource = () =>
+      measurePreviewSource(thumbnail, scrollView.current?.getNativeScrollRef(), 8, 'contain');
+    setImagePreview({
+      images: [image],
+      initialHash: image.profileHash,
+      initialSource: measureSource(),
+      measureSource,
+      ...actions,
+    });
+  };
 
   // 远程剪贴板状态由 ClipboardSyncService 维护，从 store 读取
   const remoteContent = useClipboardSyncServiceStore((s) => s.remoteContent);
@@ -295,6 +323,7 @@ export function HomeScreen() {
         </View>
       )}
       <ScrollView
+        ref={scrollView}
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
         refreshControl={
@@ -345,6 +374,7 @@ export function HomeScreen() {
                       );
                     }
                   }}
+                  onPreviewImage={openImagePreview}
                   onWordPick={setWordPickerText}
                 />
               )}
@@ -362,6 +392,7 @@ export function HomeScreen() {
                 acting={uploadingClipboard}
                 actionProgress={uploadProgress}
                 onCancelAction={handleCancelClipboardUpload}
+                onPreviewImage={openImagePreview}
                 onWordPick={setWordPickerText}
               />
 
@@ -409,6 +440,7 @@ export function HomeScreen() {
             <CurrentClipboardCard
               clipboard={currentContent}
               isRemote={false}
+              onPreviewImage={openImagePreview}
               onWordPick={setWordPickerText}
             />
           </>
@@ -430,7 +462,11 @@ export function HomeScreen() {
       </ScrollView>
 
       {/* 消息提示 */}
-      <MessageToast message={message} onMessageShown={clearMessage} />
+      {imagePreview ? (
+        <HistoryImageViewer {...imagePreview} onClose={() => setImagePreview(null)} />
+      ) : (
+        <MessageToast message={message} onMessageShown={clearMessage} />
+      )}
 
       {fileUploadPayload && (
         <View style={styles.fullScreenOverlay}>

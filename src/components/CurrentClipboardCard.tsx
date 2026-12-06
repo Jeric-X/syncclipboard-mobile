@@ -9,6 +9,7 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
+  Pressable,
   Platform,
   Share,
   Image,
@@ -32,7 +33,16 @@ interface DownloadProgress {
   totalBytes: number;
 }
 
+export interface ClipboardImagePreview {
+  content: ClipboardContent;
+  thumbnail: View;
+  onSave: () => void;
+  onShare: () => void;
+  onCopy?: () => void;
+}
+
 interface CurrentClipboardCardProps {
+  onPreviewImage: (preview: ClipboardImagePreview) => void;
   clipboard: ClipboardContent | null;
   isRemote?: boolean;
   onAction?: () => void;
@@ -52,11 +62,13 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   onCancelAction,
   onCopy,
   onWordPick,
+  onPreviewImage,
 }) => {
   const { theme } = useTheme();
   const { t } = useTranslation();
   const { config } = useSettingsStore();
   const { showMessage } = useMessageStore();
+  const thumbnailRef = useRef<View>(null);
   const isDebugMode = config?.debugMode ?? false;
   const [, setUpdateTrigger] = useState(0);
 
@@ -214,9 +226,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   const canCopyImage = clipboard.type === 'Image' && !!clipboard.fileUri;
   const canCopy = isRemote && (canCopyText || canCopyImage);
 
-  // 可以"打开"的非文本类型（有 fileUri）- Group类型不支持打开
-  const canOpenFile =
-    clipboard.type !== 'Text' && clipboard.type !== 'Group' && !!clipboard.fileUri;
+  const canOpenFile = clipboard.type === 'File' && !!clipboard.fileUri;
 
   // 打开文件
   const handleOpenFile = async () => {
@@ -364,9 +374,25 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
         {clipboard.type === 'Image' && (
           <View style={styles.mediaPreview}>
             {clipboard.fileUri ? (
-              <>
+              <Pressable
+                key={`${clipboard.fileUri}-${clipboard.localClipboardHash ?? ''}`}
+                ref={thumbnailRef}
+                accessibilityRole="button"
+                accessibilityLabel={clipboard.fileName || t('clipboard.imageFallback')}
+                accessibilityHint={t('common.view')}
+                onPress={() => {
+                  if (thumbnailRef.current) {
+                    onPreviewImage({
+                      content: clipboard,
+                      thumbnail: thumbnailRef.current,
+                      onSave: handleSaveFile,
+                      onShare: handleShare,
+                      onCopy: canCopy && onCopy ? () => onCopy(clipboard) : undefined,
+                    });
+                  }
+                }}
+              >
                 <Image
-                  key={`image-${clipboard.fileUri}-${clipboard.localClipboardHash?.substring(0, 12)}`}
                   source={{
                     uri: clipboard.fileUri,
                     cache: 'force-cache',
@@ -390,7 +416,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
                     );
                   }}
                 />
-              </>
+              </Pressable>
             ) : (
               <View>
                 <Text style={[styles.mediaLabel, { color: theme.colors.textSecondary }]}>
@@ -452,7 +478,6 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
           </TouchableOpacity>
         )}
 
-        {/* 非文本且有文件：打开按钮 */}
         {canOpenFile && (
           <TouchableOpacity
             style={[styles.actionButton, { backgroundColor: theme.colors.primary }]}

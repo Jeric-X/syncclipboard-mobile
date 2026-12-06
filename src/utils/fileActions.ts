@@ -134,11 +134,23 @@ export async function shareFile(fileUri: string, fileName?: string): Promise<voi
   }
 }
 
+const gallerySaves = new Map<string, Promise<void>>();
+
 /**
  * 保存图片到相册
  * 仅支持图片类型文件
  */
-export async function saveToGallery(fileUri: string): Promise<void> {
+export function saveToGallery(fileUri: string): Promise<void> {
+  const pending = gallerySaves.get(fileUri);
+  if (pending) {
+    return pending;
+  }
+  const operation = saveImageAsset(fileUri).finally(() => gallerySaves.delete(fileUri));
+  gallerySaves.set(fileUri, operation);
+  return operation;
+}
+
+async function saveImageAsset(fileUri: string): Promise<void> {
   const mimeType = getMimeTypeFromUri(fileUri);
   const isImage = mimeType.startsWith('image/');
 

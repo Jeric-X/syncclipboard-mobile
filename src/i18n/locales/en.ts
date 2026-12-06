@@ -164,6 +164,7 @@ const en: DeepString<typeof zh> = {
     syncStatusNotDownloaded: 'Not downloaded',
     cancelUpload: 'Cancel upload',
     cancelDownload: 'Cancel download',
+    downloadingProgress: 'Downloading {{progress}}',
   },
 
   settings: {

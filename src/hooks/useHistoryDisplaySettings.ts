@@ -3,78 +3,81 @@
  * 历史记录显示设置 - 使用本地 AsyncStorage，避免影响全局状态
  */
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { STORAGE_KEYS } from '@/types/storage';
 
-const STORAGE_KEY = '@syncclipboard:history_display_settings';
+export const MIN_GRID_COLUMNS = 2;
+export const MAX_GRID_COLUMNS = 6;
 
 interface HistoryDisplaySettings {
   showFullImage: boolean;
   showHistoryDebugInfo: boolean;
+  imageGridColumns: number;
 }
 
-const DEFAULT_SETTINGS: HistoryDisplaySettings = {
-  showFullImage: false,
-  showHistoryDebugInfo: false,
-};
-
 export function useHistoryDisplaySettings() {
-  const [settings, setSettings] = useState<HistoryDisplaySettings>(DEFAULT_SETTINGS);
+  const [settings, setSettings] = useState<Partial<HistoryDisplaySettings>>({});
   const [isLoading, setIsLoading] = useState(true);
 
-  // 加载设置
+  const storageReady = useRef<Promise<void>>(Promise.resolve());
   useEffect(() => {
-    loadSettings();
+    async function loadSettings() {
+      try {
+        const stored = await AsyncStorage.getItem(STORAGE_KEYS.HISTORY_DISPLAY_SETTINGS);
+        let parsed;
+        try {
+          parsed = stored && JSON.parse(stored);
+        } catch {
+          parsed = null;
+        }
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          setSettings((current) => ({ ...parsed, ...current }));
+        } else {
+          await AsyncStorage.setItem(STORAGE_KEYS.HISTORY_DISPLAY_SETTINGS, '{}');
+        }
+      } catch (error) {
+        console.error('[HistoryDisplaySettings] Failed to load settings:', error);
+      } finally {
+        setIsLoading(false);
+      }
+    }
+    storageReady.current = loadSettings();
   }, []);
 
-  const loadSettings = async () => {
+  const updateSettings = useCallback(async (change: Partial<HistoryDisplaySettings>) => {
+    setSettings((current) => ({ ...current, ...change }));
     try {
-      const stored = await AsyncStorage.getItem(STORAGE_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        setSettings({ ...DEFAULT_SETTINGS, ...parsed });
-      }
+      await storageReady.current;
+      await AsyncStorage.mergeItem(STORAGE_KEYS.HISTORY_DISPLAY_SETTINGS, JSON.stringify(change));
     } catch (error) {
-      console.error('[HistoryDisplaySettings] Failed to load settings:', error);
-    } finally {
-      setIsLoading(false);
+      console.error('[HistoryDisplaySettings] Failed to save settings:', error);
     }
-  };
+  }, []);
 
-  // 更新设置
   const setShowFullImage = useCallback(
-    async (showFullImage: boolean) => {
-      const newSettings = { ...settings, showFullImage };
-      setSettings(newSettings);
-
-      try {
-        await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(newSettings));
-      } catch (error) {
-        console.error('[HistoryDisplaySettings] Failed to save settings:', error);
-      }
-    },
-    [settings]
+    (showFullImage: boolean) => updateSettings({ showFullImage }),
+    [updateSettings]
   );
-
   const setShowHistoryDebugInfo = useCallback(
-    async (showHistoryDebugInfo: boolean) => {
-      const newSettings = { ...settings, showHistoryDebugInfo };
-      setSettings(newSettings);
-
-      try {
-        await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(newSettings));
-      } catch (error) {
-        console.error('[HistoryDisplaySettings] Failed to save settings:', error);
-      }
-    },
-    [settings]
+    (showHistoryDebugInfo: boolean) => updateSettings({ showHistoryDebugInfo }),
+    [updateSettings]
   );
+  const setImageGridColumns = useCallback(
+    (imageGridColumns: number) => updateSettings({ imageGridColumns }),
+    [updateSettings]
+  );
+  const columns = settings.imageGridColumns ?? 3;
+  const validColumns =
+    Number.isInteger(columns) && columns >= MIN_GRID_COLUMNS && columns <= MAX_GRID_COLUMNS;
 
   return {
-    showFullImage: settings.showFullImage,
+    showFullImage: settings.showFullImage ?? false,
     setShowFullImage,
-    showHistoryDebugInfo: settings.showHistoryDebugInfo,
+    showHistoryDebugInfo: settings.showHistoryDebugInfo ?? false,
     setShowHistoryDebugInfo,
+    imageGridColumns: validColumns ? columns : 3,
+    setImageGridColumns,
     isLoading,
   };
 }

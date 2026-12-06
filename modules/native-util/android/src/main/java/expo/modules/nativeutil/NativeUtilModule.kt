@@ -90,6 +90,12 @@ class NativeUtilModule : Module() {
     override fun definition() = ModuleDefinition {
         Name("NativeUtilModule")
 
+        View(PreviewStatusBarView::class) {
+            Prop("hidden") { view: PreviewStatusBarView, hidden: Boolean ->
+                view.setHidden(hidden)
+            }
+        }
+
         Events(
             EVENT_HASH_PROGRESS,
             EVENT_UPLOAD_PROGRESS,

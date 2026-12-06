@@ -20,7 +20,7 @@ import {
 } from 'react-native';
 import { Check, RefreshCw, List } from 'react-native-feather';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { FlashList, FlashListRef } from '@shopify/flash-list';
+import { FlashList } from '@shopify/flash-list';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
@@ -34,6 +34,12 @@ import { useTransferQueueStore } from '@/stores/transferQueueStore';
 import { useHistoryDisplaySettings } from '@/hooks/useHistoryDisplaySettings';
 import { HistoryItem, ClipboardContent, createHistoryItem } from '@/types/clipboard';
 import { HistoryFilter } from '@/types/storage';
+import {
+  HistoryImageViewer,
+  measurePreviewSource,
+  type PreviewSource,
+} from '@/components/HistoryImageViewer';
+import { HistoryImageGrid, type HistoryGridScrollRef } from '@/components/HistoryImageGrid';
 import { HistoryListItem } from '@/components/HistoryListItem';
 import { MessageToast } from '@/components/MessageToast';
 import { TopRightMenu, type MenuItemConfig } from '@/components/TopRightMenu';
@@ -90,8 +96,15 @@ export function HistoryScreen() {
   } = useHistoryStore();
   const { config } = useSettingsStore();
 
-  const { showFullImage, setShowFullImage, showHistoryDebugInfo, setShowHistoryDebugInfo } =
-    useHistoryDisplaySettings();
+  const {
+    showFullImage,
+    setShowFullImage,
+    showHistoryDebugInfo,
+    setShowHistoryDebugInfo,
+    imageGridColumns,
+    setImageGridColumns,
+    isLoading: loadingDisplaySettings,
+  } = useHistoryDisplaySettings();
   const layout = useWindowDimensions();
 
   const [searchText, setSearchText] = useState('');
@@ -160,7 +173,7 @@ export function HistoryScreen() {
     [setSort, loadItems]
   );
 
-  const listRef = useRef<FlashListRef<HistoryItem>>(null);
+  const listRef = useRef<HistoryGridScrollRef>(null);
 
   // 已在历史记录页面时，再次点击导航栏按钮回到顶部
   useEffect(() => {
@@ -854,10 +867,78 @@ export function HistoryScreen() {
     [enqueueTransfer, showMessage, t]
   );
 
+  // 客户端分类筛选
+  const filteredItemsByTab = useMemo(() => {
+    const result: Record<string, HistoryItem[]> = {
+      all: sortedItems,
+      Text: sortedItems.filter((item) => item.type === 'Text'),
+      Image: sortedItems.filter((item) => item.type === 'Image'),
+      File: sortedItems.filter((item) => item.type === 'File' || item.type === 'Group'),
+      starred: sortedItems.filter((item) => item.starred),
+    };
+    return result;
+  }, [sortedItems]);
+
+  const previewNodes = useRef(new Map<string, View>());
+  const sceneViewport = useRef<View>(null);
+  const measurePreview = useCallback(
+    (hash: string): PreviewSource | null => {
+      const category = tabRoutes[tabIndex].key;
+      return measurePreviewSource(
+        previewNodes.current.get(category + ':' + hash),
+        sceneViewport.current,
+        category === 'Image' ? 4 : 8,
+        'cover'
+      );
+    },
+    [tabRoutes, tabIndex]
+  );
+  const [gallery, setGallery] = useState<{
+    ids: string[];
+    initialHash: string;
+    source: PreviewSource | null;
+  } | null>(null);
+  const openGallery = useCallback(
+    (item: HistoryItem) => {
+      const category = tabRoutes[tabIndex].key;
+      const ids = filteredItemsByTab[category]
+        .filter((image) => image.type === 'Image')
+        .map((image) => image.profileHash);
+      setGallery({ ids, initialHash: item.profileHash, source: measurePreview(item.profileHash) });
+    },
+    [filteredItemsByTab, tabIndex, tabRoutes, measurePreview]
+  );
+
+  const galleryImages = useMemo(() => {
+    if (!gallery) {
+      return [];
+    }
+    const current = new Map(sortedItems.map((item) => [item.profileHash, item]));
+    return gallery.ids.map((id) => current.get(id)).filter((item): item is HistoryItem => !!item);
+  }, [gallery, sortedItems]);
+  useEffect(() => {
+    if (gallery && galleryImages.length === 0) {
+      setGallery(null);
+    }
+  }, [gallery, galleryImages.length]);
+
   const renderItem = useCallback(
-    ({ item }: { item: HistoryItem }) => {
+    ({ item }: { item: HistoryItem }, category: string) => {
+      const key = category + ':' + item.profileHash;
       return (
         <HistoryListItem
+          thumbnail={category === 'Image'}
+          previewRef={(node) => {
+            if (node) {
+              previewNodes.current.set(key, node);
+              return () => {
+                if (previewNodes.current.get(key) === node) {
+                  previewNodes.current.delete(key);
+                }
+              };
+            }
+          }}
+          onPreviewImage={openGallery}
           item={item}
           onCopy={handleItemPress}
           onShare={handleShare}
@@ -882,6 +963,7 @@ export function HistoryScreen() {
       );
     },
     [
+      openGallery,
       handleItemPress,
       handleShare,
       handleSave,
@@ -941,18 +1023,6 @@ export function HistoryScreen() {
     );
   }, [theme, searchText, t, isLoading, historyError, loadItems]);
 
-  // 客户端分类筛选
-  const filteredItemsByTab = useMemo(() => {
-    const result: Record<string, HistoryItem[]> = {
-      all: sortedItems,
-      Text: sortedItems.filter((item) => item.type === 'Text'),
-      Image: sortedItems.filter((item) => item.type === 'Image'),
-      File: sortedItems.filter((item) => item.type === 'File' || item.type === 'Group'),
-      starred: sortedItems.filter((item) => item.starred),
-    };
-    return result;
-  }, [sortedItems]);
-
   // 全选当前分类的项目
   const handleSelectAllInCurrentTab = useCallback(() => {
     const currentTabKey = tabRoutes[tabIndex]?.key;
@@ -982,24 +1052,58 @@ export function HistoryScreen() {
   // 渲染每个 Tab 的内容
   const renderScene = useCallback(
     ({ route }: { route: Route }) => {
+      if (route.key === 'Image' && loadingDisplaySettings) {
+        return null;
+      }
       const tabItems = filteredItemsByTab[route.key] || [];
+      const activeListRef = route.key === tabRoutes[tabIndex]?.key ? listRef : undefined;
+      const sharedProps = {
+        data: tabItems,
+        keyExtractor: (item: HistoryItem) => item.profileHash,
+        onEndReached: handleEndReached,
+        onEndReachedThreshold: 0.5,
+        ListEmptyComponent: renderEmptyComponent,
+        refreshing: isRefreshing,
+        onRefresh: historySyncEnabled ? () => handleIncrementalSync(true) : undefined,
+      };
+      const renderTabItem = (info: { item: HistoryItem }) => renderItem(info, route.key);
       return (
-        <FlashList
-          ref={route.key === tabRoutes[tabIndex]?.key ? listRef : undefined}
-          data={tabItems}
-          renderItem={renderItem}
-          keyExtractor={(item) => item.profileHash}
-          onEndReached={handleEndReached}
-          onEndReachedThreshold={0.5}
-          ListEmptyComponent={renderEmptyComponent}
-          contentContainerStyle={styles.listContent}
-          refreshing={isRefreshing}
-          onRefresh={historySyncEnabled ? () => handleIncrementalSync(true) : undefined}
-        />
+        <View
+          ref={activeListRef ? sceneViewport : undefined}
+          collapsable={false}
+          style={styles.container}
+        >
+          {route.key === 'Image' ? (
+            <HistoryImageGrid
+              initialColumns={imageGridColumns}
+              onColumnsChange={setImageGridColumns}
+              {...sharedProps}
+              activeListRef={activeListRef}
+              renderItem={renderTabItem}
+            />
+          ) : (
+            <FlashList
+              {...sharedProps}
+              ref={
+                activeListRef
+                  ? (list) => {
+                      activeListRef.current = list;
+                    }
+                  : undefined
+              }
+              renderItem={renderTabItem}
+              contentContainerStyle={styles.listContent}
+            />
+          )}
+        </View>
       );
     },
     [
+      imageGridColumns,
+      setImageGridColumns,
+      loadingDisplaySettings,
       filteredItemsByTab,
+      tabRoutes,
       tabIndex,
       renderItem,
       handleEndReached,
@@ -1302,7 +1406,23 @@ export function HistoryScreen() {
       <TransferQueueModal visible={showTransferQueue} onClose={() => setShowTransferQueue(false)} />
 
       {/* 消息提示 */}
-      <MessageToast message={message} onMessageShown={clearMessage} />
+      {gallery ? (
+        <HistoryImageViewer
+          images={galleryImages}
+          initialHash={gallery.initialHash}
+          initialSource={gallery.source}
+          measureSource={measurePreview}
+          onClose={() => setGallery(null)}
+          onStar={handleToggleStar}
+          onSave={handleSave}
+          onShare={handleShare}
+          onCopy={config?.showImageCopyButton ? handleItemPress : undefined}
+          onUpload={historySyncEnabled ? handleUpload : undefined}
+          onDownload={historySyncEnabled ? handleDownload : undefined}
+        />
+      ) : (
+        <MessageToast message={message} onMessageShown={clearMessage} />
+      )}
 
       {/* 导入文件遮罩 */}
       {importingFile && (
