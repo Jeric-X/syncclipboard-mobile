@@ -1,3 +1,4 @@
+import type { SyncClipboardClient } from '@/api/clients/SyncClipboardClient';
 import type { ServerConfig } from '@/types/api';
 import type { ClipboardContent } from '@/types/clipboard';
 import type { ProgressCallback } from '../history/HistoryTransferQueue';
@@ -19,9 +20,15 @@ export function downloadForSyncClipboard(
 
 export function uploadForSyncClipboard(
   content: ClipboardContent,
-  _server: ServerConfig,
+  client: SyncClipboardClient,
   progress?: ProgressCallback,
   signal?: AbortSignal
 ): Promise<ClipboardContent> {
-  return getHistorySyncService().executeImmediateTransfer('upload', content, progress, signal);
+  return getHistorySyncService().executeImmediateTransfer(
+    'upload',
+    content,
+    progress,
+    signal,
+    client
+  );
 }

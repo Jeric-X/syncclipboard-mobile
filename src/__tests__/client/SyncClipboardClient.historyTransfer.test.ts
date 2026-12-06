@@ -1,5 +1,6 @@
 import type { ClipboardContent } from '@/types/clipboard';
 import { SyncClipboardClient } from '@/api/clients/SyncClipboardClient';
+import { getClientService } from '@/services/client/ClientService';
 import { historySyncTask } from '@/longRunningTask/HistorySyncTask';
 import { getAPIClient, subscribeActiveClientChange } from '@/services/ClientFactory';
 import { resetHistorySyncService } from '@/services/history/HistorySyncService';
@@ -88,6 +89,7 @@ function makeClient(url: string) {
   return Object.assign(new SyncClipboardClient({ baseURL: url }), {
     subscribeRemoteHistoryChanged: () => () => {},
     queryRecords: async () => [],
+    putClipboard: jest.fn(),
   });
 }
 
@@ -99,12 +101,15 @@ function deferred() {
   return { promise, resolve };
 }
 
+let initialClient: SyncClipboardClient;
+
 beforeEach(() => {
   jest.resetAllMocks();
   jest.mocked(subscribeActiveClientChange).mockReturnValue(() => {});
   mockQueue.stop.mockResolvedValue(undefined);
   mockReadCursor.mockResolvedValue(null);
-  jest.mocked(getAPIClient).mockResolvedValue(makeClient(server.url));
+  initialClient = makeClient(server.url);
+  jest.mocked(getAPIClient).mockResolvedValue(initialClient);
   jest.mocked(configService.getActiveServer).mockResolvedValue(server);
   jest
     .mocked(configService.getConfig)
@@ -136,7 +141,7 @@ it.each(['Text', 'Image', 'File', 'Group'] as const)(
     const { signal } = new AbortController();
     const progress = jest.fn();
     mockQueue.enqueue.mockReturnValue({ awaiter: Promise.resolve(attachment) });
-    const upload = uploadForSyncClipboard(attachment, server, progress, signal);
+    const upload = uploadForSyncClipboard(attachment, initialClient, progress, signal);
     await nextTurn();
     expect(mockQueue.enqueue).not.toHaveBeenCalled();
     await finish();
@@ -166,19 +171,19 @@ it('waits before submitting an immediate attachment download', async () => {
   });
 });
 
-it.each([uploadForSyncClipboard, downloadForSyncClipboard])(
-  'cancels %p while the binding continues',
-  async (transfer) => {
-    const finish = pauseBinding();
-    const controller = new AbortController();
-    const pending = transfer(content, server, undefined, controller.signal);
-    await nextTurn();
-    controller.abort();
-    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
-    await finish();
-    expect(mockQueue.enqueue).not.toHaveBeenCalled();
-  }
-);
+it.each(['upload', 'download'] as const)('cancels %s while the binding continues', async (type) => {
+  const finish = pauseBinding();
+  const controller = new AbortController();
+  const pending =
+    type === 'upload'
+      ? uploadForSyncClipboard(content, initialClient, undefined, controller.signal)
+      : downloadForSyncClipboard(content, server, undefined, controller.signal);
+  await nextTurn();
+  controller.abort();
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  await finish();
+  expect(mockQueue.enqueue).not.toHaveBeenCalled();
+});
 
 it.each(['upload', 'download'] as const)(
   'does not send a pending clipboard %s to a different server selected during startup',
@@ -200,6 +205,28 @@ it.each(['upload', 'download'] as const)(
     expect(mockQueue.enqueue).not.toHaveBeenCalled();
   }
 );
+
+test('a clipboard upload cannot enter a replacement history queue without a caller signal', async () => {
+  const original = makeClient(server.url);
+  const replacement = makeClient('https://second.test');
+  jest.mocked(getAPIClient).mockResolvedValue(original);
+  mockQueue.enqueue.mockReturnValue({ awaiter: Promise.resolve(content) });
+  const finish = pauseBinding();
+  const pending = getClientService().setRemoteClipboard(content);
+  const outcome = pending.catch((error: unknown) => error);
+  await nextTurn();
+  jest.mocked(getAPIClient).mockResolvedValue(replacement);
+  replaceClient(replacement);
+  await finish();
+  expect(await outcome).toMatchObject({ name: 'AbortError' });
+  expect(mockQueue.enqueue).not.toHaveBeenCalled();
+  expect(original.putClipboard).not.toHaveBeenCalled();
+  expect(replacement.putClipboard).not.toHaveBeenCalled();
+  await getClientService().setRemoteClipboard(content);
+  expect(mockQueue.setHistoryAPI).toHaveBeenLastCalledWith(replacement);
+  expect(mockQueue.enqueue).toHaveBeenCalledTimes(1);
+  expect(replacement.putClipboard).toHaveBeenCalledTimes(1);
+});
 
 test('a download rechecks the binding after saving its local history record', async () => {
   await historySyncTask.start();
