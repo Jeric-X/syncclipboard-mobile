@@ -4,6 +4,7 @@
  * Uses AWS Signature V4 for authentication
  */
 
+import { contentToProfileDto } from '@/utils/clipboard/convert';
 import axios, { AxiosInstance } from 'axios';
 import { sha256 } from 'js-sha256';
 import {
@@ -218,7 +219,6 @@ export class S3Client implements ISyncClipboardAPI {
         fileName: content.fileName,
       });
 
-      const { contentToProfileDto } = await import('@/utils/clipboard/convert');
       const profile = await contentToProfileDto(content, { signal: options?.signal });
 
       // 确保 file/ 目录标记存在

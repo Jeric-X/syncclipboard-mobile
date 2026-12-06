@@ -1,3 +1,5 @@
+import axios from 'axios';
+import { S3Client } from '@/api/clients/S3Client';
 import { WebDAVClient } from '@/api/clients/WebDAVClient';
 import { DEFAULT_APP_CONFIG } from '@/types/storage';
 import { SyncClipboardClient } from '@/api/clients/SyncClipboardClient';
@@ -23,7 +25,7 @@ jest.mock('@/services/client/SyncClipboardClient', () => ({
 
 import { getClientService } from '@/services/client/ClientService';
 import { configService } from '@/services/ConfigService';
-import { HistoryAPINotInitializedError } from '@/errors';
+import { HistoryAPINotInitializedError, RecordNotFoundError } from '@/errors';
 import * as storage from '@/services/client/StorageClient';
 import { downloadForSyncClipboard } from '@/services/client/SyncClipboardClient';
 import { uploadForSyncClipboard } from '@/services/client/SyncClipboardClient';
@@ -46,7 +48,7 @@ describe('ClientService.setRemoteClipboard', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     jest.mocked(getAPIClient).mockResolvedValue(client);
-    jest.spyOn(client, 'putContent').mockResolvedValue(undefined);
+    jest.spyOn(client, 'putContent');
     jest.spyOn(client, 'putClipboard').mockResolvedValue(undefined);
   });
 
@@ -55,12 +57,46 @@ describe('ClientService.setRemoteClipboard', () => {
       ...DEFAULT_APP_CONFIG,
       enableHistorySync: false,
     });
+    jest.spyOn(client, 'getRecord').mockRejectedValue(new RecordNotFoundError('Image-abc123'));
+    const upload = jest.spyOn(client, 'uploadRecord').mockImplementation(async (record) => record);
     await getClientService().setRemoteClipboard(content);
     expect(client.putContent).toHaveBeenCalledWith(content, {
       signal: undefined,
       onProgress: undefined,
     });
     expect(mockUploadForSyncClipboard).not.toHaveBeenCalled();
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(client.putClipboard).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['WebDAV', 'S3'])('publishes once after uploading the file on %s', async (backend) => {
+    const transport = axios.create();
+    jest.spyOn(transport, 'head').mockResolvedValue({});
+    const create = jest.spyOn(axios, 'create').mockReturnValueOnce(transport);
+    const storageClient =
+      backend === 'WebDAV'
+        ? new WebDAVClient({ baseURL: 'https://dav.example.com' })
+        : new S3Client({ bucketName: 'test-bucket', accessKeyId: 'test', secretAccessKey: 'test' });
+    create.mockRestore();
+    jest.mocked(getAPIClient).mockResolvedValue(storageClient);
+    const upload = jest.spyOn(storageClient, 'putFile').mockResolvedValue(undefined);
+    const publish = jest.spyOn(storageClient, 'putClipboard').mockResolvedValue(undefined);
+
+    await getClientService().setRemoteClipboard(content);
+
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(upload.mock.invocationCallOrder[0]).toBeLessThan(publish.mock.invocationCallOrder[0]);
+  });
+
+  it('does not publish a clipboard record when the attachment upload fails', async () => {
+    const storageClient = new WebDAVClient({ baseURL: 'https://dav.example.com' });
+    jest.mocked(getAPIClient).mockResolvedValue(storageClient);
+    jest.spyOn(storageClient, 'putFile').mockRejectedValue(new Error('upload failed'));
+    const publish = jest.spyOn(storageClient, 'putClipboard').mockResolvedValue(undefined);
+
+    await expect(getClientService().setRemoteClipboard(content)).rejects.toThrow('upload failed');
+    expect(publish).not.toHaveBeenCalled();
   });
 
   it('uploads via the history queue when enabled and publishes to the original client', async () => {
@@ -96,7 +132,8 @@ describe('ClientService.setRemoteClipboard', () => {
     const nextClient = new WebDAVClient({ baseURL: 'https://b.example.com' });
     jest.spyOn(oldClient, 'putClipboard').mockResolvedValue(undefined);
     jest.spyOn(nextClient, 'putClipboard').mockResolvedValue(undefined);
-    jest.spyOn(nextClient, 'putContent').mockResolvedValue(undefined);
+    jest.spyOn(nextClient, 'putContent');
+    jest.spyOn(nextClient, 'putFile').mockResolvedValue(undefined);
     const controller = new AbortController();
     const getClient = jest.mocked(getAPIClient);
     getClient.mockResolvedValue(oldClient);

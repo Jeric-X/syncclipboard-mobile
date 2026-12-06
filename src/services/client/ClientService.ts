@@ -41,20 +41,16 @@ export class ClientService {
     return downloadForStorage(content, progress, signal);
   }
 
-  private async uploadData(
+  private async publishProfile(
     apiClient: ISyncClipboardAPI,
     content: ClipboardContent,
-    progress?: ProgressCallback,
     signal?: AbortSignal
   ): Promise<void> {
-    if (apiClient instanceof SyncClipboardClient) {
-      const { enableHistorySync } = await configService.getModule('history');
-      if (enableHistorySync) {
-        await uploadForSyncClipboard(content, apiClient, progress, signal);
-        return;
-      }
+    const profile = await contentToProfileDto(content, { signal });
+    if (signal?.aborted) {
+      throw abortError();
     }
-    await uploadForStorage(apiClient, content, progress, signal);
+    await apiClient.putClipboard(profile, signal);
   }
 
   async setRemoteClipboard(
@@ -66,15 +62,23 @@ export class ClientService {
     if (signal?.aborted) {
       throw abortError();
     }
-    if (content.hasData) {
-      await this.uploadData(apiClient, content, progress, signal);
+    if (!content.hasData) {
+      return this.publishProfile(apiClient, content, signal);
     }
 
-    const profile = await contentToProfileDto(content, { signal });
+    if (apiClient instanceof SyncClipboardClient) {
+      const { enableHistorySync } = await configService.getModule('history');
+      if (enableHistorySync) {
+        await uploadForSyncClipboard(content, apiClient, progress, signal);
+        return this.publishProfile(apiClient, content, signal);
+      }
+    }
+
+    // 存储客户端在附件就绪后已发布剪贴板记录。
+    await uploadForStorage(apiClient, content, progress, signal);
     if (signal?.aborted) {
       throw abortError();
     }
-    await apiClient.putClipboard(profile, signal);
   }
 }
 
