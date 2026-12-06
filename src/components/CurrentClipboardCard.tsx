@@ -452,25 +452,6 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
           </TouchableOpacity>
         )}
 
-        {canCopy && onCopy && (
-          <TouchableOpacity
-            style={[
-              styles.actionButton,
-              styles.actionButtonLast,
-              { backgroundColor: theme.colors.primary },
-            ]}
-            onPress={() => onCopy(clipboard)}
-          >
-            <Text
-              style={[styles.actionButtonText, { color: theme.colors.white }]}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-            >
-              {t('common.copy')}
-            </Text>
-          </TouchableOpacity>
-        )}
-
         {/* 非文本且有文件：打开按钮 */}
         {canOpenFile && (
           <TouchableOpacity
@@ -522,6 +503,25 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
                 : isSaving
                   ? t('clipboard.saving')
                   : t('clipboard.save')}
+            </Text>
+          </TouchableOpacity>
+        )}
+
+        {canCopy && onCopy && (
+          <TouchableOpacity
+            style={[
+              styles.actionButton,
+              styles.actionButtonLast,
+              { backgroundColor: theme.colors.primary },
+            ]}
+            onPress={() => onCopy(clipboard)}
+          >
+            <Text
+              style={[styles.actionButtonText, { color: theme.colors.white }]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+            >
+              {t('common.copy')}
             </Text>
           </TouchableOpacity>
         )}
