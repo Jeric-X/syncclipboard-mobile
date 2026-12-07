@@ -26,10 +26,17 @@ import { ShortcutSettings } from './ShortcutSettings';
 import { StorageSettings } from './StorageSettings';
 import { SyncAndHistorySettings } from './SyncAndHistorySettings';
 
-const detailSections: { section: SettingsDetailSection; androidOnly?: boolean }[] = [
+function hasPermissionSettings(): boolean {
+  if (Platform.OS === 'ios') {
+    return Number.parseFloat(Platform.Version) >= 16.1;
+  }
+  return Platform.OS === 'android';
+}
+
+const detailSections: { section: SettingsDetailSection; isVisible?: () => boolean }[] = [
   { section: 'syncAndHistorySection' },
-  { section: 'backgroundTasksSection', androidOnly: true },
-  { section: 'permissionsSection', androidOnly: true },
+  { section: 'backgroundTasksSection', isVisible: () => Platform.OS === 'android' },
+  { section: 'permissionsSection', isVisible: hasPermissionSettings },
   { section: 'storageSection' },
   { section: 'logsAndDebugSection' },
 ];
@@ -38,7 +45,8 @@ type Props = StackScreenProps<SettingsStackParamList, 'SettingsMain' | 'Settings
 
 /** 根据路由挂载对应设置模块，避免后台页面执行无关模块的初始化。 */
 export const SettingsScreen = ({ navigation, route }: Props) => {
-  const section = route.params?.section;
+  const visibleSections = detailSections.filter((item) => item.isVisible?.() ?? true);
+  const section = visibleSections.find((item) => item.section === route.params?.section)?.section;
   const isMainPage = route.name === 'SettingsMain';
   const { theme } = useTheme();
   const { t } = useTranslation();
@@ -62,18 +70,16 @@ export const SettingsScreen = ({ navigation, route }: Props) => {
               {!!config?.servers.length && (
                 <NetworkAutoSwitchItem onPress={() => navigation.navigate('NetworkAutoSwitch')} />
               )}
-              {detailSections
-                .filter((item) => !item.androidOnly || Platform.OS === 'android')
-                .map((item) => (
-                  <SettingItem
-                    key={item.section}
-                    label={t(`settings.${item.section}`)}
-                    pressFeedback="highlight"
-                    onPress={() => navigation.navigate('SettingsDetail', { section: item.section })}
-                  >
-                    <ChevronRight color={theme.colors.textSecondary} width={20} height={20} />
-                  </SettingItem>
-                ))}
+              {visibleSections.map((item) => (
+                <SettingItem
+                  key={item.section}
+                  label={t(`settings.${item.section}`)}
+                  pressFeedback="highlight"
+                  onPress={() => navigation.navigate('SettingsDetail', { section: item.section })}
+                >
+                  <ChevronRight color={theme.colors.textSecondary} width={20} height={20} />
+                </SettingItem>
+              ))}
             </SettingsSection>
             <ShortcutSettings showMessage={showMessage} />
             <AppearanceSettings showMessage={showMessage} />
@@ -83,10 +89,8 @@ export const SettingsScreen = ({ navigation, route }: Props) => {
         {section === 'syncAndHistorySection' && (
           <SyncAndHistorySettings showMessage={showMessage} />
         )}
-        {section === 'backgroundTasksSection' && Platform.OS === 'android' && (
-          <BackgroundSettings showMessage={showMessage} />
-        )}
-        {section === 'permissionsSection' && Platform.OS === 'android' && <PermissionsSettings />}
+        {section === 'backgroundTasksSection' && <BackgroundSettings showMessage={showMessage} />}
+        {section === 'permissionsSection' && <PermissionsSettings />}
         {section === 'storageSection' && <StorageSettings showMessage={showMessage} />}
         {section === 'logsAndDebugSection' && <LogsAndDebugSettings showMessage={showMessage} />}
       </ScrollView>

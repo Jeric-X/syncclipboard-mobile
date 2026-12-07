@@ -125,19 +125,29 @@ it.each(details)('%s 只挂载所属模块，消息由页面统一展示', async
   expect(root.root.findAllByType('ServerSettings')).toHaveLength(1);
 });
 
-it('iOS 不显示后台任务和 Android 权限入口', async () => {
+it.each([
+  ['15.1', false],
+  ['16.0.2', false],
+  ['16.1', true],
+  ['26.5', true],
+] as const)('iOS %s 按粘贴设置可用性显示入口和详情', async (version, visible) => {
   Platform.OS = 'ios';
-  await act(async () => {
-    root = TestRenderer.create(screen());
-  });
-  const labels = root.root
-    .findAllByType('SettingItem')
-    .map((item: { props: { label: string } }) => item.props.label);
-  expect(labels).toEqual([
-    'settings.syncAndHistorySection',
-    'settings.storageSection',
-    'settings.logsAndDebugSection',
-  ]);
+  const originalVersion = Object.getOwnPropertyDescriptor(Platform, 'Version')!;
+  try {
+    Object.defineProperty(Platform, 'Version', { configurable: true, value: version });
+    await act(async () => {
+      root = TestRenderer.create(screen());
+    });
+    const labels = root.root
+      .findAllByType('SettingItem')
+      .map((item: { props: { label: string } }) => item.props.label);
+    expect(labels.includes('settings.permissionsSection')).toBe(visible);
+    expect(labels).not.toContain('settings.backgroundTasksSection');
+    await act(async () => root.update(screen('permissionsSection')));
+    expect(root.root.findAllByType('PermissionsSettings')).toHaveLength(visible ? 1 : 0);
+  } finally {
+    Object.defineProperty(Platform, 'Version', originalVersion);
+  }
 });
 
 it('配置服务器后，自动切换入口位于同步和历史记录之前并打开对应页面', async () => {

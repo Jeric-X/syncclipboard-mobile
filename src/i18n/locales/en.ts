@@ -278,6 +278,11 @@ const en: DeepString<typeof zh> = {
       'SMS receive permission is required to auto-upload verification codes. Please allow it in system settings.',
     // Permissions
     permissionsSection: 'Permissions',
+    pasteFromOtherApps: 'Paste from Other Apps',
+    pasteSettingsPath: 'Settings → Apps → SyncClipboard → Paste from Other Apps',
+    pasteSettingsLegacyPath: 'Settings → SyncClipboard → Paste from Other Apps',
+    pasteSettingsHint:
+      'Choose Allow to paste without being asked each time. If the option is missing, copy text in another app, then return to SyncClipboard.',
     permissionNotification: 'Notification permission',
     permissionWifiLocation: 'Precise location permission',
     permissionWifiLocationDesc: 'Read the current Wi-Fi name',
