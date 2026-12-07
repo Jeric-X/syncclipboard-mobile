@@ -3,7 +3,12 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { create } from 'zustand';
 import { startHeadlessRuntime } from 'foreground-service';
-import { Linking, Platform } from 'react-native';
+import * as QuickActions from 'expo-quick-actions';
+import NetInfo from '@react-native-community/netinfo';
+import { configService } from '@/services/ConfigService';
+import { DEFAULT_APP_CONFIG } from '@/types/storage';
+import { SyncDirection } from '@/types/sync';
+import { Alert, Linking, Platform } from 'react-native';
 import App from '../../../App';
 import { readIosShareData } from '@/utils/iosSharing';
 import QuickActionApp from '@/QuickActionApp';
@@ -34,6 +39,13 @@ jest.mock('@/utils/Logger', () => ({ initLogger: jest.fn() }));
 jest.mock('foreground-service', () => ({ startHeadlessRuntime: jest.fn() }));
 jest.mock('@/services/AppFoundation', () => ({ prepareAppFoundation: jest.fn() }));
 jest.mock('@/longRunningTask/LongRunningTaskManager', () => ({ longRunningTaskManager: {} }));
+jest.mock('@react-native-community/netinfo', () => ({ refresh: jest.fn() }));
+jest.mock('expo-quick-actions', () => ({
+  get initial() {
+    return mockInitialShortcut;
+  },
+  addListener: jest.fn(() => ({ remove: jest.fn() })),
+}));
 jest.mock('shortcut', () => ({ setDynamicShortcuts: jest.fn() }));
 jest.mock('@/services/ServiceRuntime', () => ({
   useForegroundRecovery: (selector: (pending: Promise<void> | null) => boolean) =>
@@ -42,7 +54,12 @@ jest.mock('@/services/ServiceRuntime', () => ({
   startServiceRuntime: jest.fn(),
 }));
 jest.mock('@/services/NetworkAutoSwitchService', () => ({
-  networkAutoSwitchService: { ensureCurrentServer: jest.fn() },
+  networkAutoSwitchService: {
+    ensureCurrentServer: jest.fn(),
+    isRunning: jest.fn(() => false),
+    refresh: jest.fn(),
+    selectServerForCurrentNetworkOnce: jest.fn(),
+  },
 }));
 jest.mock('@/stores', () => ({ useSettingsStore: () => mockSettingsStore() }));
 
@@ -50,6 +67,7 @@ const actualRuntime = jest.requireActual<typeof import('@/services/ServiceRuntim
   '@/services/ServiceRuntime'
 );
 
+let mockInitialShortcut: QuickActions.Action | undefined;
 const mockRecovery = create<Promise<void> | null>(() => null);
 const mockLoadConfig = jest.fn(async () => {
   mockSettingsStore.setState({ isLoaded: true });
@@ -66,6 +84,7 @@ let root: ReturnType<typeof TestRenderer.create>;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockInitialShortcut = undefined;
   mockRecovery.setState(null, true);
   Platform.OS = 'android';
   originalActEnvironment = testGlobal.IS_REACT_ACT_ENVIRONMENT;
@@ -127,6 +146,44 @@ it('主界面冷启动深链等待运行时后执行磁贴操作', async () => {
     finish();
   });
   expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(1);
+});
+
+it('iOS 主屏冷启动下载，再选择上传时使用新的浮层', async () => {
+  Platform.OS = 'ios';
+  jest.spyOn(configService, 'getConfig').mockResolvedValue(DEFAULT_APP_CONFIG);
+  mockInitialShortcut = { id: 'syncclipboard://quick-download', title: 'Download' };
+  await act(async () => {
+    root = TestRenderer.create(<App />);
+  });
+  const download = root.root.findByType(QuickTileLoadingScreen);
+  expect(download.props.direction).toBe(SyncDirection.Download);
+  const onShortcut = jest.mocked(QuickActions.addListener).mock.calls[0][0];
+  await act(async () => onShortcut({ id: 'syncclipboard://quick-upload', title: 'Upload' }));
+  const upload = root.root.findByType(QuickTileLoadingScreen);
+  expect(upload).not.toBe(download);
+  expect(upload.props.direction).toBe(SyncDirection.Upload);
+  expect(NetInfo.refresh).not.toHaveBeenCalled();
+});
+
+it('iOS 主屏快捷操作在自动选服失败后停止传输', async () => {
+  Platform.OS = 'ios';
+  jest.spyOn(configService, 'getConfig').mockResolvedValue({
+    ...DEFAULT_APP_CONFIG,
+    networkAutoSwitch: { ...DEFAULT_APP_CONFIG.networkAutoSwitch, enabled: true },
+  });
+  jest
+    .mocked(networkAutoSwitchService.selectServerForCurrentNetworkOnce)
+    .mockRejectedValueOnce(new Error('offline'));
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  await act(async () => {
+    root = TestRenderer.create(<App />);
+  });
+  const onShortcut = jest.mocked(QuickActions.addListener).mock.calls[0][0];
+  await act(async () => onShortcut({ id: 'syncclipboard://quick-upload', title: 'Upload' }));
+  expect(NetInfo.refresh).toHaveBeenCalledTimes(1);
+  expect(networkAutoSwitchService.refresh).not.toHaveBeenCalled();
+  expect(alert).toHaveBeenCalledWith('quickTile.syncFailed', 'offline');
+  expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(0);
 });
 
 it('iOS 冷启动期间收到的分享在就绪后交给接收页', async () => {
