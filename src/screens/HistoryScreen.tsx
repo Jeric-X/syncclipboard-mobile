@@ -55,7 +55,11 @@ import { isHistorySyncEnabled } from '@/utils/config';
 import { updateScopedSelection } from '@/utils/historySelection';
 import { historyService } from '@/services/history/HistoryService';
 import { getHistorySyncService } from '@/services/history/HistorySyncService';
-import type { TransferType } from '@/services/history/HistoryTransferQueue';
+import {
+  getHistoryTransferQueue,
+  type TransferType,
+} from '@/services/history/HistoryTransferQueue';
+import { getProfileId } from '@/utils/clipboard/profileId';
 import { File } from 'expo-file-system';
 
 export function HistoryScreen() {
@@ -409,22 +413,23 @@ export function HistoryScreen() {
     return () => handler.remove();
   }, [isMultiSelectMode, exitMultiSelectMode]);
 
-  // 批量删除
-  const handleBatchDelete = useCallback(() => {
-    const count = selectedIds.size;
-    if (count === 0) return;
+  const confirmDelete = (count: number, onConfirm: () => Promise<void>) => {
     Alert.alert(t('history.confirmDeleteTitle'), t('history.confirmDeleteMessage', { count }), [
       { text: t('common.cancel'), style: 'cancel' },
-      {
-        text: t('common.delete'),
-        style: 'destructive',
-        onPress: async () => {
-          await deleteSelected();
-          setIsMultiSelectMode(false);
-        },
-      },
+      { text: t('common.delete'), style: 'destructive', onPress: onConfirm },
     ]);
-  }, [selectedIds.size, deleteSelected]);
+  };
+
+  // 批量删除
+  const handleBatchDelete = () => {
+    if (selectedIds.size === 0) {
+      return;
+    }
+    confirmDelete(selectedIds.size, async () => {
+      await deleteSelected();
+      setIsMultiSelectMode(false);
+    });
+  };
 
   // 清空所有历史记录
   const handleClearAll = useCallback(() => {
@@ -899,6 +904,20 @@ export function HistoryScreen() {
     },
     [filteredItemsByTab, tabIndex, tabRoutes, measurePreview]
   );
+
+  const handlePreviewDelete = (item: HistoryItem) => {
+    confirmDelete(1, async () => {
+      try {
+        await getHistoryTransferQueue().cancelProfileTransfers(
+          getProfileId(item.type, item.profileHash)
+        );
+        await historyService.softDeleteItem(item.profileHash);
+        setGallery((current) => (current === gallery ? null : current));
+      } catch {
+        showMessage(t('common.operationFailed'), 'error');
+      }
+    });
+  };
 
   const galleryImages = useMemo(() => {
     if (!gallery) {
@@ -1404,6 +1423,7 @@ export function HistoryScreen() {
           initialSource={gallery.source}
           measureSource={measurePreview}
           onClose={() => setGallery(null)}
+          onDelete={handlePreviewDelete}
           onStar={handleToggleStar}
           onSave={handleSave}
           onShare={handleShare}

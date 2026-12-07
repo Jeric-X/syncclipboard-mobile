@@ -67,6 +67,7 @@ export class HistoryTransferQueue {
   private historyAPI: IHistoryAPI | null = null;
 
   private pendingTasks: TransferTask[] = [];
+  private executions = new Map<TransferTask, Promise<ClipboardContent>>();
   private activeTasks: Map<string, TransferTask> = new Map();
   private taskStatusCallbacks = new Map<TaskStatusChangedCallback, (() => void) | undefined>();
   private retryTimers = new Map<TransferTask, ReturnType<typeof setTimeout>>();
@@ -221,7 +222,7 @@ export class HistoryTransferQueue {
       join(task);
       this.activeTasks.set(this.getTaskKey(profileId, type), task);
       this.notifyStatusChanged(task);
-      void this.executeTask(task).catch(() => {});
+      void this.runTask(task).catch(() => {});
     } else {
       this.pendingTasks.push(task);
       this.notifyStatusChanged(task);
@@ -230,12 +231,31 @@ export class HistoryTransferQueue {
     return task;
   }
 
+  /** 删除前停止该记录的上传、下载和重试，并等已开始的文件操作退出。 */
+  async cancelProfileTransfers(profileId: string): Promise<void> {
+    const running = Array.from(this.executions)
+      .filter(([task]) => task.profileId === profileId)
+      .map(([, execution]) => execution);
+    this.cancelTask(profileId, 'upload');
+    this.cancelTask(profileId, 'download');
+    await Promise.allSettled(running);
+  }
+
   /**
    * 取消任务
    */
   cancelTask(profileId: string, type: TransferType): boolean {
-    const task = this.findTask(profileId, type);
-    if (!task) return false;
+    const retry = Array.from(this.retryTimers.keys()).find(
+      (entry) => entry.profileId === profileId && entry.type === type
+    );
+    if (retry) {
+      clearTimeout(this.retryTimers.get(retry));
+      this.retryTimers.delete(retry);
+    }
+    const task = this.findTask(profileId, type) ?? retry;
+    if (!task) {
+      return false;
+    }
 
     task.abortController.abort();
     task.status = 'cancelled';
@@ -248,6 +268,8 @@ export class HistoryTransferQueue {
     );
     if (pendingIndex >= 0) {
       this.pendingTasks.splice(pendingIndex, 1);
+      this.taskCompletionResolvers.get(task)?.reject(abortError());
+      this.taskCompletionResolvers.delete(task);
     }
 
     // 从活动任务移除
@@ -335,10 +357,16 @@ export class HistoryTransferQueue {
       const key = this.getTaskKey(task.profileId, task.type);
       this.activeTasks.set(key, task);
 
-      this.executeTask(task).catch((error) => {
+      this.runTask(task).catch((error) => {
         console.error('[HistoryTransferQueue] Task execution error:', error);
       });
     }
+  }
+
+  private runTask(task: TransferTask): Promise<ClipboardContent> {
+    const execution = this.executeTask(task).finally(() => this.executions.delete(task));
+    this.executions.set(task, execution);
+    return execution;
   }
 
   /**
@@ -450,6 +478,9 @@ export class HistoryTransferQueue {
 
     const signal = task.abortController.signal;
     const item = await this.historyStorage.getItem(parsed.hash, signal);
+    if (item?.isDeleted) {
+      throw abortError();
+    }
     if (!item) {
       console.error(`[HistoryTransferQueue] Item not found with hash: ${parsed.hash}`);
       throw new Error(`Item not found: ${parsed.hash}`);
@@ -536,6 +567,9 @@ export class HistoryTransferQueue {
 
     const signal = task.abortController.signal;
     const item = await this.historyStorage.getItem(parsed.hash, signal);
+    if (item?.isDeleted) {
+      throw abortError();
+    }
     if (!item) {
       throw new Error(`Item not found: ${parsed.hash}`);
     }

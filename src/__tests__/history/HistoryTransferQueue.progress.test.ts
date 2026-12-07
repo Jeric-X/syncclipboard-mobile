@@ -262,3 +262,34 @@ test('clearing the queue cancels an upload, a pending download and a delayed ret
     jest.restoreAllMocks();
   }
 });
+
+test('删除前只取消该记录的传输，并等待已开始的任务退出', async () => {
+  mockStorage.getItem.mockResolvedValue(item);
+  const started = deferred<AbortSignal>();
+  const finished = deferred<void>();
+  const queue = new HistoryTransferQueue();
+  queue.setHistoryAPI({
+    getRecord: jest.fn().mockRejectedValue(new RecordNotFoundError('same')),
+    uploadRecord: (_dto: unknown, _uri: string, signal: AbortSignal) => {
+      started.resolve(signal);
+      return finished.promise;
+    },
+  } as unknown as IHistoryAPI);
+  const upload = queue.enqueue('File-same', 'upload', 'same', {});
+  const signal = await started.promise;
+  const pending = queue.enqueue('File-same', 'download', 'same');
+  const other = queue.enqueue('File-other', 'upload', 'other');
+  let done = false;
+  const cancelled = queue.cancelProfileTransfers('File-same').then(() => {
+    done = true;
+  });
+  expect(signal.aborted).toBe(true);
+  await expect(pending.awaiter).rejects.toMatchObject({ name: 'AbortError' });
+  expect(done).toBe(false);
+  expect(other.status).toBe('pending');
+  finished.resolve();
+  await cancelled;
+  await expect(upload.awaiter).rejects.toMatchObject({ name: 'AbortError' });
+  expect(mockStorage.updateSyncStatus).not.toHaveBeenCalled();
+  queue.clearQueue();
+});

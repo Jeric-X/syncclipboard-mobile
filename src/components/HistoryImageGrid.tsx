@@ -17,6 +17,9 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { MIN_GRID_COLUMNS, MAX_GRID_COLUMNS } from '@/hooks/useHistoryDisplaySettings';
 import type { HistoryItem } from '@/types/clipboard';
 
+const GRID_FADE_OUT_MS = 180;
+const GRID_FADE_IN_MS = 225;
+
 export interface HistoryGridScrollRef {
   scrollToOffset: (options: { offset: number; animated?: boolean }) => void;
 }
@@ -38,6 +41,31 @@ interface GridLayout {
   left: number;
   height: number;
   targetOffset: number | null;
+}
+
+function gridLayout(
+  columns: number,
+  currentDensity: number,
+  viewport: { width: number; height: number },
+  point: { index: number; xFraction: number; yFraction: number } | null,
+  focus: { x: number; y: number },
+  count: number
+): GridLayout {
+  'worklet';
+  const size = viewport.width / Math.min(columns, currentDensity);
+  const height = Math.ceil(count / columns) * size;
+  if (!point || count === 0) {
+    return { size, columns, height, left: 0, targetOffset: null };
+  }
+
+  // 手指间允许露出相邻列的一部分，左右始终有图片覆盖。结束时对齐到整列。
+  const index = Math.min(count - 1, point.index);
+  const x = ((index % columns) + point.xFraction) * size;
+  const left = Math.max(viewport.width - columns * size, Math.min(0, focus.x - x));
+  const y = (Math.floor(index / columns) + point.yFraction) * size;
+  const maxOffset = Math.max(0, height - viewport.height);
+  const targetOffset = Math.max(0, Math.min(maxOffset, y - focus.y));
+  return { size, columns, height, left, targetOffset };
 }
 
 function GridCell({
@@ -78,6 +106,8 @@ export function HistoryImageGrid({
   const visibleColumns = useSharedValue(initialColumns);
   const gridOpacity = useSharedValue(1);
   const measuredHeight = useSharedValue(0);
+  const snapping = useSharedValue(false);
+  const handoff = useSharedValue<{ target: number; from: number } | null>(null);
   const snapFinished = useSharedValue(false);
   const scrollY = useSharedValue(0);
   const scroll = useAnimatedRef<ScrollView>();
@@ -107,56 +137,96 @@ export function HistoryImageGrid({
         return;
       }
       if (columns === visibleColumns.value) {
-        gridOpacity.value = withTiming(1, { duration: 100 });
+        gridOpacity.value = withTiming(1, { duration: GRID_FADE_IN_MS });
         return;
       }
-      gridOpacity.value = withTiming(0, { duration: 80 }, (finished) => {
+      gridOpacity.value = withTiming(0, { duration: GRID_FADE_OUT_MS }, (finished) => {
         if (finished) {
           visibleColumns.value = Math.ceil(density.value);
-          gridOpacity.value = withTiming(1, { duration: 100 });
+          gridOpacity.value = withTiming(1, { duration: GRID_FADE_IN_MS });
         }
       });
     }
   );
 
-  const layout = useDerivedValue<GridLayout>(() => {
-    const columns = visibleColumns.value;
-    const size = viewport.value.width / Math.min(columns, density.value);
-    const height = Math.ceil(count / columns) * size;
-    const point = anchor.value;
-    if (!point || count === 0) {
-      return { size, columns, height, left: 0, targetOffset: null };
-    }
-
-    // 手指间允许露出相邻列的一部分，左右始终有图片覆盖。结束时对齐到整列。
-    const index = Math.min(count - 1, point.index);
-    const x = ((index % columns) + point.xFraction) * size;
-    const left = Math.max(viewport.value.width - columns * size, Math.min(0, focus.value.x - x));
-    const y = (Math.floor(index / columns) + point.yFraction) * size;
-    const maxOffset = Math.max(0, height - viewport.value.height);
-    const targetOffset = Math.max(0, Math.min(maxOffset, y - focus.value.y));
-    return { size, columns, height, left, targetOffset };
-  });
+  const layout = useDerivedValue(() =>
+    gridLayout(
+      visibleColumns.value,
+      density.value,
+      viewport.value,
+      anchor.value,
+      focus.value,
+      count
+    )
+  );
 
   const contentStyle = useAnimatedStyle(() => ({
     height: layout.value.height,
     opacity: gridOpacity.value,
   }));
+  const snapSettled = useDerivedValue(
+    () => snapFinished.value && visibleColumns.value === Math.ceil(density.value)
+  );
   const onScroll = useAnimatedScrollHandler({
     onScroll: (event) => {
       scrollY.value = event.contentOffset.y;
     },
-    onBeginDrag: () => {
-      if (snapFinished.value) {
-        anchor.value = null;
-        snapFinished.value = false;
+    onBeginDrag: (event) => {
+      scrollY.value = event.contentOffset.y;
+      if (!snapping.value || !anchor.value) {
+        return;
       }
+      snapping.value = false;
+      const columns = Math.round(density.value);
+      const { targetOffset } = gridLayout(
+        columns,
+        columns,
+        viewport.value,
+        anchor.value,
+        focus.value,
+        count
+      );
+      density.value = columns;
+      visibleColumns.value = columns;
+      gridOpacity.value = withTiming(1, { duration: GRID_FADE_IN_MS });
+      if (targetOffset !== null) {
+        const nativeMax = Math.max(0, measuredHeight.value - viewport.value.height);
+        if (targetOffset <= nativeMax) {
+          scrollTo(scroll, 0, targetOffset, false);
+        } else {
+          handoff.value = { target: targetOffset, from: scrollY.value };
+        }
+      }
+      anchor.value = null;
+      snapFinished.value = false;
     },
   });
+  // 原生内容尚未增高时先让用户滚动，布局就绪后只校正一次并保留新拖动的位移。
+  useAnimatedReaction(
+    () => ({
+      pending: handoff.value,
+      measured: measuredHeight.value,
+      height: layout.value.height,
+      viewportHeight: viewport.value.height,
+    }),
+    ({ pending, measured, height, viewportHeight }) => {
+      if (!pending) {
+        return;
+      }
+      const maxOffset = Math.max(0, height - viewportHeight);
+      const target = Math.min(maxOffset, pending.target);
+      if (target > Math.max(0, measured - viewportHeight) + 1) {
+        return;
+      }
+      handoff.value = null;
+      const offset = target + scrollY.value - pending.from;
+      scrollTo(scroll, 0, Math.max(0, Math.min(maxOffset, offset)), false);
+    }
+  );
   useAnimatedReaction(
     () => ({
       offset: layout.value.targetOffset,
-      finished: snapFinished.value && visibleColumns.value === Math.ceil(density.value),
+      finished: snapSettled.value,
       measured: measuredHeight.value,
       actual: scrollY.value,
     }),
@@ -194,6 +264,8 @@ export function HistoryImageGrid({
   const pinch = Gesture.Pinch()
     .enabled(count > 0)
     .onStart((event) => {
+      handoff.value = null;
+      snapping.value = false;
       cancelAnimation(density);
       snapFinished.value = false;
       const { columns, size, left, targetOffset } = layout.value;
@@ -215,6 +287,7 @@ export function HistoryImageGrid({
     .onFinalize(() => {
       if (anchor.value) {
         const columns = Math.round(density.value);
+        snapping.value = true;
         scheduleOnRN(onColumnsChange, columns);
         density.value = withTiming(columns, { duration: 130 }, (finished) => {
           if (finished) {
