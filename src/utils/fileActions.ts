@@ -5,12 +5,39 @@
 
 import * as MediaLibrary from 'expo-media-library';
 import * as FileSystem from 'expo-file-system/legacy';
+import { Directory } from 'expo-file-system';
 import * as IntentLauncher from 'expo-intent-launcher';
 import * as Sharing from 'expo-sharing';
 import { nativeCopyFileToDirectory, resetSharingState, type ProgressInfo } from 'native-util';
 import i18n from '@/i18n';
 
 const APP_PACKAGE = 'com.jericx.syncclipboardmobile';
+
+let pickingSaveDirectory = false;
+
+/** 选择保存目录，重复请求直接跳过，仅在用户关闭选择器时通知取消。 */
+export async function pickSaveDirectory(onCancel: () => void): Promise<string | null> {
+  if (pickingSaveDirectory) {
+    return null;
+  }
+  pickingSaveDirectory = true;
+  try {
+    const directory = await Directory.pickDirectoryAsync();
+    return directory.uri;
+  } catch (error) {
+    if (error instanceof Error && 'code' in error) {
+      const canceled =
+        error.code === 'ERR_FILE_PICKING_CANCELLED' || error.code === 'ERR_PICKER_CANCELLED';
+      if (canceled) {
+        onCancel();
+        return null;
+      }
+    }
+    throw error;
+  } finally {
+    pickingSaveDirectory = false;
+  }
+}
 
 /**
  * 将文件复制到指定目录。

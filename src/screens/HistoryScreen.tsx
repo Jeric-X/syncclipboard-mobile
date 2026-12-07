@@ -42,13 +42,12 @@ import { MessageToast } from '@/components/MessageToast';
 import { TopRightMenu, type MenuItemConfig } from '@/components/TopRightMenu';
 import { TransferQueueModal } from '@/components/TransferQueueModal';
 import { WordPickerScreen } from '@/screens/WordPickerScreen';
-import { openFile, shareFile, saveToGallery } from '@/utils/fileActions';
+import { openFile, shareFile, saveToGallery, pickSaveDirectory } from '@/utils/fileActions';
 import { isTextInvalid } from '@/utils/index';
 import { saveContentDataToDirectory } from '@/utils/clipboard/clipboardContentUtils';
 import { historyItemToContent } from '@/utils/clipboard/convert';
 import { useMessageStore } from '@/stores/messageStore';
 import { useErrorStore } from '@/stores/errorStore';
-import * as FileSystem from 'expo-file-system/legacy';
 import type { ProgressInfo } from 'native-util';
 import { calculateTextHash } from '@/utils/hash';
 import { createContentFromFile } from '@/utils/clipboard/clipboardContentUtils';
@@ -308,10 +307,10 @@ export function HistoryScreen() {
         }
 
         // 其他类型：先选择文件夹
-        const permissions =
-          await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
-        if (!permissions.granted) {
-          showMessage(t('history.saveCanceled'), 'info');
+        const directoryUri = await pickSaveDirectory(() =>
+          showMessage(t('history.saveCanceled'), 'info')
+        );
+        if (!directoryUri) {
           return;
         }
 
@@ -323,14 +322,9 @@ export function HistoryScreen() {
         });
 
         const content = historyItemToContent(item);
-        await saveContentDataToDirectory(
-          content,
-          permissions.directoryUri,
-          abortController.signal,
-          (info) => {
-            setActiveSave((prev) => (prev ? { ...prev, progress: info } : null));
-          }
-        );
+        await saveContentDataToDirectory(content, directoryUri, abortController.signal, (info) => {
+          setActiveSave((prev) => (prev ? { ...prev, progress: info } : null));
+        });
         showMessage(t('clipboard.savedToDevice'), 'success');
       } catch (error) {
         if (error instanceof Error && error.name === 'AbortError') {

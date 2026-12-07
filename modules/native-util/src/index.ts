@@ -251,18 +251,16 @@ export async function nativeCopyFileToDirectory(
   signal?: AbortSignal,
   onProgress?: (info: ProgressInfo) => void
 ): Promise<void> {
-  if (!NativeUtilModule?.startCopyFileToDirectory) {
-    throw new Error('NativeUtilModule is not available on this platform');
-  }
+  const nativeModule = getNativeUtilModule();
 
   if (signal?.aborted) {
-    throw new DOMException('Copy aborted', 'AbortError');
+    throw Object.assign(new Error('Copy aborted'), { name: 'AbortError' });
   }
 
   let progressSub: EventSubscription | null = null;
   let resolvedJobId: string | null = null;
   if (onProgress) {
-    progressSub = NativeUtilModule.addListener('onCopyProgress', (event: CopyProgressEvent) => {
+    progressSub = nativeModule.addListener('onCopyProgress', (event: CopyProgressEvent) => {
       if (resolvedJobId && event.jobId === resolvedJobId) {
         onProgress({
           progress: event.progress,
@@ -273,19 +271,20 @@ export async function nativeCopyFileToDirectory(
     });
   }
 
-  const jobId = NativeUtilModule.startCopyFileToDirectory(
-    srcUri,
-    directoryUri,
-    fileName,
-    overwrite
-  );
-  resolvedJobId = jobId;
-
-  const abortHandler = () => NativeUtilModule.cancelJob(jobId);
-  signal?.addEventListener('abort', abortHandler);
-
+  const abortHandler = () => {
+    if (resolvedJobId) {
+      void nativeModule.cancelJob(resolvedJobId).catch(() => undefined);
+    }
+  };
   try {
-    await NativeUtilModule.waitForJob(jobId);
+    resolvedJobId = nativeModule.startCopyFileToDirectory(
+      srcUri,
+      directoryUri,
+      fileName,
+      overwrite
+    );
+    signal?.addEventListener('abort', abortHandler);
+    await nativeModule.waitForJob(resolvedJobId);
   } catch (error) {
     if (
       error instanceof Error &&
