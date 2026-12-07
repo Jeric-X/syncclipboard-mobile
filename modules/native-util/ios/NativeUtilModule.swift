@@ -1,5 +1,6 @@
 import ExpoModulesCore
 import Foundation
+import Photos
 
 public final class NativeUtilModule: Module {
   typealias JobCompletion = (Result<String, Exception>) -> Void
@@ -79,6 +80,11 @@ public final class NativeUtilModule: Module {
       }
     }
     AsyncFunction("copyFile", NativeFile.copy)
+    AsyncFunction("saveImageToPhotoLibrary") { (file: URL) async throws in
+      try await PHPhotoLibrary.shared().performChanges {
+        PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: file, options: nil)
+      }
+    }
     AsyncFunction("hasClipboardImage") { () async -> Bool in
       await NativeClipboardImage.hasImage()
     }

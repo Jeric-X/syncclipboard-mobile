@@ -8,7 +8,13 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { Directory } from 'expo-file-system';
 import * as IntentLauncher from 'expo-intent-launcher';
 import * as Sharing from 'expo-sharing';
-import { nativeCopyFileToDirectory, resetSharingState, type ProgressInfo } from 'native-util';
+import { Platform } from 'react-native';
+import {
+  nativeCopyFileToDirectory,
+  resetSharingState,
+  saveImageToPhotoLibrary,
+  type ProgressInfo,
+} from 'native-util';
 import i18n from '@/i18n';
 
 const APP_PACKAGE = 'com.jericx.syncclipboardmobile';
@@ -178,17 +184,25 @@ export function saveToGallery(fileUri: string): Promise<void> {
 }
 
 async function saveImageAsset(fileUri: string): Promise<void> {
-  const mimeType = getMimeTypeFromUri(fileUri);
-  const isImage = mimeType.startsWith('image/');
+  const isIOS = Platform.OS === 'ios';
+  const path = fileUri.split(/[?#]/, 1)[0];
+  const isHighEfficiencyPhoto = isIOS && /\.(heic|heif)$/i.test(path);
+  const isImage = isHighEfficiencyPhoto || getMimeTypeFromUri(fileUri).startsWith('image/');
 
   if (!isImage) {
     throw new Error(i18n.t('clipboard.onlyImageToGallery'));
   }
 
-  const { status } = await MediaLibrary.requestPermissionsAsync();
+  const { status } = isIOS
+    ? await MediaLibrary.requestPermissionsAsync(true)
+    : await MediaLibrary.requestPermissionsAsync();
   if (status !== 'granted') {
     throw new Error('Media library permission denied');
   }
 
-  await MediaLibrary.createAssetAsync(fileUri);
+  if (isIOS) {
+    await saveImageToPhotoLibrary(fileUri);
+  } else {
+    await MediaLibrary.createAssetAsync(fileUri);
+  }
 }
