@@ -75,6 +75,7 @@ export default function App() {
   const nextShareId = useRef(0);
   const [shareRequest, setShareRequest] = useState<{ data: ShareData; key: number } | null>(null);
   const nextQuickActionId = useRef(0);
+  const handledLaunchShortcut = useRef(false);
   const [quickActionOverlay, setQuickActionOverlay] = useState<{
     direction: SyncDirection;
     exitAfterSync: boolean;
@@ -158,7 +159,8 @@ export default function App() {
       showQuickAction(parseQuickTileUrl(id).direction, false, key);
     };
     const subscription = QuickActions.addListener(handleShortcut);
-    if (QuickActions.initial) {
+    if (QuickActions.initial && !handledLaunchShortcut.current) {
+      handledLaunchShortcut.current = true;
       void handleShortcut(QuickActions.initial);
     }
     return () => subscription.remove();
