@@ -1,6 +1,5 @@
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import {
-  Alert,
   AppState,
   StyleSheet,
   Linking,
@@ -9,13 +8,12 @@ import {
   View,
   Platform,
 } from 'react-native';
-import NetInfo from '@react-native-community/netinfo';
 import * as QuickActions from 'expo-quick-actions';
 import { FullWindowOverlay } from 'react-native-screens';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { ThemeProvider } from './src/contexts/ThemeContext';
 import { I18nProvider } from './src/contexts/I18nContext';
-import i18n from '@/i18n';
+import '@/i18n';
 import { readIosShareData } from './src/utils/iosSharing';
 import { DirectShareReceiveScreen } from './src/screens/DirectShareReceiveScreen';
 import type { ShareData } from './src/QuickActionApp';
@@ -28,7 +26,6 @@ import { useTheme } from './src/hooks/useTheme';
 import { setDynamicShortcuts } from 'shortcut';
 import { moveTaskToBack, setExcludeFromRecents } from 'native-util';
 import { requestServiceRuntime, useForegroundRecovery } from './src/services/ServiceRuntime';
-import { configService } from './src/services/ConfigService';
 import { networkAutoSwitchService } from './src/services/NetworkAutoSwitchService';
 
 const QUICK_UPLOAD_URL = 'syncclipboard://quick-upload';
@@ -136,26 +133,7 @@ export default function App() {
       }
       const key = ++nextQuickActionId.current;
       setQuickActionOverlay(null);
-      try {
-        const config = await configService.getConfig();
-        if (config.networkAutoSwitch.enabled) {
-          // iOS 挂起期间可能错过网络变化。一次性选服不启动常驻监听。
-          await NetInfo.refresh();
-          if (networkAutoSwitchService.isRunning()) {
-            await networkAutoSwitchService.refresh();
-          }
-          await networkAutoSwitchService.selectServerForCurrentNetworkOnce();
-        }
-        await requestServiceRuntime('ui');
-      } catch (error) {
-        if (key === nextQuickActionId.current) {
-          Alert.alert(
-            i18n.t('quickTile.syncFailed'),
-            error instanceof Error ? error.message : String(error)
-          );
-        }
-        return;
-      }
+      await requestServiceRuntime('ui');
       showQuickAction(parseQuickTileUrl(id).direction, false, key);
     };
     const subscription = QuickActions.addListener(handleShortcut);
