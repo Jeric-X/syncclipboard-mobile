@@ -41,6 +41,6 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: SyncClipboard
+          name: ipa
           path: ${{ runner.temp }}/SyncClipboard.ipa
           if-no-files-found: error
