@@ -23,15 +23,10 @@ public final class NativeUtilModule: Module {
     Function("startCalculateFileMD5Base64", startFileMD5)
     Function("startCalculateFileHash", startFileSHA256)
     Function("startZipFiles") { (files: [URL], destination: URL) -> String in
-      self.startFileJob { jobId in
-        try NativeZip.write(files, to: destination) { bytes, total in
-          self.sendEvent("onZipProgress", [
-            "jobId": jobId, "progress": total > 0 ? Double(bytes) / Double(total) : -1,
-            "bytesWritten": bytes, "totalBytes": total
-          ])
-        }
-        return "success"
-      }
+      self.startZipJob { report in try NativeZip.write(files, to: destination, progress: report) }
+    }
+    Function("startUnzipFile") { (file: URL, directory: URL) -> String in
+      self.startZipJob { report in try await NativeUnzip.extract(file, to: directory, progress: report) }
     }
 
     Function("startUploadFile") { (url: URL, headers: [String: String], file: URL) -> String in
@@ -84,11 +79,23 @@ public final class NativeUtilModule: Module {
     }
   }
 
-  func startFileJob(_ work: @escaping (String) throws -> String) -> String {
+  private func startZipJob(_ work: @escaping ((Int64, Int64) -> Void) async throws -> Void) -> String {
+    startFileJob { jobId in
+      try await work { bytes, total in
+        self.sendEvent("onZipProgress", [
+          "jobId": jobId, "progress": total > 0 ? Double(bytes) / Double(total) : -1,
+          "bytesWritten": bytes, "totalBytes": total
+        ])
+      }
+      return "success"
+    }
+  }
+
+  func startFileJob(_ work: @escaping (String) async throws -> String) -> String {
     startJob { jobId, finish in
       let task = Task.detached(priority: .utility) {
         do {
-          finish(.success(try work(jobId)))
+          finish(.success(try await work(jobId)))
         } catch is CancellationError {
           finish(.failure(Exception(name: "Cancelled", description: "Operation was cancelled", code: "CANCELLED")))
         } catch {
