@@ -25,6 +25,7 @@ import Animated, {
   useAnimatedStyle,
   useDerivedValue,
   useSharedValue,
+  withDecay,
   withTiming,
   type SharedValue,
   type AnimatedRef,
@@ -159,7 +160,8 @@ function ImagePage({
     };
   }, [uri, item, needsDimensions]);
   const scale = useSharedValue(1);
-  const offset = useSharedValue({ x: 0, y: 0 });
+  const offsetX = useSharedValue(0);
+  const offsetY = useSharedValue(0);
   const start = useSharedValue({ scale: 1, x: 0, y: 0 });
   const panStart = useSharedValue({ origin: { x: 0, y: 0 }, limit: { x: 0, y: 0 } });
   const dragTarget = useSharedValue<ReturnType<typeof getImageDragTarget> | null>(null);
@@ -202,12 +204,25 @@ function ImagePage({
     return { x: clamp(x, -limit.x, limit.x), y: clamp(y, -limit.y, limit.y) };
   }
 
+  function stopImageMotion() {
+    'worklet';
+    cancelAnimation(scale);
+    cancelAnimation(offsetX);
+    cancelAnimation(offsetY);
+  }
+
+  function moveImage(x: number, y: number, zoom: number) {
+    'worklet';
+    const position = boundedOffset(x, y, zoom);
+    offsetX.value = position.x;
+    offsetY.value = position.y;
+  }
+
   const pinch = Gesture.Pinch()
     .enabled(!!item.fileUri)
     .onStart((event) => {
-      cancelAnimation(scale);
-      cancelAnimation(offset);
-      const origin = boundedOffset(offset.value.x, offset.value.y, scale.value);
+      stopImageMotion();
+      const origin = boundedOffset(offsetX.value, offsetY.value, scale.value);
       start.value = {
         scale: scale.value,
         x: event.focalX - width / 2 - origin.x,
@@ -218,7 +233,7 @@ function ImagePage({
       const maxScale = Math.max(5, fitted.value.doubleTapScale, start.value.scale);
       const next = clamp(start.value.scale * event.scale, 1, maxScale);
       const factor = next / start.value.scale;
-      offset.value = boundedOffset(
+      moveImage(
         event.focalX - width / 2 - start.value.x * factor,
         event.focalY - height / 2 - start.value.y * factor,
         next
@@ -243,8 +258,9 @@ function ImagePage({
         dismissY.value = 0;
         return;
       }
+      stopImageMotion();
       panStart.value = {
-        origin: boundedOffset(offset.value.x, offset.value.y, scale.value),
+        origin: boundedOffset(offsetX.value, offsetY.value, scale.value),
         limit: panLimit(scale.value),
       };
       dragTarget.value = 'pending';
@@ -260,11 +276,7 @@ function ImagePage({
       }
       switch (dragTarget.value) {
         case 'image':
-          offset.value = boundedOffset(
-            origin.x + translationX,
-            origin.y + translationY,
-            scale.value
-          );
+          moveImage(origin.x + translationX, origin.y + translationY, scale.value);
           break;
         case 'previous':
         case 'next': {
@@ -288,6 +300,12 @@ function ImagePage({
     .onFinalize((event, success) => {
       const target = dragTarget.value;
       dragTarget.value = null;
+      if (success && target === 'image') {
+        const limit = panLimit(scale.value);
+        offsetX.value = withDecay({ velocity: event.velocityX, clamp: [-limit.x, limit.x] });
+        offsetY.value = withDecay({ velocity: event.velocityY, clamp: [-limit.y, limit.y] });
+        return;
+      }
       if (pageDrag.value !== 0) {
         const distance = pageDrag.value;
         const flick = Math.abs(distance) > 12 && Math.sign(distance) * event.velocityX > 600;
@@ -322,7 +340,8 @@ function ImagePage({
         (height / 2 - event.y) * (next - 1),
         next
       );
-      offset.value = withTiming(target, { duration: 200 });
+      offsetX.value = withTiming(target.x, { duration: 200 });
+      offsetY.value = withTiming(target.y, { duration: 200 });
       scale.value = withTiming(next, { duration: 200 });
     });
   const tap = Gesture.Tap()
@@ -353,7 +372,7 @@ function ImagePage({
     };
   });
   const imageStyle = useAnimatedStyle(() => {
-    const position = boundedOffset(offset.value.x, offset.value.y, scale.value);
+    const position = boundedOffset(offsetX.value, offsetY.value, scale.value);
     const p = progress.value;
     const from = source.value;
     // 按来源卡片的图片显示方式匹配缩略图，再展开到预览页。
