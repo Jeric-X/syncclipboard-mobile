@@ -75,6 +75,8 @@ export function HistoryImageGrid({
   const { width, height } = useWindowDimensions();
   const viewport = useSharedValue({ width, height });
   const density = useSharedValue(initialColumns);
+  const visibleColumns = useSharedValue(initialColumns);
+  const gridOpacity = useSharedValue(1);
   const measuredHeight = useSharedValue(0);
   const snapFinished = useSharedValue(false);
   const scrollY = useSharedValue(0);
@@ -98,9 +100,28 @@ export function HistoryImageGrid({
     [scroll]
   );
 
+  useAnimatedReaction(
+    () => Math.ceil(density.value),
+    (columns, previous) => {
+      if (columns === previous || previous === null) {
+        return;
+      }
+      if (columns === visibleColumns.value) {
+        gridOpacity.value = withTiming(1, { duration: 100 });
+        return;
+      }
+      gridOpacity.value = withTiming(0, { duration: 80 }, (finished) => {
+        if (finished) {
+          visibleColumns.value = Math.ceil(density.value);
+          gridOpacity.value = withTiming(1, { duration: 100 });
+        }
+      });
+    }
+  );
+
   const layout = useDerivedValue<GridLayout>(() => {
-    const size = viewport.value.width / density.value;
-    const columns = Math.ceil(density.value);
+    const columns = visibleColumns.value;
+    const size = viewport.value.width / Math.min(columns, density.value);
     const height = Math.ceil(count / columns) * size;
     const point = anchor.value;
     if (!point || count === 0) {
@@ -117,7 +138,10 @@ export function HistoryImageGrid({
     return { size, columns, height, left, targetOffset };
   });
 
-  const contentStyle = useAnimatedStyle(() => ({ height: layout.value.height }));
+  const contentStyle = useAnimatedStyle(() => ({
+    height: layout.value.height,
+    opacity: gridOpacity.value,
+  }));
   const onScroll = useAnimatedScrollHandler({
     onScroll: (event) => {
       scrollY.value = event.contentOffset.y;
@@ -132,7 +156,7 @@ export function HistoryImageGrid({
   useAnimatedReaction(
     () => ({
       offset: layout.value.targetOffset,
-      finished: snapFinished.value,
+      finished: snapFinished.value && visibleColumns.value === Math.ceil(density.value),
       measured: measuredHeight.value,
       actual: scrollY.value,
     }),
