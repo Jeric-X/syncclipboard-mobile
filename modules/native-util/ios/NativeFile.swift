@@ -22,4 +22,86 @@ enum NativeFile {
       throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
     }
   }
+
+  static func copyToDirectory(_ source: URL, directory: URL, name: String, overwrite: Bool,
+                              progress: (Int64, Int64) -> Void) async throws {
+    guard source.isFileURL, directory.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
+    let filename = name.isEmpty ? source.lastPathComponent : name
+    guard !filename.isEmpty, filename != ".", filename != "..",
+          !filename.utf8.contains(0), !filename.utf8.contains(0x2f) else { throw CocoaError(.fileWriteInvalidFileName) }
+
+    try Task.checkCancellation()
+    let scoped = directory.startAccessingSecurityScopedResource()
+    defer { if scoped { directory.stopAccessingSecurityScopedResource() } }
+
+    let files = FileManager.default
+    let destination = directory.appendingPathComponent(filename, isDirectory: false)
+    let staging = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                appropriateFor: destination, create: true)
+    defer { try? files.removeItem(at: staging) }
+    let temporary = staging.appendingPathComponent("contents")
+    let total = try stage(source, at: temporary, progress: progress)
+
+    // Coordinate only the final rename so a cancelled or failed copy leaves the old file intact.
+    nonisolated(unsafe) let coordinator = NSFileCoordinator()
+    try await withTaskCancellationHandler {
+      try Task.checkCancellation()
+      var coordinationError: NSError?
+      var result: Result<Void, Error>?
+      let options: NSFileCoordinator.WritingOptions = overwrite ? .forReplacing : []
+      coordinator.coordinate(writingItemAt: destination, options: options, error: &coordinationError) { target in
+        result = Result {
+          try Task.checkCancellation()
+          if !overwrite {
+            try files.moveItem(at: temporary, to: target)
+            return
+          }
+          guard rename(temporary.path, target.path) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+          }
+        }
+      }
+      if let coordinationError {
+        try Task.checkCancellation()
+        throw coordinationError
+      }
+      guard let result else { throw CocoaError(.fileWriteUnknown) }
+      try result.get()
+    } onCancel: { coordinator.cancel() }
+    progress(total, total)
+  }
+
+  private static func stage(_ source: URL, at temporary: URL, progress: (Int64, Int64) -> Void) throws -> Int64 {
+    let sourceFile = source.resolvingSymlinksInPath()
+    let info = try sourceFile.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+    guard info.isRegularFile == true, let size = info.fileSize else { throw POSIXError(.EINVAL) }
+    let total = Int64(size)
+    let reader = try FileHandle(forReadingFrom: sourceFile)
+    defer { try? reader.close() }
+    try Data().write(to: temporary, options: .withoutOverwriting)
+    let writer = try FileHandle(forWritingTo: temporary)
+    defer { try? writer.close() }
+
+    var copied: Int64 = 0
+    var nextReport: TimeInterval = 0
+    while true {
+      try Task.checkCancellation()
+      let count: Int = try autoreleasepool {
+        guard let chunk = try reader.read(upToCount: 256 * 1024) else { return 0 }
+        guard Int64(chunk.count) <= total - copied else { throw CocoaError(.fileReadCorruptFile) }
+        try writer.write(contentsOf: chunk)
+        return chunk.count
+      }
+      guard count > 0 else { break }
+      copied += Int64(count)
+      let now = ProcessInfo.processInfo.systemUptime
+      if now >= nextReport && copied < total {
+        progress(copied, total)
+        nextReport = now + 0.5
+      }
+    }
+    guard copied == total else { throw CocoaError(.fileReadCorruptFile) }
+    try writer.close()
+    return total
+  }
 }

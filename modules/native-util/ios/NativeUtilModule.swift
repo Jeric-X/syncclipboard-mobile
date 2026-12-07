@@ -15,7 +15,7 @@ public final class NativeUtilModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("NativeUtilModule")
-    Events("onUploadProgress", "onDownloadProgress", "onHashProgress", "onZipProgress")
+    Events("onUploadProgress", "onDownloadProgress", "onHashProgress", "onZipProgress", "onCopyProgress")
 
     OnStartObserving("onHashProgress") { self.hashProgress.setObserved(true) }
     OnStopObserving("onHashProgress") { self.hashProgress.setObserved(false) }
@@ -67,6 +67,17 @@ public final class NativeUtilModule: Module {
       }
     }
 
+    Function("startCopyFileToDirectory") { (file: URL, directory: URL, name: String, overwrite: Bool) -> String in
+      self.startFileJob { jobId in
+        try await NativeFile.copyToDirectory(file, directory: directory, name: name, overwrite: overwrite) { bytes, total in
+          self.sendEvent("onCopyProgress", [
+            "jobId": jobId, "progress": total > 0 ? Double(bytes) / Double(total) : 1,
+            "bytesCopied": bytes, "totalBytes": total
+          ])
+        }
+        return "success"
+      }
+    }
     AsyncFunction("copyFile", NativeFile.copy)
     AsyncFunction("hasClipboardImage") { () async -> Bool in
       await NativeClipboardImage.hasImage()

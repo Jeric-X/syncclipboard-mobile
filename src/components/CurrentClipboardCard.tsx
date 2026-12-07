@@ -20,10 +20,9 @@ import { useTranslation } from 'react-i18next';
 import { ClipboardContent } from '@/types/clipboard';
 import { useSettingsStore } from '@/stores';
 import { useMessageStore } from '@/stores/messageStore';
-import { openFile, shareFile, saveToGallery } from '@/utils/fileActions';
+import { openFile, shareFile, saveToGallery, pickSaveDirectory } from '@/utils/fileActions';
 import { formatFileSize, formatSizeWithType, isTextInvalid } from '@/utils';
 import { saveContentDataToDirectory } from '@/utils/clipboard/clipboardContentUtils';
-import * as FileSystem from 'expo-file-system/legacy';
 import type { ProgressInfo } from 'native-util';
 import { ClipboardTypeIcon } from './ClipboardTypeIcon';
 
@@ -287,10 +286,10 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
       }
 
       // 其他类型：先选择文件夹
-      const permissions =
-        await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
-      if (!permissions.granted) {
-        showMessage(t('history.saveCanceled'), 'info');
+      const directoryUri = await pickSaveDirectory(() =>
+        showMessage(t('history.saveCanceled'), 'info')
+      );
+      if (!directoryUri) {
         return;
       }
 
@@ -300,11 +299,8 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
       setIsSaving(true);
       setSaveProgress(null);
 
-      await saveContentDataToDirectory(
-        clipboard,
-        permissions.directoryUri,
-        abortController.signal,
-        (info) => setSaveProgress(info)
+      await saveContentDataToDirectory(clipboard, directoryUri, abortController.signal, (info) =>
+        setSaveProgress(info)
       );
       showMessage(t('clipboard.savedToDevice'), 'success');
     } catch (error) {
