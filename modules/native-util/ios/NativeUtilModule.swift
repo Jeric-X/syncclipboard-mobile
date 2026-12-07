@@ -62,6 +62,12 @@ public final class NativeUtilModule: Module {
     }
 
     AsyncFunction("copyFile", NativeFile.copy)
+    AsyncFunction("hasClipboardImage") { () async -> Bool in
+      await NativeClipboardImage.hasImage()
+    }
+    AsyncFunction("saveClipboardImageToFile") { (directory: URL) async throws -> [String: Any]? in
+      try await NativeClipboardImage.save(to: directory)
+    }
     AsyncFunction("setClipboardImageFromFile") { (file: URL) async throws -> Bool in
       try await NativeClipboardImage.copy(from: file)
     }

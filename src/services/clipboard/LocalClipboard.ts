@@ -229,7 +229,7 @@ export class LocalClipboard {
             ? 'gif'
             : saved.mimeType.includes('webp')
               ? 'webp'
-              : 'png';
+              : (saved.fileExtension ?? 'png');
 
       // ========== 阶段2: 从文件计算 localClipboardHash ==========
       const localClipboardHash = await calculateFileHash(randomTempFilePath);

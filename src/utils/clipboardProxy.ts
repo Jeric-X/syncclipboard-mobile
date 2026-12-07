@@ -18,7 +18,7 @@ import {
   acquireClipboardOverlay,
   dismissClipboardOverlay,
 } from '../services/overlay/OverlayManager';
-import { nativeSaveClipboardImageToFile } from 'native-util';
+import { nativeHasClipboardImage, nativeSaveClipboardImageToFile } from 'native-util';
 
 /** 释放剪贴板对共享悬浮窗的占用。 */
 export async function dismissOverlay(): Promise<void> {
@@ -129,7 +129,7 @@ export async function hasImageAsync(): Promise<boolean> {
       await releaseOverlay();
     }
   }
-  return Clipboard.hasImageAsync();
+  return nativeHasClipboardImage() ?? Clipboard.hasImageAsync();
 }
 
 /**
@@ -160,12 +160,12 @@ export async function getImageAsync(
 
 /**
  * 获取剪贴板图片并直接保存到文件（不经过 JS 内存）
- * @param destFileUri 目标文件 URI（file:// 格式）
- * @returns 成功返回 true，剪贴板无图片或失败返回 false
+ * @param destDirPath 目标目录 URI（file:// 格式）
+ * @returns 图片文件的位置和 MIME 类型，剪贴板无图片时返回 null
  */
 export async function saveImageToFileAsync(
   destDirPath: string
-): Promise<{ filePath: string; mimeType: string } | null> {
+): Promise<{ filePath: string; mimeType: string; fileExtension?: string } | null> {
   const releaseOverlay = await acquireClipboardOverlay();
   if (releaseOverlay) {
     try {
@@ -179,11 +179,7 @@ export async function saveImageToFileAsync(
     }
   }
   // 前台模式：使用 native-util 直接读取系统剪贴板并写入文件
-  if (Platform.OS === 'android') {
-    const result = await nativeSaveClipboardImageToFile(destDirPath);
-    return result ? { filePath: result.filePath, mimeType: result.mimeType } : null;
-  }
-  return null;
+  return nativeSaveClipboardImageToFile(destDirPath);
 }
 
 /**

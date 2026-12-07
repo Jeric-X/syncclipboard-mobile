@@ -70,6 +70,14 @@ export interface NativeNotificationOptions {
   openApp?: boolean;
 }
 
+interface ClipboardImageFile {
+  width: number;
+  height: number;
+  filePath: string;
+  mimeType: string;
+  fileExtension?: string;
+}
+
 export interface NativeUtilModuleType {
   getLegacyHistoryDatabasePath(): string | null;
   moveTaskToBack(): boolean;
@@ -105,9 +113,8 @@ export interface NativeUtilModuleType {
   requestIgnoreBatteryOptimizations(): boolean;
   setExcludeFromRecents(exclude: boolean): boolean;
   getSupportedAbis(): string[];
-  saveClipboardImageToFile(
-    destDirPath: string
-  ): Promise<{ width: number; height: number; filePath: string; mimeType: string } | null>;
+  hasClipboardImage?(): Promise<boolean>;
+  saveClipboardImageToFile(destDirPath: string): Promise<ClipboardImageFile | null>;
   setClipboardImageFromFile(fileUri: string): Promise<boolean>;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   addListener(eventName: string, listener: (event: any) => void): EventSubscription;
@@ -206,6 +213,11 @@ export function getSupportedAbis(): string[] {
   return NativeUtilModule?.getSupportedAbis?.() ?? [];
 }
 
+/** 检查原生读取器支持的图片表示；未提供该检查的平台沿用 Expo。 */
+export function nativeHasClipboardImage(): Promise<boolean> | undefined {
+  return NativeUtilModule?.hasClipboardImage?.();
+}
+
 /**
  * 读取系统剪贴板中的图片，直接保存到指定目录（不经过 JS 内存）
  * 文件名由 native 侧根据 mimeType 自动确定扩展名
@@ -214,8 +226,8 @@ export function getSupportedAbis(): string[] {
  */
 export async function nativeSaveClipboardImageToFile(
   destDirPath: string
-): Promise<{ width: number; height: number; filePath: string; mimeType: string } | null> {
-  return NativeUtilModule?.saveClipboardImageToFile?.(destDirPath) ?? null;
+): Promise<ClipboardImageFile | null> {
+  return NativeUtilModule?.saveClipboardImageToFile(destDirPath) ?? null;
 }
 
 /**
