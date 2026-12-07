@@ -8,7 +8,13 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { Directory } from 'expo-file-system';
 import * as IntentLauncher from 'expo-intent-launcher';
 import * as Sharing from 'expo-sharing';
-import { nativeCopyFileToDirectory, resetSharingState, type ProgressInfo } from 'native-util';
+import { Platform } from 'react-native';
+import {
+  nativeCopyFileToDirectory,
+  resetSharingState,
+  saveImageToPhotoLibrary,
+  type ProgressInfo,
+} from 'native-util';
 import i18n from '@/i18n';
 
 const APP_PACKAGE = 'com.jericx.syncclipboardmobile';
@@ -178,9 +184,12 @@ export function saveToGallery(fileUri: string): Promise<void> {
 }
 
 async function saveImageAsset(fileUri: string): Promise<void> {
-  const mimeType = getMimeTypeFromUri(fileUri);
-  const isImage = mimeType.startsWith('image/');
+  if (Platform.OS === 'ios') {
+    await saveImageToPhotoLibrary(fileUri);
+    return;
+  }
 
+  const isImage = getMimeTypeFromUri(fileUri).startsWith('image/');
   if (!isImage) {
     throw new Error(i18n.t('clipboard.onlyImageToGallery'));
   }

@@ -116,6 +116,7 @@ export interface NativeUtilModuleType {
   hasClipboardImage?(): Promise<boolean>;
   saveClipboardImageToFile(destDirPath: string): Promise<ClipboardImageFile | null>;
   setClipboardImageFromFile(fileUri: string): Promise<boolean>;
+  saveImageToPhotoLibrary?(fileUri: string): Promise<void>;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   addListener(eventName: string, listener: (event: any) => void): EventSubscription;
 }
@@ -132,6 +133,14 @@ function getNativeUtilModule(): NativeUtilModuleType {
 }
 
 export const isNativeModuleAvailable = NativeUtilModule !== null;
+
+/** 将原始图片文件添加到 iOS 系统照片图库。 */
+export async function saveImageToPhotoLibrary(fileUri: string): Promise<void> {
+  if (!NativeUtilModule?.saveImageToPhotoLibrary) {
+    throw new Error('Saving original photos is unavailable on this platform');
+  }
+  await NativeUtilModule.saveImageToPhotoLibrary(fileUri);
+}
 
 /** 返回 Android 旧版 AsyncStorage 数据库的位置，仅供历史迁移读取。 */
 export function getLegacyHistoryDatabasePath(): string | null {

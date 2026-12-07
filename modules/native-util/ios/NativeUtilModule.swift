@@ -1,5 +1,8 @@
 import ExpoModulesCore
 import Foundation
+import ImageIO
+import Photos
+import UniformTypeIdentifiers
 
 public final class NativeUtilModule: Module {
   typealias JobCompletion = (Result<String, Exception>) -> Void
@@ -79,6 +82,20 @@ public final class NativeUtilModule: Module {
       }
     }
     AsyncFunction("copyFile", NativeFile.copy)
+    AsyncFunction("saveImageToPhotoLibrary") { (file: URL) async throws in
+      guard file.isFileURL, let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+            let identifier = CGImageSourceGetType(source) as String?, let type = UTType(identifier),
+            type.conforms(to: .image), type != .svg, CGImageSourceGetCount(source) > 0 else {
+        throw CocoaError(.fileReadCorruptFile)
+      }
+      let access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+      guard access == .authorized || access == .limited else {
+        throw CocoaError(.fileWriteNoPermission)
+      }
+      try await PHPhotoLibrary.shared().performChanges {
+        PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: file, options: nil)
+      }
+    }
     AsyncFunction("hasClipboardImage") { () async -> Bool in
       await NativeClipboardImage.hasImage()
     }

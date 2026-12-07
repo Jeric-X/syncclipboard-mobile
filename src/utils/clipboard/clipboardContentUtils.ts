@@ -9,10 +9,9 @@ import type { ClipboardContent } from '@/types/clipboard';
 import type { ClipboardContentType } from '@/types/api';
 import type { FileProgressInfo, ProgressInfo } from '@/types/progress';
 
-function guessContentType(mimeType: string | null | undefined): ClipboardContentType {
-  if (!mimeType) return 'File';
-  if (mimeType.startsWith('image/')) return 'Image';
-  return 'File';
+/** 与桌面端 ImageTool.FileIsImage 的单文件记录规则保持一致。 */
+function getSingleFileProfileType(fileName: string): ClipboardContentType {
+  return /\.(jpg|jpeg|gif|bmp|png)$/i.test(fileName) ? 'Image' : 'File';
 }
 
 export async function createContentFromText(
@@ -31,11 +30,11 @@ export interface CreateContentFromFileOptions {
 export async function createContentFromFile(
   sourceUri: string,
   fileName: string,
-  mimeType?: string | null,
+  _mimeType?: string | null,
   fileSize?: number,
   options?: CreateContentFromFileOptions
 ): Promise<ClipboardContent> {
-  const contentType: ClipboardContentType = guessContentType(mimeType);
+  const contentType = getSingleFileProfileType(fileName);
   const tempPath = prepareTempFilePath(fileName);
   const sourceFile = new File(sourceUri);
 
