@@ -195,7 +195,7 @@ export abstract class APIClient {
       // 网络错误
       if (!axiosError.response) {
         if (axiosError.code === 'ECONNABORTED' || axiosError.message.includes('timeout')) {
-          return new TimeoutError('Request timeout');
+          return new TimeoutError('Request timeout', axiosError);
         }
         return new NetworkError('Network request failed', axiosError);
       }
