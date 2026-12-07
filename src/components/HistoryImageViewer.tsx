@@ -323,10 +323,11 @@ function ImagePage({
       }
     });
   const doubleTap = Gesture.Tap()
-    .enabled(!!uri && !!pixels)
+    .enabled(!!uri)
     .numberOfTaps(2)
-    .maxDelay(250)
-    .maxDistance(8)
+    .maxDelay(350)
+    // 原生双击以第一次落点为基准，给第二次落点留出指腹偏移的空间。
+    .maxDistance(48)
     .onTouchesDown((event, manager) => {
       if (event.numberOfTouches > 1) {
         manager.fail();
