@@ -345,7 +345,6 @@ const EXTENSION_GROUPS: readonly [FileCategory, readonly string[]][] = [
       '.gif',
       '.webp',
       '.bmp',
-      '.svg',
       '.tif',
       '.tiff',
       '.ico',

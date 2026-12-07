@@ -16,6 +16,7 @@ import {
   type ProgressInfo,
 } from 'native-util';
 import i18n from '@/i18n';
+import { classifyFileName } from './fileCategory';
 
 const APP_PACKAGE = 'com.jericx.syncclipboardmobile';
 
@@ -186,23 +187,23 @@ export function saveToGallery(fileUri: string): Promise<void> {
 async function saveImageAsset(fileUri: string): Promise<void> {
   const isIOS = Platform.OS === 'ios';
   const path = fileUri.split(/[?#]/, 1)[0];
-  const isHighEfficiencyPhoto = isIOS && /\.(heic|heif)$/i.test(path);
-  const isImage = isHighEfficiencyPhoto || getMimeTypeFromUri(fileUri).startsWith('image/');
+  const isImage = isIOS
+    ? classifyFileName(path) === 'ImageFile'
+    : getMimeTypeFromUri(fileUri).startsWith('image/');
 
   if (!isImage) {
     throw new Error(i18n.t('clipboard.onlyImageToGallery'));
   }
 
-  const { status } = isIOS
-    ? await MediaLibrary.requestPermissionsAsync(true)
-    : await MediaLibrary.requestPermissionsAsync();
+  if (isIOS) {
+    await saveImageToPhotoLibrary(fileUri);
+    return;
+  }
+
+  const { status } = await MediaLibrary.requestPermissionsAsync();
   if (status !== 'granted') {
     throw new Error('Media library permission denied');
   }
 
-  if (isIOS) {
-    await saveImageToPhotoLibrary(fileUri);
-  } else {
-    await MediaLibrary.createAssetAsync(fileUri);
-  }
+  await MediaLibrary.createAssetAsync(fileUri);
 }

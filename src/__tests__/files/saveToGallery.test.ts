@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import * as MediaLibrary from 'expo-media-library';
 import { saveImageToPhotoLibrary } from 'native-util';
 import { saveToGallery } from '@/utils/fileActions';
+import { classifyFileName } from '@/utils/fileCategory';
 
 jest.mock('expo-media-library', () => ({
   requestPermissionsAsync: jest.fn(),
@@ -26,28 +27,35 @@ afterEach(() => {
   Platform.OS = originalPlatform;
 });
 
-it.each(['a.HEIC', 'b.heif', 'c.png', 'd.jpg'])(
-  'adds the original %s with add-only access',
+it.each(['a.HEIC', 'b.heif', 'c.png', 'd.jpg', 'scan.tiff'])(
+  'passes the original %s to the iOS photo library',
   async (name) => {
     const uri = 'file:///history/' + name;
     await saveToGallery(uri);
-    expect(permissions).toHaveBeenCalledWith(true);
+    expect(permissions).not.toHaveBeenCalled();
     expect(saveImageToPhotoLibrary).toHaveBeenCalledWith(uri);
   }
 );
 
-it.each(['report.pdf', 'drawing.svg'])(
+it.each(['report.pdf', 'drawing.svg', 'unknown.prm'])(
   'rejects %s before requesting photo access',
   async (name) => {
     await expect(saveToGallery('file:///history/' + name)).rejects.toThrow();
+    expect(saveImageToPhotoLibrary).not.toHaveBeenCalled();
     expect(permissions).not.toHaveBeenCalled();
   }
 );
 
-it('does not save when add-only access is denied', async () => {
-  permissions.mockResolvedValue({ status: 'denied' } as MediaLibrary.PermissionResponse);
-  await expect(saveToGallery('file:///history/photo.heic')).rejects.toThrow('permission denied');
-  expect(saveImageToPhotoLibrary).not.toHaveBeenCalled();
+it('classifies SVG as a regular file', () => {
+  expect(classifyFileName('drawing.SVG')).toBe('File');
+});
+
+it('propagates a denied save and lets the user retry the same image', async () => {
+  const uri = 'file:///history/photo.heic';
+  jest.mocked(saveImageToPhotoLibrary).mockRejectedValueOnce(new Error('permission denied'));
+  await expect(saveToGallery(uri)).rejects.toThrow('permission denied');
+  await saveToGallery(uri);
+  expect(saveImageToPhotoLibrary).toHaveBeenCalledTimes(2);
 });
 
 it('uses the existing Android media library flow', async () => {
