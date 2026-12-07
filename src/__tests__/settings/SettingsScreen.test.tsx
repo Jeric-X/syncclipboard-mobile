@@ -141,8 +141,12 @@ it.each([
     const labels = root.root
       .findAllByType('SettingItem')
       .map((item: { props: { label: string } }) => item.props.label);
-    expect(labels.includes('settings.permissionsSection')).toBe(visible);
-    expect(labels).not.toContain('settings.backgroundTasksSection');
+    expect(labels).toEqual([
+      'settings.syncAndHistorySection',
+      ...(visible ? ['settings.permissionsSection'] : []),
+      'settings.storageSection',
+      'settings.logsAndDebugSection',
+    ]);
     await act(async () => root.update(screen('permissionsSection')));
     expect(root.root.findAllByType('PermissionsSettings')).toHaveLength(visible ? 1 : 0);
   } finally {
