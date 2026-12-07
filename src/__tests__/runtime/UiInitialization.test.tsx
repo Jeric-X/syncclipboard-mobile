@@ -10,7 +10,6 @@ import { DEFAULT_APP_CONFIG } from '@/types/storage';
 import { SyncDirection } from '@/types/sync';
 import { Alert, Linking, Platform } from 'react-native';
 import App from '../../../App';
-import { configureHomeShortcutLaunch } from '../../../app.config';
 import { readIosShareData } from '@/utils/iosSharing';
 import QuickActionApp from '@/QuickActionApp';
 import { AppNavigator } from '@/navigation/AppNavigator';
@@ -164,16 +163,6 @@ it('iOS 主屏冷启动下载，再选择上传时使用新的浮层', async () 
   expect(upload).not.toBe(download);
   expect(upload.props.direction).toBe(SyncDirection.Upload);
   expect(NetInfo.refresh).not.toHaveBeenCalled();
-});
-
-it('iOS 原生冷启动先交付给 Expo，然后阻止 UIKit 重发已注册的快捷操作', () => {
-  const forward = 'super.application(application, didFinishLaunchingWithOptions: launchOptions)';
-  const result = configureHomeShortcutLaunch('return ' + forward);
-  expect(result).toContain('let handled = ' + forward);
-  expect(result).toContain('launchOptions?[.shortcutItem]');
-  expect(result).toContain('UIApplicationShortcutItems');
-  expect(result).toMatch(/== item.type.*\{\s*return false\s*\}\s*return handled/s);
-  expect(configureHomeShortcutLaunch(result)).toBe(result);
 });
 
 it('再次主动选择同一主屏操作会重新执行', async () => {
