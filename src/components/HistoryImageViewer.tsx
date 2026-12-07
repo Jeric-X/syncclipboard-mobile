@@ -35,7 +35,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { getImageDragTarget } from './historyImageDrag';
-import { fitRotatedImage, nearestQuarterTurn } from './historyImageRotation';
+import { DOUBLE_TAP_SCALE, fitRotatedImage, nearestQuarterTurn } from './historyImageRotation';
 import { hasImageAttachment, HistoryImage } from './HistoryImageTile';
 import type { PreviewSource } from './historyImagePreviewSource';
 import { ImagePreviewModal } from './ImagePreviewModal';
@@ -170,9 +170,11 @@ function ImagePage({
   const longSide = Math.max(width, height);
   // 一个原图像素对应一个屏幕像素。限制底层视图的长边，避免为大图创建超大视图。
   const hasSize = pixels && pixels.width > 0 && pixels.height > 0;
+  const screenDensity = PixelRatio.get();
   const pixelsPerPoint = hasSize
-    ? Math.max(PixelRatio.get(), Math.max(pixels.width, pixels.height) / longSide)
-    : 1;
+    ? Math.max(screenDensity, Math.max(pixels.width, pixels.height) / longSide)
+    : screenDensity;
+  const originalScale = pixelsPerPoint / screenDensity;
   const imageWidth = hasSize
     ? pixels.width / pixelsPerPoint
     : Platform.OS === 'android'
@@ -185,9 +187,9 @@ function ImagePage({
       : height;
   const fitted = useDerivedValue(() => {
     if (!imageWidth || !imageHeight || !width || !height) {
-      return { width, height, scale: 1, doubleTapScale: 2 };
+      return { width, height, scale: 1, doubleTapScale: DOUBLE_TAP_SCALE };
     }
-    return fitRotatedImage(imageWidth, imageHeight, width, height, turns.value);
+    return fitRotatedImage(imageWidth, imageHeight, width, height, turns.value, originalScale);
   });
 
   function panLimit(zoom: number) {

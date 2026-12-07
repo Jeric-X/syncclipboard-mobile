@@ -36,13 +36,16 @@ test.each([
 });
 
 test.each([
-  [100, 60, 0, 3.9],
-  [60, 200, 0, 4.22],
-  [30, 40, 1, 9.75],
-  [195, 100, 0, 2],
-  [250, 100, 0, 2],
-  [2000, 200, 0, 2],
-])('双击至少放大到两倍，小图继续放大到第一条边贴屏', (w, h, turns, expected) => {
-  const fit = fitRotatedImage(w, h, 390, 844, turns);
-  expect(fit.doubleTapScale).toBeCloseTo(expected);
+  [100, 60, 0, 3],
+  [390, 39, 0, 3],
+  [780, 1000, 0, 3],
+  [2000, 200, 0, 844 / 39],
+  [150, 1500, 0, 390 / 84.4],
+  [200, 2000, 1, 844 / 39],
+])('双击默认放大三倍，已缩小的图片至少让另一边贴屏 (%i × %i, %i)', (w, h, turns, expected) => {
+  expect(fitRotatedImage(w, h, 390, 844, turns).doubleTapScale).toBeCloseTo(expected);
+});
+
+test('长图的底层视图已缩到屏幕高度时，按原图尺寸判断是否受限', () => {
+  expect(fitRotatedImage(84.4, 844, 390, 844, 0, 2).doubleTapScale).toBeCloseTo(390 / 84.4);
 });
