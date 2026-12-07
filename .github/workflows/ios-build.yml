@@ -37,13 +37,10 @@ jobs:
           ditto SyncClipboard.xcarchive/Products/Applications/SyncClipboard.app "$app"
           test -s "$app/main.jsbundle"
           test -x "$app/PlugIns/expo-sharing-extension.appex/expo-sharing-extension"
-          mkdir distribution
-          ditto -c -k --norsrc --keepParent Payload distribution/SyncClipboard.ipa
-          cp "$GITHUB_WORKSPACE/ios/SyncClipboard/SyncClipboard.entitlements" distribution/
-          cp "$GITHUB_WORKSPACE/ios/expo-sharing-extension/expo-sharing-extension.entitlements" distribution/
+          ditto -c -k --norsrc --keepParent Payload SyncClipboard.ipa
 
       - uses: actions/upload-artifact@v7
         with:
           name: SyncClipboard
-          path: ${{ runner.temp }}/distribution/
+          path: ${{ runner.temp }}/SyncClipboard.ipa
           if-no-files-found: error
