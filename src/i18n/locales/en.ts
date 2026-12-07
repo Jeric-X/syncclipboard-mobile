@@ -7,6 +7,7 @@ type DeepString<T> = {
 
 const en: DeepString<typeof zh> = {
   common: {
+    moreOptions: 'More options',
     cancel: 'Cancel',
     confirm: 'OK',
     save: 'Save',

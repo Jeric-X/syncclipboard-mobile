@@ -1,5 +1,6 @@
 const zh = {
   common: {
+    moreOptions: '更多选项',
     cancel: '取消',
     confirm: '确定',
     save: '保存',
