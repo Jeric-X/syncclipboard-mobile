@@ -264,6 +264,9 @@ const zh = {
     smsPermissionMessage: '自动上传验证码需要短信接收权限，请在系统设置中允许',
     // 权限管理
     permissionsSection: '权限管理',
+    pasteSettingsTitle: '允许从其他 App 粘贴',
+    pasteSettingsPath: '设置 → App → SyncClipboard → 从其他 App 粘贴',
+    pasteSettingsLegacyPath: '设置 → SyncClipboard → 从其他 App 粘贴',
     permissionNotification: '通知权限',
     permissionWifiLocation: '精确位置权限',
     permissionWifiLocationDesc: '读取当前 Wi-Fi 名称',
