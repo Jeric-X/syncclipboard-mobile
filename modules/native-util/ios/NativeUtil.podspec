@@ -13,6 +13,7 @@ Pod::Spec.new do |s|
   s.swift_version = '5.9'
   s.static_framework = true
   s.dependency 'ExpoModulesCore'
+  s.dependency 'ZIPFoundation', '~> 0.9.20'
   install_modules_dependencies(s)
   s.source_files = '*.{swift,mm}'
 end

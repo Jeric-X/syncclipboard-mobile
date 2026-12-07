@@ -439,18 +439,16 @@ export async function nativeZipFiles(
   signal?: AbortSignal,
   onProgress?: (info: ProgressInfo) => void
 ): Promise<void> {
-  if (!NativeUtilModule?.startZipFiles) {
-    throw new Error('NativeUtilModule is not available on this platform');
-  }
+  const nativeModule = getNativeUtilModule();
 
   if (signal?.aborted) {
-    throw new DOMException('Zip aborted', 'AbortError');
+    throw Object.assign(new Error('Zip aborted'), { name: 'AbortError' });
   }
 
   let progressSub: EventSubscription | null = null;
   let resolvedJobId: string | null = null;
   if (onProgress) {
-    progressSub = NativeUtilModule.addListener('onZipProgress', (event: ZipProgressEvent) => {
+    progressSub = nativeModule.addListener('onZipProgress', (event: ZipProgressEvent) => {
       if (resolvedJobId && event.jobId === resolvedJobId) {
         onProgress({
           progress: event.progress,
@@ -461,14 +459,15 @@ export async function nativeZipFiles(
     });
   }
 
-  const jobId = NativeUtilModule.startZipFiles(fileUris, destUri);
-  resolvedJobId = jobId;
-
-  const abortHandler = () => NativeUtilModule.cancelJob(jobId);
-  signal?.addEventListener('abort', abortHandler);
-
+  const abortHandler = () => {
+    if (resolvedJobId) {
+      void nativeModule.cancelJob(resolvedJobId).catch(() => undefined);
+    }
+  };
   try {
-    await NativeUtilModule.waitForJob(jobId);
+    resolvedJobId = nativeModule.startZipFiles(fileUris, destUri);
+    signal?.addEventListener('abort', abortHandler);
+    await nativeModule.waitForJob(resolvedJobId);
   } catch (error) {
     if (
       error instanceof Error &&

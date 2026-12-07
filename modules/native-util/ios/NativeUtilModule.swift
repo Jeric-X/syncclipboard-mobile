@@ -15,13 +15,24 @@ public final class NativeUtilModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("NativeUtilModule")
-    Events("onUploadProgress", "onDownloadProgress", "onHashProgress")
+    Events("onUploadProgress", "onDownloadProgress", "onHashProgress", "onZipProgress")
 
     OnStartObserving("onHashProgress") { self.hashProgress.setObserved(true) }
     OnStopObserving("onHashProgress") { self.hashProgress.setObserved(false) }
     Function("calculateStringMD5Base64", NativeHash.stringMD5)
     Function("startCalculateFileMD5Base64", startFileMD5)
     Function("startCalculateFileHash", startFileSHA256)
+    Function("startZipFiles") { (files: [URL], destination: URL) -> String in
+      self.startFileJob { jobId in
+        try NativeZip.write(files, to: destination) { bytes, total in
+          self.sendEvent("onZipProgress", [
+            "jobId": jobId, "progress": total > 0 ? Double(bytes) / Double(total) : -1,
+            "bytesWritten": bytes, "totalBytes": total
+          ])
+        }
+        return "success"
+      }
+    }
 
     Function("startUploadFile") { (url: URL, headers: [String: String], file: URL) -> String in
       self.startTransfer(.upload(file), url: url, headers: headers)
@@ -70,6 +81,21 @@ public final class NativeUtilModule: Module {
     }
     AsyncFunction("setClipboardImageFromFile") { (file: URL) async throws -> Bool in
       try await NativeClipboardImage.copy(from: file)
+    }
+  }
+
+  func startFileJob(_ work: @escaping (String) throws -> String) -> String {
+    startJob { jobId, finish in
+      let task = Task.detached(priority: .utility) {
+        do {
+          finish(.success(try work(jobId)))
+        } catch is CancellationError {
+          finish(.failure(Exception(name: "Cancelled", description: "Operation was cancelled", code: "CANCELLED")))
+        } catch {
+          finish(.failure(UnexpectedException(error)))
+        }
+      }
+      return task.cancel
     }
   }
 
