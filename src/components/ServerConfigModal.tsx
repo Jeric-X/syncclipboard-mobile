@@ -16,6 +16,8 @@ import {
   Platform,
   Alert,
 } from 'react-native';
+import axios from 'axios';
+import { NetworkError, TimeoutError } from '@/errors';
 import { ThemedSwitch } from './settings/ThemedSwitch';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/hooks/useTheme';
@@ -33,6 +35,25 @@ interface ServerConfigModalProps {
   onSave: (config: ServerConfig) => void;
   initialConfig?: ServerConfig;
   isEditing?: boolean;
+}
+
+function getConnectionTestErrorMessage(error: unknown): string | undefined {
+  if (error instanceof NetworkError || error instanceof TimeoutError) {
+    const cause = error.originalError;
+    if (axios.isAxiosError(cause)) {
+      const request: XMLHttpRequest | undefined = cause.request;
+      const isTextRequest = request?.responseType === '' || request?.responseType === 'text';
+      // React Native 将系统网络错误的原文保存在失败请求的 responseText。
+      if (request && isTextRequest && request.responseText) {
+        return request.responseText;
+      }
+      return cause.message || error.message;
+    }
+  }
+  if (typeof error === 'string') {
+    return error;
+  }
+  return error instanceof Error ? error.message : undefined;
 }
 
 export const ServerConfigModal: React.FC<ServerConfigModalProps> = ({
@@ -206,11 +227,9 @@ export const ServerConfigModal: React.FC<ServerConfigModalProps> = ({
         console.log('[ServerConfigModal] Test cancelled');
         return;
       }
-      console.error('[ServerConfigModal] Test failed:', error);
-      Alert.alert(
-        t('server.connectionFailedTitle'),
-        error instanceof Error ? error.message : t('server.connectionFailed')
-      );
+      const message = getConnectionTestErrorMessage(error) || t('server.connectionFailed');
+      console.error('[ServerConfigModal] Test failed:', message);
+      Alert.alert(t('server.connectionFailedTitle'), message);
     } finally {
       setIsTesting(false);
       testAbortControllerRef.current = null;

@@ -616,7 +616,7 @@ export class S3Client implements ISyncClipboardAPI {
       }
       if (!error.response) {
         if (error.code === 'ECONNABORTED' || error.message.includes('timeout')) {
-          return new TimeoutError('Request timeout');
+          return new TimeoutError('Request timeout', error);
         }
         return new NetworkError('Network request failed', error);
       }
