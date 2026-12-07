@@ -53,30 +53,15 @@ final class HashProgressObserver {
 }
 
 extension NativeUtilModule {
-  private func startHashJob(_ work: @escaping (String) throws -> String) -> String {
-    startJob { jobId, finish in
-      let task = Task.detached(priority: .utility) {
-        do {
-          finish(.success(try work(jobId)))
-        } catch is CancellationError {
-          finish(.failure(Exception(name: "Cancelled", description: "Operation was cancelled", code: "CANCELLED")))
-        } catch {
-          finish(.failure(UnexpectedException(error)))
-        }
-      }
-      return task.cancel
-    }
-  }
-
   func startFileMD5(_ file: URL) -> String {
-    startHashJob { _ in
+    startFileJob { _ in
       let digest = try NativeHash.fileDigest(file, using: Insecure.MD5.self)
       return Data(digest).base64EncodedString()
     }
   }
 
   func startFileSHA256(_ file: URL) -> String {
-    startHashJob { [weak self] jobId in
+    startFileJob { [weak self] jobId in
       let digest = try NativeHash.fileDigest(file, using: SHA256.self) { bytesRead, totalBytes in
         // Expo starts observing asynchronously. A short job can finish before that notification.
         guard let self, bytesRead == totalBytes || self.hashProgress.isObserved else { return }
