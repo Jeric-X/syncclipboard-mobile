@@ -29,7 +29,7 @@ it.each([
     expect(actions).toHaveLength(1);
     expect(actions[0].props.label).toBe('settings.pasteSettingsTitle');
     expect(actions[0].props.buttonText).toBe('nav.settings');
-    expect(actions[0].props.description).toContain(`settings.${path}`);
+    expect(actions[0].props.description).toBe(`settings.${path}`);
     await act(async () => actions[0].props.onPress());
     expect(openSettings).toHaveBeenCalledTimes(1);
   } finally {

@@ -20,7 +20,7 @@ export const PermissionsSettings = () => {
     >
       <SettingAction
         label={t('settings.pasteSettingsTitle')}
-        description={[t(`settings.${settingsPath}`), t('settings.pasteSettingsHint')].join('\n')}
+        description={t(`settings.${settingsPath}`)}
         buttonText={t('nav.settings')}
         buttonStyle="secondary"
         onPress={() => Linking.openSettings().catch(() => Alert.alert(t('common.operationFailed')))}

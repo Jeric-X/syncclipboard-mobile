@@ -267,8 +267,6 @@ const zh = {
     pasteSettingsTitle: '允许从其他 App 粘贴',
     pasteSettingsPath: '设置 → App → SyncClipboard → 从其他 App 粘贴',
     pasteSettingsLegacyPath: '设置 → SyncClipboard → 从其他 App 粘贴',
-    pasteSettingsHint:
-      '选择「允许」后，读取其他 App 复制的内容时无需逐次确认。如果尚未看到此选项，请先在其他 App 复制文字，再返回 SyncClipboard。',
     permissionNotification: '通知权限',
     permissionWifiLocation: '精确位置权限',
     permissionWifiLocationDesc: '读取当前 Wi-Fi 名称',
