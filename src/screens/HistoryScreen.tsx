@@ -925,12 +925,18 @@ export function HistoryScreen() {
   }, [gallery, galleryImages.length]);
 
   const renderItem = useCallback(
-    ({ item }: { item: HistoryItem }, category: string) => {
+    (
+      { item, transitionOnly }: { item: HistoryItem; transitionOnly?: boolean },
+      category: string
+    ) => {
       const key = category + ':' + item.profileHash;
       return (
         <HistoryListItem
           thumbnail={category === 'Image'}
           previewRef={(node) => {
+            if (transitionOnly) {
+              return;
+            }
             if (node) {
               previewNodes.current.set(key, node);
               return () => {
@@ -1068,7 +1074,8 @@ export function HistoryScreen() {
         refreshing: isRefreshing,
         onRefresh: historySyncEnabled ? () => handleIncrementalSync(true) : undefined,
       };
-      const renderTabItem = (info: { item: HistoryItem }) => renderItem(info, route.key);
+      const renderTabItem = (info: { item: HistoryItem; transitionOnly?: boolean }) =>
+        renderItem(info, route.key);
       return (
         <View
           ref={activeListRef ? sceneViewport : undefined}
