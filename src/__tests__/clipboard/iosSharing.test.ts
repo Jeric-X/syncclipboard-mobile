@@ -8,6 +8,10 @@ jest.mock('expo-file-system', () => ({
 jest.mock('expo-sharing', () => ({ getSharedPayloads: jest.fn(), clearSharedPayloads: jest.fn() }));
 jest.mock('@/i18n', () => ({ t: (key: string) => key }));
 
+beforeEach(() => {
+  jest.clearAllMocks();
+});
+
 it('多文件分享保留最后一个同名附件，文件名与 URI 对应', () => {
   const first = 'file:///group/caf%C3%A9.txt';
   const last = 'file:///group/cafe%CC%81.txt';
