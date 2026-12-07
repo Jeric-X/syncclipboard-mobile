@@ -8,7 +8,9 @@ import {
   View,
   Platform,
 } from 'react-native';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import * as QuickActions from 'expo-quick-actions';
+import { FullWindowOverlay } from 'react-native-screens';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { ThemeProvider } from './src/contexts/ThemeContext';
 import { I18nProvider } from './src/contexts/I18nContext';
 import '@/i18n';
@@ -69,9 +71,12 @@ export default function App() {
   // 快速操作覆盖层：始终以 overlay 形式显示，不卸载 AppNavigator/HomeScreen
   const nextShareId = useRef(0);
   const [shareRequest, setShareRequest] = useState<{ data: ShareData; key: number } | null>(null);
+  const nextQuickActionId = useRef(0);
+  const handledLaunchShortcut = useRef(false);
   const [quickActionOverlay, setQuickActionOverlay] = useState<{
     direction: SyncDirection;
     exitAfterSync: boolean;
+    key: number;
   } | null>(null);
   const { config, loadConfig, isLoaded } = useSettingsStore();
 
@@ -108,6 +113,37 @@ export default function App() {
     setShareRequest(null);
   }, []);
 
+  const showQuickAction = useCallback(
+    (direction: SyncDirection, exitAfterSync: boolean, key: number) => {
+      if (key === nextQuickActionId.current) {
+        setQuickActionOverlay({ direction, exitAfterSync, key });
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios') {
+      return;
+    }
+
+    const handleShortcut = async ({ id }: QuickActions.Action) => {
+      if (id !== QUICK_UPLOAD_URL && id !== QUICK_DOWNLOAD_URL) {
+        return;
+      }
+      const key = ++nextQuickActionId.current;
+      setQuickActionOverlay(null);
+      await requestServiceRuntime('ui');
+      showQuickAction(parseQuickTileUrl(id).direction, false, key);
+    };
+    const subscription = QuickActions.addListener(handleShortcut);
+    if (QuickActions.initial && !handledLaunchShortcut.current) {
+      handledLaunchShortcut.current = true;
+      void handleShortcut(QuickActions.initial);
+    }
+    return () => subscription.remove();
+  }, [showQuickAction]);
+
   useEffect(() => {
     if (!isLoaded) return;
 
@@ -122,6 +158,7 @@ export default function App() {
       return url;
     };
 
+    const initialKey = nextQuickActionId.current;
     getInitialUrlWithRetry().then(async (url) => {
       if (Platform.OS === 'android' && config?.debugUrlScheme) {
         ToastAndroid.show(`getInitialURL: ${url ?? 'null'}`, ToastAndroid.LONG);
@@ -131,8 +168,7 @@ export default function App() {
       setAppMode('home');
       if (isQuickTile) {
         await runOverlayNetworkPreflight();
-        // fg=1 完成后留在 app，fg=0/无fg 完成后退出
-        setQuickActionOverlay({ direction, exitAfterSync: !fromForeground });
+        showQuickAction(direction, !fromForeground, initialKey);
       }
     });
 
@@ -147,10 +183,10 @@ export default function App() {
       }
       const { isQuickTile, fromForeground, direction } = parseQuickTileUrl(url);
       if (isQuickTile) {
+        const key = ++nextQuickActionId.current;
         runOverlayNetworkPreflight().then(async () => {
           await requestServiceRuntime('ui');
-          // fg=1 完成后留在 app，fg=0/无fg 完成后退出
-          setQuickActionOverlay({ direction, exitAfterSync: !fromForeground });
+          showQuickAction(direction, !fromForeground, key);
         });
       }
     });
@@ -167,7 +203,16 @@ export default function App() {
       urlSub.remove();
       resumeSub?.remove();
     };
-  }, [isLoaded, config?.debugUrlScheme, checkSharedContent]);
+  }, [isLoaded, config?.debugUrlScheme, checkSharedContent, showQuickAction]);
+
+  const closeQuickAction = useCallback(() => {
+    setQuickActionOverlay((current) => (current === quickActionOverlay ? null : current));
+    if (quickActionOverlay?.exitAfterSync && quickActionOverlay.key === nextQuickActionId.current) {
+      moveTaskToBack();
+    }
+  }, [quickActionOverlay]);
+
+  const QuickActionLayer = Platform.OS === 'ios' ? FullWindowOverlay : Fragment;
 
   return (
     <GestureHandlerRootView style={styles.container}>
@@ -185,20 +230,16 @@ export default function App() {
             </View>
           )}
           {quickActionOverlay && (
-            <View style={StyleSheet.absoluteFill}>
-              <QuickTileLoadingScreen
-                direction={quickActionOverlay.direction}
-                onLoadingComplete={() => {
-                  const shouldExit = quickActionOverlay.exitAfterSync;
-                  setQuickActionOverlay(null);
-                  if (shouldExit) {
-                    // 将快捷操作任务移到后台，保留返回主界面的导航状态
-                    moveTaskToBack();
-                  }
-                }}
-                overlayMode
-              />
-            </View>
+            <QuickActionLayer>
+              <View style={StyleSheet.absoluteFill}>
+                <QuickTileLoadingScreen
+                  key={quickActionOverlay.key}
+                  direction={quickActionOverlay.direction}
+                  onLoadingComplete={closeQuickAction}
+                  overlayMode
+                />
+              </View>
+            </QuickActionLayer>
           )}
         </I18nProvider>
       </ThemeProvider>
