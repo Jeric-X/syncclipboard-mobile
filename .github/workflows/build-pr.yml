@@ -12,3 +12,6 @@ jobs:
 
   android-build:
     uses: ./.github/workflows/android-build.yml
+
+  ios-build:
+    uses: ./.github/workflows/ios-build.yml
