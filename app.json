@@ -63,9 +63,9 @@
             "activationRule": {
               "supportsText": true,
               "supportsWebUrlWithMaxCount": 1,
-              "supportsImageWithMaxCount": 1,
-              "supportsMovieWithMaxCount": 1,
-              "supportsFileWithMaxCount": 1
+              "supportsImageWithMaxCount": 100,
+              "supportsMovieWithMaxCount": 100,
+              "supportsFileWithMaxCount": 100
             }
           },
           "android": {

@@ -149,6 +149,26 @@ it('iOS 冷启动期间收到的分享在就绪后交给接收页', async () => 
   expect(root.root.findByType(DirectShareReceiveScreen).props.shareData).toBe(shareData);
 });
 
+it('分享页仍打开时再次收到同一组文件会挂载新的接收页', async () => {
+  Platform.OS = 'ios';
+  const subscribe = jest.spyOn(Linking, 'addEventListener');
+  const shareData = { type: 'multiple' as const, uris: ['file:///one', 'file:///two'] };
+  jest.mocked(readIosShareData).mockReturnValueOnce(shareData);
+  await act(async () => {
+    root = TestRenderer.create(<App />);
+  });
+  const first = root.root.findByType(DirectShareReceiveScreen);
+  const onUrl = subscribe.mock.calls.find(([event]) => event === 'url')![1];
+  const nextDelivery = { ...shareData };
+  await act(async () => {
+    jest.mocked(readIosShareData).mockReturnValueOnce(nextDelivery);
+    onUrl({ url: 'syncclipboard://expo-sharing' });
+  });
+  const second = root.root.findByType(DirectShareReceiveScreen);
+  expect(second).not.toBe(first);
+  expect(second.props.shareData).toBe(nextDelivery);
+});
+
 it('主界面已挂载时新收到的深链也等待本次运行时请求', async () => {
   const subscribe = jest.spyOn(Linking, 'addEventListener');
   await act(async () => {
