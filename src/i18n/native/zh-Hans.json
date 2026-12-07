@@ -1,5 +1,7 @@
 {
   "ios": {
+    "Upload": "快捷上传",
+    "Download": "快捷下载",
     "NSLocalNetworkUsageDescription": "SyncClipboard需要使用网络以连接到同步服务器。"
   }
 }

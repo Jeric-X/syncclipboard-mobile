@@ -22,6 +22,18 @@
       "buildNumber": "1",
       "supportsTablet": true,
       "infoPlist": {
+        "UIApplicationShortcutItems": [
+          {
+            "UIApplicationShortcutItemType": "syncclipboard://quick-upload",
+            "UIApplicationShortcutItemTitle": "Upload",
+            "UIApplicationShortcutItemIconSymbolName": "arrow.up.circle"
+          },
+          {
+            "UIApplicationShortcutItemType": "syncclipboard://quick-download",
+            "UIApplicationShortcutItemTitle": "Download",
+            "UIApplicationShortcutItemIconSymbolName": "arrow.down.circle"
+          }
+        ],
         "NSLocalNetworkUsageDescription": "SyncClipboard needs network access to connect to the sync server."
       }
     },

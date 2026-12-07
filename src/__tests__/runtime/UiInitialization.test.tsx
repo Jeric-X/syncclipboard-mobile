@@ -3,6 +3,8 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { create } from 'zustand';
 import { startHeadlessRuntime } from 'foreground-service';
+import * as QuickActions from 'expo-quick-actions';
+import { SyncDirection } from '@/types/sync';
 import { Linking, Platform } from 'react-native';
 import App from '../../../App';
 import { readIosShareData } from '@/utils/iosSharing';
@@ -34,6 +36,12 @@ jest.mock('@/utils/Logger', () => ({ initLogger: jest.fn() }));
 jest.mock('foreground-service', () => ({ startHeadlessRuntime: jest.fn() }));
 jest.mock('@/services/AppFoundation', () => ({ prepareAppFoundation: jest.fn() }));
 jest.mock('@/longRunningTask/LongRunningTaskManager', () => ({ longRunningTaskManager: {} }));
+jest.mock('expo-quick-actions', () => ({
+  get initial() {
+    return mockInitialShortcut;
+  },
+  addListener: jest.fn(() => ({ remove: jest.fn() })),
+}));
 jest.mock('shortcut', () => ({ setDynamicShortcuts: jest.fn() }));
 jest.mock('@/services/ServiceRuntime', () => ({
   useForegroundRecovery: (selector: (pending: Promise<void> | null) => boolean) =>
@@ -50,6 +58,7 @@ const actualRuntime = jest.requireActual<typeof import('@/services/ServiceRuntim
   '@/services/ServiceRuntime'
 );
 
+let mockInitialShortcut: QuickActions.Action | undefined;
 const mockRecovery = create<Promise<void> | null>(() => null);
 const mockLoadConfig = jest.fn(async () => {
   mockSettingsStore.setState({ isLoaded: true });
@@ -66,6 +75,7 @@ let root: ReturnType<typeof TestRenderer.create>;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockInitialShortcut = undefined;
   mockRecovery.setState(null, true);
   Platform.OS = 'android';
   originalActEnvironment = testGlobal.IS_REACT_ACT_ENVIRONMENT;
@@ -127,6 +137,42 @@ it('主界面冷启动深链等待运行时后执行磁贴操作', async () => {
     finish();
   });
   expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(1);
+});
+
+it('iOS 主屏冷启动下载，再选择上传时使用新的浮层', async () => {
+  Platform.OS = 'ios';
+  mockInitialShortcut = { id: 'syncclipboard://quick-download', title: 'Download' };
+  let finish!: () => void;
+  jest.mocked(requestServiceRuntime).mockReturnValue(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    })
+  );
+  await act(async () => {
+    root = TestRenderer.create(<App />);
+  });
+  expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(0);
+  await act(async () => finish());
+  const download = root.root.findByType(QuickTileLoadingScreen);
+  expect(download.props.direction).toBe(SyncDirection.Download);
+  const onShortcut = jest.mocked(QuickActions.addListener).mock.calls[0][0];
+  await act(async () => onShortcut({ id: 'syncclipboard://quick-upload', title: 'Upload' }));
+  const upload = root.root.findByType(QuickTileLoadingScreen);
+  expect(upload).not.toBe(download);
+  expect(upload.props.direction).toBe(SyncDirection.Upload);
+});
+
+it('再次主动选择同一主屏操作会重新执行', async () => {
+  Platform.OS = 'ios';
+  const shortcut = { id: 'syncclipboard://quick-upload', title: 'Upload' };
+  mockInitialShortcut = shortcut;
+  await act(async () => {
+    root = TestRenderer.create(<App />);
+  });
+  const first = root.root.findByType(QuickTileLoadingScreen);
+  const onShortcut = jest.mocked(QuickActions.addListener).mock.calls[0][0];
+  await act(async () => onShortcut(shortcut));
+  expect(root.root.findByType(QuickTileLoadingScreen)).not.toBe(first);
 });
 
 it('iOS 冷启动期间收到的分享在就绪后交给接收页', async () => {
