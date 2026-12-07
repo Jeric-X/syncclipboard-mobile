@@ -8,7 +8,7 @@ import {
   View,
   Platform,
 } from 'react-native';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ThemeProvider } from './src/contexts/ThemeContext';
 import { I18nProvider } from './src/contexts/I18nContext';
 import '@/i18n';
@@ -67,7 +67,8 @@ type AppMode = 'checking' | 'home';
 export default function App() {
   const [appMode, setAppMode] = useState<AppMode>('checking');
   // 快速操作覆盖层：始终以 overlay 形式显示，不卸载 AppNavigator/HomeScreen
-  const [shareRequest, setShareRequest] = useState<ShareData | null>(null);
+  const nextShareId = useRef(0);
+  const [shareRequest, setShareRequest] = useState<{ data: ShareData; key: number } | null>(null);
   const [quickActionOverlay, setQuickActionOverlay] = useState<{
     direction: SyncDirection;
     exitAfterSync: boolean;
@@ -100,7 +101,7 @@ export default function App() {
 
     await runOverlayNetworkPreflight();
     await requestServiceRuntime('ui');
-    setShareRequest(shareData);
+    setShareRequest({ data: shareData, key: ++nextShareId.current });
   }, []);
 
   const closeSharedContent = useCallback(() => {
@@ -177,8 +178,8 @@ export default function App() {
           {shareRequest && (
             <View style={StyleSheet.absoluteFill}>
               <DirectShareReceiveScreen
-                key={shareRequest.uri ?? shareRequest.text}
-                shareData={shareRequest}
+                key={shareRequest.key}
+                shareData={shareRequest.data}
                 onComplete={closeSharedContent}
               />
             </View>
