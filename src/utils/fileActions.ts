@@ -16,7 +16,6 @@ import {
   type ProgressInfo,
 } from 'native-util';
 import i18n from '@/i18n';
-import { classifyFileName } from './fileCategory';
 
 const APP_PACKAGE = 'com.jericx.syncclipboardmobile';
 
@@ -185,19 +184,14 @@ export function saveToGallery(fileUri: string): Promise<void> {
 }
 
 async function saveImageAsset(fileUri: string): Promise<void> {
-  const isIOS = Platform.OS === 'ios';
-  const path = fileUri.split(/[?#]/, 1)[0];
-  const isImage = isIOS
-    ? classifyFileName(path) === 'ImageFile'
-    : getMimeTypeFromUri(fileUri).startsWith('image/');
-
-  if (!isImage) {
-    throw new Error(i18n.t('clipboard.onlyImageToGallery'));
-  }
-
-  if (isIOS) {
+  if (Platform.OS === 'ios') {
     await saveImageToPhotoLibrary(fileUri);
     return;
+  }
+
+  const isImage = getMimeTypeFromUri(fileUri).startsWith('image/');
+  if (!isImage) {
+    throw new Error(i18n.t('clipboard.onlyImageToGallery'));
   }
 
   const { status } = await MediaLibrary.requestPermissionsAsync();

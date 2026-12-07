@@ -2,6 +2,7 @@ import ExpoModulesCore
 import Foundation
 import ImageIO
 import Photos
+import UniformTypeIdentifiers
 
 public final class NativeUtilModule: Module {
   typealias JobCompletion = (Result<String, Exception>) -> Void
@@ -83,7 +84,8 @@ public final class NativeUtilModule: Module {
     AsyncFunction("copyFile", NativeFile.copy)
     AsyncFunction("saveImageToPhotoLibrary") { (file: URL) async throws in
       guard file.isFileURL, let source = CGImageSourceCreateWithURL(file as CFURL, nil),
-            CGImageSourceGetType(source) != nil, CGImageSourceGetCount(source) > 0 else {
+            let identifier = CGImageSourceGetType(source) as String?, let type = UTType(identifier),
+            type.conforms(to: .image), type != .svg, CGImageSourceGetCount(source) > 0 else {
         throw CocoaError(.fileReadCorruptFile)
       }
       let access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
