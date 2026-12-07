@@ -9,17 +9,16 @@ import {
   ToastAndroid,
   TouchableOpacity,
 } from 'react-native';
-import { QuickTileLoadingScreen } from '../screens/QuickTileLoadingScreen';
-import { localClipboard } from '../services/clipboard/LocalClipboard';
+import { QuickTileLoadingScreen } from '@/screens/QuickTileLoadingScreen';
+import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import {
   fetchRemoteClipboard,
   setLocalClipboardFromRemote,
-} from '../services/sync/ClipboardSyncActions';
-import { saveToGallery } from '../utils/fileActions';
-import { SyncDirection } from '../types/sync';
-import type { ClipboardContent } from '../types/clipboard';
-import * as FileSystem from 'expo-file-system/legacy';
-import { saveContentDataToDirectory } from '../utils/clipboard/clipboardContentUtils';
+} from '@/services/sync/ClipboardSyncActions';
+import { pickSaveDirectory, saveToGallery } from '@/utils/fileActions';
+import { SyncDirection } from '@/types/sync';
+import type { ClipboardContent } from '@/types/clipboard';
+import { saveContentDataToDirectory } from '@/utils/clipboard/clipboardContentUtils';
 import type { ProgressInfo } from 'native-util';
 
 // 保留真实页面的状态和交互，仅简化底层展示组件，避免原生依赖的冷启动转译占用测试超时预算。
@@ -51,30 +50,28 @@ jest.mock('react-native-feather', () => ({
   Share: 'Share',
 }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: mockTranslate }) }));
-jest.mock('../hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } }) }));
-jest.mock('../utils/index', () => ({
+jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } }) }));
+jest.mock('@/utils/index', () => ({
   isTextInvalid: (text: string) => !text?.trim(),
   formatFileSize: (size: number) => `${size} B`,
 }));
-jest.mock('../utils/fileActions', () => ({
+jest.mock('@/utils/fileActions', () => ({
   openFile: jest.fn(),
+  pickSaveDirectory: jest.fn(),
   shareFile: jest.fn(),
   saveToGallery: jest.fn(),
 }));
-jest.mock('../utils/clipboard/clipboardContentUtils', () => ({
+jest.mock('@/utils/clipboard/clipboardContentUtils', () => ({
   saveContentDataToDirectory: jest.fn(),
 }));
-jest.mock('../services/sync/SyncFileSaveService', () => ({ saveSyncFileToUserPath: jest.fn() }));
-jest.mock('../services/clipboard/LocalClipboard', () => ({
+jest.mock('@/services/sync/SyncFileSaveService', () => ({ saveSyncFileToUserPath: jest.fn() }));
+jest.mock('@/services/clipboard/LocalClipboard', () => ({
   localClipboard: { setClipboardContent: jest.fn() },
 }));
-jest.mock('../services/sync/ClipboardSyncActions', () => ({
+jest.mock('@/services/sync/ClipboardSyncActions', () => ({
   fetchRemoteClipboard: jest.fn(),
   setLocalClipboardFromRemote: jest.fn(),
   setRemoteClipboard: jest.fn(),
-}));
-jest.mock('expo-file-system/legacy', () => ({
-  StorageAccessFramework: { requestDirectoryPermissionsAsync: jest.fn() },
 }));
 
 const mockTranslate = (key: string) => key;
@@ -220,16 +217,40 @@ it('保存期间阻止复制和关闭，保存完成后恢复操作且保留预�
   expect(complete).not.toHaveBeenCalled();
 });
 
-it.each(['File', 'Group'] as const)('%s 选择目录后无需等待进度即可取消保存', async (type) => {
-  let selectDirectory!: (value: { granted: true; directoryUri: string }) => void;
+it.each(['File', 'Group'] as const)('iOS 取消选目录后可重新保存 %s', async (type) => {
+  Platform.OS = 'ios';
+  const directory = 'file:///provider/destination';
   jest
-    .mocked(FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync)
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          selectDirectory = resolve;
-        })
-    );
+    .mocked(pickSaveDirectory)
+    .mockImplementationOnce(async (onCancel) => {
+      onCancel();
+      return null;
+    })
+    .mockResolvedValueOnce(directory);
+  const content = { ...imageContent, type };
+  await render(content);
+  await act(async () => button('clipboard.save').props.onPress());
+  expect(pickSaveDirectory).toHaveBeenCalledTimes(1);
+  expect(saveContentDataToDirectory).not.toHaveBeenCalled();
+  expect(button('clipboard.save').props.disabled).toBe(false);
+  await act(async () => button('clipboard.save').props.onPress());
+  expect(saveContentDataToDirectory).toHaveBeenCalledWith(
+    content,
+    directory,
+    expect.any(AbortSignal),
+    expect.any(Function)
+  );
+  expect(complete).not.toHaveBeenCalled();
+});
+
+it.each(['File', 'Group'] as const)('%s 选择目录后无需等待进度即可取消保存', async (type) => {
+  let selectDirectory!: (value: string) => void;
+  jest.mocked(pickSaveDirectory).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        selectDirectory = resolve;
+      })
+  );
   let saveSignal!: AbortSignal;
   let reportProgress!: (info: ProgressInfo) => void;
   jest.mocked(saveContentDataToDirectory).mockImplementationOnce(
@@ -251,7 +272,7 @@ it.each(['File', 'Group'] as const)('%s 选择目录后无需等待进度即可�
   expect(button('clipboard.save').props.disabled).toBe(true);
   expect(buttonLayout(button('clipboard.save'))).toEqual(saveLayout);
   await act(async () => {
-    selectDirectory({ granted: true, directoryUri: 'content://directory' });
+    selectDirectory('content://directory');
   });
   expect(button('common.cancel').props.disabled).toBe(false);
   expect(buttonLayout(button('common.cancel'))).toEqual(saveLayout);

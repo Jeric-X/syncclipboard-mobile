@@ -10,13 +10,12 @@ import {
   setLocalClipboardFromRemote,
 } from '@/services/sync/ClipboardSyncActions';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
-import { openFile, shareFile, saveToGallery } from '@/utils/fileActions';
+import { openFile, shareFile, saveToGallery, pickSaveDirectory } from '@/utils/fileActions';
 import { isTextInvalid, formatFileSize } from '@/utils/index';
 import { QuickLoadingPage, SuccessButtonConfig } from '@/components/QuickLoadingPage';
 import { saveContentDataToDirectory } from '@/utils/clipboard/clipboardContentUtils';
 import { saveSyncFileToUserPath } from '@/services/sync/SyncFileSaveService';
 import type { ProgressInfo } from 'native-util';
-import * as FileSystem from 'expo-file-system/legacy';
 
 interface QuickTileLoadingScreenProps {
   direction: SyncDirection;
@@ -165,11 +164,12 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
       }
 
       // Group / File 类型：选择目录后保存（Group 自动解压）
-      const permissions =
-        await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
-      if (!permissions.granted) {
-        if (Platform.OS === 'android')
+      const directoryUri = await pickSaveDirectory(() => {
+        if (Platform.OS === 'android') {
           ToastAndroid.show(t('history.saveCanceled'), ToastAndroid.SHORT);
+        }
+      });
+      if (!directoryUri) {
         return;
       }
 
@@ -178,11 +178,8 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
       setCanCancelSave(true);
       setSaveProgress(null);
 
-      await saveContentDataToDirectory(
-        fileContent,
-        permissions.directoryUri,
-        abortController.signal,
-        (info) => setSaveProgress(info)
+      await saveContentDataToDirectory(fileContent, directoryUri, abortController.signal, (info) =>
+        setSaveProgress(info)
       );
       if (Platform.OS === 'android')
         ToastAndroid.show(t('quickTile.savedToDevice'), ToastAndroid.SHORT);
