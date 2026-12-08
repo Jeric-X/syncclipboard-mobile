@@ -41,17 +41,10 @@ export function isSameDownload(a: ClipboardContent, b: ClipboardContent): boolea
 }
 
 let uploadHasServer = false;
-let downloadHasServer = false;
-const _uploadOp = new DedupedOperation<ClipboardContent, boolean, ProgressInfo>(isSameContent, {
-  canReuse: () => !uploadHasServer || networkAutoSwitchService.canReuseSelectedServer(),
-});
+const _uploadOp = new DedupedOperation<ClipboardContent, boolean, ProgressInfo>(isSameContent);
 const _downloadOp = new DedupedOperation<ClipboardContent, ClipboardContent | null, ProgressDetail>(
   isSameDownload,
-  {
-    onProgress: (info) => clipboardSyncState.setDownloadProgress(info),
-    shareCancellation: true,
-    canReuse: () => !downloadHasServer || networkAutoSwitchService.canReuseSelectedServer(),
-  }
+  { onProgress: (info) => clipboardSyncState.setDownloadProgress(info), shareCancellation: true }
 );
 const downloadTask = new SingletonTask();
 
@@ -183,7 +176,6 @@ async function downloadCurrentContent(
     onProgress,
     signal,
     async (shared, notify) => {
-      downloadHasServer = false;
       try {
         const result = await downloadTask.run(async (token) => {
           // 检查历史记录中是否已有该文件
@@ -207,7 +199,6 @@ async function downloadCurrentContent(
             if (token.aborted) {
               throw abortError();
             }
-            downloadHasServer = true;
             return await getClientService().downloadData(actualContent, notify, token);
           } finally {
             clipboardSyncState.clearDownloadState();

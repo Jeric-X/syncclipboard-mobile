@@ -410,14 +410,6 @@ export class NetworkAutoSwitchService {
     return this.startupPromise !== null || this.running;
   }
 
-  /** 已开始的传输只在自动选服仍有效时可被另一入口复用。 */
-  canReuseSelectedServer(): boolean {
-    return (
-      !this.lastConfig.networkAutoSwitch.enabled ||
-      (this.networkUnsubscribe !== null && this.hasCurrentEvaluation())
-    );
-  }
-
   private hasCurrentEvaluation(): boolean {
     const currentPhase =
       this.state.phase === 'matched' ||

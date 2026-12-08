@@ -28,7 +28,6 @@ jest.mock('../../services/client/ClientService', () => ({
 jest.mock('../../services/NetworkAutoSwitchService', () => ({
   networkAutoSwitchService: {
     ensureCurrentServer: jest.fn(async () => undefined),
-    canReuseSelectedServer: jest.fn(() => true),
   },
 }));
 
@@ -163,21 +162,46 @@ describe('setRemoteClipboard', () => {
     expect(mockSetRemoteClipboard.mock.calls.map(([content]) => content)).toEqual([latest]);
   });
 
-  it('选服失效后再次上传相同内容，重新选服且不继承旧服务器的上传', async () => {
-    const started = deferred<void>();
+  it('上传触发切服时继续在新客户端发送', async () => {
+    await configureTwoServers();
+    jest.mocked(networkAutoSwitchService.ensureCurrentServer).mockImplementationOnce(async () => {
+      await configService.setActiveServerById('b');
+    });
+    await expect(setRemoteClipboard(localContent, new AbortController().signal)).resolves.toBe(
+      true
+    );
+    expect((await configService.getConfig()).activeServerIndex).toBe(1);
+    expect(mockSetRemoteClipboard).toHaveBeenCalledTimes(1);
+  });
+
+  it('两个相同上传共享任务，实际切服时两个调用一起取消', async () => {
+    await configureTwoServers();
+    const started = deferred<AbortSignal>();
     const finish = deferred<void>();
-    mockSetRemoteClipboard.mockImplementationOnce(() => {
-      started.resolve();
+    mockSetRemoteClipboard.mockImplementationOnce((_content, _progress, signal) => {
+      started.resolve(signal);
       return finish.promise;
     });
-    const old = setRemoteClipboard(localContent, new AbortController().signal);
-    const cancelled = expect(old).rejects.toMatchObject({ name: 'AbortError' });
-    await started.promise;
-    jest.mocked(networkAutoSwitchService.canReuseSelectedServer).mockReturnValueOnce(false);
-    await setRemoteClipboard(localContent, new AbortController().signal);
-    finish.resolve();
+    const first = setRemoteClipboard(localContent, new AbortController().signal);
+    const signal = await started.promise;
+    const second = setRemoteClipboard(localContent, new AbortController().signal);
+    const cancelled = Promise.all(
+      [first, second].map((upload) => expect(upload).rejects.toMatchObject({ name: 'AbortError' }))
+    );
+    try {
+      await configService.setActiveServerById('a');
+      expect(signal.aborted).toBe(false);
+      expect(mockSetRemoteClipboard).toHaveBeenCalledTimes(1);
+      await configService.setActiveServerById('b');
+      expect(signal.aborted).toBe(true);
+    } finally {
+      finish.resolve();
+    }
     await cancelled;
-    expect(networkAutoSwitchService.ensureCurrentServer).toHaveBeenCalledTimes(2);
+    expect(networkAutoSwitchService.ensureCurrentServer).toHaveBeenCalledTimes(1);
+    await expect(setRemoteClipboard(localContent, new AbortController().signal)).resolves.toBe(
+      true
+    );
     expect(mockSetRemoteClipboard).toHaveBeenCalledTimes(2);
   });
 
