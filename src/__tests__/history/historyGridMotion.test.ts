@@ -2,7 +2,6 @@ import {
   gridGeometry,
   leftAlignedGridOrigins,
   gridViewportOffset,
-  followGridDensity,
   gridMotionOrigins,
   gridHitShift,
   gridTapIndex,
@@ -226,15 +225,6 @@ test('短列表在双指上下移动时保留原先的列表边界', () => {
   const grid = gridGeometry(360, 4, 7);
   const hit = gridPinchAnchor(grid, 0, { x: 0, y: 0 }, 137, 220, 7);
   expect(gridViewportOffset(grid, hit, 250, 640, 0, 7)).toBe(0);
-});
-
-test('快速越过整列也连续经过原有的真实布局，边缘和图片都按同一密度计算', () => {
-  const start = 3.98;
-  const next = followGridDensity(start, 5.8, 16);
-  expect(next).toBeGreaterThan(4);
-  expect(next).toBeLessThan(4.1);
-  expect(followGridDensity(next, 2, 16)).toBeCloseTo(start);
-  expect(followGridDensity(4, 4.01, 16)).toBe(4.01);
 });
 
 test('深列表收尾时再次捏合，将冻结列表中的手指位置还原到当前布局', () => {

@@ -4,11 +4,10 @@
  */
 
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { STORAGE_KEYS } from '@/types/storage';
 
-export const MIN_GRID_COLUMNS = Platform.OS === 'ios' ? 1 : 2;
+export const MIN_GRID_COLUMNS = 1;
 export const MAX_GRID_COLUMNS = 6;
 
 interface HistoryDisplaySettings {
