@@ -29,6 +29,7 @@ import {
   layerCoverage,
   matchingIndex,
   gridMotionOrigins,
+  leftAlignedGridOrigins,
   anchoredOffset,
   followGridDensity,
   gridViewportOffset,
@@ -201,7 +202,7 @@ export function HistoryImageGrid({
     const origin = anchor.value
       ? gridAnchorPosition(grid, pivot, anchor.value.start)
       : gridPosition(grid, pivot);
-    if (anchor.value && grid.lower !== grid.upper) {
+    if (!viewportPinch && anchor.value && grid.lower !== grid.upper) {
       const leftSlots = Math.max(pivot % grid.lower, pivot % grid.upper);
       const rightSlots = Math.max(
         grid.lower - (pivot % grid.lower),
@@ -215,7 +216,13 @@ export function HistoryImageGrid({
     }
     const baseColumns = grid.lower % 2 === baseParity.value ? grid.lower : grid.upper;
     const origins = gridMotionOrigins(grid, origin, anchor.value?.start, reanchor.value);
-    return { grid, baseColumns, origins, pivot, count };
+    return {
+      grid,
+      baseColumns,
+      origins: viewportPinch ? leftAlignedGridOrigins(grid, pivot, origins) : origins,
+      pivot,
+      count,
+    };
   });
   // iOS 由同一组缩略图绘制手势及普通滚动，原生滚动交接无需重新挂载图片。
   const displayOffset = useDerivedValue(() =>

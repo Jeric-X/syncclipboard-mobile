@@ -1,5 +1,6 @@
 import {
   gridGeometry,
+  leftAlignedGridOrigins,
   gridViewportOffset,
   followGridDensity,
   gridMotionOrigins,
@@ -274,4 +275,32 @@ test('原生列表等待增高时接着拖动，图片跟随新拖动的距离',
     shiftY: gridHitShift(grid, null, 200, 640, 12060, 1000, pending),
   };
   expect(gridTapIndex(hit, 60, 40, 12060, 1000)).toBe(3 * Math.floor(35100 / grid.size));
+});
+
+test('一到六列的每个中间布局共用左边缘，只有右侧能出现或退出一列', () => {
+  const width = 390;
+  for (const pivot of [0, 7, 547, 899]) {
+    for (let columns = 1; columns < 6; columns++) {
+      for (const fraction of [0, 0.01, 0.5, 0.99, 1, 0.99, 0.5, 0.01, 0]) {
+        const grid = gridGeometry(width, columns + fraction, 900);
+        const vertical = { lower: { x: 24, y: 310 }, upper: { x: 137, y: 327 } };
+        const origins = leftAlignedGridOrigins(grid, pivot, vertical);
+        for (const [cols, point, previous] of [
+          [grid.lower, origins.lower, vertical.lower],
+          [grid.upper, origins.upper, vertical.upper],
+        ] as const) {
+          expect(point.y).toBe(previous.y);
+          const first = pivot - (pivot % cols);
+          expect(layerPosition(grid, cols, first, pivot, point).x).toBeCloseTo(0);
+          expect(layerPosition(grid, cols, first + cols - 1, pivot, point).x).toBeCloseTo(
+            (cols - 1) * grid.size
+          );
+        }
+        if (grid.lower !== grid.upper) {
+          expect(grid.lower * grid.size).toBeLessThan(width);
+          expect(grid.upper * grid.size).toBeGreaterThan(width);
+        }
+      }
+    }
+  }
 });

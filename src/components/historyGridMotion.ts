@@ -262,6 +262,19 @@ export function gridMotionOrigins(
   return { lower: shifted(start.lowerOffset), upper: shifted(start.upperOffset) };
 }
 
+/** 两套布局各自从左边缘排起；换行的纵向位置继续跟随手指。 */
+export function leftAlignedGridOrigins(
+  grid: GridGeometry,
+  pivot: number,
+  origins: { lower: Point; upper: Point }
+) {
+  'worklet';
+  return {
+    lower: { x: (pivot % grid.lower) * grid.size, y: origins.lower.y },
+    upper: { x: (pivot % grid.upper) * grid.size, y: origins.upper.y },
+  };
+}
+
 /** 另一层的完整行和尾行在该格子内占据的面积比例。 */
 export function layerCoverage(
   point: Point,
