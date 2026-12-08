@@ -24,6 +24,8 @@ jest.mock('expo-clipboard', () => ({
 }));
 
 jest.mock('expo-file-system', () => {
+  const { extname } = jest.requireActual('node:path');
+  const { URL } = jest.requireActual('node:url');
   const makeDir = (base, ...parts) => {
     const path = [base, ...parts].join('/').replace(/\/+/g, '/');
     return {
@@ -56,6 +58,7 @@ jest.mock('expo-file-system', () => {
     File: jest.fn().mockImplementation((...args) => makeFile(...args)),
     Directory: jest.fn().mockImplementation((...args) => makeDir(...args)),
     Paths: {
+      extname: (uri) => extname(decodeURIComponent(new URL(uri).pathname)),
       document: 'file://documents',
       cache: 'file://cache',
       downloads: 'file://downloads',

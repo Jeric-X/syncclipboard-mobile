@@ -23,7 +23,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { FlashList } from '@shopify/flash-list';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
-import * as ImagePicker from 'expo-image-picker';
+import { pickClipboardImage } from '@/screens/pickClipboardImage';
 import { TabView, TabBar, type Route } from 'react-native-tab-view';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
@@ -493,22 +493,17 @@ export function HistoryScreen() {
   // 添加图片到历史记录
   const handleImportImage = useCallback(async () => {
     try {
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        quality: 1,
-      });
-
-      if (result.canceled) {
+      const { canceled, asset } = await pickClipboardImage();
+      if (canceled) {
         return;
       }
 
-      const asset = result.assets?.[0];
       if (!asset) {
         showMessage(t('home.noImageSelected'), 'error');
         return;
       }
 
-      const fileName = asset.fileName || `image_${Date.now()}.jpg`;
+      const fileName = asset.fileName;
 
       setImportingFile(true);
 

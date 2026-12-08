@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigation } from '@react-navigation/native';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import * as DocumentPicker from 'expo-document-picker';
-import * as ImagePicker from 'expo-image-picker';
+import { pickClipboardImage } from '@/screens/pickClipboardImage';
 import { useTheme } from '@/hooks/useTheme';
 import { useLocalClipboardStore } from '@/stores/localClipboardStore';
 import { useSettingsStore } from '@/stores/settingsStore';
@@ -155,16 +155,11 @@ export function HomeScreen() {
     try {
       clearError();
 
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        quality: 1,
-      });
-
-      if (result.canceled) {
+      const { canceled, asset } = await pickClipboardImage();
+      if (canceled) {
         return;
       }
 
-      const asset = result.assets?.[0];
       if (!asset) {
         showMessage(t('home.noImageSelected'), 'error');
         return;
@@ -172,7 +167,7 @@ export function HomeScreen() {
 
       setFileUploadPayload({
         uri: asset.uri,
-        fileName: asset.fileName || `image_${Date.now()}.jpg`,
+        fileName: asset.fileName,
         mimeType: asset.mimeType,
         fileSize: asset.fileSize,
       });
