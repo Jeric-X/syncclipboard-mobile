@@ -40,17 +40,18 @@ export function useAppMessageToast() {
   const nextId = useRef(0);
   const showMessage = useCallback<ShowMessage>((text, type = 'info') => {
     const id = ++nextId.current;
-    if (Platform.OS === 'android' && !isMainWindowFocused()) {
-      setMessage(null);
-      showSystemToast(text, type);
-      return;
-    }
     const defaultDuration = type === 'error' ? 3500 : 2500;
     const display = (duration: number) => {
-      if (nextId.current === id) {
-        setMessage({ id, text, type, duration });
-        AccessibilityInfo.announceForAccessibility(text);
+      if (nextId.current !== id) {
+        return;
       }
+      if (Platform.OS === 'android' && !isMainWindowFocused()) {
+        setMessage(null);
+        showSystemToast(text, type);
+        return;
+      }
+      setMessage({ id, text, type, duration });
+      AccessibilityInfo.announceForAccessibility(text);
     };
     void AccessibilityInfo.getRecommendedTimeoutMillis(defaultDuration).then(display, () =>
       display(defaultDuration)

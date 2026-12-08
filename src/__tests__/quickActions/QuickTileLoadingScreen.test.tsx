@@ -482,4 +482,15 @@ it('Android 其他 Activity 或原生弹窗获得焦点时回退系统提示，�
   expect(current.message).toBeNull();
   expect(announce).not.toHaveBeenCalledWith('pending');
   expect(ToastAndroid.show).toHaveBeenLastCalledWith('outside', ToastAndroid.SHORT);
+  jest.mocked(AccessibilityInfo.getRecommendedTimeoutMillis).mockImplementationOnce(
+    () =>
+      new Promise<number>((resolve) => {
+        resolveTimeout = resolve;
+      })
+  );
+  await act(async () => current.showMessage('switching'));
+  jest.mocked(isMainWindowFocused).mockReturnValue(false);
+  await act(async () => resolveTimeout(5000));
+  expect(current.message).toBeNull();
+  expect(ToastAndroid.show).toHaveBeenLastCalledWith('switching', ToastAndroid.SHORT);
 });
