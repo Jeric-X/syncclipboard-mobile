@@ -1,6 +1,7 @@
 import {
   gridGeometry,
   gridMountWindow,
+  gridMountRanges,
   gridLayerBounds,
   leftAlignedGridOrigins,
   gridViewportOffset,
@@ -314,9 +315,26 @@ test('连续往返缩放时已挂载的缩略图复用到松手，窗口随焦�
 });
 
 test('从六列开始捏合时复用已经预载的窗口，移出后才按当前预算换窗', () => {
-  const initial = { start: 504, end: 768 };
-  expect(gridMountWindow(580, 691, 1000, initial, 186)).toEqual(initial);
-  expect(gridMountWindow(755, 834, 1000, initial, 186)).toEqual({ start: 744, end: 840 });
+  const initial = { start: 504, end: 768, hitStart: 504, hitEnd: 768, overlay: null };
+  const requested = { start: 580, end: 691, firstHit: 580, lastHit: 691, capacity: 186 };
+  const mounted = gridMountRanges(requested, 1000, initial);
+  expect(mounted).toEqual({ ...initial, overlay: { start: 576, end: 696 } });
+  expect(gridMountRanges({ ...requested, start: 600, end: 650 }, 1000, mounted)).toBe(mounted);
+  const moved = gridMountRanges({ ...requested, start: 755, end: 834 }, 1000, mounted);
+  expect(moved).toEqual({
+    start: 744,
+    end: 840,
+    hitStart: 504,
+    hitEnd: 768,
+    overlay: { start: 744, end: 840 },
+  });
+  expect(gridMountRanges({ ...requested, capacity: 0 }, 1000, mounted)).toEqual({
+    start: 576,
+    end: 696,
+    hitStart: 576,
+    hitEnd: 696,
+    overlay: null,
+  });
 });
 
 test('一层格子只做一次整体变换，缩放和反向时每张图片仍对准原来的焦点', () => {

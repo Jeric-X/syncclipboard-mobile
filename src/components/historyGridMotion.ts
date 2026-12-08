@@ -363,3 +363,39 @@ export function gridLayerBounds(
     height: Math.ceil(count / columns) * grid.size,
   };
 }
+
+export type GridMountRanges = MountWindow & {
+  hitStart: number;
+  hitEnd: number;
+  overlay: MountWindow | null;
+};
+
+/** 两个绘制层和命中层各自复用已经挂载的区间，普通滚动时释放过渡层。 */
+export function gridMountRanges(
+  requested: MountWindow & { firstHit: number; lastHit: number; capacity: number },
+  count: number,
+  previous: GridMountRanges
+): GridMountRanges {
+  'worklet';
+  const { start, end, firstHit, lastHit, capacity } = requested;
+  const visual = gridMountWindow(start, end, count, previous, capacity);
+  const overlay =
+    capacity > 0
+      ? gridMountWindow(start, end, count, previous.overlay ?? undefined, capacity)
+      : null;
+  const hit = gridMountWindow(
+    firstHit,
+    lastHit,
+    count,
+    { start: previous.hitStart, end: previous.hitEnd },
+    capacity
+  );
+  const visualChanged = visual.start !== previous.start || visual.end !== previous.end;
+  const hitChanged = hit.start !== previous.hitStart || hit.end !== previous.hitEnd;
+  const overlayChanged =
+    overlay?.start !== previous.overlay?.start || overlay?.end !== previous.overlay?.end;
+  if (visualChanged || hitChanged || overlayChanged) {
+    return { ...visual, hitStart: hit.start, hitEnd: hit.end, overlay };
+  }
+  return previous;
+}

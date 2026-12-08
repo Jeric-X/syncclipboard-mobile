@@ -27,7 +27,8 @@ import {
   type GridHitLayout,
   gridTapIndex,
   gridGeometry,
-  gridMountWindow,
+  gridMountRanges,
+  type GridMountRanges,
   gridLayerBounds,
   gridPosition,
   gridPinchAnchor,
@@ -250,8 +251,13 @@ export function HistoryImageGrid({
   const count = data.length;
   const anchor = useSharedValue<GridAnchor | null>(null);
   const focusY = useSharedValue(0);
-  const [showOverlay, setShowOverlay] = useState(false);
-  const [range, setRange] = useState({ start: 0, end: 48, hitStart: 0, hitEnd: 48 });
+  const [range, setRange] = useState<GridMountRanges>({
+    start: 0,
+    end: 48,
+    hitStart: 0,
+    hitEnd: 48,
+    overlay: null,
+  });
 
   const mounted = useSharedValue(range);
 
@@ -367,7 +373,6 @@ export function HistoryImageGrid({
       } else {
         handoff.value = { target: targetOffset, from: scrollY.value };
       }
-      scheduleOnRN(setShowOverlay, false);
       anchor.value = null;
     },
   });
@@ -412,7 +417,6 @@ export function HistoryImageGrid({
         scrollTo(scroll, 0, offset, false);
       } else if (finished) {
         snapPhase.value = 'idle';
-        scheduleOnRN(setShowOverlay, false);
         anchor.value = null;
       }
     }
@@ -449,23 +453,10 @@ export function HistoryImageGrid({
         : 0;
       return { start, end, firstHit, lastHit, capacity };
     },
-    ({ start, end, firstHit, lastHit, capacity }) => {
+    (requested) => {
       const previous = mounted.value;
-      const visual = gridMountWindow(start, end, count, previous, capacity);
-      const hit = gridMountWindow(
-        firstHit,
-        lastHit,
-        count,
-        { start: previous.hitStart, end: previous.hitEnd },
-        capacity
-      );
-      if (
-        visual.start !== previous.start ||
-        visual.end !== previous.end ||
-        hit.start !== previous.hitStart ||
-        hit.end !== previous.hitEnd
-      ) {
-        const next = { ...visual, hitStart: hit.start, hitEnd: hit.end };
+      const next = gridMountRanges(requested, count, previous);
+      if (next !== previous) {
         mounted.value = next;
         scheduleOnRN(setRange, next);
       }
@@ -503,7 +494,6 @@ export function HistoryImageGrid({
         // 先保留已显示的格子，过渡层加载时也能看到原图。
         baseParity.value = grid.lower % 2;
       }
-      scheduleOnRN(setShowOverlay, true);
       pinchActive.value = true;
       focusY.value = event.focalY;
       input.value = { y: event.focalY, logScale: 0 };
@@ -634,13 +624,13 @@ export function HistoryImageGrid({
               range={range}
               renderItem={renderItem}
             />
-            {showOverlay && (
+            {range.overlay && (
               <GridLayer
                 overlay
                 layout={layers}
                 offset={displayOffset}
                 data={data}
-                range={range}
+                range={range.overlay}
                 renderItem={renderItem}
               />
             )}
