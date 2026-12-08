@@ -1,5 +1,9 @@
 import {
   gridGeometry,
+  gridMotionOrigins,
+  settledHitLayout,
+  gridTapIndex,
+  layerCoverage,
   gridPosition,
   gridPinchAnchor,
   gridAnchorPosition,
@@ -137,4 +141,49 @@ test('在短网格下方捏合时，以最近一列的图片为锚点', () => {
 test('次要布局的格子与主要布局的外沿重合时，优先命中实际格子', () => {
   const grid = gridGeometry(360, 2.25, 3);
   expect(gridPinchAnchor(grid, 0, { x: 0, y: 0 }, 320, 80, 3).index).toBe(2);
+});
+
+test('吸附期间点击按最终列数及滚动位置选图', () => {
+  const grid = gridGeometry(360, 3, 90);
+  const initial = gridPinchAnchor(grid, 0, { x: 0, y: 0 }, 60, 9 * 120 + 60, 90);
+  const final = gridGeometry(360, 4, 90);
+  const layout = settledHitLayout(final, initial, 90, 400, 625, 90);
+  // 最终焦点为索引 27 的中心，最终滚动偏移 495；原生滚动值尚在 625。
+  expect(layout.size).toBe(90);
+  expect(layout.shiftY).toBe(130);
+  expect(layerPosition(final, 4, 27, 0, { x: 0, y: layout.shiftY }).y - 625).toBe(45);
+});
+
+test('换位置重新捏合的第一帧，两层所有图片都留在原位，并逐渐靠拢', () => {
+  const grid = gridGeometry(360, 3.25, 80);
+  const lower = { x: 0, y: 0 },
+    upper = { x: 12, y: 4 };
+  const hit = gridPinchAnchor(grid, 0, lower, 30, grid.size + 30, 80, upper);
+  expect(hit.index).toBe(3);
+  for (const remaining of [1, 0.5, 0]) {
+    const origin = gridAnchorPosition(grid, hit.index, hit.start);
+    const next = gridMotionOrigins(grid, origin, hit.start, remaining);
+    for (const [columns, before, after] of [
+      [3, lower, next.lower],
+      [4, upper, next.upper],
+    ] as const) {
+      for (const index of [0, 3, 4, 19]) {
+        const old = layerPosition(grid, columns, index, 0, before);
+        const aligned = layerPosition(grid, columns, index, hit.index, origin);
+        const shown = layerPosition(grid, columns, index, hit.index, after);
+        expect(shown.x).toBeCloseTo(aligned.x + (old.x - aligned.x) * remaining);
+        expect(shown.y).toBeCloseTo(aligned.y + (old.y - aligned.y) * remaining);
+      }
+    }
+  }
+});
+test('错开的两层按实际覆盖面积淡出末行空格', () => {
+  expect(layerCoverage({ x: 50, y: 100 }, 100, 2, 0, { x: 0, y: 0 }, 3)).toBeCloseTo(0.5);
+});
+
+test('原生滚动尚未就位时，按最终图片位置点按，间隙及空白处不激活', () => {
+  const layout = { columns: 4, size: 100, shiftY: 150 };
+  expect(gridTapIndex(layout, 250, 50, 350, 12)).toBe(10);
+  expect(gridTapIndex(layout, 201, 50, 350, 12)).toBe(-1);
+  expect(gridTapIndex(layout, 250, 150, 350, 12)).toBe(-1);
 });

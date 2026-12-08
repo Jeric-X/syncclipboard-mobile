@@ -1,3 +1,5 @@
+type Point = { x: number; y: number };
+
 interface GridGeometry {
   lower: number;
   upper: number;
@@ -100,21 +102,23 @@ export function gridPinchAnchor(
   origin: { x: number; y: number },
   x: number,
   y: number,
-  count: number
+  count: number,
+  upperOrigin = origin
 ) {
   'worklet';
   const dominant = grid.progress < 0.5 ? grid.lower : grid.upper;
   const other = dominant === grid.lower ? grid.upper : grid.lower;
-  const dx = Math.floor((x - origin.x) / grid.size);
-  const dy = Math.floor((y - origin.y) / grid.size);
   const cellAt = (columns: number) => {
+    const layer = columns === grid.lower ? origin : upperOrigin;
+    const dx = Math.floor((x - layer.x) / grid.size);
+    const dy = Math.floor((y - layer.y) / grid.size);
     const row = Math.floor(pivot / columns) + dy;
     const col = (pivot % columns) + dx;
     const lastRow = Math.floor((count - 1) / columns);
     const closestInRow = (candidateRow: number) => {
       const lastCol = Math.min(columns, count - candidateRow * columns) - 1;
       const index = candidateRow * columns + Math.max(0, Math.min(lastCol, col));
-      const point = layerPosition(grid, columns, index, pivot, origin);
+      const point = layerPosition(grid, columns, index, pivot, layer);
       const gapX = Math.max(0, point.x - x, x - point.x - grid.size);
       const gapY = Math.max(0, point.y - y, y - point.y - grid.size);
       const inside = candidateRow === row && col === index % columns;
@@ -137,12 +141,20 @@ export function gridPinchAnchor(
       cell = alternate;
     }
   }
-  const point = layerPosition(grid, cell.columns, cell.index, pivot, origin);
+  const lower = layerPosition(grid, grid.lower, cell.index, pivot, origin);
+  const upper = layerPosition(grid, grid.upper, cell.index, pivot, upperOrigin);
+  const point = cell.columns === grid.lower ? lower : upper;
   const xFraction = Math.max(0, Math.min(1, (x - point.x) / grid.size));
   const yFraction = Math.max(0, Math.min(1, (y - point.y) / grid.size));
   return {
     index: cell.index,
-    start: { ...point, lower: grid.lower, progress: grid.progress },
+    start: {
+      ...point,
+      lower: grid.lower,
+      progress: grid.progress,
+      lowerOffset: { x: lower.x - point.x, y: lower.y - point.y },
+      upperOffset: { x: upper.x - point.x, y: upper.y - point.y },
+    },
     xFraction,
     yFraction,
     offsetX: point.x + xFraction * grid.size - x,
@@ -170,4 +182,101 @@ export function gridAnchorPosition(
     x: start.x + ((index % columns) * size - start.x) * fraction,
     y: start.y + (Math.floor(index / columns) * size - start.y) * fraction,
   };
+}
+
+export function anchoredOffset(
+  grid: GridGeometry,
+  anchor: ReturnType<typeof gridPinchAnchor>,
+  focusY: number,
+  viewportHeight: number,
+  count: number
+) {
+  'worklet';
+  const point = gridAnchorPosition(grid, Math.min(count - 1, anchor.index), anchor.start);
+  const y = point.y + anchor.yFraction * grid.size - (focusY + anchor.offsetY);
+  return Math.max(0, Math.min(Math.max(0, grid.height - viewportHeight), y));
+}
+
+/** 可点击的格子固定在吸附终点，抵消原生 ScrollView 仍在变化的偏移。 */
+export function settledHitLayout(
+  grid: GridGeometry,
+  anchor: ReturnType<typeof gridPinchAnchor> | null,
+  focusY: number,
+  height: number,
+  scrollY: number,
+  count: number
+) {
+  'worklet';
+  const shiftY = anchor ? scrollY - anchoredOffset(grid, anchor, focusY, height, count) : 0;
+  return { columns: grid.lower, size: grid.size, shiftY };
+}
+
+/** 交接时两层位置分别连续。到达整数列或交接动画结束后，两层使用同一原点。 */
+export function gridMotionOrigins(
+  grid: GridGeometry,
+  origin: Point,
+  start: ReturnType<typeof gridPinchAnchor>['start'] | undefined,
+  remaining: number
+) {
+  'worklet';
+  if (
+    !start ||
+    !remaining ||
+    grid.lower === grid.upper ||
+    grid.lower !== start.lower ||
+    start.progress === 0
+  ) {
+    return { lower: origin, upper: origin };
+  }
+  const weight =
+    remaining *
+    Math.min(grid.progress / start.progress, (1 - grid.progress) / (1 - start.progress));
+  const shifted = (offset: Point) => ({
+    x: origin.x + offset.x * weight,
+    y: origin.y + offset.y * weight,
+  });
+  return { lower: shifted(start.lowerOffset), upper: shifted(start.upperOffset) };
+}
+
+/** 另一层的完整行和尾行在该格子内占据的面积比例。 */
+export function layerCoverage(
+  point: Point,
+  size: number,
+  columns: number,
+  pivot: number,
+  origin: Point,
+  count: number
+) {
+  'worklet';
+  const left = origin.x - (pivot % columns) * size;
+  const top = origin.y - Math.floor(pivot / columns) * size;
+  const full = Math.floor(count / columns);
+  const overlap = (at: number, from: number, length: number) =>
+    Math.max(0, Math.min(at + size, from + length) - Math.max(at, from));
+  const body = overlap(point.x, left, columns * size) * overlap(point.y, top, full * size);
+  const tail =
+    overlap(point.x, left, (count % columns) * size) * overlap(point.y, top + full * size, size);
+  return Math.min(1, (body + tail) / (size * size));
+}
+
+/** 手指落在视口的坐标，映射到吸附终点的图片。 */
+export function gridTapIndex(
+  layout: ReturnType<typeof settledHitLayout>,
+  x: number,
+  y: number,
+  scrollY: number,
+  count: number
+) {
+  'worklet';
+  const { size, columns, shiftY } = layout;
+  const contentY = y + scrollY - shiftY;
+  const col = Math.floor(x / size);
+  const row = Math.floor(contentY / size);
+  const index = row * columns + col;
+  if (col < 0 || col >= columns || row < 0 || index >= count) {
+    return -1;
+  }
+  const localX = x - col * size;
+  const localY = contentY - row * size;
+  return Math.min(localX, localY, size - localX, size - localY) >= 2 ? index : -1;
 }

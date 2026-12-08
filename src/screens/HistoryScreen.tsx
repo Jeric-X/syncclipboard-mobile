@@ -1098,6 +1098,8 @@ export function HistoryScreen() {
         >
           {route.key === 'Image' ? (
             <HistoryImageGrid
+              onPressItem={isMultiSelectMode ? handleMultiSelectPress : openGallery}
+              onLongPressItem={handleItemLongPress}
               initialColumns={imageGridColumns}
               onColumnsChange={setImageGridColumns}
               {...sharedProps}
@@ -1122,6 +1124,10 @@ export function HistoryScreen() {
       );
     },
     [
+      isMultiSelectMode,
+      handleMultiSelectPress,
+      openGallery,
+      handleItemLongPress,
       imageGridColumns,
       setImageGridColumns,
       loadingDisplaySettings,
