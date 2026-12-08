@@ -8,7 +8,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   View,
   StyleSheet,
+  AccessibilityInfo,
   ActivityIndicator,
+  Platform,
   Text,
   Image,
   TouchableOpacity,
@@ -82,6 +84,13 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
   const secondaryButtonSize = { minWidth: 44 + 40 * fontScale };
   const [state, setState] = useState<LoadingState>('loading');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Android 由状态行的 live region 播报；VoiceOver 需要显式通知。
+  useEffect(() => {
+    if (Platform.OS === 'ios' && successError) {
+      AccessibilityInfo.announceForAccessibility(successError);
+    }
+  }, [successError]);
 
   // 用 ref 持有 task，避免 task 引用变化触发 useEffect 重复执行
   const taskRef = useRef(task);
@@ -257,14 +266,6 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
             ) : (
               (successContent !== undefined || (successButtons && successButtons.length > 0)) && (
                 <View style={styles.successActions}>
-                  {successError && (
-                    <Text
-                      accessibilityRole="alert"
-                      style={[styles.errorDetailText, { color: theme.colors.error }]}
-                    >
-                      {successError}
-                    </Text>
-                  )}
                   <View style={styles.successButtonRow}>
                     {successButtons?.map((btn, index) => {
                       const Icon = btn.icon;
@@ -308,6 +309,15 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
                       );
                     })}
                   </View>
+                  {successError && (
+                    <Text
+                      accessibilityRole="alert"
+                      accessibilityLiveRegion="assertive"
+                      style={[styles.errorDetailText, { color: theme.colors.error }]}
+                    >
+                      {successError}
+                    </Text>
+                  )}
                   {!!successStatus && (
                     <Text
                       accessibilityLiveRegion="polite"

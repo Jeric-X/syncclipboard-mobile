@@ -39,11 +39,12 @@ export function useAppMessageToast() {
   const [message, setMessage] = useState<(Message & { id: number; duration: number }) | null>(null);
   const nextId = useRef(0);
   const showMessage = useCallback<ShowMessage>((text, type = 'info') => {
+    const id = ++nextId.current;
     if (Platform.OS === 'android' && !isMainWindowFocused()) {
+      setMessage(null);
       showSystemToast(text, type);
       return;
     }
-    const id = ++nextId.current;
     const defaultDuration = type === 'error' ? 3500 : 2500;
     const display = (duration: number) => {
       if (nextId.current === id) {

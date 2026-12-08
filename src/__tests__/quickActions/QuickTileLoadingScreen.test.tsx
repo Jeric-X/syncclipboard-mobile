@@ -361,27 +361,66 @@ it.each(['File', 'Group'] as const)('%s 不显示图片复制操作，保留对�
   expect(complete).not.toHaveBeenCalled();
 });
 
-it.each(['ios', 'android'] as const)(
-  '%s 主界面显示相册和目录的保存错误，允许重试',
-  async (platform) => {
+it.each([
+  ['ios', true],
+  ['android', true],
+  ['android', false],
+] as const)(
+  '%s 主窗口=%s：保存错误留在操作按钮与返回之间，重试时切换回进度',
+  async (platform, mainApp) => {
     Platform.OS = platform;
+    const announce = jest
+      .spyOn(AccessibilityInfo, 'announceForAccessibility')
+      .mockImplementation(() => {});
     jest.spyOn(console, 'error').mockImplementation(() => {});
     jest.mocked(saveToGallery).mockRejectedValueOnce(new Error('photo access denied'));
-    await render(imageContent);
+    await render(imageContent, mainApp);
     await act(async () => button('clipboard.save').props.onPress());
-    expect(showMessage).toHaveBeenLastCalledWith(
-      'quickTile.saveFailed: photo access denied',
-      'error'
+    const alert = root.root
+      .findAllByType(Text)
+      .find(
+        (node: { props: { accessibilityRole?: string } }) =>
+          node.props.accessibilityRole === 'alert'
+      );
+    expect(alert?.props.children).toBe('quickTile.saveFailed: photo access denied');
+    expect(alert.props.numberOfLines).toBeUndefined();
+    if (platform === 'ios') {
+      expect(announce).toHaveBeenCalledWith(alert.props.children);
+    } else {
+      expect(alert.props.accessibilityLiveRegion).toBe('assertive');
+      expect(announce).not.toHaveBeenCalled();
+    }
+    const card = JSON.stringify(root.toJSON());
+    expect(card.indexOf('clipboard.save')).toBeLessThan(card.indexOf('photo access denied'));
+    expect(card.indexOf('photo access denied')).toBeLessThan(card.indexOf('common.back'));
+    expect(showMessage).not.toHaveBeenCalled();
+    expect(ToastAndroid.show).not.toHaveBeenCalled();
+    let finish!: () => void;
+    let saving!: Promise<void>;
+    jest.mocked(saveToGallery).mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        })
     );
-    await act(async () => button('clipboard.save').props.onPress());
-    expect(showMessage).toHaveBeenLastCalledWith('clipboard.savedToGallery', 'success');
+    await act(async () => {
+      saving = button('clipboard.save').props.onPress();
+    });
+    expect(JSON.stringify(root.toJSON())).not.toContain('photo access denied');
+    expect(JSON.stringify(root.toJSON())).toContain('clipboard.saving');
+    await act(async () => {
+      finish();
+      await saving;
+    });
     await act(async () => root.unmount());
+    jest.clearAllMocks();
     jest.mocked(pickSaveDirectory).mockResolvedValueOnce('file:///provider/destination');
     jest.mocked(saveContentDataToDirectory).mockRejectedValueOnce(new Error('disk full'));
-    await render({ ...imageContent, type: 'File' });
+    await render({ ...imageContent, type: 'File' }, mainApp);
     await act(async () => button('clipboard.save').props.onPress());
-    expect(showMessage).toHaveBeenLastCalledWith('quickTile.saveFailed: disk full', 'error');
+    expect(JSON.stringify(root.toJSON())).toContain('quickTile.saveFailed: disk full');
     expect(button('clipboard.save').props.disabled).toBe(false);
+    expect(showMessage).not.toHaveBeenCalled();
     expect(ToastAndroid.show).not.toHaveBeenCalled();
   }
 );
@@ -429,4 +468,18 @@ it('Android 其他 Activity 或原生弹窗获得焦点时回退系统提示，�
   expect(current.message?.text).toBe('retry');
   expect(announce).toHaveBeenCalledWith('saved');
   expect(ToastAndroid.show).toHaveBeenCalledTimes(1);
+  let resolveTimeout!: (duration: number) => void;
+  jest.mocked(AccessibilityInfo.getRecommendedTimeoutMillis).mockImplementationOnce(
+    () =>
+      new Promise<number>((resolve) => {
+        resolveTimeout = resolve;
+      })
+  );
+  await act(async () => current.showMessage('pending'));
+  jest.mocked(isMainWindowFocused).mockReturnValueOnce(false);
+  await act(async () => current.showMessage('outside'));
+  await act(async () => resolveTimeout(2500));
+  expect(current.message).toBeNull();
+  expect(announce).not.toHaveBeenCalledWith('pending');
+  expect(ToastAndroid.show).toHaveBeenLastCalledWith('outside', ToastAndroid.SHORT);
 });

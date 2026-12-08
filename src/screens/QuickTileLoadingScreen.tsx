@@ -48,7 +48,7 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [canCancelSave, setCanCancelSave] = useState(false);
   const [isCopying, setIsCopying] = useState(false);
-  const [copyError, setCopyError] = useState<string | undefined>();
+  const [actionError, setActionError] = useState<string | undefined>();
   const activeActionRef = useRef<'copy' | 'save' | null>(null);
   const [saveProgress, setSaveProgress] = useState<ProgressInfo | null>(null);
   const saveAbortControllerRef = useRef<AbortController | null>(null);
@@ -131,14 +131,14 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
 
     activeActionRef.current = 'copy';
     setIsCopying(true);
-    setCopyError(undefined);
+    setActionError(undefined);
     try {
       await localClipboard.setClipboardContent(fileContent, true);
       showCompletionMessage(t('quickTile.copied'), 'success');
       onLoadingComplete();
     } catch (error) {
       console.error('[QuickTileLoadingScreen] Failed to copy content:', error);
-      setCopyError(t('clipboard.copyFailed'));
+      setActionError(t('clipboard.copyFailed'));
     } finally {
       activeActionRef.current = null;
       setIsCopying(false);
@@ -156,6 +156,7 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
     if (!fileContent || !fileContent.fileUri || activeActionRef.current) return;
 
     activeActionRef.current = 'save';
+    setActionError(undefined);
     setIsSaving(true);
 
     try {
@@ -190,7 +191,7 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
       }
       console.error('[QuickTileLoadingScreen] Failed to save file:', error);
       const errorMessage = error instanceof Error ? error.message : String(error);
-      showMessage(`${t('quickTile.saveFailed')}: ${errorMessage}`, 'error');
+      setActionError(`${t('quickTile.saveFailed')}: ${errorMessage}`);
     } finally {
       setIsSaving(false);
       setCanCancelSave(false);
@@ -316,7 +317,7 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
       onComplete={onLoadingComplete}
       successContent={fileContent ?? undefined}
       successButtons={successButtons}
-      successError={copyError}
+      successError={actionError}
       successStatus={saveStatus}
       autoCloseDelayMs={fileContent?.type === 'Text' && !textUrl ? 1200 : undefined}
       progress={progress}

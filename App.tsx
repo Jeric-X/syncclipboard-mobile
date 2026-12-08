@@ -209,7 +209,7 @@ export default function App() {
   }, [quickActionOverlay]);
 
   const foregroundOverlay = (
-    <>
+    <View collapsable={false} pointerEvents="box-none" style={StyleSheet.absoluteFill}>
       {quickActionOverlay && (
         <View style={StyleSheet.absoluteFill}>
           <QuickTileLoadingScreen
@@ -235,7 +235,7 @@ export default function App() {
           </SafeAreaProvider>
         </View>
       )}
-    </>
+    </View>
   );
 
   return (
