@@ -123,3 +123,18 @@ test('捏住只在另一层显示的格子时选中该图，空白处只追踪�
   expect(600 + empty.offsetX).toBeCloseTo(grid.size);
   expect(800 + empty.offsetY).toBeCloseTo(grid.size);
 });
+
+test('在短网格下方捏合时，以最近一列的图片为锚点', () => {
+  const grid = gridGeometry(300, 3, 3);
+  const origin = { x: 0, y: 0 };
+  expect([50, 150, 250].map((x) => gridPinchAnchor(grid, 0, origin, x, 125, 3).index)).toEqual([
+    0, 1, 2,
+  ]);
+  const partial = gridGeometry(300, 3, 4);
+  expect(gridPinchAnchor(partial, 0, origin, 250, 112, 4).index).toBe(2);
+});
+
+test('次要布局的格子与主要布局的外沿重合时，优先命中实际格子', () => {
+  const grid = gridGeometry(360, 2.25, 3);
+  expect(gridPinchAnchor(grid, 0, { x: 0, y: 0 }, 320, 80, 3).index).toBe(2);
+});

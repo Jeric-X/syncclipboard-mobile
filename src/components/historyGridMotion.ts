@@ -110,15 +110,30 @@ export function gridPinchAnchor(
   const cellAt = (columns: number) => {
     const row = Math.floor(pivot / columns) + dy;
     const col = (pivot % columns) + dx;
-    const index = row * columns + col;
-    const inside = row >= 0 && col >= 0 && col < columns && index < count;
-    const nearest = Math.max(0, row) * columns + Math.max(0, Math.min(columns - 1, col));
-    return { columns, inside, index: inside ? index : Math.min(count - 1, nearest) };
+    const lastRow = Math.floor((count - 1) / columns);
+    const closestInRow = (candidateRow: number) => {
+      const lastCol = Math.min(columns, count - candidateRow * columns) - 1;
+      const index = candidateRow * columns + Math.max(0, Math.min(lastCol, col));
+      const point = layerPosition(grid, columns, index, pivot, origin);
+      const gapX = Math.max(0, point.x - x, x - point.x - grid.size);
+      const gapY = Math.max(0, point.y - y, y - point.y - grid.size);
+      const inside = candidateRow === row && col === index % columns;
+      return { columns, index, inside, distance: gapX * gapX + gapY * gapY };
+    };
+    const nearestRow = Math.max(0, Math.min(lastRow, row));
+    const candidate = closestInRow(nearestRow);
+    if (nearestRow === lastRow && lastRow > 0 && candidate.distance > 0) {
+      const above = closestInRow(lastRow - 1);
+      if (above.distance < candidate.distance) {
+        return above;
+      }
+    }
+    return candidate;
   };
   let cell = cellAt(dominant);
   if (!cell.inside && dominant !== other) {
     const alternate = cellAt(other);
-    if (alternate.inside) {
+    if (alternate.inside || alternate.distance < cell.distance) {
       cell = alternate;
     }
   }
