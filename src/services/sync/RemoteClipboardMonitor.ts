@@ -26,8 +26,6 @@ class RemoteClipboardMonitor {
   private static _instance: RemoteClipboardMonitor | null = null;
 
   private serverSelection?: NetworkAutoSwitchService;
-  private unsubscribeSelectionRecovery?: () => void;
-  private selectionRetryTimer?: string;
   private callbacks = new Set<RemoteClipboardChangedCallback>();
   private pollingTag: string | null = null;
   private _signalRConnected = false;
@@ -114,14 +112,7 @@ class RemoteClipboardMonitor {
     if (this.connecting) return this.connecting;
     const version = this.connectionVersion;
     const operation = (async () => {
-      try {
-        await this.serverSelection?.ensureCurrentServer();
-      } catch (error) {
-        if (version === this.connectionVersion) {
-          this.retryAfterSelectionRecovers();
-        }
-        throw error;
-      }
+      await this.serverSelection?.ensureCurrentServer();
       if (version !== this.connectionVersion) {
         return;
       }
@@ -156,59 +147,6 @@ class RemoteClipboardMonitor {
     return operation;
   }
 
-  /** 离线启动时没有轮询或 SignalR；网络恢复但服务器相同时也要重连。 */
-  private retryAfterSelectionRecovers(): void {
-    const selection = this.serverSelection;
-    if (!selection) {
-      return;
-    }
-    const reconnect = () => {
-      this.clearSelectionRecovery();
-      void this.connect().catch((error) => {
-        console.error('[RemoteClipboardMonitor] Reconnect after server selection failed:', error);
-      });
-    };
-    const scheduleRetry = () => {
-      if (this.selectionRetryTimer === undefined) {
-        const tag = `remote_selection_retry_${this.connectionVersion}`;
-        this.selectionRetryTimer = setTimer(
-          () => {
-            if (this.selectionRetryTimer === tag) {
-              reconnect();
-            }
-          },
-          3000,
-          tag
-        );
-      }
-    };
-    if (!this.unsubscribeSelectionRecovery) {
-      this.unsubscribeSelectionRecovery = selection.subscribe(() => {
-        const { phase } = selection.getState();
-        if (phase === 'error') {
-          scheduleRetry();
-          return;
-        }
-        if (phase === 'detecting' || phase === 'waiting') {
-          return;
-        }
-        reconnect();
-      });
-    }
-    if (selection.getState().phase === 'error') {
-      scheduleRetry();
-    }
-  }
-
-  private clearSelectionRecovery(): void {
-    this.unsubscribeSelectionRecovery?.();
-    this.unsubscribeSelectionRecovery = undefined;
-    if (this.selectionRetryTimer !== undefined) {
-      clearTimer(this.selectionRetryTimer);
-      this.selectionRetryTimer = undefined;
-    }
-  }
-
   /**
    * 前台恢复时调用：确保连接并立即触发一次内容拉取。
    * 若未连接则先重连，若已连接则直接刷新。
@@ -232,7 +170,6 @@ class RemoteClipboardMonitor {
 
   /** 同步撤销旧客户端的监听与请求。切服时由 Factory 负责释放旧连接。 */
   detachClient(): void {
-    this.clearSelectionRecovery();
     this.connectionVersion++;
     this.connecting = null;
     this._fetchOp.abort();

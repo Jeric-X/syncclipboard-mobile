@@ -2,7 +2,7 @@ import { Platform, ToastAndroid } from 'react-native';
 import { showNotification } from 'native-util';
 import { clearTimer, setTimer } from 'native-timer';
 import i18n from '@/i18n';
-import type { AppConfig } from '@/types/storage';
+import { DEFAULT_APP_CONFIG, type AppConfig } from '@/types/storage';
 import type {
   MobileNetworkSnapshot,
   NetworkEvaluationResult,
@@ -131,7 +131,7 @@ export class NetworkAutoSwitchService {
   private networkUnsubscribe: (() => void) | null = null;
   private debounceTimerTag: string | null = null;
   private networkDirty = true;
-  private retryAfter = 0;
+  private lastConfig: AppConfig = DEFAULT_APP_CONFIG;
   private generation = 0;
   private evaluationQueue: Promise<EvaluationOutcome> = Promise.resolve('completed');
   private queuedGeneration: number | null = null;
@@ -143,6 +143,24 @@ export class NetworkAutoSwitchService {
     this.deps = deps;
   }
 
+  private async readConfig(): Promise<AppConfig> {
+    try {
+      this.lastConfig = await this.deps.getConfig();
+    } catch (error) {
+      console.warn('[NetworkAutoSwitch] Keeping last configuration:', error);
+    }
+    return this.lastConfig;
+  }
+
+  private async readSnapshot(): Promise<MobileNetworkSnapshot | null> {
+    try {
+      return await this.deps.getSnapshot();
+    } catch (error) {
+      console.warn('[NetworkAutoSwitch] Using no-match action:', error);
+      return null;
+    }
+  }
+
   getState = (): NetworkAutoSwitchState => this.state;
 
   subscribe = (listener: () => void): (() => void) => {
@@ -152,7 +170,13 @@ export class NetworkAutoSwitchService {
 
   private updateState(updates: Partial<NetworkAutoSwitchState>): void {
     this.state = { ...this.state, ...updates };
-    this.listeners.forEach((listener) => listener());
+    for (const listener of this.listeners) {
+      try {
+        listener();
+      } catch (error) {
+        console.warn('[NetworkAutoSwitch] State listener failed:', error);
+      }
+    }
   }
 
   async start(): Promise<void> {
@@ -176,7 +200,6 @@ export class NetworkAutoSwitchService {
   async stop(): Promise<void> {
     this.running = false;
     this.networkDirty = true;
-    this.retryAfter = 0;
     this.generation += 1;
     this.clearDebounce();
     this.networkUnsubscribe?.();
@@ -188,7 +211,7 @@ export class NetworkAutoSwitchService {
   }
 
   async onConfigChanged(): Promise<void> {
-    const config = await this.deps.getConfig();
+    const config = await this.readConfig();
     const signature = configSignature(config);
     if (signature === this.lastConfigSignature) return;
     this.lastConfigSignature = signature;
@@ -207,7 +230,6 @@ export class NetworkAutoSwitchService {
       return;
     }
     this.networkDirty = true;
-    this.retryAfter = 0;
     this.generation += 1;
     this.clearDebounce();
   }
@@ -262,13 +284,25 @@ export class NetworkAutoSwitchService {
 
   /** 快捷操作和后台同步访问服务器前调用。 */
   async ensureCurrentServer(): Promise<void> {
+    try {
+      await this.ensureSelection();
+    } catch (error) {
+      // 系统监听等外围依赖意外失败时，入口仍按最后一次可读配置继续。
+      console.warn('[NetworkAutoSwitch] Using no-match action:', error);
+      const config = this.lastConfig;
+      const evaluation = evaluateNetworkAutoSwitch(config.networkAutoSwitch, config.servers, null);
+      await this.applySelection(config, evaluation);
+    }
+  }
+
+  private async ensureSelection(): Promise<void> {
     const startup = this.startupPromise ?? (!this.running ? this.start() : null);
     if (startup) {
       await startup;
     }
 
     while (this.running) {
-      const config = await this.deps.getConfig();
+      const config = await this.readConfig();
       if (!config.networkAutoSwitch.enabled) {
         return;
       }
@@ -278,10 +312,10 @@ export class NetworkAutoSwitchService {
         await this.onConfigChanged();
         continue;
       }
-      if (Date.now() < this.retryAfter) {
-        this.throwSelectionError();
+      if (!this.networkUnsubscribe) {
+        this.syncNetworkSubscription(true);
       }
-      if (this.hasCurrentEvaluation()) {
+      if (this.hasCurrentEvaluation() && this.networkUnsubscribe) {
         return;
       }
       const evaluation =
@@ -290,28 +324,16 @@ export class NetworkAutoSwitchService {
           : this.evaluateNow('sync-preflight');
       const generation = this.generation;
       await evaluation;
-      if (generation !== this.generation) {
-        continue;
+      if (generation === this.generation) {
+        return;
       }
-      this.throwSelectionError();
-    }
-    throw new Error('Server selection stopped');
-  }
-
-  private throwSelectionError(): void {
-    if (this.state.phase === 'waiting') {
-      throw new Error('Network unavailable during server selection');
-    }
-    if (this.state.phase === 'error') {
-      throw new Error(this.state.error || 'Server selection failed');
     }
   }
 
   /**
    * 按当前网络执行一次服务器选择，不启动常驻服务或注册网络监听。
    *
-   * 供 Headless 等一次性任务使用。读取网络或切换服务器失败时直接抛出，
-   * 由调用方决定是否重试，不回退到选择前的服务器。
+   * 供 Headless 等一次性任务使用，使用与前台相同的未匹配策略。
    */
   async selectServerForCurrentNetworkOnce(): Promise<void> {
     const selection = this.oneShotSelectionQueue
@@ -326,7 +348,7 @@ export class NetworkAutoSwitchService {
     let route = await this.resolveOneShotSelectionRoute(selectionGeneration);
     if (route.kind !== 'cold') return this.finishNonColdOneShotSelection(route);
 
-    const snapshot = await this.deps.getSnapshot();
+    const snapshot = await this.readSnapshot();
     route = await this.resolveOneShotSelectionRoute(selectionGeneration);
     if (route.kind !== 'cold') return this.finishNonColdOneShotSelection(route);
 
@@ -338,7 +360,7 @@ export class NetworkAutoSwitchService {
   ): Promise<OneShotSelectionRoute> {
     if (this.hasManagedRuntime()) return { kind: 'managed' };
 
-    const config = await this.deps.getConfig();
+    const config = await this.readConfig();
     if (this.hasManagedRuntime()) return { kind: 'managed' };
     if (!config.networkAutoSwitch.enabled) {
       return { kind: 'skip', reason: 'disabled' };
@@ -361,29 +383,16 @@ export class NetworkAutoSwitchService {
 
   private async applyColdOneShotSelection(
     config: AppConfig,
-    snapshot: MobileNetworkSnapshot
+    snapshot: MobileNetworkSnapshot | null
   ): Promise<void> {
     const evaluation = evaluateNetworkAutoSwitch(
       config.networkAutoSwitch,
       config.servers,
       snapshot
     );
-    if (evaluation.reason === 'waiting-for-network') {
-      throw new Error('Network unavailable during server selection');
-    }
-    const before = activeServer(config);
-    const targetChanged =
-      evaluation.targetServerId !== undefined && evaluation.targetServerId !== (before?.id ?? null);
-
-    let resultingConfig = config;
-    if (targetChanged) {
-      resultingConfig = await this.deps.switchServer(evaluation.targetServerId ?? null);
-      if (config.networkAutoSwitch.notificationMode !== 'none') {
-        this.deps.notify(
-          this.notificationMessage(evaluation, resultingConfig),
-          config.networkAutoSwitch.notificationMode
-        );
-      }
+    const resultingConfig = await this.applySelection(config, evaluation);
+    if (activeServer(config)?.id !== activeServer(resultingConfig)?.id) {
+      this.notifySwitch(evaluation, resultingConfig);
     }
 
     console.log(
@@ -399,7 +408,10 @@ export class NetworkAutoSwitchService {
 
   /** 已开始的传输只在自动选服仍有效时可被另一入口复用。 */
   canReuseSelectedServer(): boolean {
-    return !this.networkUnsubscribe || this.hasCurrentEvaluation();
+    return (
+      !this.lastConfig.networkAutoSwitch.enabled ||
+      (this.networkUnsubscribe !== null && this.hasCurrentEvaluation())
+    );
   }
 
   private hasCurrentEvaluation(): boolean {
@@ -407,17 +419,12 @@ export class NetworkAutoSwitchService {
       this.state.phase === 'matched' ||
       this.state.phase === 'no-match' ||
       this.state.phase === 'manual-override';
-    return (
-      !this.networkDirty &&
-      this.debounceTimerTag === null &&
-      this.state.snapshot !== null &&
-      currentPhase
-    );
+    return !this.networkDirty && this.debounceTimerTag === null && currentPhase;
   }
 
   private async initialize(): Promise<void> {
     try {
-      const config = await this.deps.getConfig();
+      const config = await this.readConfig();
       this.lastConfigSignature = configSignature(config);
       this.syncNetworkSubscription(config.networkAutoSwitch.enabled);
       if (config.networkAutoSwitch.enabled) {
@@ -436,7 +443,11 @@ export class NetworkAutoSwitchService {
   private syncNetworkSubscription(enabled: boolean): void {
     if (!this.running) return;
     if (enabled && !this.networkUnsubscribe) {
-      this.networkUnsubscribe = this.deps.subscribeNetwork(() => this.handleNetworkChanged());
+      try {
+        this.networkUnsubscribe = this.deps.subscribeNetwork(() => this.handleNetworkChanged());
+      } catch (error) {
+        console.warn('[NetworkAutoSwitch] Network subscription unavailable:', error);
+      }
     } else if (!enabled && this.networkUnsubscribe) {
       this.networkUnsubscribe();
       this.networkUnsubscribe = null;
@@ -451,7 +462,6 @@ export class NetworkAutoSwitchService {
 
   private evaluateNow(reason: string): Promise<EvaluationOutcome> {
     this.networkDirty = true;
-    this.retryAfter = 0;
     this.generation += 1;
     const generation = this.generation;
     this.clearDebounce();
@@ -474,15 +484,15 @@ export class NetworkAutoSwitchService {
   private async performEvaluation(generation: number, trigger: string): Promise<EvaluationOutcome> {
     if (!this.running || generation !== this.generation) return 'superseded';
     this.updateState({ phase: 'detecting', error: null });
-    try {
-      const [snapshot, config] = await Promise.all([
-        this.deps.getSnapshot(),
-        this.deps.getConfig(),
-      ]);
-      if (!this.running || generation !== this.generation) return 'superseded';
+    const [snapshot, config] = await Promise.all([this.readSnapshot(), this.readConfig()]);
+    if (!this.running || generation !== this.generation) {
+      return 'superseded';
+    }
 
-      const currentFingerprint = getNetworkFingerprint(snapshot);
-      if (this.manualOverrideFingerprint) {
+    let evaluation: NetworkEvaluationResult;
+    try {
+      if (snapshot && this.manualOverrideFingerprint) {
+        const currentFingerprint = getNetworkFingerprint(snapshot);
         if (this.manualOverrideFingerprint === 'pending') {
           this.manualOverrideFingerprint = currentFingerprint;
         }
@@ -502,58 +512,67 @@ export class NetworkAutoSwitchService {
         this.manualOverrideFingerprint = null;
       }
 
-      const evaluation = evaluateNetworkAutoSwitch(
-        config.networkAutoSwitch,
-        config.servers,
-        snapshot
-      );
-      const before = activeServer(config);
-      let resultingConfig = config;
-      const targetChanged =
-        evaluation.targetServerId !== undefined &&
-        evaluation.targetServerId !== (before?.id ?? null);
-
-      if (config.networkAutoSwitch.enabled && targetChanged) {
-        resultingConfig = await this.deps.switchServer(evaluation.targetServerId ?? null);
-        if (!this.running || generation !== this.generation) return 'superseded';
-        if (config.networkAutoSwitch.notificationMode !== 'none') {
-          this.deps.notify(
-            this.notificationMessage(evaluation, resultingConfig),
-            config.networkAutoSwitch.notificationMode
-          );
-        }
-      }
-
-      // 同一批主屏和浮层入口共享失败结果；网络或前台变化立即解除重试间隔。
-      if (evaluation.reason === 'waiting-for-network') {
-        this.retryAfter = Date.now() + NETWORK_CHANGE_DEBOUNCE_MS;
-      }
-      const active = activeServer(resultingConfig);
-      console.log(
-        `[NetworkAutoSwitch] trigger=${trigger} result=${evaluation.reason} target=${
-          evaluation.targetServerId ?? 'none-or-keep'
-        }`
-      );
-      this.updateState({
-        phase: resultPhase(evaluation),
-        snapshot,
-        evaluation,
-        activeServerId: active?.id ?? null,
-        activeServerName: active?.name || active?.url || null,
-        lastEvaluatedAt: Date.now(),
-        error: null,
-        manualOverride: false,
-      });
-      this.networkDirty = false;
-      return 'completed';
+      evaluation = evaluateNetworkAutoSwitch(config.networkAutoSwitch, config.servers, snapshot);
     } catch (error) {
-      if (!this.running || generation !== this.generation) return 'superseded';
-      this.networkDirty = true;
-      this.retryAfter = Date.now() + NETWORK_CHANGE_DEBOUNCE_MS;
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(`[NetworkAutoSwitch] trigger=${trigger} failed:`, error);
-      this.updateState({ phase: 'error', error: message, lastEvaluatedAt: Date.now() });
-      return 'completed';
+      console.warn('[NetworkAutoSwitch] Using no-match action:', error);
+      evaluation = evaluateNetworkAutoSwitch(config.networkAutoSwitch, config.servers, null);
+    }
+    const resultingConfig = await this.applySelection(config, evaluation);
+    if (!this.running || generation !== this.generation) {
+      return 'superseded';
+    }
+    if (activeServer(config)?.id !== activeServer(resultingConfig)?.id) {
+      this.notifySwitch(evaluation, resultingConfig);
+    }
+    const active = activeServer(resultingConfig);
+    if (!snapshot && active?.id !== activeServer(config)?.id) {
+      this.manualOverrideFingerprint = null;
+    }
+    console.log(
+      `[NetworkAutoSwitch] trigger=${trigger} result=${evaluation.reason} target=${
+        evaluation.targetServerId ?? 'none-or-keep'
+      }`
+    );
+    this.updateState({
+      phase: resultPhase(evaluation),
+      snapshot,
+      evaluation,
+      activeServerId: active?.id ?? null,
+      activeServerName: active?.name || active?.url || null,
+      lastEvaluatedAt: Date.now(),
+      error: null,
+      manualOverride: false,
+    });
+    this.networkDirty = false;
+    return 'completed';
+  }
+
+  private async applySelection(
+    config: AppConfig,
+    evaluation: NetworkEvaluationResult
+  ): Promise<AppConfig> {
+    const target = evaluation.targetServerId;
+    if (target === undefined || target === (activeServer(config)?.id ?? null)) {
+      return config;
+    }
+    try {
+      const updated = await this.deps.switchServer(target);
+      this.lastConfig = updated;
+      return updated;
+    } catch (error) {
+      console.warn('[NetworkAutoSwitch] Keeping active server after write failure:', error);
+      return config;
+    }
+  }
+
+  private notifySwitch(evaluation: NetworkEvaluationResult, config: AppConfig): void {
+    const mode = config.networkAutoSwitch.notificationMode;
+    if (mode !== 'none') {
+      try {
+        this.deps.notify(this.notificationMessage(evaluation, config), mode);
+      } catch (error) {
+        console.warn('[NetworkAutoSwitch] Notification failed:', error);
+      }
     }
   }
 

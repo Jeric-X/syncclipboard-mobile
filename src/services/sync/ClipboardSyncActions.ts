@@ -94,11 +94,12 @@ export async function setRemoteClipboard(
     if (profileHash) {
       setJustUploadedHash(profileHash);
     }
+    // 即使策略选中了“不使用服务器”，分享的内容也保留在本地历史。
+    await historyService.addLocalContent(content);
     const server = await waitAsync(configService.getActiveServer(), sig);
     if (!server) {
       throw new Error(i18n.t('common.serverNotConfigured'));
     }
-    await historyService.addLocalContent(content);
     if (sig.aborted) {
       throw abortError();
     }

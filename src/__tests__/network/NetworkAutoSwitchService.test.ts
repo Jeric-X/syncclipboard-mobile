@@ -203,24 +203,34 @@ describe('NetworkAutoSwitchService', () => {
     expect(h.deps.getSnapshot).toHaveBeenCalledTimes(2);
   });
 
-  it('等待网络或读取失败时共用错误，重试间隔结束或网络变化后可重试', async () => {
-    jest.useFakeTimers();
+  it.each(['keep', 'none', 'defaultServer'] as const)(
+    '无法识别网络时共享未匹配策略 %s',
+    async (action) => {
+      const config = createConfig();
+      config.networkAutoSwitch.noMatchAction = action;
+      config.networkAutoSwitch.defaultServerId = 'home';
+      const h = harness(config);
+      jest.mocked(h.deps.getSnapshot).mockRejectedValue(new Error('snapshot unavailable'));
+      await Promise.all([
+        h.service.start(),
+        h.service.ensureCurrentServer(),
+        h.service.ensureCurrentServer(),
+      ]);
+      await h.service.ensureCurrentServer();
+      expect(h.deps.getSnapshot).toHaveBeenCalledTimes(1);
+      const selected = action === 'keep' ? 'public' : action === 'none' ? null : 'home';
+      expect(h.service.getState()).toMatchObject({ phase: 'no-match', activeServerId: selected });
+    }
+  );
+
+  it('保存选中服务器失败时保留原配置，所有等待者正常完成', async () => {
     const h = harness();
-    await h.service.start();
-    h.emitNetwork();
-    jest.mocked(h.deps.getSnapshot).mockRejectedValueOnce(new Error('snapshot failed'));
-    const calls = [h.service.ensureCurrentServer(), h.service.ensureCurrentServer()];
-    await Promise.all(calls.map((call) => expect(call).rejects.toThrow('snapshot failed')));
-    expect(h.deps.getSnapshot).toHaveBeenCalledTimes(2);
-    await expect(h.service.ensureCurrentServer()).rejects.toThrow('snapshot failed');
-    expect(h.deps.getSnapshot).toHaveBeenCalledTimes(2);
-    jest.advanceTimersByTime(1001);
-    h.setSnapshot({ ...wifi, isConnected: false, type: 'none' });
-    await expect(h.service.ensureCurrentServer()).rejects.toThrow('Network unavailable');
-    h.setSnapshot(wifi);
-    h.emitNetwork();
-    await expect(h.service.ensureCurrentServer()).resolves.toBeUndefined();
-    expect(h.deps.getSnapshot).toHaveBeenCalledTimes(4);
+    h.switchServer.mockRejectedValueOnce(new Error('write failed'));
+    await Promise.all([h.service.ensureCurrentServer(), h.service.ensureCurrentServer()]);
+    await h.service.ensureCurrentServer();
+    expect(h.switchServer).toHaveBeenCalledTimes(1);
+    expect(h.service.getState().activeServerId).toBe('public');
+    expect(h.getConfig().activeServerIndex).toBe(1);
   });
 
   it('一次性选择不启动服务或注册网络监听', async () => {
@@ -266,7 +276,7 @@ describe('NetworkAutoSwitchService', () => {
     const h = harness(createConfig(0));
     h.setSnapshot({ ...wifi, isConnected: false, type: 'none' });
     await h.service.start();
-    expect(h.service.getState().phase).toBe('waiting');
+    expect(h.service.getState().phase).toBe('no-match');
     const current = h.getConfig();
     h.setConfig({
       ...current,
@@ -444,24 +454,22 @@ describe('NetworkAutoSwitchService', () => {
     expect(h.getConfig().servers[h.getConfig().activeServerIndex]?.id).toBe('public');
   });
 
-  it('一次性选择在网络不可用时失败而不使用原服务器', async () => {
+  it('一次性选择离线时使用保持当前服务器策略', async () => {
     const h = harness();
     h.setSnapshot({ ...wifi, isConnected: false, type: 'none' });
 
-    await expect(h.service.selectServerForCurrentNetworkOnce()).rejects.toThrow(
-      'Network unavailable during server selection'
-    );
+    await expect(h.service.selectServerForCurrentNetworkOnce()).resolves.toBeUndefined();
 
     expect(h.switchServer).not.toHaveBeenCalled();
     expect(h.getConfig().activeServerIndex).toBe(1);
   });
 
-  it('一次性选择失败时向调用方抛出且不回退服务器', async () => {
+  it('一次性选择读取失败时应用未匹配策略', async () => {
     const h = harness();
     const error = new Error('network unavailable');
     (h.deps.getSnapshot as jest.Mock).mockRejectedValueOnce(error);
 
-    await expect(h.service.selectServerForCurrentNetworkOnce()).rejects.toBe(error);
+    await expect(h.service.selectServerForCurrentNetworkOnce()).resolves.toBeUndefined();
 
     expect(h.service.isRunning()).toBe(false);
     expect(h.deps.subscribeNetwork).not.toHaveBeenCalled();
@@ -490,7 +498,7 @@ describe('NetworkAutoSwitchService', () => {
     expect(h.notify).not.toHaveBeenCalled();
   });
 
-  it('断网时保持当前服务器，不执行无匹配动作', async () => {
+  it('断网时按无匹配策略移除当前服务器', async () => {
     const h = harness({
       ...createConfig(),
       networkAutoSwitch: {
@@ -500,8 +508,8 @@ describe('NetworkAutoSwitchService', () => {
     });
     h.setSnapshot({ ...wifi, isConnected: false, type: 'none' });
     await h.service.start();
-    expect(h.switchServer).not.toHaveBeenCalled();
-    expect(h.service.getState().phase).toBe('waiting');
+    expect(h.switchServer).toHaveBeenCalledWith(null);
+    expect(h.service.getState().phase).toBe('no-match');
   });
 
   it('连续网络事件只应用最后一份稳定快照', async () => {
@@ -604,12 +612,12 @@ describe('NetworkAutoSwitchService', () => {
     expect(h.service.getState().phase).toBe('disabled');
   });
 
-  it('读取或切换失败时保留错误状态', async () => {
+  it('读取失败时保留未匹配结果', async () => {
     const h = harness();
     (h.deps.getSnapshot as jest.Mock).mockRejectedValueOnce(new Error('network unavailable'));
     await h.service.start();
     expect(h.switchServer).not.toHaveBeenCalled();
-    expect(h.service.getState()).toMatchObject({ phase: 'error', error: 'network unavailable' });
+    expect(h.service.getState()).toMatchObject({ phase: 'no-match', error: null });
   });
 
   it('停止后取消订阅且不响应网络事件', async () => {

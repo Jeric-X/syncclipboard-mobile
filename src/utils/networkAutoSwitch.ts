@@ -306,17 +306,13 @@ function matchRule(
 export function evaluateNetworkAutoSwitch(
   config: NetworkAutoSwitchConfig,
   servers: ServerConfig[],
-  snapshot: MobileNetworkSnapshot
+  snapshot: MobileNetworkSnapshot | null
 ): NetworkEvaluationResult {
   if (!config.enabled) {
     return { reason: 'disabled', targetServerId: undefined, hasUnavailableConditions: false };
   }
-  if (!snapshot.isConnected || snapshot.type === 'none') {
-    return {
-      reason: 'waiting-for-network',
-      targetServerId: undefined,
-      hasUnavailableConditions: false,
-    };
+  if (!snapshot || !snapshot.isConnected || snapshot.type === 'none') {
+    return evaluateNoMatch(config, servers, true);
   }
 
   let hasUnavailableConditions = false;
@@ -341,6 +337,14 @@ export function evaluateNetworkAutoSwitch(
     };
   }
 
+  return evaluateNoMatch(config, servers, hasUnavailableConditions);
+}
+
+function evaluateNoMatch(
+  config: NetworkAutoSwitchConfig,
+  servers: ServerConfig[],
+  hasUnavailableConditions: boolean
+): NetworkEvaluationResult {
   if (config.noMatchAction === 'keep') {
     return { reason: 'no-match-keep', targetServerId: undefined, hasUnavailableConditions };
   }

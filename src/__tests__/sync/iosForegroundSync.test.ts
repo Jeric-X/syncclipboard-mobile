@@ -70,7 +70,10 @@ jest.mock('@/longRunningTask/ForegroundServiceTask', () => ({}));
 jest.mock('@/longRunningTask/SmsForwardingTask', () => ({}));
 jest.mock('@/services/history/HistorySyncService', () => {
   const service = { isRunning: () => true, ensureInitialized: jest.fn().mockResolvedValue(true) };
-  return { getHistorySyncService: () => service, resetHistorySyncService: jest.fn() };
+  return {
+    getHistorySyncService: () => service,
+    resetHistorySyncService: jest.fn(),
+  };
 });
 jest.mock('@/services/sync/historyChangedHandler', () => ({
   createHistoryChangedHandler: jest.fn(),
@@ -174,7 +177,7 @@ it('重命名服务器时保留远端处理，客户端被替换时立即取消�
   expect(reset).toHaveBeenCalledTimes(1);
 });
 
-it('离线启动后，原服务器恢复可用时重新连接，inactive 不重复选服', async () => {
+it('离线保持当前服务器时启动原有轮询，inactive 不重复选服', async () => {
   const config = {
     ...DEFAULT_APP_CONFIG,
     servers: [server],
@@ -194,7 +197,8 @@ it('离线启动后，原服务器恢复可用时重新连接，inactive 不重�
   });
   await longRunningTaskManager.startAll();
   await drain();
-  expect(getClipboard).not.toHaveBeenCalled();
+  expect(getClipboard).toHaveBeenCalled();
+  expect(snapshot).toHaveBeenCalledTimes(1);
   snapshot.mockResolvedValue({
     type: 'wifi',
     isConnected: true,
@@ -206,7 +210,7 @@ it('离线启动后，原服务器恢复可用时重新连接，inactive 不重�
   });
   await networkAutoSwitchService.refresh();
   await drain();
-  expect(getClipboard).toHaveBeenCalledTimes(1);
+  expect(snapshot).toHaveBeenCalledTimes(2);
   snapshot.mockClear();
   setAppState('inactive');
   setAppState('active');

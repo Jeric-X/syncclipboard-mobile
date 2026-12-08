@@ -9,10 +9,12 @@ import { historyTrackerTask } from './HistoryTrackerTask';
 import { clipboardSyncTask } from './ClipboardSyncTask';
 import { remoteClipboardMonitorTask } from './RemoteClipboardMonitorTask';
 import { networkAutoSwitchTask } from './NetworkAutoSwitchTask';
+import { setHistoryServerSelection } from '../services/history/historyServerSelection';
 import { networkAutoSwitchService } from '../services/NetworkAutoSwitchService';
 import { remoteClipboardMonitor } from '../services/sync/RemoteClipboardMonitor';
 
 if (Platform.OS === 'android' || Platform.OS === 'ios') {
+  setHistoryServerSelection(() => networkAutoSwitchService.ensureCurrentServer());
   remoteClipboardMonitor.setServerSelection(networkAutoSwitchService);
   longRunningTaskManager.register(networkAutoSwitchTask, true);
 }

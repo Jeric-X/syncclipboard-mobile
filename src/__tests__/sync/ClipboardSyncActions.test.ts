@@ -191,13 +191,18 @@ describe('setRemoteClipboard', () => {
     expect(mockSetRemoteClipboard).not.toHaveBeenCalled();
   });
 
-  it('选服失败时不上传到旧服务器', async () => {
-    jest
-      .mocked(networkAutoSwitchService.ensureCurrentServer)
-      .mockRejectedValueOnce(new Error('selection failed'));
-    await expect(setRemoteClipboard(localContent, new AbortController().signal)).rejects.toThrow(
-      'selection failed'
-    );
+  it('未匹配策略不使用服务器时，保留分享文件历史且不上传', async () => {
+    const file: ClipboardContent = {
+      type: 'File',
+      text: 'share.txt',
+      hasData: true,
+      fileName: 'share.txt',
+      fileUri: 'file:///share.txt',
+      profileHash: 'shared',
+    };
+    jest.mocked(configService.getActiveServer).mockResolvedValueOnce(null);
+    await expect(setRemoteClipboard(file, new AbortController().signal)).rejects.toThrow();
+    expect(historyService.addLocalContent).toHaveBeenCalledWith(file);
     expect(mockSetRemoteClipboard).not.toHaveBeenCalled();
   });
 });

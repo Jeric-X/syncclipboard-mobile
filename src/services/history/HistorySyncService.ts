@@ -27,6 +27,7 @@ import type { ISyncClipboardAPI } from '@/api/clients/APIClient';
 import { SyncClipboardClient } from '@/api/clients/SyncClipboardClient';
 import { ClipboardContentType } from '@/types/api';
 import type { HistoryChangedEvent } from 'signalr-client';
+import { ensureHistoryServer } from './historyServerSelection';
 import { historyService } from './HistoryService';
 import type { HistoryChangeAction } from '@/storage/HistoryStorage';
 import { configService } from '../ConfigService';
@@ -746,7 +747,7 @@ export class HistorySyncService {
    * 在服务端创建历史记录，并将服务端回执与当前本地版本合并。
    */
   private async uploadNewRecord(item: HistoryItem, signal: AbortSignal): Promise<void> {
-    this.throwIfSyncAborted(signal);
+    await ensureHistoryServer(signal);
     if (!this.historyAPI) return;
 
     let remote: HistoryRecordDto;
@@ -781,7 +782,7 @@ export class HistorySyncService {
       lastModified: item.lastModified ? new Date(item.lastModified).toISOString() : undefined,
     }
   ): Promise<'synced' | 'notFound' | 'conflict'> {
-    this.throwIfSyncAborted(signal);
+    await ensureHistoryServer(signal);
     if (!this.historyAPI) {
       throw new HistoryAPINotInitializedError();
     }

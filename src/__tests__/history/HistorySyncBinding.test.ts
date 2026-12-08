@@ -1,6 +1,7 @@
 import type { HistoryChangedEvent, RemoteHistoryChangedCallback } from 'signalr-client';
 import axios, { type InternalAxiosRequestConfig } from 'axios';
 import { HistorySyncService } from '@/services/history/HistorySyncService';
+import { setHistoryServerSelection } from '@/services/history/historyServerSelection';
 import { historyService } from '@/services/history/HistoryService';
 import { S3Client } from '@/api/clients/S3Client';
 import { SyncClipboardClient } from '@/api/clients/SyncClipboardClient';
@@ -184,6 +185,33 @@ function pendingItem() {
     starred: true,
   });
 }
+
+test('历史写入等待选服，切换后旧客户端不能写入分享记录', async () => {
+  const ready = deferred<void>();
+  const started = deferred<void>();
+  const select = () => {
+    started.resolve();
+    return ready.promise;
+  };
+  setHistoryServerSelection(select);
+  try {
+    const record = await storage.addItem({
+      ...pendingItem(),
+      syncStatus: HistorySyncStatus.LocalOnly,
+    });
+    const write = changeCallback()([record], 'add');
+    await started.promise;
+    active = { ...s3Options, type: 's3', url: 'https://storage.test' };
+    await configService.setActiveServerById('storage');
+    ready.resolve();
+    await write;
+    expect(oldAPI.uploadRecord).not.toHaveBeenCalled();
+    expect(await storage.getItem(record.profileHash)).toMatchObject({ text: 'sample' });
+  } finally {
+    ready.resolve();
+    setHistoryServerSelection(undefined);
+  }
+});
 
 test.each(['webdav', 's3'] as const)(
   'switching to %s detaches a callback already waiting on its local record',
