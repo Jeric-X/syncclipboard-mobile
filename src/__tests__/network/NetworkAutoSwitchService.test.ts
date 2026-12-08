@@ -30,9 +30,6 @@ jest.mock('../../services/ConfigService', () => ({
     setActiveServerById: jest.fn(),
   },
 }));
-jest.mock('../../services/history/HistorySyncService', () => ({
-  getHistorySyncService: () => ({ cancelAll: jest.fn() }),
-}));
 
 import { NetworkAutoSwitchService } from '../../services/NetworkAutoSwitchService';
 import type { NetworkAutoSwitchDependencies } from '../../services/NetworkAutoSwitchService';

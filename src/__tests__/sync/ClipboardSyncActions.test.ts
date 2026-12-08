@@ -627,7 +627,6 @@ describe('AsyncSemaphore', () => {
 it('已取消的远端拉取直接结束，不触发选服', async () => {
   const selection = jest.mocked(networkAutoSwitchService.ensureCurrentServer);
   selection.mockClear();
-  remoteClipboardMonitor.setServerSelection(networkAutoSwitchService);
   const controller = new AbortController();
   controller.abort();
   await expect(remoteClipboardMonitor.fetchLatest(controller.signal)).rejects.toHaveProperty(

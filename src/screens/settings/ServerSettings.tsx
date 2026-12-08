@@ -1,6 +1,5 @@
 import { ServerConfigModal, ServerListItem } from '@/components';
 import { useTheme } from '@/hooks/useTheme';
-import { getHistorySyncService } from '@/services/history/HistorySyncService';
 import { networkAutoSwitchService } from '@/services/NetworkAutoSwitchService';
 import { useSettingsStore } from '@/stores';
 import { ServerConfig } from '@/types/api';
@@ -84,13 +83,6 @@ export const ServerSettings = ({ showMessage }: SettingsModuleProps) => {
 
     if (config?.networkAutoSwitch.enabled) {
       networkAutoSwitchService.beginManualOverride();
-    }
-
-    try {
-      const syncService = getHistorySyncService();
-      syncService.cancelAll();
-    } catch {
-      // ignore
     }
 
     try {

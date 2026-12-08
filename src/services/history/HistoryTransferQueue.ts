@@ -3,8 +3,8 @@
  * 历史记录传输队列 - 管理数据上传/下载任务
  */
 
-import { ensureHistoryServer } from './historyServerSelection';
-import { abortError } from '@/utils/async';
+import { networkAutoSwitchService } from '../NetworkAutoSwitchService';
+import { abortError, waitAsync } from '@/utils/async';
 import type { IHistoryAPI } from '@/api/history';
 import { HistoryAPINotInitializedError, RecordNotFoundError } from '@/errors';
 import { HistoryStorage } from '../../storage/HistoryStorage';
@@ -372,6 +372,10 @@ export class HistoryTransferQueue {
 
     const resolver = this.taskCompletionResolvers.get(task);
     try {
+      await waitAsync(networkAutoSwitchService.ensureCurrentServer(), task.abortController.signal);
+      if (task.abortController.signal.aborted) {
+        throw abortError();
+      }
       let resultContent: ClipboardContent;
       if (task.type === 'download') {
         resultContent = await this.executeDownloadTask(task);
@@ -472,7 +476,6 @@ export class HistoryTransferQueue {
     console.log(`[HistoryTransferQueue] Destination directory: ${historyDir.uri}`);
     console.log(`[HistoryTransferQueue] Destination file: ${destinationUri}`);
 
-    await ensureHistoryServer(signal);
     await api.downloadData(task.profileId, destinationUri, signal, (info) => {
       task.bytesTransferred = info.bytesTransferred;
       // 优先使用响应长度；未提供有效长度时，用历史记录的文件大小兜底。
@@ -535,7 +538,6 @@ export class HistoryTransferQueue {
 
     // 先检查服务器上是否已存在该记录
     try {
-      await ensureHistoryServer(signal);
       const existingRecord = await api.getRecord(task.profileId, signal);
       // 如果服务器记录已删除，视为不存在，继续上传
       if (existingRecord.isDeleted) {
@@ -578,7 +580,6 @@ export class HistoryTransferQueue {
 
     const dto = historyItemToDto(item);
 
-    await ensureHistoryServer(signal);
     await api.uploadRecord(dto, item.fileUri, signal, (info) => {
       task.bytesTransferred = info.bytesTransferred;
       task.totalBytes = info.totalBytes;

@@ -15,7 +15,7 @@ import { profileDtoToContent } from '../../utils/clipboard/convert';
 import { clipboardSyncState } from './SyncState';
 import { configService } from '../ConfigService';
 import { abortError, waitAsync } from '../../utils/async';
-import type { NetworkAutoSwitchService } from '../NetworkAutoSwitchService';
+import { networkAutoSwitchService } from '../NetworkAutoSwitchService';
 import { DedupedOperation } from '../../utils/DedupedOperation';
 import { logStartupPoint, measureStartup } from '../StartupTiming';
 
@@ -25,7 +25,6 @@ export type RemoteClipboardChangedCallback = (content: ClipboardContent) => void
 class RemoteClipboardMonitor {
   private static _instance: RemoteClipboardMonitor | null = null;
 
-  private serverSelection?: NetworkAutoSwitchService;
   private callbacks = new Set<RemoteClipboardChangedCallback>();
   private pollingTag: string | null = null;
   private _signalRConnected = false;
@@ -48,11 +47,6 @@ class RemoteClipboardMonitor {
   static getInstance(): RemoteClipboardMonitor {
     if (!this._instance) this._instance = new RemoteClipboardMonitor();
     return this._instance;
-  }
-
-  /** 选服与监听器共用运行时，在建立连接或复用请求前等待当前服务器。 */
-  setServerSelection(selection: NetworkAutoSwitchService): void {
-    this.serverSelection = selection;
   }
 
   addCallback(callback: RemoteClipboardChangedCallback): void {
@@ -112,7 +106,7 @@ class RemoteClipboardMonitor {
     if (this.connecting) return this.connecting;
     const version = this.connectionVersion;
     const operation = (async () => {
-      await this.serverSelection?.ensureCurrentServer();
+      await networkAutoSwitchService.ensureCurrentServer();
       if (version !== this.connectionVersion) {
         return;
       }
@@ -293,9 +287,7 @@ class RemoteClipboardMonitor {
     if (signal?.aborted) {
       throw abortError();
     }
-    if (this.serverSelection) {
-      await waitAsync(this.serverSelection.ensureCurrentServer(), signal);
-    }
+    await waitAsync(networkAutoSwitchService.ensureCurrentServer(), signal);
     if (monitorVersion !== undefined && monitorVersion !== this.connectionVersion) {
       throw abortError();
     }

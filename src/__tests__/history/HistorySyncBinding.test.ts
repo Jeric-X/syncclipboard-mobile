@@ -1,7 +1,7 @@
 import type { HistoryChangedEvent, RemoteHistoryChangedCallback } from 'signalr-client';
 import axios, { type InternalAxiosRequestConfig } from 'axios';
 import { HistorySyncService } from '@/services/history/HistorySyncService';
-import { setHistoryServerSelection } from '@/services/history/historyServerSelection';
+import { networkAutoSwitchService } from '@/services/NetworkAutoSwitchService';
 import { historyService } from '@/services/history/HistoryService';
 import { S3Client } from '@/api/clients/S3Client';
 import { SyncClipboardClient } from '@/api/clients/SyncClipboardClient';
@@ -142,6 +142,7 @@ test('initializing the persisted client during an appearance write does not publ
 
 beforeEach(async () => {
   jest.clearAllMocks();
+  jest.spyOn(networkAutoSwitchService, 'ensureCurrentServer').mockResolvedValue();
   mockSetHistoryAPI.mockReset();
   jest
     .spyOn(SyncClipboardClient.prototype, 'getServerTime')
@@ -186,6 +187,31 @@ function pendingItem() {
   });
 }
 
+test('写入失败时保留旧客户端的历史整理，提交切服后才取消', async () => {
+  const reorganize = new AbortController();
+  service.setReorganizeAbortController(reorganize);
+  const original = await getAPIClient();
+  jest.mocked(configStorage.setActiveServerById).mockRejectedValueOnce(new Error('write failed'));
+  await expect(configService.setActiveServerById('b')).rejects.toThrow('write failed');
+  expect(await getAPIClient()).toBe(original);
+  expect(reorganize.signal.aborted).toBe(false);
+
+  active = b;
+  await configService.setActiveServerById('b');
+  expect(await getAPIClient()).not.toBe(original);
+  expect(reorganize.signal.aborted).toBe(true);
+});
+
+test('历史拉取在首次请求前等待选服，切服取消原同步', async () => {
+  jest.mocked(networkAutoSwitchService.ensureCurrentServer).mockImplementationOnce(async () => {
+    active = b;
+    await configService.setActiveServerById('b');
+  });
+  await service.syncIncremental();
+  expect(oldAPI.getServerTime).not.toHaveBeenCalled();
+  expect(oldAPI.queryRecords).not.toHaveBeenCalled();
+});
+
 test('历史写入等待选服，切换后旧客户端不能写入分享记录', async () => {
   const ready = deferred<void>();
   const started = deferred<void>();
@@ -193,7 +219,7 @@ test('历史写入等待选服，切换后旧客户端不能写入分享记录',
     started.resolve();
     return ready.promise;
   };
-  setHistoryServerSelection(select);
+  jest.mocked(networkAutoSwitchService.ensureCurrentServer).mockImplementation(select);
   try {
     const record = await storage.addItem({
       ...pendingItem(),
@@ -209,7 +235,6 @@ test('历史写入等待选服，切换后旧客户端不能写入分享记录',
     expect(await storage.getItem(record.profileHash)).toMatchObject({ text: 'sample' });
   } finally {
     ready.resolve();
-    setHistoryServerSelection(undefined);
   }
 });
 

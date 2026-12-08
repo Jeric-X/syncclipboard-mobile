@@ -1,3 +1,4 @@
+import { DEFAULT_APP_CONFIG } from '@/types/storage';
 import { RemoteClipboardMonitorTask } from '@/longRunningTask/RemoteClipboardMonitorTask';
 import { remoteClipboardMonitor } from '@/services/sync/RemoteClipboardMonitor';
 import { configService } from '@/services/ConfigService';
@@ -41,7 +42,9 @@ beforeEach(() => {
   client.connectSignalR.mockReset().mockResolvedValue(undefined);
   client.disconnectSignalR.mockResolvedValue(undefined);
   client.isSignalRConnected.mockReturnValue(true);
-  jest.mocked(configService.getConfig).mockResolvedValue({ remotePollingInterval: 3000 } as never);
+  jest
+    .mocked(configService.getConfig)
+    .mockResolvedValue({ ...DEFAULT_APP_CONFIG, remotePollingInterval: 3000 });
   jest.mocked(configService.getActiveServer).mockResolvedValue(server);
   getClipboard = jest.fn().mockResolvedValue({ type: 'Text', text: 'ready', hash: 'ready' });
   jest

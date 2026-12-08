@@ -10,7 +10,6 @@ import type {
 } from '@/types/networkAutoSwitch';
 import { configService } from './ConfigService';
 import { currentNetworkService } from './CurrentNetworkService';
-import { getHistorySyncService } from './history/HistorySyncService';
 import { evaluateNetworkAutoSwitch, getNetworkFingerprint } from '@/utils/networkAutoSwitch';
 
 export type NetworkAutoSwitchPhase =
@@ -107,10 +106,7 @@ function productionNotification(
 function createProductionDependencies(): NetworkAutoSwitchDependencies {
   return {
     getConfig: () => configService.getConfig(),
-    switchServer: async (serverId) => {
-      getHistorySyncService().cancelAll();
-      return configService.setActiveServerById(serverId);
-    },
+    switchServer: (serverId) => configService.setActiveServerById(serverId),
     getSnapshot: () => currentNetworkService.getSnapshot(true),
     subscribeNetwork: (listener) => currentNetworkService.subscribe(listener, true),
     notify: productionNotification,
@@ -290,8 +286,16 @@ export class NetworkAutoSwitchService {
       // 系统监听等外围依赖意外失败时，入口仍按最后一次可读配置继续。
       console.warn('[NetworkAutoSwitch] Using no-match action:', error);
       const config = this.lastConfig;
-      const evaluation = evaluateNetworkAutoSwitch(config.networkAutoSwitch, config.servers, null);
-      await this.applySelection(config, evaluation);
+      try {
+        const evaluation = evaluateNetworkAutoSwitch(
+          config.networkAutoSwitch,
+          config.servers,
+          null
+        );
+        await this.applySelection(config, evaluation);
+      } catch (fallbackError) {
+        console.warn('[NetworkAutoSwitch] Keeping current configuration:', fallbackError);
+      }
     }
   }
 
