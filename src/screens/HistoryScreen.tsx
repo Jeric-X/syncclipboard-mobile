@@ -34,6 +34,7 @@ import { useTransferQueueStore } from '@/stores/transferQueueStore';
 import { useHistoryDisplaySettings } from '@/hooks/useHistoryDisplaySettings';
 import { HistoryItem, ClipboardContent, createHistoryItem } from '@/types/clipboard';
 import { HistoryFilter } from '@/types/storage';
+import { HistoryImageTile } from '@/components/HistoryImageTile';
 import { HistoryImageViewer } from '@/components/HistoryImageViewer';
 import { measurePreviewSource, type PreviewSource } from '@/components/historyImagePreviewSource';
 import { HistoryImageGrid, type HistoryGridScrollRef } from '@/components/HistoryImageGrid';
@@ -885,7 +886,9 @@ export function HistoryScreen() {
     },
     [tabRoutes, tabIndex]
   );
+  const gallerySession = useRef(0);
   const [gallery, setGallery] = useState<{
+    session: number;
     ids: string[];
     initialHash: string;
     source: PreviewSource | null;
@@ -896,7 +899,12 @@ export function HistoryScreen() {
       const ids = filteredItemsByTab[category]
         .filter((image) => image.type === 'Image')
         .map((image) => image.profileHash);
-      setGallery({ ids, initialHash: item.profileHash, source: measurePreview(item.profileHash) });
+      setGallery({
+        session: ++gallerySession.current,
+        ids,
+        initialHash: item.profileHash,
+        source: measurePreview(item.profileHash),
+      });
     },
     [filteredItemsByTab, tabIndex, tabRoutes, measurePreview]
   );
@@ -929,14 +937,20 @@ export function HistoryScreen() {
       { item, transitionOnly }: { item: HistoryItem; transitionOnly?: boolean },
       category: string
     ) => {
+      if (transitionOnly) {
+        return (
+          <HistoryImageTile
+            item={item}
+            selecting={isMultiSelectMode}
+            selected={selectedIds.has(item.profileHash)}
+          />
+        );
+      }
       const key = category + ':' + item.profileHash;
       return (
         <HistoryListItem
           thumbnail={category === 'Image'}
           previewRef={(node) => {
-            if (transitionOnly) {
-              return;
-            }
             if (node) {
               previewNodes.current.set(key, node);
               return () => {
@@ -1417,11 +1431,12 @@ export function HistoryScreen() {
       {/* 消息提示 */}
       {gallery ? (
         <HistoryImageViewer
+          key={gallery.session}
           images={galleryImages}
           initialHash={gallery.initialHash}
           initialSource={gallery.source}
           measureSource={measurePreview}
-          onClose={() => setGallery(null)}
+          onClose={() => setGallery((current) => (current === gallery ? null : current))}
           onDelete={handlePreviewDelete}
           onStar={handleToggleStar}
           onSave={handleSave}

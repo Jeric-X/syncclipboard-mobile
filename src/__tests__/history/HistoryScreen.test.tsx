@@ -71,6 +71,7 @@ jest.mock('@expo/vector-icons/Ionicons', () => 'Ionicons');
 jest.mock('expo-document-picker', () => ({}));
 jest.mock('expo-image-picker', () => ({}));
 jest.mock('expo-file-system/legacy', () => ({}));
+jest.mock('@/components/HistoryImageTile', () => ({ HistoryImageTile: 'TransitionTile' }));
 jest.mock('@/components/HistoryImageViewer', () => ({ HistoryImageViewer: 'ImagePreview' }));
 jest.mock('@/components/HistoryImageGrid', () => ({}));
 jest.mock('@/components/HistoryListItem', () => ({}));

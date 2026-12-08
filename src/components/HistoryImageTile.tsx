@@ -63,8 +63,8 @@ interface TileProps {
   item: HistoryItem;
   selecting: boolean;
   selected: boolean;
-  onPress: () => void;
-  onLongPress: () => void;
+  onPress?: () => void;
+  onLongPress?: () => void;
 }
 
 /** 可选择、可打开预览的历史图片缩略图。 */

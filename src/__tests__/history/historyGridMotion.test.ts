@@ -1,8 +1,11 @@
 import {
   gridGeometry,
   gridPosition,
+  gridPinchAnchor,
+  gridAnchorPosition,
   layerPosition,
   matchingIndex,
+  smoothPinchSample,
   trackOutsideBand,
 } from '@/components/historyGridMotion';
 
@@ -47,4 +50,76 @@ test('两个布局在同一个格子交接，手指压住的图片两层重合',
       }
     }
   }
+});
+
+test('捏合时抵消逐帧反向的抖动，同时跟随持续的移动', () => {
+  let position = 0;
+  let target = 0;
+  for (let i = 0; i < 40; i++) {
+    target = trackOutsideBand(target, i % 2 ? -5 : 5, 2);
+    position = smoothPinchSample(position, target, 2, 16);
+    expect(Math.abs(position)).toBeLessThan(1);
+  }
+  target = trackOutsideBand(target, 50, 2);
+  for (let i = 0; i < 6; i++) {
+    position = smoothPinchSample(position, target, 2, 16);
+  }
+  expect(position).toBeGreaterThan(45);
+});
+
+test('相同时间内的缩放响应与采样频率无关', () => {
+  const sample = (interval: number) => {
+    let scale = 0;
+    for (let time = 0; time < 96; time += interval) {
+      scale = smoothPinchSample(scale, 0.04, 0.015, interval);
+    }
+    return scale;
+  };
+  expect(sample(8)).toBeCloseTo(sample(16), 4);
+});
+
+test('吸附尚未结束时，新捏合以新手指位置上的图片为焦点', () => {
+  for (const density of [3, 3.2, 3.8, 4]) {
+    const grid = gridGeometry(400, density, 80);
+    const columns = grid.progress < 0.5 ? grid.lower : grid.upper;
+    const origin = { x: 90, y: 380 };
+    const point = layerPosition(grid, columns, 19, 12, origin);
+    const hit = gridPinchAnchor(
+      grid,
+      12,
+      origin,
+      point.x + grid.size * 0.3,
+      point.y + grid.size * 0.7,
+      80
+    );
+    expect(hit.index).toBe(19);
+    expect(hit.xFraction).toBeCloseTo(0.3);
+    expect(hit.yFraction).toBeCloseTo(0.7);
+  }
+});
+
+test('顶部换行中的图片重新成为焦点时，零滚动偏移下仍留在手指原位', () => {
+  const grid = gridGeometry(400, 3.25, 12);
+  const point = layerPosition(grid, 3, 3, 0, { x: 0, y: 0 });
+  const fingerY = point.y + grid.size / 2;
+  const hit = gridPinchAnchor(grid, 0, { x: 0, y: 0 }, grid.size / 2, fingerY, 12);
+  const start = gridAnchorPosition(grid, hit.index, hit.start);
+  expect(start.y + hit.yFraction * grid.size).toBeCloseTo(fingerY);
+  for (const density of [3, 4]) {
+    const end = gridGeometry(400, density, 12);
+    expect(gridAnchorPosition(end, hit.index, hit.start)).toEqual(gridPosition(end, hit.index));
+  }
+});
+
+test('捏住只在另一层显示的格子时选中该图，空白处只追踪最近图片的边缘', () => {
+  const grid = gridGeometry(400, 3.15, 8);
+  const origin = { x: 0, y: 0 };
+  const fourth = gridPinchAnchor(grid, 0, origin, 3.1 * grid.size, grid.size / 2, 8);
+  expect(fourth.index).toBe(3);
+  expect(fourth.xFraction).toBeCloseTo(0.1);
+  const empty = gridPinchAnchor(grid, 0, origin, 600, 800, 1);
+  expect(empty.index).toBe(0);
+  expect([empty.xFraction, empty.yFraction]).toEqual([1, 1]);
+  expect(600 + empty.offsetX).toBeCloseTo(grid.size);
+  expect(800 + empty.offsetY).toBeCloseTo(grid.size);
 });

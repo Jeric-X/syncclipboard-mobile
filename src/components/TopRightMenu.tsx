@@ -114,49 +114,49 @@ export const TopRightMenu: React.FC<TopRightMenuProps> = ({ items, onClose }) =>
             accessibilityLabel={t('common.close')}
             onPress={close}
           />
-          <View
+          <ScrollView
+            bounces={false}
+            keyboardShouldPersistTaps="handled"
             style={[
               styles.floatingMenu,
               { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
             ]}
           >
-            <ScrollView bounces={false} keyboardShouldPersistTaps="handled">
-              {visibleItems.map((item, index) => (
-                <View key={item.label}>
-                  <TouchableOpacity
-                    style={styles.menuItem}
-                    accessibilityRole="button"
-                    accessibilityState={{ disabled: !!item.disabled }}
-                    disabled={item.disabled}
-                    onPress={() => selectItem(item, index)}
+            {visibleItems.map((item, index) => (
+              <View key={item.label}>
+                <TouchableOpacity
+                  style={styles.menuItem}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: !!item.disabled }}
+                  disabled={item.disabled}
+                  onPress={() => selectItem(item, index)}
+                >
+                  <Text
+                    style={[
+                      styles.menuItemText,
+                      {
+                        color: item.disabled
+                          ? theme.colors.textTertiary
+                          : item.color ||
+                            (item.destructive ? theme.colors.error : theme.colors.text),
+                      },
+                    ]}
                   >
-                    <Text
-                      style={[
-                        styles.menuItemText,
-                        {
-                          color: item.disabled
-                            ? theme.colors.textTertiary
-                            : item.color ||
-                              (item.destructive ? theme.colors.error : theme.colors.text),
-                        },
-                      ]}
-                    >
-                      {item.label}
-                    </Text>
-                    {item.submenu && (
-                      <ChevronRight color={theme.colors.textSecondary} width={16} height={16} />
-                    )}
-                    {item.icon && !item.disabled && !item.submenu && (
-                      <View style={styles.menuItemIcon}>{item.icon}</View>
-                    )}
-                  </TouchableOpacity>
-                  {index < visibleItems.length - 1 && (
-                    <View style={[styles.menuDivider, { backgroundColor: theme.colors.border }]} />
+                    {item.label}
+                  </Text>
+                  {item.submenu && (
+                    <ChevronRight color={theme.colors.textSecondary} width={16} height={16} />
                   )}
-                </View>
-              ))}
-            </ScrollView>
-          </View>
+                  {item.icon && !item.disabled && !item.submenu && (
+                    <View style={styles.menuItemIcon}>{item.icon}</View>
+                  )}
+                </TouchableOpacity>
+                {index < visibleItems.length - 1 && (
+                  <View style={[styles.menuDivider, { backgroundColor: theme.colors.border }]} />
+                )}
+              </View>
+            ))}
+          </ScrollView>
         </View>
       </Modal>
     </>
@@ -177,6 +177,7 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-end',
     marginRight: 12,
     maxWidth: '95%',
+    flexGrow: 0,
     flexShrink: 1,
     borderRadius: 8,
     minWidth: 180,

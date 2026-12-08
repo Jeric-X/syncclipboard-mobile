@@ -1,4 +1,4 @@
-import React, { useImperativeHandle, useState } from 'react';
+import React, { useEffect, useImperativeHandle, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -22,6 +22,9 @@ import {
   matchingIndex,
   gridGeometry,
   gridPosition,
+  gridPinchAnchor,
+  gridAnchorPosition,
+  smoothPinchSample,
   trackOutsideBand,
 } from './historyGridMotion';
 
@@ -51,10 +54,7 @@ type LayerLayout = {
   origin: { x: number; y: number };
   count: number;
 };
-type GridAnchor = {
-  xFraction: number;
-  index: number;
-  yFraction: number;
+type GridAnchor = ReturnType<typeof gridPinchAnchor> & {
   startDensity: number;
   startScale: number;
 };
@@ -67,8 +67,8 @@ function anchoredOffset(
   count: number
 ) {
   'worklet';
-  const point = gridPosition(grid, Math.min(count - 1, anchor.index));
-  const y = point.y + anchor.yFraction * grid.size - focusY;
+  const point = gridAnchorPosition(grid, Math.min(count - 1, anchor.index), anchor.start);
+  const y = point.y + anchor.yFraction * grid.size - (focusY + anchor.offsetY);
   return Math.max(0, Math.min(Math.max(0, grid.height - viewportHeight), y));
 }
 
@@ -89,14 +89,14 @@ function GridCell({
     const columns = overlay ? otherColumns : baseColumns;
     const point = layerPosition(grid, columns, index, pivot, origin);
     const { size, progress } = grid;
+    const blend = otherColumns === grid.upper ? progress : 1 - progress;
+    const weight = blend * blend * (3 - 2 * blend);
     let opacity = 1;
     if (overlay) {
-      const under = matchingIndex(index, columns, baseColumns, pivot, count);
-      const blend = otherColumns === grid.upper ? progress : 1 - progress;
-      opacity = under < 0 ? 1 : blend * blend * (3 - 2 * blend);
-      if (under === index) {
-        opacity = 0;
-      }
+      const under = matchingIndex(index, otherColumns, baseColumns, pivot, count);
+      opacity = under === index ? 0 : weight;
+    } else if (matchingIndex(index, baseColumns, otherColumns, pivot, count) < 0) {
+      opacity = 1 - weight;
     }
     return {
       opacity,
@@ -125,6 +125,8 @@ export function HistoryImageGrid({
   const density = useSharedValue(initialColumns);
   const pinchActive = useSharedValue(false);
   const baseParity = useSharedValue(initialColumns % 2);
+  const input = useSharedValue({ x: 0, y: 0, logScale: 0 });
+  const snapColumns = useSharedValue(initialColumns);
   const logScale = useSharedValue(0);
   const measuredHeight = useSharedValue(0);
   const snapPhase = useSharedValue<'idle' | 'animating' | 'aligning'>('idle');
@@ -151,7 +153,9 @@ export function HistoryImageGrid({
   const layers = useDerivedValue(() => {
     const grid = layout.value;
     const pivot = Math.max(0, Math.min(count - 1, anchor.value?.index ?? 0));
-    const origin = gridPosition(grid, pivot);
+    const origin = anchor.value
+      ? gridAnchorPosition(grid, pivot, anchor.value.start)
+      : gridPosition(grid, pivot);
     if (anchor.value && grid.lower !== grid.upper) {
       const leftSlots = Math.max(pivot % grid.lower, pivot % grid.upper);
       const rightSlots = Math.max(
@@ -161,7 +165,8 @@ export function HistoryImageGrid({
       const margin = Math.min(grid.progress, 1 - grid.progress) * viewport.value.width;
       const minX = Math.max(viewport.value.width - rightSlots * grid.size, origin.x - margin);
       const maxX = Math.min(leftSlots * grid.size, origin.x + margin);
-      origin.x = Math.max(minX, Math.min(maxX, focusX.value - anchor.value.xFraction * grid.size));
+      const fingerX = focusX.value + anchor.value.offsetX - anchor.value.xFraction * grid.size;
+      origin.x = Math.max(Math.min(origin.x, minX), Math.min(Math.max(origin.x, maxX), fingerX));
     }
     const baseColumns = grid.lower % 2 === baseParity.value ? grid.lower : grid.upper;
     return { grid, baseColumns, origin, pivot, count };
@@ -183,7 +188,9 @@ export function HistoryImageGrid({
         return;
       }
       snapPhase.value = 'idle';
-      const columns = Math.round(density.value);
+      focusY.value = input.value.y;
+      focusX.value = input.value.x;
+      const columns = snapColumns.value;
       const grid = gridGeometry(viewport.value.width, columns, count);
       const targetOffset = anchoredOffset(
         grid,
@@ -228,7 +235,10 @@ export function HistoryImageGrid({
   useAnimatedReaction(
     () => ({
       offset: target.value,
-      finished: snapPhase.value === 'aligning',
+      finished:
+        snapPhase.value === 'aligning' &&
+        focusX.value === input.value.x &&
+        focusY.value === input.value.y,
       measured: measuredHeight.value,
       actual: scrollY.value,
     }),
@@ -274,6 +284,13 @@ export function HistoryImageGrid({
     }
   );
 
+  const pinchGeneration = useSharedValue(0);
+  useEffect(
+    () => () => {
+      pinchGeneration.value += 1;
+    },
+    [pinchGeneration]
+  );
   const pinch = Gesture.Pinch()
     .enabled(count > 0)
     .onStart((event) => {
@@ -282,11 +299,8 @@ export function HistoryImageGrid({
       cancelAnimation(density);
       const grid = layout.value;
       const y = (target.value ?? scrollY.value) + event.focalY;
-      const col = Math.max(0, Math.min(grid.lower - 1, Math.floor(event.focalX / grid.size)));
-      const row = Math.max(0, Math.floor(y / grid.size));
-      // 吸附中重新捏合，沿用当前格子的映射以保持画面连续。
-      const index = anchor.value?.index ?? Math.min(count - 1, row * grid.lower + col);
-      const origin = anchor.value ? layers.value.origin : gridPosition(grid, index);
+      const { pivot, origin } = layers.value;
+      const hit = gridPinchAnchor(grid, pivot, origin, event.focalX, y, count);
       if (!anchor.value) {
         // 先保留已显示的格子，过渡层加载时也能看到原图。
         baseParity.value = grid.lower % 2;
@@ -295,46 +309,70 @@ export function HistoryImageGrid({
       focusX.value = event.focalX;
       pinchActive.value = true;
       focusY.value = event.focalY;
+      input.value = { x: event.focalX, y: event.focalY, logScale: 0 };
       logScale.value = 0;
       anchor.value = {
-        index,
-        xFraction: (event.focalX - origin.x) / grid.size,
-        yFraction: (y - origin.y) / grid.size,
+        ...hit,
         startDensity: density.value,
         startScale: event.scale,
       };
+      const generation = ++pinchGeneration.value;
+      let lastFrame = performance.now();
+      const followInput = () => {
+        if (!pinchActive.value || !anchor.value || generation !== pinchGeneration.value) {
+          return;
+        }
+        const now = performance.now();
+        const elapsed = now - lastFrame;
+        lastFrame = now;
+        const target = input.value;
+        focusX.value = smoothPinchSample(focusX.value, target.x, FOCUS_TOLERANCE, elapsed);
+        focusY.value = smoothPinchSample(focusY.value, target.y, FOCUS_TOLERANCE, elapsed);
+        const next = smoothPinchSample(logScale.value, target.logScale, SCALE_TOLERANCE, elapsed);
+        logScale.value = next;
+        density.value = Math.max(
+          MIN_GRID_COLUMNS,
+          Math.min(MAX_GRID_COLUMNS, anchor.value.startDensity / Math.exp(next))
+        );
+        requestAnimationFrame(followInput);
+      };
+      requestAnimationFrame(followInput);
     })
     .onUpdate((event) => {
       if (!pinchActive.value || !anchor.value) {
         return;
       }
-      focusX.value = trackOutsideBand(focusX.value, event.focalX, FOCUS_TOLERANCE);
-      focusY.value = trackOutsideBand(focusY.value, event.focalY, FOCUS_TOLERANCE);
-      const input = Math.log(event.scale / anchor.value.startScale);
-      const next = trackOutsideBand(logScale.value, input, SCALE_TOLERANCE);
-      logScale.value = next;
-      density.value = Math.max(
-        MIN_GRID_COLUMNS,
-        Math.min(MAX_GRID_COLUMNS, anchor.value.startDensity / Math.exp(next))
-      );
+      const previous = input.value;
+      input.value = {
+        x: trackOutsideBand(previous.x, event.focalX, FOCUS_TOLERANCE),
+        y: trackOutsideBand(previous.y, event.focalY, FOCUS_TOLERANCE),
+        logScale: trackOutsideBand(
+          previous.logScale,
+          Math.log(event.scale / anchor.value.startScale),
+          SCALE_TOLERANCE
+        ),
+      };
     })
     .onFinalize(() => {
       if (!pinchActive.value) {
         return;
       }
       pinchActive.value = false;
-      const columns = Math.round(density.value);
+      const intended = anchor.value
+        ? anchor.value.startDensity / Math.exp(input.value.logScale)
+        : density.value;
+      const columns = Math.max(MIN_GRID_COLUMNS, Math.min(MAX_GRID_COLUMNS, Math.round(intended)));
+      snapColumns.value = columns;
       snapPhase.value = 'animating';
       scheduleOnRN(onColumnsChange, columns);
-      density.value = withTiming(
-        columns,
-        { duration: 200, easing: Easing.out(Easing.cubic) },
-        (finished) => {
-          if (finished) {
-            snapPhase.value = 'aligning';
-          }
+      const timing = { duration: 200, easing: Easing.out(Easing.cubic) };
+      focusX.value = withTiming(input.value.x, timing);
+      focusY.value = withTiming(input.value.y, timing);
+      density.value = withTiming(columns, timing, (finished) => {
+        if (finished) {
+          snapPhase.value = 'aligning';
         }
-      );
+      });
     });
 
   return (

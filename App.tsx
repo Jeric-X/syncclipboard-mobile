@@ -17,6 +17,7 @@ import '@/i18n';
 import { readIosShareData } from './src/utils/iosSharing';
 import { DirectShareReceiveScreen } from './src/screens/DirectShareReceiveScreen';
 import type { ShareData } from './src/QuickActionApp';
+import { ImagePreviewHost } from './src/components/ImagePreviewOverlay';
 import { AppNavigator } from './src/navigation/AppNavigator';
 import { QuickTileLoadingScreen } from './src/screens/QuickTileLoadingScreen';
 import { SyncDirection } from './src/types/sync';
@@ -249,7 +250,11 @@ export default function App() {
 
 function HomeNavigation({ mode }: { mode: AppMode }) {
   const recovering = useForegroundRecovery(Boolean);
-  return mode === 'checking' || recovering ? null : <AppNavigator />;
+  return mode === 'checking' || recovering ? null : (
+    <ImagePreviewHost>
+      <AppNavigator />
+    </ImagePreviewHost>
+  );
 }
 
 function ThemedStatusBar() {

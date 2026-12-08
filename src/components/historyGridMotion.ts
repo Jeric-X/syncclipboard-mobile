@@ -46,6 +46,20 @@ export function trackOutsideBand(previous: number, input: number, tolerance: num
   return Math.max(input - tolerance, Math.min(previous, input + tolerance));
 }
 
+/** 对死区外的变化做时间平滑，大幅缩放或平移时缩短响应时间。 */
+export function smoothPinchSample(
+  previous: number,
+  target: number,
+  tolerance: number,
+  elapsedMs: number
+) {
+  'worklet';
+
+  const distance = Math.abs(target - previous) / tolerance;
+  const responseMs = Math.max(16, 52 - Math.max(0, distance - 2) * 5);
+  return previous + (target - previous) * (1 - Math.exp(-elapsedMs / responseMs));
+}
+
 /** 两个列数共用同一个焦点和格距；重排的图片在同一格内交接。 */
 export function layerPosition(
   grid: GridGeometry,
@@ -77,4 +91,68 @@ export function matchingIndex(
     return -1;
   }
   return match;
+}
+
+/** 在当前占比最大的布局中，从屏幕上的格子反查图片。尾行空格取最近的图片。 */
+export function gridPinchAnchor(
+  grid: GridGeometry,
+  pivot: number,
+  origin: { x: number; y: number },
+  x: number,
+  y: number,
+  count: number
+) {
+  'worklet';
+  const dominant = grid.progress < 0.5 ? grid.lower : grid.upper;
+  const other = dominant === grid.lower ? grid.upper : grid.lower;
+  const dx = Math.floor((x - origin.x) / grid.size);
+  const dy = Math.floor((y - origin.y) / grid.size);
+  const cellAt = (columns: number) => {
+    const row = Math.floor(pivot / columns) + dy;
+    const col = (pivot % columns) + dx;
+    const index = row * columns + col;
+    const inside = row >= 0 && col >= 0 && col < columns && index < count;
+    const nearest = Math.max(0, row) * columns + Math.max(0, Math.min(columns - 1, col));
+    return { columns, inside, index: inside ? index : Math.min(count - 1, nearest) };
+  };
+  let cell = cellAt(dominant);
+  if (!cell.inside && dominant !== other) {
+    const alternate = cellAt(other);
+    if (alternate.inside) {
+      cell = alternate;
+    }
+  }
+  const point = layerPosition(grid, cell.columns, cell.index, pivot, origin);
+  const xFraction = Math.max(0, Math.min(1, (x - point.x) / grid.size));
+  const yFraction = Math.max(0, Math.min(1, (y - point.y) / grid.size));
+  return {
+    index: cell.index,
+    start: { ...point, lower: grid.lower, progress: grid.progress },
+    xFraction,
+    yFraction,
+    offsetX: point.x + xFraction * grid.size - x,
+    offsetY: point.y + yFraction * grid.size - y,
+  };
+}
+
+/** 中途重新捏合时，从当前屏幕上的位置过渡到下一整列的位置。 */
+export function gridAnchorPosition(
+  grid: GridGeometry,
+  index: number,
+  start: ReturnType<typeof gridPinchAnchor>['start']
+) {
+  'worklet';
+  const position = gridPosition(grid, index);
+  if (grid.lower === grid.upper || grid.lower !== start.lower || start.progress === 0) {
+    return position;
+  }
+  const towardUpper = grid.progress > start.progress;
+  const columns = towardUpper ? grid.upper : grid.lower;
+  const size = towardUpper ? grid.upperSize : grid.lowerSize;
+  const remaining = towardUpper ? 1 - start.progress : start.progress;
+  const fraction = Math.abs(grid.progress - start.progress) / remaining;
+  return {
+    x: start.x + ((index % columns) * size - start.x) * fraction,
+    y: start.y + (Math.floor(index / columns) * size - start.y) * fraction,
+  };
 }
