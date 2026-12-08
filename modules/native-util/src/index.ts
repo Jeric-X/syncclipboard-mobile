@@ -79,6 +79,7 @@ interface ClipboardImageFile {
 }
 
 export interface NativeUtilModuleType {
+  presentOpenInMenu(fileUri: string): Promise<boolean>;
   getLegacyHistoryDatabasePath(): string | null;
   moveTaskToBack(): boolean;
   getCurrentNetworkInfo(): NativeCurrentNetworkInfo;
@@ -133,6 +134,14 @@ function getNativeUtilModule(): NativeUtilModuleType {
 }
 
 export const isNativeModuleAvailable = NativeUtilModule !== null;
+
+/** 显示 iOS 文件打开菜单，没有可用的接收应用时返回 false。 */
+export async function presentOpenInMenu(fileUri: string): Promise<boolean> {
+  if (Platform.OS !== 'ios') {
+    return false;
+  }
+  return getNativeUtilModule().presentOpenInMenu(fileUri);
+}
 
 /** 将原始图片文件添加到 iOS 系统照片图库。 */
 export async function saveImageToPhotoLibrary(fileUri: string): Promise<void> {

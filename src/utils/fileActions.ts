@@ -8,9 +8,10 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { Directory } from 'expo-file-system';
 import * as IntentLauncher from 'expo-intent-launcher';
 import * as Sharing from 'expo-sharing';
-import { Platform } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import {
   nativeCopyFileToDirectory,
+  presentOpenInMenu,
   resetSharingState,
   saveImageToPhotoLibrary,
   type ProgressInfo,
@@ -92,11 +93,21 @@ export function getMimeTypeFromUri(fileUri: string): string {
 }
 
 /**
- * 通过系统 ACTION_VIEW Intent 打开文件
+ * 通过系统应用打开文件，iOS 展示可接收该文件的应用菜单。
  * - APK 安装失败时自动跳转"安装未知来源"设置页
  * - Android 7+ 要求使用 content:// URI
  */
 export async function openFile(fileUri: string): Promise<void> {
+  if (Platform.OS === 'ios') {
+    try {
+      if (!(await presentOpenInMenu(fileUri))) {
+        Alert.alert(i18n.t('history.openFailed'), i18n.t('clipboard.noAppForFile'));
+      }
+    } catch (error) {
+      Alert.alert(i18n.t('history.openFailed'), error instanceof Error ? error.message : undefined);
+    }
+    return;
+  }
   const mimeType = getMimeTypeFromUri(fileUri);
 
   const contentUri = await FileSystem.getContentUriAsync(fileUri);
