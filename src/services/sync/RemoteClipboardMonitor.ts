@@ -290,6 +290,9 @@ class RemoteClipboardMonitor {
    * @throws 无服务器连接或拉取失败时抛出异常
    */
   async fetchLatest(signal?: AbortSignal, monitorVersion?: number): Promise<ClipboardContent> {
+    if (signal?.aborted) {
+      throw abortError();
+    }
     if (this.serverSelection) {
       await waitAsync(this.serverSelection.ensureCurrentServer(), signal);
     }

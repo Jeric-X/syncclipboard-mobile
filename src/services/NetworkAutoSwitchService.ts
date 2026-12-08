@@ -390,7 +390,7 @@ export class NetworkAutoSwitchService {
       config.servers,
       snapshot
     );
-    const resultingConfig = await this.applySelection(config, evaluation);
+    const { config: resultingConfig } = await this.applySelection(config, evaluation);
     if (activeServer(config)?.id !== activeServer(resultingConfig)?.id) {
       this.notifySwitch(evaluation, resultingConfig);
     }
@@ -418,7 +418,8 @@ export class NetworkAutoSwitchService {
     const currentPhase =
       this.state.phase === 'matched' ||
       this.state.phase === 'no-match' ||
-      this.state.phase === 'manual-override';
+      this.state.phase === 'manual-override' ||
+      this.state.phase === 'error';
     return !this.networkDirty && this.debounceTimerTag === null && currentPhase;
   }
 
@@ -517,7 +518,7 @@ export class NetworkAutoSwitchService {
       console.warn('[NetworkAutoSwitch] Using no-match action:', error);
       evaluation = evaluateNetworkAutoSwitch(config.networkAutoSwitch, config.servers, null);
     }
-    const resultingConfig = await this.applySelection(config, evaluation);
+    const { config: resultingConfig, writeError } = await this.applySelection(config, evaluation);
     if (!this.running || generation !== this.generation) {
       return 'superseded';
     }
@@ -534,13 +535,13 @@ export class NetworkAutoSwitchService {
       }`
     );
     this.updateState({
-      phase: resultPhase(evaluation),
+      phase: writeError !== null ? 'error' : resultPhase(evaluation),
       snapshot,
       evaluation,
       activeServerId: active?.id ?? null,
       activeServerName: active?.name || active?.url || null,
       lastEvaluatedAt: Date.now(),
-      error: null,
+      error: writeError,
       manualOverride: false,
     });
     this.networkDirty = false;
@@ -550,18 +551,19 @@ export class NetworkAutoSwitchService {
   private async applySelection(
     config: AppConfig,
     evaluation: NetworkEvaluationResult
-  ): Promise<AppConfig> {
+  ): Promise<{ config: AppConfig; writeError: string | null }> {
     const target = evaluation.targetServerId;
     if (target === undefined || target === (activeServer(config)?.id ?? null)) {
-      return config;
+      return { config, writeError: null };
     }
     try {
       const updated = await this.deps.switchServer(target);
       this.lastConfig = updated;
-      return updated;
+      return { config: updated, writeError: null };
     } catch (error) {
       console.warn('[NetworkAutoSwitch] Keeping active server after write failure:', error);
-      return config;
+      const message = error instanceof Error ? error.message : String(error);
+      return { config, writeError: message || i18n.t('common.unknownError') };
     }
   }
 

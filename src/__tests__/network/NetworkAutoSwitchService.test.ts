@@ -229,7 +229,7 @@ describe('NetworkAutoSwitchService', () => {
     await Promise.all([h.service.ensureCurrentServer(), h.service.ensureCurrentServer()]);
     await h.service.ensureCurrentServer();
     expect(h.switchServer).toHaveBeenCalledTimes(1);
-    expect(h.service.getState().activeServerId).toBe('public');
+    expect(h.service.getState()).toMatchObject({ activeServerId: 'public', error: 'write failed' });
     expect(h.getConfig().activeServerIndex).toBe(1);
   });
 
