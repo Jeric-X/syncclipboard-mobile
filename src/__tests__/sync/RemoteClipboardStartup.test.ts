@@ -1,4 +1,4 @@
-import { DEFAULT_APP_CONFIG } from '@/types/storage';
+import { AppState } from 'react-native';
 import { RemoteClipboardMonitorTask } from '@/longRunningTask/RemoteClipboardMonitorTask';
 import { remoteClipboardMonitor } from '@/services/sync/RemoteClipboardMonitor';
 import { configService } from '@/services/ConfigService';
@@ -42,9 +42,7 @@ beforeEach(() => {
   client.connectSignalR.mockReset().mockResolvedValue(undefined);
   client.disconnectSignalR.mockResolvedValue(undefined);
   client.isSignalRConnected.mockReturnValue(true);
-  jest
-    .mocked(configService.getConfig)
-    .mockResolvedValue({ ...DEFAULT_APP_CONFIG, remotePollingInterval: 3000 });
+  jest.mocked(configService.getConfig).mockResolvedValue({ remotePollingInterval: 3000 } as never);
   jest.mocked(configService.getActiveServer).mockResolvedValue(server);
   getClipboard = jest.fn().mockResolvedValue({ type: 'Text', text: 'ready', hash: 'ready' });
   jest
@@ -288,4 +286,21 @@ it('SignalR 断线但 HTTP 仍可用时，回到前台仍拉取最新内容', as
   await task.onForeground();
   await flush();
   expect(getClipboard).toHaveBeenCalledTimes(2);
+});
+
+it('后台监听已关闭时，客户端配置变更不能重新建立连接', async () => {
+  const before = AppState.currentState;
+  AppState.currentState = 'background';
+  try {
+    await task.start();
+    await task.onConfigChanged();
+    await flush();
+    expect(client.connectSignalR).not.toHaveBeenCalled();
+    AppState.currentState = 'active';
+    await task.onForeground();
+    await flush();
+    expect(client.connectSignalR).toHaveBeenCalledTimes(1);
+  } finally {
+    AppState.currentState = before;
+  }
 });

@@ -248,6 +248,7 @@ export function cancelRemoteClipboardDownload(): void {
  * 等价于原 ClipboardSyncService.refreshContent()。
  */
 export async function refreshMonitor(): Promise<void> {
+  await networkAutoSwitchService.ensureCurrentServer();
   await clipboardMonitor.triggerCheck();
   await remoteClipboardMonitor.refresh();
 }
@@ -258,6 +259,10 @@ export async function refreshMonitor(): Promise<void> {
  * @returns 远程剪贴板内容
  */
 export async function fetchRemoteClipboard(signal?: AbortSignal): Promise<ClipboardContent> {
+  if (signal?.aborted) {
+    throw abortError();
+  }
+  await waitAsync(networkAutoSwitchService.ensureCurrentServer(), signal);
   return waitAsync(remoteClipboardMonitor.fetchLatest(signal), signal);
 }
 

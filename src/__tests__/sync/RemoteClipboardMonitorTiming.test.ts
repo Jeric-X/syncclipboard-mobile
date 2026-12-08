@@ -1,5 +1,3 @@
-import { DEFAULT_APP_CONFIG } from '@/types/storage';
-import { configService } from '@/services/ConfigService';
 import { remoteClipboardMonitor } from '@/services/sync/RemoteClipboardMonitor';
 import { clipboardSyncState } from '@/services/sync/SyncState';
 import { SyncClipboardClient } from '@/api/clients/SyncClipboardClient';
@@ -13,13 +11,12 @@ jest.mock('@/services/sync/SyncState', () => ({
 }));
 jest.mock('@/services/ConfigService', () => ({
   configService: {
-    getConfig: jest.fn(),
+    getConfig: async () => ({}),
     getActiveServer: async () => ({ type: 'syncclipboard' }),
   },
 }));
 
 it('连接异常仍由监听器处理，但启动日志必须记录失败', async () => {
-  jest.mocked(configService.getConfig).mockResolvedValue(DEFAULT_APP_CONFIG);
   jest.mocked(getAPIClient).mockResolvedValue(
     Object.assign(new SyncClipboardClient({ baseURL: 'https://a.example' }), {
       subscribeRemoteClipboardChanged: () => () => {},

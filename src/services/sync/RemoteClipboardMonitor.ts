@@ -14,8 +14,6 @@ import { getAPIClient } from '../ClientFactory';
 import { profileDtoToContent } from '../../utils/clipboard/convert';
 import { clipboardSyncState } from './SyncState';
 import { configService } from '../ConfigService';
-import { abortError, waitAsync } from '../../utils/async';
-import { networkAutoSwitchService } from '../NetworkAutoSwitchService';
 import { DedupedOperation } from '../../utils/DedupedOperation';
 import { logStartupPoint, measureStartup } from '../StartupTiming';
 
@@ -106,10 +104,6 @@ class RemoteClipboardMonitor {
     if (this.connecting) return this.connecting;
     const version = this.connectionVersion;
     const operation = (async () => {
-      await networkAutoSwitchService.ensureCurrentServer();
-      if (version !== this.connectionVersion) {
-        return;
-      }
       const server = await configService.getActiveServer();
       if (!server || version !== this.connectionVersion) return;
       const config = await configService.getConfig();
@@ -248,7 +242,7 @@ class RemoteClipboardMonitor {
       this.pollingTag = setTimer(
         () => {
           if (version === this.connectionVersion) {
-            this.fetchLatest(undefined, version).catch(() => {});
+            this.fetchLatest().catch(() => {});
           }
         },
         pollingInterval,
@@ -267,7 +261,7 @@ class RemoteClipboardMonitor {
   async refresh(): Promise<void> {
     const version = this.connectionVersion;
     try {
-      await this.fetchLatest(undefined, version);
+      await this.fetchLatest();
     } catch (e) {
       if (version !== this.connectionVersion) return;
       if (e instanceof Error && e.name === 'AbortError') return;
@@ -283,14 +277,7 @@ class RemoteClipboardMonitor {
    * @returns 最新的远程剪贴板内容
    * @throws 无服务器连接或拉取失败时抛出异常
    */
-  async fetchLatest(signal?: AbortSignal, monitorVersion?: number): Promise<ClipboardContent> {
-    if (signal?.aborted) {
-      throw abortError();
-    }
-    await waitAsync(networkAutoSwitchService.ensureCurrentServer(), signal);
-    if (monitorVersion !== undefined && monitorVersion !== this.connectionVersion) {
-      throw abortError();
-    }
+  async fetchLatest(signal?: AbortSignal): Promise<ClipboardContent> {
     return this._fetchOp.execute(true, undefined, signal ?? null, async (sig) => {
       const apiClient = await measureStartup('remote.getClient', () => getAPIClient());
       if (sig.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });

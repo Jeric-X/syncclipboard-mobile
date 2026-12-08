@@ -70,6 +70,7 @@ import {
   cancelUploadLocalClipboard,
   uploadLocalClipboard,
   downloadRemoteClipboard,
+  fetchRemoteClipboard,
   RemoteClipboardChangedError,
   setLocalClipboardFromRemote,
   setRemoteClipboard,
@@ -653,7 +654,7 @@ it('已取消的远端拉取直接结束，不触发选服', async () => {
   selection.mockClear();
   const controller = new AbortController();
   controller.abort();
-  await expect(remoteClipboardMonitor.fetchLatest(controller.signal)).rejects.toHaveProperty(
+  await expect(fetchRemoteClipboard(controller.signal)).rejects.toHaveProperty(
     'name',
     'AbortError'
   );

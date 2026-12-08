@@ -224,3 +224,47 @@ it('离线保持当前服务器时启动原有轮询，inactive 不重复选服'
   ]);
   expect(snapshot).toHaveBeenCalledTimes(1);
 });
+
+it('冷启动首次快照失效时，监听器等到新快照完成才拉取', async () => {
+  jest.mocked(configService.getConfig).mockResolvedValue({
+    ...DEFAULT_APP_CONFIG,
+    servers: [server],
+    activeServerIndex: 0,
+    networkAutoSwitch: { ...DEFAULT_APP_CONFIG.networkAutoSwitch, enabled: true },
+  });
+  const subscription = jest.spyOn(currentNetworkService, 'subscribe').mockReturnValue(() => {});
+  const wifi = {
+    type: 'wifi' as const,
+    isConnected: true,
+    isInternetReachable: true,
+    ssid: 'Office',
+    ipAddresses: [],
+    unavailableReasons: [],
+    capturedAt: 1,
+  };
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const snapshot = jest
+    .spyOn(currentNetworkService, 'getSnapshot')
+    .mockImplementationOnce(async () => {
+      subscription.mock.calls[0][0]();
+      return wifi;
+    })
+    .mockImplementation(async () => {
+      await pending;
+      return wifi;
+    });
+  const startup = longRunningTaskManager.startAll();
+  try {
+    await drain();
+    expect(snapshot).toHaveBeenCalledTimes(2);
+    expect(getClipboard).not.toHaveBeenCalled();
+  } finally {
+    release();
+    await startup;
+    await drain();
+  }
+  expect(getClipboard).toHaveBeenCalled();
+});
