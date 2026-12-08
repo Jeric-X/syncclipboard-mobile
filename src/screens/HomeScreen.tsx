@@ -57,10 +57,10 @@ export function HomeScreen() {
   const { message, showMessage, clearMessage } = useMessageStore();
 
   const scrollView = useRef<ScrollView>(null);
-  const [imagePreview, setImagePreview] = useState<Omit<
-    React.ComponentProps<typeof HistoryImageViewer>,
-    'onClose'
-  > | null>(null);
+  const previewSession = useRef(0);
+  const [imagePreview, setImagePreview] = useState<
+    (Omit<React.ComponentProps<typeof HistoryImageViewer>, 'onClose'> & { session: number }) | null
+  >(null);
   const openImagePreview = ({ content, thumbnail, ...actions }: ClipboardImagePreview) => {
     if (!content.fileUri) {
       return;
@@ -71,6 +71,7 @@ export function HomeScreen() {
     const measureSource = () =>
       measurePreviewSource(thumbnail, scrollView.current?.getNativeScrollRef(), 8, 'contain');
     setImagePreview({
+      session: ++previewSession.current,
       images: [image],
       initialHash: image.profileHash,
       initialSource: measureSource(),
@@ -464,7 +465,11 @@ export function HomeScreen() {
 
       {/* 消息提示 */}
       {imagePreview ? (
-        <HistoryImageViewer {...imagePreview} onClose={() => setImagePreview(null)} />
+        <HistoryImageViewer
+          key={imagePreview.session}
+          {...imagePreview}
+          onClose={() => setImagePreview((current) => (current === imagePreview ? null : current))}
+        />
       ) : (
         <MessageToast message={message} onMessageShown={clearMessage} />
       )}

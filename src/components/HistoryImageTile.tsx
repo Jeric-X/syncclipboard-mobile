@@ -59,38 +59,19 @@ export function HistoryImage({
 }
 
 interface TileProps {
-  previewRef?: React.Ref<View>;
   item: HistoryItem;
   selecting: boolean;
   selected: boolean;
-  onPress: () => void;
-  onLongPress: () => void;
 }
 
-/** 可选择、可打开预览的历史图片缩略图。 */
-export function HistoryImageTile({
-  previewRef,
-  item,
-  selecting,
-  selected,
-  onPress,
-  onLongPress,
-}: TileProps) {
+/** 捏合时可同时绘制两套列数，键盘和触摸始终由单独的命中区域处理。 */
+export function HistoryImageTile({ item, selecting, selected }: TileProps) {
   const {
     theme: { colors },
   } = useTheme();
-  const { t } = useTranslation();
   return (
     <View style={styles.cell}>
-      <Pressable
-        ref={previewRef}
-        style={[styles.tile, { backgroundColor: colors.imagePlaceholder }]}
-        accessibilityRole="button"
-        accessibilityLabel={item.dataName || item.text || t('common.typeImage')}
-        accessibilityState={{ selected }}
-        onPress={onPress}
-        onLongPress={onLongPress}
-      >
+      <View style={[styles.tile, { backgroundColor: colors.imagePlaceholder }]}>
         <HistoryImage item={item} />
         {selecting && (
           <View style={[styles.selection, { backgroundColor: colors.surface }]}>
@@ -101,7 +82,34 @@ export function HistoryImageTile({
             />
           </View>
         )}
-      </Pressable>
+      </View>
+    </View>
+  );
+}
+
+export function HistoryImageHitTarget({
+  item,
+  selected,
+  previewRef,
+  onPress,
+  onLongPress,
+}: Pick<TileProps, 'item' | 'selected'> & {
+  previewRef?: React.Ref<View>;
+  onPress: () => void;
+  onLongPress: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <View style={styles.cell}>
+      <Pressable
+        ref={previewRef}
+        style={styles.tile}
+        accessibilityRole="button"
+        accessibilityLabel={item.dataName || item.text || t('common.typeImage')}
+        accessibilityState={{ selected }}
+        onPress={onPress}
+        onLongPress={onLongPress}
+      />
     </View>
   );
 }

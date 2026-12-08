@@ -7,7 +7,7 @@ import React, { useState, forwardRef, useMemo, useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, Pressable, Image, TouchableOpacity, Linking } from 'react-native';
 import { Copy, Download, Share, Link2, Scissors } from 'react-native-feather';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import { hasImageAttachment, HistoryImageTile } from './HistoryImageTile';
+import { hasImageAttachment, HistoryImageHitTarget } from './HistoryImageTile';
 import { StarIcon } from './StarIcon';
 import { ClipboardTypeIcon } from './ClipboardTypeIcon';
 import { useTheme } from '@/hooks/useTheme';
@@ -226,10 +226,9 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
         : undefined;
     if (thumbnail) {
       return (
-        <HistoryImageTile
+        <HistoryImageHitTarget
           previewRef={previewRef}
           item={item}
-          selecting={isMultiSelectMode}
           selected={isSelected}
           onPress={() => handlePress?.(item)}
           onLongPress={() => onLongPress(item)}

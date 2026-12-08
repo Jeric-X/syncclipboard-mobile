@@ -19,7 +19,7 @@ import { hasImageAttachment } from './HistoryImageTile';
 import { HistoryImagePage } from './HistoryImagePage';
 import { useHistoryImagePager } from './useHistoryImagePager';
 import type { PreviewSource } from './historyImagePreviewSource';
-import { ImagePreviewModal } from './ImagePreviewModal';
+import { ImagePreviewOverlay } from './ImagePreviewOverlay';
 import { StarIcon } from './StarIcon';
 import { MessageToast } from './MessageToast';
 import { useTheme } from '@/hooks/useTheme';
@@ -94,17 +94,22 @@ export function HistoryImageViewer({
   const source = useSharedValue(initialSource);
   const closing = useRef(false);
   const started = useRef(false);
-  const [interactive, setInteractive] = useState(false);
+  const [phase, setPhase] = useState<'opening' | 'open' | 'closing'>('opening');
+  const markOpen = useCallback(() => {
+    if (!closing.current) {
+      setPhase('open');
+    }
+  }, []);
   useEffect(() => {
     if (pageHeight > 0 && !started.current && !closing.current) {
       started.current = true;
       progress.value = withTiming(1, { duration: 300 }, (finished) => {
         if (finished) {
-          scheduleOnRN(setInteractive, true);
+          scheduleOnRN(markOpen);
         }
       });
     }
-  }, [pageHeight, progress]);
+  }, [pageHeight, progress, markOpen]);
 
   const fadeStyle = useAnimatedStyle(() => ({
     opacity:
@@ -172,7 +177,7 @@ export function HistoryImageViewer({
       return;
     }
     closing.current = true;
-    setInteractive(false);
+    setPhase('closing');
     thumbnailTurns.value = nearestQuarterTurn(turns.value, 0);
     source.value = item ? measureSource(item.profileHash) : null;
     progress.value = withTiming(0, { duration: 260 }, (finished) => {
@@ -238,17 +243,19 @@ export function HistoryImageViewer({
   );
 
   return (
-    <ImagePreviewModal onRequestClose={closePreview} statusBarHidden={!controlsVisible}>
+    <ImagePreviewOverlay onRequestClose={closePreview} closing={phase === 'closing'}>
       <GestureHandlerRootView
-        pointerEvents={interactive ? 'auto' : 'none'}
+        pointerEvents={phase === 'open' ? 'auto' : 'none'}
         onAccessibilityEscape={closePreview}
         style={styles.screen}
       >
-        <StatusBar
-          hidden={!controlsVisible}
-          barStyle={theme.isDark ? 'light-content' : 'dark-content'}
-          backgroundColor="transparent"
-        />
+        {phase !== 'closing' && (
+          <StatusBar
+            hidden={!controlsVisible}
+            barStyle={theme.isDark ? 'light-content' : 'dark-content'}
+            backgroundColor="transparent"
+          />
+        )}
         <Animated.View
           pointerEvents="none"
           style={[StyleSheet.absoluteFill, { backgroundColor }, fadeStyle]}
@@ -387,7 +394,7 @@ export function HistoryImageViewer({
           </>
         )}
       </GestureHandlerRootView>
-    </ImagePreviewModal>
+    </ImagePreviewOverlay>
   );
 }
 const styles = StyleSheet.create({
