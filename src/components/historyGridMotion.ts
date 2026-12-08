@@ -198,7 +198,7 @@ export function anchoredOffset(
 }
 
 /** 可点击的格子固定在吸附终点，抵消原生 ScrollView 仍在变化的偏移。 */
-export function settledHitLayout(
+export function gridHitShift(
   grid: GridGeometry,
   anchor: ReturnType<typeof gridPinchAnchor> | null,
   focusY: number,
@@ -207,8 +207,7 @@ export function settledHitLayout(
   count: number
 ) {
   'worklet';
-  const shiftY = anchor ? scrollY - anchoredOffset(grid, anchor, focusY, height, count) : 0;
-  return { columns: grid.lower, size: grid.size, shiftY };
+  return anchor ? scrollY - anchoredOffset(grid, anchor, focusY, height, count) : 0;
 }
 
 /** 交接时两层位置分别连续。到达整数列或交接动画结束后，两层使用同一原点。 */
@@ -259,9 +258,15 @@ export function layerCoverage(
   return Math.min(1, (body + tail) / (size * size));
 }
 
+export interface GridHitLayout {
+  columns: number;
+  size: number;
+  shiftY: number;
+}
+
 /** 手指落在视口的坐标，映射到吸附终点的图片。 */
 export function gridTapIndex(
-  layout: ReturnType<typeof settledHitLayout>,
+  layout: GridHitLayout,
   x: number,
   y: number,
   scrollY: number,

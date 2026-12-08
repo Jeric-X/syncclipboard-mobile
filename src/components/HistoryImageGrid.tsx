@@ -23,7 +23,8 @@ import {
   matchingIndex,
   gridMotionOrigins,
   anchoredOffset,
-  settledHitLayout,
+  gridHitShift,
+  type GridHitLayout,
   gridTapIndex,
   gridGeometry,
   gridPosition,
@@ -123,7 +124,7 @@ function GridTarget({
   index,
   children,
 }: {
-  layout: DerivedValue<ReturnType<typeof settledHitLayout>>;
+  layout: DerivedValue<GridHitLayout>;
   index: number;
   children: React.ReactNode;
 }) {
@@ -211,12 +212,30 @@ export function HistoryImageGrid({
     }
     return anchoredOffset(layout.value, anchor.value, focusY.value, viewport.value.height, count);
   });
-  const hitLayout = useDerivedValue(() => {
-    const columns = pinchActive.value ? Math.round(density.value) : snapColumns.value;
-    const grid = gridGeometry(viewport.value.width, columns, count);
+  const hitColumns = useDerivedValue(() =>
+    pinchActive.value ? Math.round(density.value) : snapColumns.value
+  );
+  const hitGrid = useDerivedValue(() =>
+    gridGeometry(viewport.value.width, hitColumns.value, count)
+  );
+  const hitSize = useDerivedValue(() => hitGrid.value.size);
+  const hitShift = useDerivedValue(() => {
     const focal = pinchActive.value ? focusY.value : input.value.y;
-    return settledHitLayout(grid, anchor.value, focal, viewport.value.height, scrollY.value, count);
+    return gridHitShift(
+      hitGrid.value,
+      anchor.value,
+      focal,
+      viewport.value.height,
+      scrollY.value,
+      count
+    );
   });
+  // 普通滚动由 ScrollView 移动整层；数值不变时，不向每个格子发布新布局。
+  const hitLayout = useDerivedValue<GridHitLayout>(() => ({
+    columns: hitColumns.value,
+    size: hitSize.value,
+    shiftY: hitShift.value,
+  }));
   const contentStyle = useAnimatedStyle(() => ({
     height: Math.max(layout.value.height, viewport.value.height),
   }));

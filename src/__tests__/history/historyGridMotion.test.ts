@@ -1,7 +1,7 @@
 import {
   gridGeometry,
   gridMotionOrigins,
-  settledHitLayout,
+  gridHitShift,
   gridTapIndex,
   layerCoverage,
   gridPosition,
@@ -147,11 +147,10 @@ test('吸附期间点击按最终列数及滚动位置选图', () => {
   const grid = gridGeometry(360, 3, 90);
   const initial = gridPinchAnchor(grid, 0, { x: 0, y: 0 }, 60, 9 * 120 + 60, 90);
   const final = gridGeometry(360, 4, 90);
-  const layout = settledHitLayout(final, initial, 90, 400, 625, 90);
+  const shift = gridHitShift(final, initial, 90, 400, 625, 90);
   // 最终焦点为索引 27 的中心，最终滚动偏移 495；原生滚动值尚在 625。
-  expect(layout.size).toBe(90);
-  expect(layout.shiftY).toBe(130);
-  expect(layerPosition(final, 4, 27, 0, { x: 0, y: layout.shiftY }).y - 625).toBe(45);
+  expect(shift).toBe(130);
+  expect(layerPosition(final, 4, 27, 0, { x: 0, y: shift }).y - 625).toBe(45);
 });
 
 test('换位置重新捏合的第一帧，两层所有图片都留在原位，并逐渐靠拢', () => {
@@ -186,4 +185,11 @@ test('原生滚动尚未就位时，按最终图片位置点按，间隙及空�
   expect(gridTapIndex(layout, 250, 50, 350, 12)).toBe(10);
   expect(gridTapIndex(layout, 201, 50, 350, 12)).toBe(-1);
   expect(gridTapIndex(layout, 250, 150, 350, 12)).toBe(-1);
+});
+
+test('普通滚动时原生滚动值一直变化，点击区域的额外偏移始终为零', () => {
+  const grid = gridGeometry(360, 4, 90);
+  for (const scrollY of [0, 1, 36, 180, 180.5, 36, 0]) {
+    expect(gridHitShift(grid, null, 0, 400, scrollY, 90)).toBe(0);
+  }
 });
