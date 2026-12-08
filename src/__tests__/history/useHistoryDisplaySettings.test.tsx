@@ -10,13 +10,14 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 );
 
 it.each([
-  ['{"showFullImage":true}', true],
-  ['broken JSON', false],
-  ['', false],
-  ['[]', false],
+  ['{"showFullImage":true}', true, 3],
+  ['{"imageGridColumns":1}', false, 1],
+  ['broken JSON', false, 3],
+  ['', false, 3],
+  ['[]', false, 3],
 ] as const)(
   '从 %s 恢复或重建显示设置，连续修改后保留最后的列数和其他偏好',
-  async (stored, showFullImage) => {
+  async (stored, showFullImage, columns) => {
     const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const previous = env.IS_REACT_ACT_ENVIRONMENT;
     env.IS_REACT_ACT_ENVIRONMENT = true;
@@ -31,7 +32,7 @@ it.each([
       await act(async () => {
         root = TestRenderer.create(<Screen />);
       });
-      expect(settings.imageGridColumns).toBe(3);
+      expect(settings.imageGridColumns).toBe(columns);
       await act(async () => {
         await Promise.all([
           settings.setImageGridColumns(2),
