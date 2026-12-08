@@ -82,6 +82,7 @@ const zh = {
     openLink: '打开链接',
     wordPick: '分词',
     open: '打开',
+    noAppForFile: '没有已安装的 App 可以打开此文件。',
     save: '保存',
     share: '分享',
     download: '下载',

@@ -89,6 +89,7 @@ const en: DeepString<typeof zh> = {
     openLink: 'Open URL',
     wordPick: 'Word Picker',
     open: 'Open',
+    noAppForFile: 'No installed app can open this file.',
     save: 'Save',
     share: 'Share',
     download: 'Download',

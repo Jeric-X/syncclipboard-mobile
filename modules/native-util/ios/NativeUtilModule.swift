@@ -2,6 +2,7 @@ import ExpoModulesCore
 import Foundation
 import ImageIO
 import Photos
+import UIKit
 import UniformTypeIdentifiers
 
 public final class NativeUtilModule: Module {
@@ -14,6 +15,8 @@ public final class NativeUtilModule: Module {
 
   private let jobQueue = DispatchQueue(label: "syncclipboard.native-jobs")
   private var jobs: [String: Job] = [:]
+  // UIKit requires the caller to retain the controller while its menu is on screen.
+  private var openInController: UIDocumentInteractionController?
   let hashProgress = HashProgressObserver()
 
   public func definition() -> ModuleDefinition {
@@ -82,6 +85,22 @@ public final class NativeUtilModule: Module {
       }
     }
     AsyncFunction("copyFile", NativeFile.copy)
+    AsyncFunction("presentOpenInMenu") { (file: URL) -> Bool in
+      guard file.isFileURL, FileManager.default.isReadableFile(atPath: file.path) else {
+        throw CocoaError(.fileReadNoSuchFile)
+      }
+      guard let view = self.appContext?.utilities?.currentViewController()?.viewIfLoaded,
+            view.window != nil else {
+        throw Exception(name: "MissingViewController", description: "No active view to present the file menu.")
+      }
+      let controller = UIDocumentInteractionController(url: file)
+      let anchor = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+      let presented = controller.presentOpenInMenu(from: anchor, in: view, animated: true)
+      if presented {
+        self.openInController = controller
+      }
+      return presented
+    }.runOnQueue(.main)
     AsyncFunction("saveImageToPhotoLibrary") { (file: URL) async throws in
       guard file.isFileURL, let source = CGImageSourceCreateWithURL(file as CFURL, nil),
             let identifier = CGImageSourceGetType(source) as String?, let type = UTType(identifier),
