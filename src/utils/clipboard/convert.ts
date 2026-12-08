@@ -83,7 +83,7 @@ export function profileDtoToContent(profile: ProfileDto): ClipboardContent {
   const baseContent: ClipboardContent = {
     type: type as ClipboardContentType,
     text,
-    profileHash: hash,
+    profileHash: hash?.toUpperCase(),
     timestamp: Date.now(),
     hasData,
   };
@@ -244,7 +244,7 @@ export function dtoToHistoryItem(dto: HistoryRecordDto): HistoryItem {
   return {
     type: dto.type as ClipboardContentType,
     text: dto.text || '',
-    profileHash: dto.hash,
+    profileHash: dto.hash.toUpperCase(),
     hasData: dto.hasData || false,
     dataName: dto.hasData ? getDataNameFromDto(dto) : undefined,
     size: dto.size ?? 0,

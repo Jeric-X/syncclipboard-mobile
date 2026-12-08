@@ -1,45 +1,23 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  FlatList,
-  Image,
-  PixelRatio,
-  Platform,
-  Pressable,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  View,
-  useWindowDimensions,
-  type ViewToken,
-} from 'react-native';
-import {
-  Gesture,
-  GestureDetector,
-  GestureHandlerRootView,
-  type NativeGesture,
-} from 'react-native-gesture-handler';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
-  cancelAnimation,
   clamp,
   SensorType,
-  scrollTo,
-  useAnimatedRef,
   useAnimatedReaction,
   useAnimatedSensor,
   useAnimatedStyle,
-  useDerivedValue,
   useSharedValue,
   withTiming,
-  type SharedValue,
-  type AnimatedRef,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
-import { fitRotatedImage, nearestQuarterTurn } from './historyImageRotation';
-import { hasImageAttachment, HistoryImage } from './HistoryImageTile';
+import { nearestQuarterTurn, imageQuarterTurn } from './historyImageRotation';
+import { hasImageAttachment } from './HistoryImageTile';
+import { HistoryImagePage } from './HistoryImagePage';
+import { useHistoryImagePager } from './useHistoryImagePager';
 import type { PreviewSource } from './historyImagePreviewSource';
 import { ImagePreviewModal } from './ImagePreviewModal';
 import { StarIcon } from './StarIcon';
@@ -59,6 +37,7 @@ interface Props {
   initialSource: PreviewSource | null;
   measureSource: (hash: string) => PreviewSource | null;
   onClose: () => void;
+  onDelete?: ItemAction;
   onStar?: ItemAction;
   onSave: ItemAction;
   onShare: ItemAction;
@@ -66,9 +45,6 @@ interface Props {
   onUpload?: ItemAction;
   onDownload?: ItemAction;
 }
-
-const viewabilityConfig = { itemVisiblePercentThreshold: 51 };
-const DISMISS_DISTANCE = 64;
 
 function ImageDownloadProgress({ profileId }: { profileId: string }) {
   const { t } = useTranslation();
@@ -95,364 +71,6 @@ function ImageDownloadProgress({ profileId }: { profileId: string }) {
   );
 }
 
-/** 重力在屏幕平面上的投影决定照片朝向。平放或接近对角线时保留上一次方向。 */
-function imageQuarterTurn(x: number, y: number, previous: number): number {
-  'worklet';
-  if (Math.hypot(x, y) < 4) {
-    return previous;
-  }
-  if (Math.abs(x) > Math.abs(y) * 1.25) {
-    return x > 0 ? -1 : 1;
-  }
-  if (Math.abs(y) > Math.abs(x) * 1.25) {
-    return y > 0 ? 2 : 0;
-  }
-  return previous;
-}
-
-interface ImagePageProps {
-  item: HistoryItem;
-  width: number;
-  height: number;
-  turns: SharedValue<number>;
-  thumbnailTurns: SharedValue<number>;
-  pager: NativeGesture;
-  dismissY: SharedValue<number>;
-  progress: SharedValue<number>;
-  source: SharedValue<PreviewSource | null>;
-  onClose: () => void;
-  pageIndex: number;
-  pageCount: number;
-  list: AnimatedRef<FlatList<HistoryItem>>;
-  onToggleControls: () => void;
-  onError: ItemAction;
-}
-
-function ImagePage({
-  item,
-  width,
-  height,
-  turns,
-  thumbnailTurns,
-  pager,
-  dismissY,
-  progress,
-  source,
-  onClose,
-  pageIndex,
-  pageCount,
-  list,
-  onError,
-  onToggleControls,
-}: ImagePageProps) {
-  const [pixels, setPixels] = useState<{ width: number; height: number } | null>();
-  const uri = item.fileUri;
-  const needsDimensions = !pixels;
-  useEffect(() => {
-    // Android 从限尺寸的预览加载事件取像素大小，避免为了测量再解码一次原图。
-    if (Platform.OS === 'android' || !uri || !needsDimensions) {
-      return;
-    }
-    let active = true;
-    const setSize = (size: { width: number; height: number } | null) => {
-      if (active) {
-        setPixels(size);
-      }
-    };
-    Image.getSize(uri).then(setSize, () => setSize(null));
-    return () => {
-      active = false;
-    };
-  }, [uri, item, needsDimensions]);
-  const scale = useSharedValue(1);
-  const offset = useSharedValue({ x: 0, y: 0 });
-  const start = useSharedValue({ scale: 1, x: 0, y: 0 });
-  const pinching = useSharedValue(false);
-  const dragStart = useSharedValue(0);
-  const [zoomed, setZoomed] = useState(false);
-  const panOrigin = useSharedValue({ x: 0, y: 0 });
-  const panAxis = useSharedValue<'pending' | 'horizontal' | 'vertical' | null>(null);
-  const pageDrag = useSharedValue(0);
-  // 图片视图的布局大小在旋转期间保持固定，只更新变换矩阵。
-  const longSide = Math.max(width, height);
-  // 一个原图像素对应一个屏幕像素。限制底层视图的长边，避免为大图创建超大视图。
-  const hasSize = pixels && pixels.width > 0 && pixels.height > 0;
-  const pixelsPerPoint = hasSize
-    ? Math.max(PixelRatio.get(), Math.max(pixels.width, pixels.height) / longSide)
-    : 1;
-  const imageWidth = hasSize
-    ? pixels.width / pixelsPerPoint
-    : Platform.OS === 'android'
-      ? longSide
-      : width;
-  const imageHeight = hasSize
-    ? pixels.height / pixelsPerPoint
-    : Platform.OS === 'android'
-      ? longSide
-      : height;
-  const fitted = useDerivedValue(() => {
-    if (!imageWidth || !imageHeight || !width || !height) {
-      return { width, height, scale: 1, doubleTapScale: 2 };
-    }
-    return fitRotatedImage(imageWidth, imageHeight, width, height, turns.value);
-  });
-
-  function boundedOffset(x: number, y: number, zoom: number) {
-    'worklet';
-    const maxX = Math.max(0, (fitted.value.width * zoom - width) / 2);
-    const maxY = Math.max(0, (fitted.value.height * zoom - height) / 2);
-    return { x: clamp(x, -maxX, maxX), y: clamp(y, -maxY, maxY) };
-  }
-
-  const pinch = Gesture.Pinch()
-    .enabled(!!item.fileUri)
-    .simultaneousWithExternalGesture(pager)
-    .onStart((event) => {
-      cancelAnimation(scale);
-      cancelAnimation(offset);
-      pinching.value = true;
-      scheduleOnRN(setZoomed, true);
-      const origin = boundedOffset(offset.value.x, offset.value.y, scale.value);
-      start.value = {
-        scale: scale.value,
-        x: event.focalX - width / 2 - origin.x,
-        y: event.focalY - height / 2 - origin.y,
-      };
-    })
-    .onUpdate((event) => {
-      const maxScale = Math.max(5, fitted.value.doubleTapScale, start.value.scale);
-      const next = clamp(start.value.scale * event.scale, 1, maxScale);
-      const factor = next / start.value.scale;
-      offset.value = boundedOffset(
-        event.focalX - width / 2 - start.value.x * factor,
-        event.focalY - height / 2 - start.value.y * factor,
-        next
-      );
-      scale.value = next;
-    })
-    .onFinalize(() => {
-      if (pinching.value) {
-        pinching.value = false;
-        scheduleOnRN(setZoomed, scale.value > 1);
-      }
-    });
-  // 已放大的图片先消耗手指位移，只有越过边缘的部分用于退出或翻页。
-  function movePager(distance: number, animated: boolean) {
-    'worklet';
-    scrollTo(list, pageIndex * width - distance, 0, animated);
-  }
-
-  function cancelEdgeDrag() {
-    'worklet';
-    if (pageDrag.value !== 0) {
-      movePager(0, false);
-      pageDrag.value = 0;
-    }
-    dismissY.value = withTiming(0, { duration: 180 });
-    panAxis.value = null;
-  }
-
-  const pan = Gesture.Pan()
-    .enabled(zoomed)
-    .maxPointers(1)
-    .blocksExternalGesture(pager)
-    .onStart(() => {
-      if (pinching.value) {
-        return;
-      }
-      cancelAnimation(offset);
-      panOrigin.value = boundedOffset(offset.value.x, offset.value.y, scale.value);
-      panAxis.value = 'pending';
-    })
-    .onTouchesDown((event) => {
-      if (event.numberOfTouches > 1 && panAxis.value) {
-        cancelEdgeDrag();
-      }
-    })
-    .onUpdate((event) => {
-      if (!panAxis.value || pinching.value || event.numberOfPointers !== 1) {
-        return;
-      }
-      if (panAxis.value === 'pending') {
-        if (Math.max(Math.abs(event.translationX), Math.abs(event.translationY)) < 3) {
-          return;
-        }
-        panAxis.value =
-          Math.abs(event.translationX) > Math.abs(event.translationY) ? 'horizontal' : 'vertical';
-        if (panAxis.value === 'vertical') {
-          cancelAnimation(dismissY);
-          panOrigin.value = { x: panOrigin.value.x, y: panOrigin.value.y + dismissY.value };
-        }
-      }
-      const x = panOrigin.value.x + event.translationX;
-      const y = panOrigin.value.y + event.translationY;
-      const position = boundedOffset(x, y, scale.value);
-      offset.value = position;
-      if (panAxis.value === 'vertical') {
-        dismissY.value = y - position.y;
-      } else {
-        const remaining = clamp(
-          x - position.x,
-          pageIndex < pageCount - 1 ? -width : 0,
-          pageIndex > 0 ? width : 0
-        );
-        if (remaining !== pageDrag.value) {
-          pageDrag.value = remaining;
-          movePager(remaining, false);
-        }
-      }
-    })
-    .onFinalize((event, success) => {
-      if (!panAxis.value) {
-        return;
-      }
-      if (panAxis.value === 'horizontal' && pageDrag.value !== 0) {
-        const distance = pageDrag.value;
-        const flick = Math.abs(distance) > 12 && Math.sign(distance) * event.velocityX > 600;
-        const turn = success && (Math.abs(distance) >= width / 4 || flick);
-        movePager(turn ? Math.sign(distance) * width : 0, true);
-        pageDrag.value = 0;
-      } else if (
-        panAxis.value === 'vertical' &&
-        success &&
-        Math.abs(dismissY.value) >= DISMISS_DISTANCE
-      ) {
-        scheduleOnRN(onClose);
-      } else {
-        dismissY.value = withTiming(0, { duration: 180 });
-      }
-      panAxis.value = null;
-    });
-  const dismiss = Gesture.Pan()
-    .enabled(!zoomed)
-    .maxPointers(1)
-    .activeOffsetY([-10, 10])
-    .failOffsetX([-12, 12])
-    .blocksExternalGesture(pager)
-    .onStart(() => {
-      cancelAnimation(dismissY);
-      dragStart.value = dismissY.value;
-    })
-    .onUpdate((event) => {
-      dismissY.value = dragStart.value + event.translationY;
-    })
-    .onEnd((event, success) => {
-      if (success && Math.abs(event.translationY) >= DISMISS_DISTANCE) {
-        scheduleOnRN(onClose);
-      } else {
-        dismissY.value = withTiming(0, { duration: 180 });
-      }
-    });
-  const doubleTap = Gesture.Tap()
-    .enabled(!!uri && !!pixels)
-    .numberOfTaps(2)
-    .maxDelay(250)
-    .maxDistance(8)
-    .onTouchesDown((event, manager) => {
-      if (event.numberOfTouches > 1) {
-        manager.fail();
-      }
-    })
-    .onEnd((event, success) => {
-      if (!success) {
-        return;
-      }
-      const next = scale.value > 1 ? 1 : fitted.value.doubleTapScale;
-      const target = boundedOffset(
-        (width / 2 - event.x) * (next - 1),
-        (height / 2 - event.y) * (next - 1),
-        next
-      );
-      offset.value = withTiming(target, { duration: 200 });
-      scale.value = withTiming(next, { duration: 200 });
-      scheduleOnRN(setZoomed, next > 1);
-    });
-  const tap = Gesture.Tap()
-    .maxDistance(8)
-    .onTouchesDown((event, manager) => {
-      if (event.numberOfTouches > 1) {
-        manager.fail();
-      }
-    })
-    .onEnd((_event, success) => {
-      if (success) {
-        scheduleOnRN(onToggleControls);
-      }
-    });
-  const cropStyle = useAnimatedStyle(() => {
-    const from = source.value;
-    const remaining = 1 - progress.value;
-    if (!from) {
-      return { left: 0, top: 0, width, height, borderRadius: 0, opacity: progress.value };
-    }
-    return {
-      left: from.x * remaining,
-      top: from.y * remaining,
-      width: width + (from.width - width) * remaining,
-      height: height + (from.height - height) * remaining,
-      borderRadius: from.radius * remaining,
-      opacity: 1,
-    };
-  });
-  const imageStyle = useAnimatedStyle(() => {
-    const position = boundedOffset(offset.value.x, offset.value.y, scale.value);
-    const p = progress.value;
-    const from = source.value;
-    // 按来源卡片的图片显示方式匹配缩略图，再展开到预览页。
-    const fitSource = from?.resizeMode === 'contain' ? Math.min : Math.max;
-    const initialScale =
-      from && imageWidth > 0 && imageHeight > 0
-        ? fitSource(from.imageWidth / imageWidth, from.imageHeight / imageHeight)
-        : fitted.value.scale;
-    const previewScale = fitted.value.scale * scale.value;
-    const shiftX = from ? from.centerX - (from.x + from.width / 2) : 0;
-    const shiftY = from ? from.centerY - (from.y + from.height / 2) : 0;
-    return {
-      transform: [
-        { translateX: position.x * p + shiftX * (1 - p) },
-        { translateY: (position.y + dismissY.value) * p + shiftY * (1 - p) },
-        { rotate: `${(thumbnailTurns.value * (1 - p) + turns.value * p) * 90}deg` },
-        { scale: initialScale + (previewScale - initialScale) * p },
-      ],
-    };
-  });
-  return (
-    <GestureDetector
-      gesture={Gesture.Race(
-        Gesture.Exclusive(doubleTap, tap),
-        dismiss,
-        Gesture.Simultaneous(pinch, pan)
-      )}
-    >
-      <View style={[styles.page, { width, height }]} collapsable={false}>
-        <Animated.View style={[styles.crop, cropStyle]}>
-          <Animated.View
-            style={[styles.image, { width: imageWidth, height: imageHeight }, imageStyle]}
-          >
-            {height > 0 && (!uri || pixels !== undefined || Platform.OS === 'android') && (
-              <HistoryImage
-                item={item}
-                fullSize
-                onError={onError}
-                onLoad={
-                  Platform.OS === 'android' && needsDimensions
-                    ? (event) => {
-                        const { width, height } = event.nativeEvent.source;
-                        if (width > 0 && height > 0) {
-                          setPixels({ width, height });
-                        }
-                      }
-                    : undefined
-                }
-              />
-            )}
-          </Animated.View>
-        </Animated.View>
-      </View>
-    </GestureDetector>
-  );
-}
-
 /** 当前历史分类中的图片浏览器。底栏操作始终作用于当前可见图片。 */
 export function HistoryImageViewer({
   images,
@@ -460,6 +78,7 @@ export function HistoryImageViewer({
   initialSource,
   measureSource,
   onClose,
+  onDelete,
   onStar,
   onSave,
   onShare,
@@ -467,10 +86,9 @@ export function HistoryImageViewer({
   onUpload,
   onDownload,
 }: Props) {
-  const { width } = useWindowDimensions();
   const [controlsVisible, setControlsVisible] = useState(true);
   const toggleControls = useCallback(() => setControlsVisible((visible) => !visible), []);
-  const [pageHeight, setPageHeight] = useState(0);
+  const [{ width, height: pageHeight }, setViewport] = useState({ width: 0, height: 0 });
   const dismissY = useSharedValue(0);
   const progress = useSharedValue(0);
   const source = useSharedValue(initialSource);
@@ -492,8 +110,15 @@ export function HistoryImageViewer({
     opacity:
       progress.value * (1 - clamp(Math.abs(dismissY.value) / Math.max(1, pageHeight * 0.5), 0, 1)),
   }));
-  const list = useAnimatedRef<FlatList<HistoryItem>>();
-  const pager = useMemo(() => Gesture.Native(), []);
+  const {
+    list,
+    item,
+    activeIndex,
+    trackPageScroll,
+    onContentSizeChange,
+    isCurrentPageSettled,
+    pageGestures,
+  } = useHistoryImagePager(images, initialHash, width);
   const { sensor } = useAnimatedSensor(SensorType.GRAVITY, { interval: 100 });
   const turns = useSharedValue(0);
   const orientation = useSharedValue(0);
@@ -513,13 +138,12 @@ export function HistoryImageViewer({
   const backgroundColor = controlsVisible ? theme.colors.background : darkColors.background;
   const { t } = useTranslation();
   const { message, clearMessage } = useMessageStore();
-  const [activeHash, setActiveHash] = useState(initialHash);
   const [missingImages, setMissingImages] = useState(() => new Set<HistoryItem>());
-  const initialIndex = Math.max(
-    0,
-    images.findIndex((image) => image.profileHash === activeHash)
-  );
-  const item = images[initialIndex];
+  const deleteVisibleImage = () => {
+    if (item && isCurrentPageSettled()) {
+      onDelete?.(item);
+    }
+  };
   const available = !!item?.fileUri && !missingImages.has(item);
   const canDownload =
     !!onDownload &&
@@ -590,13 +214,6 @@ export function HistoryImageViewer({
       onDownload(item);
     }
   }, [item, profileId, canDownload, onDownload]);
-  const onPageChanged = useRef(({ viewableItems }: { viewableItems: ViewToken<HistoryItem>[] }) => {
-    const visible = viewableItems[0];
-    if (visible) {
-      setActiveHash(visible.item.profileHash);
-    }
-  }).current;
-
   const button = (
     label: string,
     icon: React.ComponentProps<typeof Ionicons>['name'] | React.ReactElement,
@@ -636,51 +253,57 @@ export function HistoryImageViewer({
           pointerEvents="none"
           style={[StyleSheet.absoluteFill, { backgroundColor }, fadeStyle]}
         />
-        <GestureDetector gesture={pager}>
-          <FlatList
-            ref={list}
-            contentInsetAdjustmentBehavior="never"
-            automaticallyAdjustContentInsets={false}
-            onLayout={(event) => setPageHeight(event.nativeEvent.layout.height)}
-            key={width}
-            data={images}
-            horizontal
-            pagingEnabled
-            directionalLockEnabled
-            showsHorizontalScrollIndicator={false}
-            initialScrollIndex={initialIndex}
-            initialNumToRender={1}
-            windowSize={3}
-            keyExtractor={(image) => image.profileHash}
-            getItemLayout={(_, index) => ({ length: width, offset: width * index, index })}
-            viewabilityConfig={viewabilityConfig}
-            onViewableItemsChanged={onPageChanged}
-            renderItem={({ item: image, index }) => (
-              <ImagePage
-                key={image.fileUri ?? image.profileHash}
-                item={image}
-                width={width}
-                height={pageHeight}
-                pager={pager}
-                dismissY={dismissY}
-                progress={progress}
-                source={source}
-                onClose={closePreview}
-                turns={turns}
-                thumbnailTurns={thumbnailTurns}
-                pageIndex={index}
-                pageCount={images.length}
-                list={list}
-                onToggleControls={toggleControls}
-                onError={(failed) => {
-                  if (!hasImageAttachment(failed)) {
-                    setMissingImages((previous) => new Set(previous).add(failed));
-                  }
-                }}
+        <View
+          style={styles.screen}
+          onLayout={({ nativeEvent: { layout } }) =>
+            setViewport({ width: layout.width, height: layout.height })
+          }
+        >
+          {width > 0 && pageHeight > 0 && (
+            <GestureDetector gesture={pageGestures.pager}>
+              <Animated.FlatList
+                onScroll={trackPageScroll}
+                scrollEventThrottle={16}
+                ref={list}
+                contentInsetAdjustmentBehavior="never"
+                automaticallyAdjustContentInsets={false}
+                key={width}
+                data={images}
+                horizontal
+                pagingEnabled
+                directionalLockEnabled
+                showsHorizontalScrollIndicator={false}
+                initialScrollIndex={Math.max(0, activeIndex)}
+                initialNumToRender={1}
+                windowSize={3}
+                keyExtractor={(image) => image.profileHash}
+                getItemLayout={(_, index) => ({ length: width, offset: width * index, index })}
+                onContentSizeChange={onContentSizeChange}
+                renderItem={({ item: image, index }) => (
+                  <HistoryImagePage
+                    gestures={pageGestures}
+                    item={image}
+                    width={width}
+                    height={pageHeight}
+                    dismissY={dismissY}
+                    progress={progress}
+                    source={source}
+                    onClose={closePreview}
+                    turns={turns}
+                    thumbnailTurns={thumbnailTurns}
+                    pageIndex={index}
+                    onToggleControls={toggleControls}
+                    onError={(failed) => {
+                      if (!hasImageAttachment(failed)) {
+                        setMissingImages((previous) => new Set(previous).add(failed));
+                      }
+                    }}
+                  />
+                )}
               />
-            )}
-          />
-        </GestureDetector>
+            </GestureDetector>
+          )}
+        </View>
         {controlsVisible && (
           <>
             <Animated.View
@@ -706,6 +329,7 @@ export function HistoryImageViewer({
                     showsHorizontalScrollIndicator={false}
                     contentContainerStyle={styles.actions}
                   >
+                    {onDelete && button(t('common.delete'), 'trash-outline', deleteVisibleImage)}
                     {onStar &&
                       button(
                         t('history.tabStarred'),
@@ -770,14 +394,6 @@ const styles = StyleSheet.create({
   screen: { flex: 1 },
   statusBackdrop: { position: 'absolute', top: 0, left: 0, right: 0 },
   bottomOverlay: { position: 'absolute', bottom: 0, left: 0, right: 0 },
-  crop: {
-    position: 'absolute',
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
-  image: { alignItems: 'center', justifyContent: 'center' },
-  page: { overflow: 'hidden', justifyContent: 'center', alignItems: 'center' },
   toolbar: {
     flexDirection: 'row',
     alignItems: 'center',

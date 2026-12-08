@@ -228,7 +228,7 @@ describe('当前剪贴板下载被新内容取代', () => {
     fileName: 'a.png',
     fileSize: 100,
     hasData: true,
-    profileHash: 'image-A',
+    profileHash: 'A0B1C2',
   };
   const text: ClipboardContent = { type: 'Text', text: 'B', hasData: false, profileHash: 'text-B' };
   let handler: ClipboardChangedHandler;
@@ -300,7 +300,7 @@ describe('当前剪贴板下载被新内容取代', () => {
       size: image.fileSize,
     };
     try {
-      mockGetClipboard.mockResolvedValueOnce({ ...profile, hash: oldHash });
+      mockGetClipboard.mockResolvedValueOnce({ ...profile, hash: oldHash?.toLowerCase() });
       await remoteClipboardMonitor.fetchLatest();
       expect(signal.aborted).toBe(false);
       mockGetClipboard.mockResolvedValueOnce({ ...profile, hash: newHash });
@@ -318,7 +318,7 @@ describe('当前剪贴板下载被新内容取代', () => {
     mockGetClipboard.mockResolvedValueOnce({
       type: 'Image',
       text: image.text,
-      hash: image.profileHash,
+      hash: image.profileHash?.toLowerCase(),
       dataName: image.fileName,
       size: image.fileSize,
       hasData: true,
@@ -502,7 +502,7 @@ describe('当前剪贴板下载被新内容取代', () => {
     expect(signal.aborted).toBe(true);
     expect(startedBeforeRelease).toBe(1);
     expect(mockDownloadData.mock.calls.map(([item]) => item.profileHash)).toEqual([
-      'image-A',
+      image.profileHash,
       'image-C',
     ]);
     expect(settled.slice(0, 2)).toEqual([

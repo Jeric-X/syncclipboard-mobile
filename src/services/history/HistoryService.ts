@@ -12,6 +12,8 @@ import { clipboardContentToItem } from '@/utils/clipboard/convert';
 import { getHistoryFileUri, prepareHistoryFileUri } from '@/utils/fileStorage';
 import { nativeCopyFile } from 'native-util';
 import { historyStorage } from '@/storage';
+import { getProfileId } from '@/utils/clipboard/profileId';
+import { getHistoryTransferQueue } from './HistoryTransferQueue';
 
 /**
  * HistoryService - 历史记录业务服务
@@ -109,6 +111,13 @@ export class HistoryService {
 
   softDeleteItem(profileHash: string): Promise<void> {
     return historyStorage.softDeleteItem(profileHash);
+  }
+
+  /** 等该记录的附件传输退出后再写入删除标记。 */
+  async deleteItemWithTransfers(item: HistoryItem): Promise<void> {
+    const profileId = getProfileId(item.type, item.profileHash);
+    await getHistoryTransferQueue().cancelProfileTransfers(profileId);
+    await this.softDeleteItem(item.profileHash);
   }
 
   softDeleteItems(profileHashes: string[]): Promise<void> {

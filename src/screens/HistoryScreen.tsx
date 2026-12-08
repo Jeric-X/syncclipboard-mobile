@@ -409,22 +409,23 @@ export function HistoryScreen() {
     return () => handler.remove();
   }, [isMultiSelectMode, exitMultiSelectMode]);
 
-  // 批量删除
-  const handleBatchDelete = useCallback(() => {
-    const count = selectedIds.size;
-    if (count === 0) return;
+  const confirmDelete = (count: number, onConfirm: () => Promise<void>) => {
     Alert.alert(t('history.confirmDeleteTitle'), t('history.confirmDeleteMessage', { count }), [
       { text: t('common.cancel'), style: 'cancel' },
-      {
-        text: t('common.delete'),
-        style: 'destructive',
-        onPress: async () => {
-          await deleteSelected();
-          setIsMultiSelectMode(false);
-        },
-      },
+      { text: t('common.delete'), style: 'destructive', onPress: onConfirm },
     ]);
-  }, [selectedIds.size, deleteSelected]);
+  };
+
+  // 批量删除
+  const handleBatchDelete = () => {
+    if (selectedIds.size === 0) {
+      return;
+    }
+    confirmDelete(selectedIds.size, async () => {
+      await deleteSelected();
+      setIsMultiSelectMode(false);
+    });
+  };
 
   // 清空所有历史记录
   const handleClearAll = useCallback(() => {
@@ -899,6 +900,16 @@ export function HistoryScreen() {
     },
     [filteredItemsByTab, tabIndex, tabRoutes, measurePreview]
   );
+
+  const handlePreviewDelete = (item: HistoryItem) => {
+    confirmDelete(1, async () => {
+      try {
+        await historyService.deleteItemWithTransfers(item);
+      } catch {
+        showMessage(t('common.operationFailed'), 'error');
+      }
+    });
+  };
 
   const galleryImages = useMemo(() => {
     if (!gallery) {
@@ -1404,6 +1415,7 @@ export function HistoryScreen() {
           initialSource={gallery.source}
           measureSource={measurePreview}
           onClose={() => setGallery(null)}
+          onDelete={handlePreviewDelete}
           onStar={handleToggleStar}
           onSave={handleSave}
           onShare={handleShare}
