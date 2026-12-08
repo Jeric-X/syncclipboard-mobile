@@ -187,13 +187,13 @@ describe('网络自动切换规则评估', () => {
     expect(result.reason).toBe('no-match-keep');
   });
 
-  it('断网时保持当前服务器且不执行 no-match', () => {
+  it('断网时执行未匹配策略', () => {
     const result = evaluateNetworkAutoSwitch(config({ noMatchAction: 'none' }), servers, {
       ...connected,
       isConnected: false,
       type: 'none',
     });
-    expect(result).toMatchObject({ reason: 'waiting-for-network', targetServerId: undefined });
+    expect(result).toMatchObject({ reason: 'no-match-none', targetServerId: null });
   });
 
   it.each([

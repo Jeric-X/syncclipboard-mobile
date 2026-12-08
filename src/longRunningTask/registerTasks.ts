@@ -10,9 +10,12 @@ import { clipboardSyncTask } from './ClipboardSyncTask';
 import { remoteClipboardMonitorTask } from './RemoteClipboardMonitorTask';
 import { networkAutoSwitchTask } from './NetworkAutoSwitchTask';
 
+if (Platform.OS === 'android' || Platform.OS === 'ios') {
+  longRunningTaskManager.register(networkAutoSwitchTask, true);
+}
+
 if (Platform.OS === 'android') {
   // 网络选择与同步回调先于监听器启动，保证 Headless 冷启动也能收到首次变化。
-  longRunningTaskManager.register(networkAutoSwitchTask, true);
   longRunningTaskManager.register(clipboardSyncTask);
   longRunningTaskManager.register(smsForwardingTask, true);
   // 历史订阅必须先就绪，才能接住监听器启动时发出的首条内容。

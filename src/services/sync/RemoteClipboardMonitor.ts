@@ -4,6 +4,7 @@
  * 通过发布订阅将变化事件通知给上层（ClipboardSyncService）。
  */
 
+import { AppState } from 'react-native';
 import type { ClipboardContent } from '../../types/clipboard';
 import type { ClipboardContentType, ProfileDto } from '../../types/api';
 import type { ProfileChangedEvent, ConnectionState } from 'signalr-client';
@@ -97,6 +98,9 @@ class RemoteClipboardMonitor {
    * 并发入口复用连接和首次拉取；调用方可在后台执行，不作为运行时就绪条件。
    */
   connect(): Promise<void> {
+    if (AppState.currentState === 'background' && !this._isBgRunningEnabled()) {
+      return Promise.resolve();
+    }
     if (this.connecting) return this.connecting;
     const version = this.connectionVersion;
     const operation = (async () => {

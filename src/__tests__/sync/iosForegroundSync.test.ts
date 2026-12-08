@@ -8,6 +8,8 @@ import {
   resetHistorySyncService,
 } from '@/services/history/HistorySyncService';
 import { remoteClipboardMonitor } from '@/services/sync/RemoteClipboardMonitor';
+import { currentNetworkService } from '@/services/CurrentNetworkService';
+import { networkAutoSwitchService } from '@/services/NetworkAutoSwitchService';
 import { configService } from '@/services/ConfigService';
 import { getAPIClient, type subscribeActiveClientChange } from '@/services/ClientFactory';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
@@ -55,6 +57,7 @@ jest.mock('@/services/sync/SyncState', () => ({
   clipboardSyncState: {
     setRemoteContent: jest.fn(),
     clearSyncError: jest.fn(),
+    setSyncError: jest.fn(),
     clearDownloadState: jest.fn(),
   },
 }));
@@ -62,13 +65,15 @@ jest.mock('shizuku-clipboard', () => ({}));
 jest.mock('@/utils/clipboardProxy', () => ({}));
 jest.mock('native-timer', () => ({ setTimer: jest.fn(), clearTimer: jest.fn() }));
 jest.mock('signalr-client', () => ({ getSignalRClient: jest.fn() }));
-jest.mock('@/longRunningTask/NetworkAutoSwitchTask', () => ({}));
 jest.mock('@/longRunningTask/ShizukuRecoveryTask', () => ({}));
 jest.mock('@/longRunningTask/ForegroundServiceTask', () => ({}));
 jest.mock('@/longRunningTask/SmsForwardingTask', () => ({}));
 jest.mock('@/services/history/HistorySyncService', () => {
   const service = { isRunning: () => true, ensureInitialized: jest.fn().mockResolvedValue(true) };
-  return { getHistorySyncService: () => service, resetHistorySyncService: jest.fn() };
+  return {
+    getHistorySyncService: () => service,
+    resetHistorySyncService: jest.fn(),
+  };
 });
 jest.mock('@/services/sync/historyChangedHandler', () => ({
   createHistoryChangedHandler: jest.fn(),
@@ -170,4 +175,96 @@ it('重命名服务器时保留远端处理，客户端被替换时立即取消�
     listener(null);
   }
   expect(reset).toHaveBeenCalledTimes(1);
+});
+
+it('离线保持当前服务器时启动原有轮询，inactive 不重复选服', async () => {
+  const config = {
+    ...DEFAULT_APP_CONFIG,
+    servers: [server],
+    activeServerIndex: 0,
+    networkAutoSwitch: { ...DEFAULT_APP_CONFIG.networkAutoSwitch, enabled: true },
+  };
+  jest.mocked(configService.getConfig).mockResolvedValue(config);
+  jest.spyOn(currentNetworkService, 'subscribe').mockReturnValue(() => {});
+  const snapshot = jest.spyOn(currentNetworkService, 'getSnapshot').mockResolvedValue({
+    type: 'none',
+    isConnected: false,
+    isInternetReachable: false,
+    ssid: null,
+    ipAddresses: [],
+    unavailableReasons: [],
+    capturedAt: 0,
+  });
+  await longRunningTaskManager.startAll();
+  await drain();
+  expect(getClipboard).toHaveBeenCalled();
+  expect(snapshot).toHaveBeenCalledTimes(1);
+  snapshot.mockResolvedValue({
+    type: 'wifi',
+    isConnected: true,
+    isInternetReachable: true,
+    ssid: 'Home',
+    ipAddresses: [],
+    unavailableReasons: [],
+    capturedAt: 1,
+  });
+  await networkAutoSwitchService.refresh();
+  await drain();
+  expect(snapshot).toHaveBeenCalledTimes(2);
+  snapshot.mockClear();
+  setAppState('inactive');
+  setAppState('active');
+  await networkAutoSwitchService.ensureCurrentServer();
+  expect(snapshot).not.toHaveBeenCalled();
+  setAppState('background');
+  setAppState('active');
+  await Promise.all([
+    longRunningTaskManager.refresh(),
+    networkAutoSwitchService.ensureCurrentServer(),
+  ]);
+  expect(snapshot).toHaveBeenCalledTimes(1);
+});
+
+it('冷启动首次快照失效时，监听器等到新快照完成才拉取', async () => {
+  jest.mocked(configService.getConfig).mockResolvedValue({
+    ...DEFAULT_APP_CONFIG,
+    servers: [server],
+    activeServerIndex: 0,
+    networkAutoSwitch: { ...DEFAULT_APP_CONFIG.networkAutoSwitch, enabled: true },
+  });
+  const subscription = jest.spyOn(currentNetworkService, 'subscribe').mockReturnValue(() => {});
+  const wifi = {
+    type: 'wifi' as const,
+    isConnected: true,
+    isInternetReachable: true,
+    ssid: 'Office',
+    ipAddresses: [],
+    unavailableReasons: [],
+    capturedAt: 1,
+  };
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const snapshot = jest
+    .spyOn(currentNetworkService, 'getSnapshot')
+    .mockImplementationOnce(async () => {
+      subscription.mock.calls[0][0]();
+      return wifi;
+    })
+    .mockImplementation(async () => {
+      await pending;
+      return wifi;
+    });
+  const startup = longRunningTaskManager.startAll();
+  try {
+    await drain();
+    expect(snapshot).toHaveBeenCalledTimes(2);
+    expect(getClipboard).not.toHaveBeenCalled();
+  } finally {
+    release();
+    await startup;
+    await drain();
+  }
+  expect(getClipboard).toHaveBeenCalled();
 });

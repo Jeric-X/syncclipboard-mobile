@@ -291,24 +291,6 @@ it('恢复失败时显示失败提示', async () => {
   expect(JSON.stringify(root.toJSON())).toContain('common.operationFailed');
 });
 
-it('快捷页仍等待服务器选择完成后显示', async () => {
-  mockSettingsStore.setState({ isLoaded: true });
-  let finish!: () => void;
-  (networkAutoSwitchService.ensureCurrentServer as jest.Mock).mockReturnValue(
-    new Promise<void>((resolve) => {
-      finish = resolve;
-    })
-  );
-  await act(async () => {
-    root = TestRenderer.create(<QuickActionApp />);
-  });
-  expect(root.toJSON()).toBeNull();
-  await act(async () => {
-    finish();
-  });
-  expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(1);
-});
-
 it('恢复期间卸载主导航，恢复后重新挂载且不重放冷启动深链', async () => {
   const subscribe = jest.spyOn(Linking, 'addEventListener');
   jest.mocked(Linking.getInitialURL).mockResolvedValue('syncclipboard://quick-upload');

@@ -114,6 +114,7 @@ export class HistorySyncService {
     this.unsubscribeClient = subscribeActiveClientChange((client) => {
       // Factory 只在配置提交时通知，下一次绑定需重新读取该服务器的历史。
       this.needsFullSync = true;
+      this.cancelReorganize();
       this.notifySelectionChanged();
       this.selectClient(client);
       this.refreshBinding();

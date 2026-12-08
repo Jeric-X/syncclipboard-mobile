@@ -185,6 +185,21 @@ function pendingItem() {
   });
 }
 
+test('写入失败时保留旧客户端的历史整理，提交切服后才取消', async () => {
+  const reorganize = new AbortController();
+  service.setReorganizeAbortController(reorganize);
+  const original = await getAPIClient();
+  jest.mocked(configStorage.setActiveServerById).mockRejectedValueOnce(new Error('write failed'));
+  await expect(configService.setActiveServerById('b')).rejects.toThrow('write failed');
+  expect(await getAPIClient()).toBe(original);
+  expect(reorganize.signal.aborted).toBe(false);
+
+  active = b;
+  await configService.setActiveServerById('b');
+  expect(await getAPIClient()).not.toBe(original);
+  expect(reorganize.signal.aborted).toBe(true);
+});
+
 test.each(['webdav', 's3'] as const)(
   'switching to %s detaches a callback already waiting on its local record',
   async (type) => {

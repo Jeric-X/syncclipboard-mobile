@@ -1,3 +1,7 @@
+jest.mock('@react-native-community/netinfo', () =>
+  jest.requireActual('@react-native-community/netinfo/jest/netinfo-mock.js')
+);
+
 jest.mock('expo-modules-core', () => ({ requireNativeModule: jest.fn() }));
 
 jest.mock('expo-crypto', () => ({

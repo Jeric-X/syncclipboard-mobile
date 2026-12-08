@@ -5,7 +5,7 @@ class NetworkAutoSwitchTask extends LongRunningTask {
   readonly name = 'networkAutoSwitch';
 
   start(): Promise<void> {
-    return networkAutoSwitchService.start();
+    return networkAutoSwitchService.ensureCurrentServer();
   }
 
   stop(): Promise<void> {

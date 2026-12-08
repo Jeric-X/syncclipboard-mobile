@@ -22,7 +22,6 @@ import { SyncDirection } from './types/sync';
 import { useSettingsStore } from './stores';
 import { initLogger } from './utils/Logger';
 import { requestServiceRuntime } from './services/ServiceRuntime';
-import { networkAutoSwitchService } from './services/NetworkAutoSwitchService';
 
 export interface ShareData {
   type: 'text' | 'file' | 'multiple';
@@ -52,9 +51,7 @@ export default function QuickActionApp({
 }: QuickActionAppProps) {
   const syncDirection = direction === 'upload' ? SyncDirection.Upload : SyncDirection.Download;
   const { loadConfig, isLoaded } = useSettingsStore();
-  const [isServerSelectionComplete, setIsServerSelectionComplete] = useState(
-    Platform.OS !== 'android'
-  );
+  const [runtimeReady, setRuntimeReady] = useState(Platform.OS !== 'android');
 
   useEffect(() => {
     initLogger();
@@ -66,30 +63,18 @@ export default function QuickActionApp({
     }
   }, [isLoaded, loadConfig]);
 
-  // 公共入口先完成服务器自动选择，再渲染快捷下载、上传、文本处理或分享页面。
   useEffect(() => {
-    if (!isLoaded || Platform.OS !== 'android') return;
+    if (!isLoaded || Platform.OS !== 'android') {
+      return;
+    }
 
     let cancelled = false;
-    const prepareQuickAction = async (): Promise<void> => {
-      try {
-        await networkAutoSwitchService.ensureCurrentServer();
-      } catch (error) {
-        console.error('[QuickActionApp] Network auto-switch preflight failed:', error);
-      }
-
-      if (cancelled) return;
-      await requestServiceRuntime('ui');
+    const ready = () => {
       if (!cancelled) {
-        setIsServerSelectionComplete(true);
+        setRuntimeReady(true);
       }
     };
-
-    prepareQuickAction().catch(() => {
-      if (!cancelled) {
-        setIsServerSelectionComplete(true);
-      }
-    });
+    void requestServiceRuntime('ui').then(ready, ready);
 
     return () => {
       cancelled = true;
@@ -100,7 +85,9 @@ export default function QuickActionApp({
     BackHandler.exitApp();
   }, []);
 
-  if (!isLoaded || !isServerSelectionComplete) return null;
+  if (!isLoaded || !runtimeReady) {
+    return null;
+  }
 
   // Share mode: receive shared content from other apps (direct data, not via expo-sharing)
   if (shareMode && shareData) {

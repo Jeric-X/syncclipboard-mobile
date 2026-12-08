@@ -27,7 +27,6 @@ import { useTheme } from './src/hooks/useTheme';
 import { setDynamicShortcuts } from 'shortcut';
 import { moveTaskToBack, setExcludeFromRecents } from 'native-util';
 import { requestServiceRuntime, useForegroundRecovery } from './src/services/ServiceRuntime';
-import { networkAutoSwitchService } from './src/services/NetworkAutoSwitchService';
 
 const QUICK_UPLOAD_URL = 'syncclipboard://quick-upload';
 const QUICK_DOWNLOAD_URL = 'syncclipboard://quick-download';
@@ -54,14 +53,6 @@ function isShareIntentUrl(url: string | null): boolean {
     return new URL(url).hostname === 'expo-sharing';
   } catch {
     return false;
-  }
-}
-
-async function runOverlayNetworkPreflight(): Promise<void> {
-  try {
-    await networkAutoSwitchService.ensureCurrentServer();
-  } catch (error) {
-    console.error('[App] Overlay network auto-switch preflight failed:', error);
   }
 }
 
@@ -105,7 +96,6 @@ export default function App() {
     const shareData = readIosShareData();
     if (!shareData) return;
 
-    await runOverlayNetworkPreflight();
     await requestServiceRuntime('ui');
     setShareRequest({ data: shareData, key: ++nextShareId.current });
   }, []);
@@ -168,7 +158,6 @@ export default function App() {
       await requestServiceRuntime('ui');
       setAppMode('home');
       if (isQuickTile) {
-        await runOverlayNetworkPreflight();
         showQuickAction(direction, !fromForeground, initialKey);
       }
     });
@@ -185,8 +174,7 @@ export default function App() {
       const { isQuickTile, fromForeground, direction } = parseQuickTileUrl(url);
       if (isQuickTile) {
         const key = ++nextQuickActionId.current;
-        runOverlayNetworkPreflight().then(async () => {
-          await requestServiceRuntime('ui');
+        requestServiceRuntime('ui').then(() => {
           showQuickAction(direction, !fromForeground, key);
         });
       }
