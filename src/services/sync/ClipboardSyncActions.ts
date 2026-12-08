@@ -4,6 +4,7 @@ import type { ProgressDetail } from '@/types/progress';
 import { historyService } from '../history/HistoryService';
 import { getClientService } from '../client/ClientService';
 import { subscribeActiveClientChange } from '../ClientFactory';
+import { networkAutoSwitchService } from '../NetworkAutoSwitchService';
 import { configService } from '../ConfigService';
 import { remoteClipboardMonitor } from './RemoteClipboardMonitor';
 import { clipboardSyncState } from './SyncState';
@@ -39,17 +40,28 @@ export function isSameDownload(a: ClipboardContent, b: ClipboardContent): boolea
   );
 }
 
-const _uploadOp = new DedupedOperation<ClipboardContent, boolean, ProgressInfo>(isSameContent);
+let uploadHasServer = false;
+let downloadHasServer = false;
+const _uploadOp = new DedupedOperation<ClipboardContent, boolean, ProgressInfo>(isSameContent, {
+  canReuse: () => !uploadHasServer || networkAutoSwitchService.canReuseSelectedServer(),
+});
 const _downloadOp = new DedupedOperation<ClipboardContent, ClipboardContent | null, ProgressDetail>(
   isSameDownload,
-  { onProgress: (info) => clipboardSyncState.setDownloadProgress(info), shareCancellation: true }
+  {
+    onProgress: (info) => clipboardSyncState.setDownloadProgress(info),
+    shareCancellation: true,
+    canReuse: () => !downloadHasServer || networkAutoSwitchService.canReuseSelectedServer(),
+  }
 );
 const downloadTask = new SingletonTask();
 
 // Actions 和 monitor 均为模块单例，所有下载共用这一个订阅。
 remoteClipboardMonitor.addCallback((content) => _downloadOp.abortIfDifferent(content));
 subscribeActiveClientChange(() => {
-  cancelUploadLocalClipboard();
+  // 等待选服的上传尚未绑定客户端，选服自身切服时应让这次上传继续。
+  if (uploadHasServer) {
+    _uploadOp.abort();
+  }
   cancelRemoteClipboardDownload();
 });
 
@@ -68,28 +80,33 @@ export async function setRemoteClipboard(
   signal: AbortSignal,
   onProgress?: (info: ProgressInfo) => void
 ): Promise<boolean> {
-  // 设置刚上传的 hash，防止上传的内容被立即下载回来（竞态条件）
-  const profileHash = content.profileHash || content.text;
-  if (profileHash) {
-    setJustUploadedHash(profileHash);
+  if (signal.aborted) {
+    throw abortError();
   }
-
   return _uploadOp.execute(content, onProgress, signal, async (sig, notify) => {
+    uploadHasServer = false;
+    await waitAsync(networkAutoSwitchService.ensureCurrentServer(), sig);
+    if (sig.aborted) {
+      throw abortError();
+    }
+    uploadHasServer = true;
+    const profileHash = content.profileHash || content.text;
+    if (profileHash) {
+      setJustUploadedHash(profileHash);
+    }
     const server = await waitAsync(configService.getActiveServer(), sig);
     if (!server) {
       throw new Error(i18n.t('common.serverNotConfigured'));
     }
-
     await historyService.addLocalContent(content);
-
+    if (sig.aborted) {
+      throw abortError();
+    }
     await getClientService().setRemoteClipboard(content, notify, sig);
     if (sig.aborted) {
       throw abortError();
     }
-
-    // 上传完成后，更新 remoteContent
     clipboardSyncState.setRemoteContent(content);
-
     return true;
   });
 }
@@ -165,6 +182,7 @@ async function downloadCurrentContent(
     onProgress,
     signal,
     async (shared, notify) => {
+      downloadHasServer = false;
       try {
         const result = await downloadTask.run(async (token) => {
           // 检查历史记录中是否已有该文件
@@ -184,6 +202,11 @@ async function downloadCurrentContent(
           clipboardSyncState.setDownloadingRemote(true);
           clipboardSyncState.setDownloadProgress(null);
           try {
+            await waitAsync(networkAutoSwitchService.ensureCurrentServer(), token);
+            if (token.aborted) {
+              throw abortError();
+            }
+            downloadHasServer = true;
             return await getClientService().downloadData(actualContent, notify, token);
           } finally {
             clipboardSyncState.clearDownloadState();

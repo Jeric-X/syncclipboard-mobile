@@ -111,8 +111,8 @@ function createProductionDependencies(): NetworkAutoSwitchDependencies {
       getHistorySyncService().cancelAll();
       return configService.setActiveServerById(serverId);
     },
-    getSnapshot: () => currentNetworkService.getSnapshot(),
-    subscribeNetwork: (listener) => currentNetworkService.subscribe(listener),
+    getSnapshot: () => currentNetworkService.getSnapshot(true),
+    subscribeNetwork: (listener) => currentNetworkService.subscribe(listener, true),
     notify: productionNotification,
   };
 }
@@ -131,8 +131,10 @@ export class NetworkAutoSwitchService {
   private networkUnsubscribe: (() => void) | null = null;
   private debounceTimerTag: string | null = null;
   private networkDirty = true;
+  private retryAfter = 0;
   private generation = 0;
   private evaluationQueue: Promise<EvaluationOutcome> = Promise.resolve('completed');
+  private queuedGeneration: number | null = null;
   private oneShotSelectionQueue: Promise<void> = Promise.resolve();
   private lastConfigSignature: string | null = null;
   private manualOverrideFingerprint: string | 'pending' | null = null;
@@ -174,6 +176,7 @@ export class NetworkAutoSwitchService {
   async stop(): Promise<void> {
     this.running = false;
     this.networkDirty = true;
+    this.retryAfter = 0;
     this.generation += 1;
     this.clearDebounce();
     this.networkUnsubscribe?.();
@@ -195,16 +198,25 @@ export class NetworkAutoSwitchService {
   }
 
   async onForeground(): Promise<void> {
-    await this.evaluateNow('foreground');
+    await this.ensureCurrentServer();
+  }
+
+  /** 新前台会话或网络变化使上一次快照失效，先到达的传输入口可以立即重新评估。 */
+  invalidateCurrentNetwork(): void {
+    if (!this.running) {
+      return;
+    }
+    this.networkDirty = true;
+    this.retryAfter = 0;
+    this.generation += 1;
+    this.clearDebounce();
   }
 
   /** 网络回调经过防抖，短暂断网不会立即执行 no-match。 */
   handleNetworkChanged(): void {
     if (!this.running) return;
-    this.networkDirty = true;
-    this.generation += 1;
+    this.invalidateCurrentNetwork();
     const generation = this.generation;
-    this.clearDebounce();
     const timerTag = `network_auto_switch_debounce_${generation}`;
     this.debounceTimerTag = setTimer(
       () => {
@@ -239,32 +251,59 @@ export class NetworkAutoSwitchService {
 
   /** 设置页主动重新检测；开启自动切换时同时应用评估结果。 */
   async refresh(): Promise<void> {
-    if (!this.running) {
+    if (this.startupPromise || !this.running) {
       await this.start();
-      return;
+      if (this.state.phase !== 'disabled') {
+        return;
+      }
     }
     await this.evaluateNow('manual-refresh');
   }
 
   /** 快捷操作和后台同步访问服务器前调用。 */
   async ensureCurrentServer(): Promise<void> {
-    while (true) {
-      if (this.startupPromise) {
-        await this.startupPromise;
-      }
-      if (!this.running) {
-        await this.start();
-      }
+    const startup = this.startupPromise ?? (!this.running ? this.start() : null);
+    if (startup) {
+      await startup;
+    }
+
+    while (this.running) {
       const config = await this.deps.getConfig();
-      if (!config.networkAutoSwitch.enabled) return;
-
-      if (this.state.phase === 'detecting') {
-        await this.evaluationQueue;
+      if (!config.networkAutoSwitch.enabled) {
+        return;
       }
 
-      if (this.hasCurrentEvaluation()) return;
-      const outcome = await this.evaluateNow('sync-preflight');
-      if (outcome === 'completed') return;
+      const signature = configSignature(config);
+      if (signature !== this.lastConfigSignature) {
+        await this.onConfigChanged();
+        continue;
+      }
+      if (Date.now() < this.retryAfter) {
+        this.throwSelectionError();
+      }
+      if (this.hasCurrentEvaluation()) {
+        return;
+      }
+      const evaluation =
+        this.queuedGeneration === this.generation
+          ? this.evaluationQueue
+          : this.evaluateNow('sync-preflight');
+      const generation = this.generation;
+      await evaluation;
+      if (generation !== this.generation) {
+        continue;
+      }
+      this.throwSelectionError();
+    }
+    throw new Error('Server selection stopped');
+  }
+
+  private throwSelectionError(): void {
+    if (this.state.phase === 'waiting') {
+      throw new Error('Network unavailable during server selection');
+    }
+    if (this.state.phase === 'error') {
+      throw new Error(this.state.error || 'Server selection failed');
     }
   }
 
@@ -314,7 +353,7 @@ export class NetworkAutoSwitchService {
     route: Exclude<OneShotSelectionRoute, { kind: 'cold' }>
   ): Promise<void> {
     if (route.kind === 'managed') {
-      await this.performManagedOneShotSelection();
+      await this.ensureCurrentServer();
       return;
     }
     console.log(`[NetworkAutoSwitch] trigger=one-shot result=${route.reason} target=none-or-keep`);
@@ -354,25 +393,17 @@ export class NetworkAutoSwitchService {
     );
   }
 
-  private async performManagedOneShotSelection(): Promise<void> {
-    await this.ensureCurrentServer();
-    const config = await this.deps.getConfig();
-    if (!config.networkAutoSwitch.enabled) return;
-    if (this.state.phase === 'waiting') {
-      throw new Error('Network unavailable during server selection');
-    }
-    if (this.state.phase === 'error') {
-      throw new Error(this.state.error || 'Server selection failed');
-    }
-  }
-
   private hasManagedRuntime(): boolean {
     return this.startupPromise !== null || this.running;
   }
 
+  /** 已开始的传输只在自动选服仍有效时可被另一入口复用。 */
+  canReuseSelectedServer(): boolean {
+    return !this.networkUnsubscribe || this.hasCurrentEvaluation();
+  }
+
   private hasCurrentEvaluation(): boolean {
     const currentPhase =
-      this.state.phase === 'waiting' ||
       this.state.phase === 'matched' ||
       this.state.phase === 'no-match' ||
       this.state.phase === 'manual-override';
@@ -389,7 +420,11 @@ export class NetworkAutoSwitchService {
       const config = await this.deps.getConfig();
       this.lastConfigSignature = configSignature(config);
       this.syncNetworkSubscription(config.networkAutoSwitch.enabled);
-      await this.evaluateNow('startup');
+      if (config.networkAutoSwitch.enabled) {
+        await this.evaluateNow('startup');
+      } else {
+        this.updateState({ phase: 'disabled', error: null });
+      }
     } catch (error) {
       this.running = false;
       this.networkUnsubscribe?.();
@@ -415,6 +450,8 @@ export class NetworkAutoSwitchService {
   }
 
   private evaluateNow(reason: string): Promise<EvaluationOutcome> {
+    this.networkDirty = true;
+    this.retryAfter = 0;
     this.generation += 1;
     const generation = this.generation;
     this.clearDebounce();
@@ -422,9 +459,15 @@ export class NetworkAutoSwitchService {
   }
 
   private enqueueEvaluation(generation: number, reason: string): Promise<EvaluationOutcome> {
+    this.queuedGeneration = generation;
     this.evaluationQueue = this.evaluationQueue
       .catch((): EvaluationOutcome => 'completed')
-      .then(() => this.performEvaluation(generation, reason));
+      .then(() => this.performEvaluation(generation, reason))
+      .finally(() => {
+        if (this.queuedGeneration === generation) {
+          this.queuedGeneration = null;
+        }
+      });
     return this.evaluationQueue;
   }
 
@@ -481,6 +524,10 @@ export class NetworkAutoSwitchService {
         }
       }
 
+      // 同一批主屏和浮层入口共享失败结果；网络或前台变化立即解除重试间隔。
+      if (evaluation.reason === 'waiting-for-network') {
+        this.retryAfter = Date.now() + NETWORK_CHANGE_DEBOUNCE_MS;
+      }
       const active = activeServer(resultingConfig);
       console.log(
         `[NetworkAutoSwitch] trigger=${trigger} result=${evaluation.reason} target=${
@@ -502,6 +549,7 @@ export class NetworkAutoSwitchService {
     } catch (error) {
       if (!this.running || generation !== this.generation) return 'superseded';
       this.networkDirty = true;
+      this.retryAfter = Date.now() + NETWORK_CHANGE_DEBOUNCE_MS;
       const message = error instanceof Error ? error.message : String(error);
       console.error(`[NetworkAutoSwitch] trigger=${trigger} failed:`, error);
       this.updateState({ phase: 'error', error: message, lastEvaluatedAt: Date.now() });

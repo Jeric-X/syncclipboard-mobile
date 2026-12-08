@@ -20,6 +20,8 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
     private readonly options: {
       onProgress?: (info: TProgress) => void;
       shareCancellation?: boolean;
+      /** 同一内容是否仍可加入当前操作，例如原传输绑定的服务器是否有效。 */
+      canReuse?: () => boolean;
     } = {}
   ) {}
 
@@ -39,7 +41,8 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
     externalSignal: AbortSignal | null | undefined,
     run: (signal: AbortSignal, notify: (info: TProgress) => void) => Promise<TResult>
   ): Promise<TResult> {
-    const existing = this._content && this.isSame(content, this._content) ? this._promise : null;
+    const sameContent = this._content !== null && this.isSame(content, this._content);
+    const existing = sameContent && (this.options.canReuse?.() ?? true) ? this._promise : null;
     const controller = existing && this._controller ? this._controller : new AbortController();
     const signals = !existing || this.options.shareCancellation ? [externalSignal] : [];
     const disconnect = subscribeToAbort(signals, () => {

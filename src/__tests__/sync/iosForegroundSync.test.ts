@@ -8,6 +8,8 @@ import {
   resetHistorySyncService,
 } from '@/services/history/HistorySyncService';
 import { remoteClipboardMonitor } from '@/services/sync/RemoteClipboardMonitor';
+import { currentNetworkService } from '@/services/CurrentNetworkService';
+import { networkAutoSwitchService } from '@/services/NetworkAutoSwitchService';
 import { configService } from '@/services/ConfigService';
 import { getAPIClient, type subscribeActiveClientChange } from '@/services/ClientFactory';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
@@ -55,6 +57,7 @@ jest.mock('@/services/sync/SyncState', () => ({
   clipboardSyncState: {
     setRemoteContent: jest.fn(),
     clearSyncError: jest.fn(),
+    setSyncError: jest.fn(),
     clearDownloadState: jest.fn(),
   },
 }));
@@ -62,7 +65,6 @@ jest.mock('shizuku-clipboard', () => ({}));
 jest.mock('@/utils/clipboardProxy', () => ({}));
 jest.mock('native-timer', () => ({ setTimer: jest.fn(), clearTimer: jest.fn() }));
 jest.mock('signalr-client', () => ({ getSignalRClient: jest.fn() }));
-jest.mock('@/longRunningTask/NetworkAutoSwitchTask', () => ({}));
 jest.mock('@/longRunningTask/ShizukuRecoveryTask', () => ({}));
 jest.mock('@/longRunningTask/ForegroundServiceTask', () => ({}));
 jest.mock('@/longRunningTask/SmsForwardingTask', () => ({}));
@@ -170,4 +172,51 @@ it('重命名服务器时保留远端处理，客户端被替换时立即取消�
     listener(null);
   }
   expect(reset).toHaveBeenCalledTimes(1);
+});
+
+it('离线启动后，原服务器恢复可用时重新连接，inactive 不重复选服', async () => {
+  const config = {
+    ...DEFAULT_APP_CONFIG,
+    servers: [server],
+    activeServerIndex: 0,
+    networkAutoSwitch: { ...DEFAULT_APP_CONFIG.networkAutoSwitch, enabled: true },
+  };
+  jest.mocked(configService.getConfig).mockResolvedValue(config);
+  jest.spyOn(currentNetworkService, 'subscribe').mockReturnValue(() => {});
+  const snapshot = jest.spyOn(currentNetworkService, 'getSnapshot').mockResolvedValue({
+    type: 'none',
+    isConnected: false,
+    isInternetReachable: false,
+    ssid: null,
+    ipAddresses: [],
+    unavailableReasons: [],
+    capturedAt: 0,
+  });
+  await longRunningTaskManager.startAll();
+  await drain();
+  expect(getClipboard).not.toHaveBeenCalled();
+  snapshot.mockResolvedValue({
+    type: 'wifi',
+    isConnected: true,
+    isInternetReachable: true,
+    ssid: 'Home',
+    ipAddresses: [],
+    unavailableReasons: [],
+    capturedAt: 1,
+  });
+  await networkAutoSwitchService.refresh();
+  await drain();
+  expect(getClipboard).toHaveBeenCalledTimes(1);
+  snapshot.mockClear();
+  setAppState('inactive');
+  setAppState('active');
+  await networkAutoSwitchService.ensureCurrentServer();
+  expect(snapshot).not.toHaveBeenCalled();
+  setAppState('background');
+  setAppState('active');
+  await Promise.all([
+    longRunningTaskManager.refresh(),
+    networkAutoSwitchService.ensureCurrentServer(),
+  ]);
+  expect(snapshot).toHaveBeenCalledTimes(1);
 });

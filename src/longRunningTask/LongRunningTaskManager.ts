@@ -5,6 +5,7 @@
 
 import { configService } from '../services/ConfigService';
 import { backgroundRuntimeState } from '../services/BackgroundRuntimeState';
+import { networkAutoSwitchService } from '../services/NetworkAutoSwitchService';
 import { AppState } from 'react-native';
 import { LongRunningTaskCoordinator } from './LongRunningTaskCoordinator';
 
@@ -28,7 +29,11 @@ class LongRunningTaskManager extends LongRunningTaskCoordinator {
       const active = state === 'active';
       if (foreground === active) return;
       foreground = active;
-      if (!active) this.noteBackgroundTransition();
+      if (active) {
+        networkAutoSwitchService.invalidateCurrentNetwork();
+      } else {
+        this.noteBackgroundTransition();
+      }
       this.requestRefresh();
     });
   }

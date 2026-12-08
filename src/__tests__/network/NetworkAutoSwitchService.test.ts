@@ -18,26 +18,26 @@ jest.mock('native-timer', () => {
     },
   };
 });
-jest.mock('../services/CurrentNetworkService', () => ({
+jest.mock('../../services/CurrentNetworkService', () => ({
   currentNetworkService: {
     getSnapshot: jest.fn(),
     subscribe: jest.fn(() => jest.fn()),
   },
 }));
-jest.mock('../services/ConfigService', () => ({
+jest.mock('../../services/ConfigService', () => ({
   configService: {
     getConfig: jest.fn(),
     setActiveServerById: jest.fn(),
   },
 }));
-jest.mock('../services/history/HistorySyncService', () => ({
+jest.mock('../../services/history/HistorySyncService', () => ({
   getHistorySyncService: () => ({ cancelAll: jest.fn() }),
 }));
 
-import { NetworkAutoSwitchService } from '../services/NetworkAutoSwitchService';
-import type { NetworkAutoSwitchDependencies } from '../services/NetworkAutoSwitchService';
-import { DEFAULT_APP_CONFIG, type AppConfig } from '../types/storage';
-import type { MobileNetworkSnapshot } from '../types/networkAutoSwitch';
+import { NetworkAutoSwitchService } from '../../services/NetworkAutoSwitchService';
+import type { NetworkAutoSwitchDependencies } from '../../services/NetworkAutoSwitchService';
+import { DEFAULT_APP_CONFIG, type AppConfig } from '../../types/storage';
+import type { MobileNetworkSnapshot } from '../../types/networkAutoSwitch';
 
 const wifi: MobileNetworkSnapshot = {
   isConnected: true,
@@ -147,6 +147,16 @@ describe('NetworkAutoSwitchService', () => {
     expect(h.notify).toHaveBeenCalledTimes(1);
   });
 
+  it('关闭自动选服时，第一次手动检测仍读取快照', async () => {
+    const config = createConfig();
+    config.networkAutoSwitch.enabled = false;
+    const h = harness(config);
+    await h.service.refresh();
+    expect(h.deps.getSnapshot).toHaveBeenCalledTimes(1);
+    expect(h.service.getState().snapshot).toEqual(wifi);
+    expect(h.switchServer).not.toHaveBeenCalled();
+  });
+
   it('并发启动与同步前检查共享同一次初始化', async () => {
     const h = harness();
     let resolveInitialConfig: ((config: AppConfig) => void) | undefined;
@@ -165,6 +175,52 @@ describe('NetworkAutoSwitchService', () => {
 
     expect(h.deps.getSnapshot).toHaveBeenCalledTimes(1);
     expect(h.switchServer).toHaveBeenCalledTimes(1);
+  });
+
+  it('同一次前台的启动和操作共用结果，回前台后并发入口只重新评估一次', async () => {
+    const h = harness();
+    await Promise.all([h.service.start(), h.service.ensureCurrentServer()]);
+    await h.service.onForeground();
+    expect(h.deps.getSnapshot).toHaveBeenCalledTimes(1);
+
+    h.service.invalidateCurrentNetwork();
+    let release!: (snapshot: MobileNetworkSnapshot) => void;
+    jest.mocked(h.deps.getSnapshot).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        })
+    );
+    const entries = Promise.all([
+      h.service.ensureCurrentServer(),
+      h.service.onForeground(),
+      h.service.ensureCurrentServer(),
+    ]);
+    await flushMicrotasksUntil(() => h.service.getState().phase === 'detecting');
+    release(wifi);
+    await entries;
+    await h.service.ensureCurrentServer();
+    expect(h.deps.getSnapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it('等待网络或读取失败时共用错误，重试间隔结束或网络变化后可重试', async () => {
+    jest.useFakeTimers();
+    const h = harness();
+    await h.service.start();
+    h.emitNetwork();
+    jest.mocked(h.deps.getSnapshot).mockRejectedValueOnce(new Error('snapshot failed'));
+    const calls = [h.service.ensureCurrentServer(), h.service.ensureCurrentServer()];
+    await Promise.all(calls.map((call) => expect(call).rejects.toThrow('snapshot failed')));
+    expect(h.deps.getSnapshot).toHaveBeenCalledTimes(2);
+    await expect(h.service.ensureCurrentServer()).rejects.toThrow('snapshot failed');
+    expect(h.deps.getSnapshot).toHaveBeenCalledTimes(2);
+    jest.advanceTimersByTime(1001);
+    h.setSnapshot({ ...wifi, isConnected: false, type: 'none' });
+    await expect(h.service.ensureCurrentServer()).rejects.toThrow('Network unavailable');
+    h.setSnapshot(wifi);
+    h.emitNetwork();
+    await expect(h.service.ensureCurrentServer()).resolves.toBeUndefined();
+    expect(h.deps.getSnapshot).toHaveBeenCalledTimes(4);
   });
 
   it('一次性选择不启动服务或注册网络监听', async () => {
@@ -275,6 +331,7 @@ describe('NetworkAutoSwitchService', () => {
     });
     (h.deps.getSnapshot as jest.Mock).mockImplementationOnce(() => staleSnapshot);
 
+    h.service.invalidateCurrentNetwork();
     const foregroundEvaluation = h.service.onForeground();
     await flushMicrotasksUntil(() => h.service.getState().phase === 'detecting');
     expect(h.service.getState().phase).toBe('detecting');

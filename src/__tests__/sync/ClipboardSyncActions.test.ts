@@ -28,6 +28,7 @@ jest.mock('../../services/client/ClientService', () => ({
 jest.mock('../../services/NetworkAutoSwitchService', () => ({
   networkAutoSwitchService: {
     ensureCurrentServer: jest.fn(async () => undefined),
+    canReuseSelectedServer: jest.fn(() => true),
   },
 }));
 
@@ -67,6 +68,8 @@ jest.mock('../../services/clipboard/LocalClipboard', () => ({
 }));
 
 import {
+  cancelUploadLocalClipboard,
+  uploadLocalClipboard,
   downloadRemoteClipboard,
   RemoteClipboardChangedError,
   setLocalClipboardFromRemote,
@@ -138,15 +141,64 @@ describe('setRemoteClipboard', () => {
     );
   });
 
-  it('上传底层不执行网络自动切换预检', async () => {
+  it('上传前等待当前网络的选服结果', async () => {
     await setRemoteClipboard(localContent, new AbortController().signal);
 
-    expect(networkAutoSwitchService.ensureCurrentServer).not.toHaveBeenCalled();
+    expect(networkAutoSwitchService.ensureCurrentServer).toHaveBeenCalled();
     expect(mockSetRemoteClipboard).toHaveBeenCalledWith(
       localContent,
       expect.any(Function),
       expect.any(AbortSignal)
     );
+  });
+  it('选服期间新内容取代旧上传，即使旧等待最后结束也只发送新内容', async () => {
+    const pending = deferred<void>();
+    jest.mocked(networkAutoSwitchService.ensureCurrentServer).mockReturnValueOnce(pending.promise);
+    const first = setRemoteClipboard(localContent, new AbortController().signal);
+    const cancelled = expect(first).rejects.toMatchObject({ name: 'AbortError' });
+    const latest = { ...localContent, text: 'latest', profileHash: 'latest' };
+    await setRemoteClipboard(latest, new AbortController().signal);
+    pending.resolve();
+    await cancelled;
+    expect(mockSetRemoteClipboard.mock.calls.map(([content]) => content)).toEqual([latest]);
+  });
+
+  it('选服失效后再次上传相同内容，重新选服且不继承旧服务器的上传', async () => {
+    const started = deferred<void>();
+    const finish = deferred<void>();
+    mockSetRemoteClipboard.mockImplementationOnce(() => {
+      started.resolve();
+      return finish.promise;
+    });
+    const old = setRemoteClipboard(localContent, new AbortController().signal);
+    const cancelled = expect(old).rejects.toMatchObject({ name: 'AbortError' });
+    await started.promise;
+    jest.mocked(networkAutoSwitchService.canReuseSelectedServer).mockReturnValueOnce(false);
+    await setRemoteClipboard(localContent, new AbortController().signal);
+    finish.resolve();
+    await cancelled;
+    expect(networkAutoSwitchService.ensureCurrentServer).toHaveBeenCalledTimes(2);
+    expect(mockSetRemoteClipboard).toHaveBeenCalledTimes(2);
+  });
+
+  it('首页在选服期间取消上传，不写入远端', async () => {
+    const pending = deferred<void>();
+    jest.mocked(networkAutoSwitchService.ensureCurrentServer).mockReturnValueOnce(pending.promise);
+    const upload = uploadLocalClipboard(localContent);
+    cancelUploadLocalClipboard();
+    await expect(upload).rejects.toMatchObject({ name: 'AbortError' });
+    pending.resolve();
+    expect(mockSetRemoteClipboard).not.toHaveBeenCalled();
+  });
+
+  it('选服失败时不上传到旧服务器', async () => {
+    jest
+      .mocked(networkAutoSwitchService.ensureCurrentServer)
+      .mockRejectedValueOnce(new Error('selection failed'));
+    await expect(setRemoteClipboard(localContent, new AbortController().signal)).rejects.toThrow(
+      'selection failed'
+    );
+    expect(mockSetRemoteClipboard).not.toHaveBeenCalled();
   });
 });
 
