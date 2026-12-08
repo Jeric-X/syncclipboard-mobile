@@ -27,7 +27,6 @@ import type { ISyncClipboardAPI } from '@/api/clients/APIClient';
 import { SyncClipboardClient } from '@/api/clients/SyncClipboardClient';
 import { ClipboardContentType } from '@/types/api';
 import type { HistoryChangedEvent } from 'signalr-client';
-import { networkAutoSwitchService } from '../NetworkAutoSwitchService';
 import { historyService } from './HistoryService';
 import type { HistoryChangeAction } from '@/storage/HistoryStorage';
 import { configService } from '../ConfigService';
@@ -36,7 +35,7 @@ import {
   type ProgressCallback,
   type TransferType,
 } from './HistoryTransferQueue';
-import { abortError, subscribeToAbort, waitAsync } from '@/utils/async';
+import { abortError, subscribeToAbort } from '@/utils/async';
 import { getProfileId } from '@/utils/clipboard/profileId';
 import { getAPIClient, subscribeActiveClientChange } from '../ClientFactory';
 
@@ -309,8 +308,6 @@ export class HistorySyncService {
       const lastSyncTime = isFullSync ? undefined : (this.lastSyncTime ?? undefined);
       const syncStartedAt = Date.now();
       await this.notifyProgress({ phase: 'fetching', message: '校验服务器时间...' });
-      await waitAsync(networkAutoSwitchService.ensureCurrentServer(), controller.signal);
-      this.throwIfSyncAborted(controller.signal);
       await this.validateServerTime(controller.signal);
 
       this.throwIfSyncAborted(controller.signal);
@@ -717,7 +714,6 @@ export class HistorySyncService {
     if (signal.aborted || !this.enabled) {
       return;
     }
-    await networkAutoSwitchService.ensureCurrentServer();
     for (const changed of items) {
       if (signal.aborted) {
         return;
@@ -751,6 +747,7 @@ export class HistorySyncService {
    * 在服务端创建历史记录，并将服务端回执与当前本地版本合并。
    */
   private async uploadNewRecord(item: HistoryItem, signal: AbortSignal): Promise<void> {
+    this.throwIfSyncAborted(signal);
     if (!this.historyAPI) return;
 
     let remote: HistoryRecordDto;
@@ -785,6 +782,7 @@ export class HistorySyncService {
       lastModified: item.lastModified ? new Date(item.lastModified).toISOString() : undefined,
     }
   ): Promise<'synced' | 'notFound' | 'conflict'> {
+    this.throwIfSyncAborted(signal);
     if (!this.historyAPI) {
       throw new HistoryAPINotInitializedError();
     }
@@ -900,8 +898,6 @@ export class HistorySyncService {
     if (!this.historyAPI || !signal) {
       throw new HistoryAPINotInitializedError();
     }
-    await waitAsync(networkAutoSwitchService.ensureCurrentServer(), signal);
-    this.throwIfSyncAborted(signal);
     const item = await this.historyStorage.getSyncSnapshot(hash, signal);
     if (!item || item.type !== type) {
       throw new RecordNotFoundError(hash);

@@ -3,8 +3,7 @@
  * 历史记录传输队列 - 管理数据上传/下载任务
  */
 
-import { networkAutoSwitchService } from '../NetworkAutoSwitchService';
-import { abortError, waitAsync } from '@/utils/async';
+import { abortError } from '@/utils/async';
 import type { IHistoryAPI } from '@/api/history';
 import { HistoryAPINotInitializedError, RecordNotFoundError } from '@/errors';
 import { HistoryStorage } from '../../storage/HistoryStorage';
@@ -372,10 +371,6 @@ export class HistoryTransferQueue {
 
     const resolver = this.taskCompletionResolvers.get(task);
     try {
-      await waitAsync(networkAutoSwitchService.ensureCurrentServer(), task.abortController.signal);
-      if (task.abortController.signal.aborted) {
-        throw abortError();
-      }
       let resultContent: ClipboardContent;
       if (task.type === 'download') {
         resultContent = await this.executeDownloadTask(task);
