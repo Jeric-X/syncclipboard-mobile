@@ -1,5 +1,12 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import {
+  Platform,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
@@ -23,6 +30,8 @@ import {
   matchingIndex,
   gridMotionOrigins,
   anchoredOffset,
+  followGridDensity,
+  gridViewportOffset,
   gridHitShift,
   type GridHitLayout,
   gridTapIndex,
@@ -34,6 +43,7 @@ import {
   trackOutsideBand,
 } from './historyGridMotion';
 
+const viewportPinch = Platform.OS === 'ios';
 const SCALE_TOLERANCE = 0.015;
 const FOCUS_TOLERANCE = 2;
 
@@ -63,6 +73,7 @@ type LayerLayout = {
   count: number;
 };
 type GridAnchor = ReturnType<typeof gridPinchAnchor> & {
+  contentHeight: number;
   startDensity: number;
   startScale: number;
 };
@@ -206,11 +217,35 @@ export function HistoryImageGrid({
     const origins = gridMotionOrigins(grid, origin, anchor.value?.start, reanchor.value);
     return { grid, baseColumns, origins, pivot, count };
   });
+  // iOS 由同一组缩略图绘制手势及普通滚动，原生滚动交接无需重新挂载图片。
+  const displayOffset = useDerivedValue(() =>
+    gridViewportOffset(
+      layout.value,
+      anchor.value,
+      focusY.value,
+      viewport.value.height,
+      scrollY.value,
+      count,
+      viewportPinch ? handoff.value : null
+    )
+  );
+  const viewportLayerStyle = useAnimatedStyle(() => {
+    if (!viewportPinch) {
+      return {};
+    }
+    return {
+      height: Math.max(layout.value.height, viewport.value.height),
+      transform: [{ translateY: -displayOffset.value }],
+    };
+  });
   const target = useDerivedValue(() => {
     if (!anchor.value || count === 0) {
       return null;
     }
-    return anchoredOffset(layout.value, anchor.value, focusY.value, viewport.value.height, count);
+    if (viewportPinch && snapPhase.value !== 'aligning') {
+      return null;
+    }
+    return displayOffset.value;
   });
   const hitColumns = useDerivedValue(() =>
     pinchActive.value ? Math.round(density.value) : snapColumns.value
@@ -227,7 +262,8 @@ export function HistoryImageGrid({
       focal,
       viewport.value.height,
       scrollY.value,
-      count
+      count,
+      viewportPinch ? handoff.value : null
     );
   });
   // 普通滚动由 ScrollView 移动整层；数值不变时，不向每个格子发布新布局。
@@ -236,9 +272,15 @@ export function HistoryImageGrid({
     size: hitSize.value,
     shiftY: hitShift.value,
   }));
-  const contentStyle = useAnimatedStyle(() => ({
-    height: Math.max(layout.value.height, viewport.value.height),
-  }));
+  const contentStyle = useAnimatedStyle(() => {
+    if (viewportPinch && anchor.value) {
+      const targetGrid = gridGeometry(viewport.value.width, snapColumns.value, count);
+      return {
+        height: Math.max(anchor.value.contentHeight, targetGrid.height, viewport.value.height),
+      };
+    }
+    return { height: Math.max(layout.value.height, viewport.value.height) };
+  });
   const onScroll = useAnimatedScrollHandler({
     onScroll: (event) => {
       scrollY.value = event.contentOffset.y;
@@ -264,6 +306,9 @@ export function HistoryImageGrid({
       const nativeMax = Math.max(0, measuredHeight.value - viewport.value.height);
       if (targetOffset <= nativeMax) {
         scrollTo(scroll, 0, targetOffset, false);
+        if (viewportPinch) {
+          scrollY.value = targetOffset;
+        }
       } else {
         handoff.value = { target: targetOffset, from: scrollY.value };
       }
@@ -290,7 +335,11 @@ export function HistoryImageGrid({
       }
       handoff.value = null;
       const offset = target + scrollY.value - pending.from;
-      scrollTo(scroll, 0, Math.max(0, Math.min(maxOffset, offset)), false);
+      const destination = Math.max(0, Math.min(maxOffset, offset));
+      scrollTo(scroll, 0, destination, false);
+      if (viewportPinch) {
+        scrollY.value = destination;
+      }
     }
   );
   useAnimatedReaction(
@@ -322,7 +371,7 @@ export function HistoryImageGrid({
   useAnimatedReaction(
     () => {
       const { grid, pivot, origins } = layers.value;
-      const top = Math.max(0, target.value ?? scrollY.value);
+      const top = Math.max(0, displayOffset.value);
       const buffer = viewport.value.height;
       const first = (columns: number, originY: number) =>
         (Math.floor(pivot / columns) + Math.floor((top - buffer - originY) / grid.size)) * columns;
@@ -370,11 +419,11 @@ export function HistoryImageGrid({
   const pinch = Gesture.Pinch()
     .enabled(count > 0)
     .onStart((event) => {
+      const y = (viewportPinch ? displayOffset.value : scrollY.value) + event.focalY;
       handoff.value = null;
       snapPhase.value = 'idle';
       cancelAnimation(density);
       const grid = layout.value;
-      const y = scrollY.value + event.focalY;
       const { pivot, origins } = layers.value;
       const hit = gridPinchAnchor(
         grid,
@@ -399,6 +448,7 @@ export function HistoryImageGrid({
       logScale.value = 0;
       anchor.value = {
         ...hit,
+        contentHeight: Math.max(measuredHeight.value, viewport.value.height),
         startDensity: density.value,
         startScale: event.scale,
       };
@@ -416,10 +466,13 @@ export function HistoryImageGrid({
         focusY.value = smoothPinchSample(focusY.value, target.y, FOCUS_TOLERANCE, elapsed);
         const next = smoothPinchSample(logScale.value, target.logScale, SCALE_TOLERANCE, elapsed);
         logScale.value = next;
-        density.value = Math.max(
+        const nextDensity = Math.max(
           MIN_GRID_COLUMNS,
           Math.min(MAX_GRID_COLUMNS, anchor.value.startDensity / Math.exp(next))
         );
+        density.value = viewportPinch
+          ? followGridDensity(density.value, nextDensity, elapsed)
+          : nextDensity;
         requestAnimationFrame(followInput);
       };
       requestAnimationFrame(followInput);
@@ -451,7 +504,10 @@ export function HistoryImageGrid({
       snapColumns.value = columns;
       snapPhase.value = 'animating';
       scheduleOnRN(onColumnsChange, columns);
-      const timing = { duration: 200, easing: Easing.out(Easing.cubic) };
+      const timing = {
+        duration: 200,
+        easing: viewportPinch ? Easing.linear : Easing.out(Easing.cubic),
+      };
       focusX.value = withTiming(input.value.x, timing);
       focusY.value = withTiming(input.value.y, timing);
       density.value = withTiming(columns, timing, (finished) => {
@@ -505,6 +561,31 @@ export function HistoryImageGrid({
       scheduleOnRN(activateItem, true);
     });
 
+  const visualLayer = (
+    <View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={StyleSheet.absoluteFill}
+    >
+      {data.slice(range.start, range.end).map((item, offset) => (
+        <GridCell key={item.profileHash} index={range.start + offset} layout={layers}>
+          {renderItem({ item, transitionOnly: true })}
+        </GridCell>
+      ))}
+      {showOverlay &&
+        data.slice(range.start, range.end).map((item, offset) => (
+          <GridCell
+            overlay
+            key={'overlay:' + item.profileHash}
+            index={range.start + offset}
+            layout={layers}
+          >
+            {renderItem({ item, transitionOnly: true })}
+          </GridCell>
+        ))}
+    </View>
+  );
   return (
     <GestureDetector gesture={Gesture.Simultaneous(pinch, Gesture.Exclusive(hold, tap))}>
       <View
@@ -516,7 +597,18 @@ export function HistoryImageGrid({
           }
         }}
       >
+        {viewportPinch && count > 0 && (
+          <Animated.View
+            pointerEvents="none"
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={[styles.visualLayer, viewportLayerStyle]}
+          >
+            {visualLayer}
+          </Animated.View>
+        )}
         <Animated.ScrollView
+          pinchGestureEnabled={false}
           ref={scroll}
           onScroll={onScroll}
           onContentSizeChange={(_, height) => {
@@ -531,29 +623,7 @@ export function HistoryImageGrid({
             <ListEmptyComponent />
           ) : (
             <Animated.View style={contentStyle}>
-              <View
-                pointerEvents="none"
-                accessibilityElementsHidden
-                importantForAccessibility="no-hide-descendants"
-                style={StyleSheet.absoluteFill}
-              >
-                {data.slice(range.start, range.end).map((item, offset) => (
-                  <GridCell key={item.profileHash} index={range.start + offset} layout={layers}>
-                    {renderItem({ item, transitionOnly: true })}
-                  </GridCell>
-                ))}
-                {showOverlay &&
-                  data.slice(range.start, range.end).map((item, offset) => (
-                    <GridCell
-                      overlay
-                      key={'overlay:' + item.profileHash}
-                      index={range.start + offset}
-                      layout={layers}
-                    >
-                      {renderItem({ item, transitionOnly: true })}
-                    </GridCell>
-                  ))}
-              </View>
+              {!viewportPinch && visualLayer}
               <View style={StyleSheet.absoluteFill} pointerEvents="none">
                 {data.slice(range.hitStart, range.hitEnd).map((item, offset) => (
                   <GridTarget
@@ -575,5 +645,6 @@ export function HistoryImageGrid({
 
 const styles = StyleSheet.create({
   viewport: { flex: 1, overflow: 'hidden' },
+  visualLayer: { position: 'absolute', top: 0, left: 0, right: 0 },
   cell: { position: 'absolute' },
 });

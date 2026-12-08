@@ -197,6 +197,30 @@ export function anchoredOffset(
   return Math.max(0, Math.min(Math.max(0, grid.height - viewportHeight), y));
 }
 
+/** 限制一帧跨越的列数，让格距、行列和共用焦点一起经过中间布局。 */
+export function followGridDensity(previous: number, target: number, elapsed: number) {
+  'worklet';
+  const step = Math.min(32, Math.max(0, elapsed)) / 200;
+  return Math.max(previous - step, Math.min(previous + step, target));
+}
+
+/** 以手指焦点决定可见布局的顶部，松手交接后沿用原生滚动位置。 */
+export function gridViewportOffset(
+  grid: GridGeometry,
+  anchor: ReturnType<typeof gridPinchAnchor> | null,
+  focusY: number,
+  height: number,
+  scrollY: number,
+  count: number,
+  pending: { target: number; from: number } | null = null
+) {
+  'worklet';
+  if (anchor && count > 0) {
+    return anchoredOffset(grid, anchor, focusY, height, count);
+  }
+  return pending ? pending.target + scrollY - pending.from : scrollY;
+}
+
 /** 可点击的格子固定在吸附终点，抵消原生 ScrollView 仍在变化的偏移。 */
 export function gridHitShift(
   grid: GridGeometry,
@@ -204,10 +228,11 @@ export function gridHitShift(
   focusY: number,
   height: number,
   scrollY: number,
-  count: number
+  count: number,
+  pending: { target: number; from: number } | null = null
 ) {
   'worklet';
-  return anchor ? scrollY - anchoredOffset(grid, anchor, focusY, height, count) : 0;
+  return scrollY - gridViewportOffset(grid, anchor, focusY, height, scrollY, count, pending);
 }
 
 /** 交接时两层位置分别连续。到达整数列或交接动画结束后，两层使用同一原点。 */

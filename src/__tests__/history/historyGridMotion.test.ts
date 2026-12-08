@@ -1,5 +1,7 @@
 import {
   gridGeometry,
+  gridViewportOffset,
+  followGridDensity,
   gridMotionOrigins,
   gridHitShift,
   gridTapIndex,
@@ -192,4 +194,84 @@ test('普通滚动时原生滚动值一直变化，点击区域的额外偏移�
   for (const scrollY of [0, 1, 36, 180, 180.5, 36, 0]) {
     expect(gridHitShift(grid, null, 0, 400, scrollY, 90)).toBe(0);
   }
+});
+
+test('捏合时实际图片从三列连续过渡到五列，穿过整数列也不把焦点拉到边框', () => {
+  const initial = gridGeometry(360, 3, 10000);
+  const pivot = 8987;
+  const focus = { x: 312, y: 241 };
+  const scroll = gridPosition(initial, pivot).y + 32 - focus.y;
+  const anchor = gridPinchAnchor(initial, 0, { x: 0, y: 0 }, focus.x, scroll + focus.y, 10000);
+  expect(anchor.index).toBe(pivot);
+  for (const density of [3.4, 3.99, 4, 4.01, 4.6, 5.01, 4, 3.5]) {
+    const grid = gridGeometry(360, density, 10000);
+    const origin = {
+      x: focus.x,
+      y:
+        gridAnchorPosition(grid, pivot, anchor.start).y -
+        gridViewportOffset(grid, anchor, focus.y, 640, scroll, 10000),
+    };
+    expect(origin.y + anchor.yFraction * grid.size).toBeCloseTo(focus.y);
+    expect(grid.lower).toBe(Math.floor(density));
+    expect(grid.upper).toBe(Math.ceil(density));
+    if (density === 4) {
+      // 索引 8987 和 8984 在同一行，三列布局中两张图片位于不同行。
+      expect(layerPosition(grid, 4, 8984, pivot, origin).y).toBe(origin.y);
+    }
+  }
+});
+
+test('短列表在双指上下移动时保留原先的列表边界', () => {
+  const grid = gridGeometry(360, 4, 7);
+  const hit = gridPinchAnchor(grid, 0, { x: 0, y: 0 }, 137, 220, 7);
+  expect(gridViewportOffset(grid, hit, 250, 640, 0, 7)).toBe(0);
+});
+
+test('快速越过整列也连续经过原有的真实布局，边缘和图片都按同一密度计算', () => {
+  const start = 3.98;
+  const next = followGridDensity(start, 5.8, 16);
+  expect(next).toBeGreaterThan(4);
+  expect(next).toBeLessThan(4.1);
+  expect(followGridDensity(next, 2, 16)).toBeCloseTo(start);
+  expect(followGridDensity(4, 4.01, 16)).toBe(4.01);
+});
+
+test('深列表收尾时再次捏合，将冻结列表中的手指位置还原到当前布局', () => {
+  const count = 1000;
+  const physicalOffset = 35200;
+  const focus = { x: 60, y: 200 };
+  const startGrid = gridGeometry(360, 3, count);
+  const start = gridPinchAnchor(
+    startGrid,
+    0,
+    { x: 0, y: 0 },
+    focus.x,
+    physicalOffset + focus.y,
+    count
+  );
+  const grid = gridGeometry(360, 3.8, count);
+  const origin = gridAnchorPosition(grid, start.index, start.start);
+  const offset = gridViewportOffset(grid, start, focus.y, 640, physicalOffset, count);
+  const hit = gridPinchAnchor(grid, start.index, origin, focus.x, offset + focus.y, count);
+  const nextOffset = gridViewportOffset(grid, hit, focus.y, 640, physicalOffset, count);
+  expect(
+    gridAnchorPosition(grid, hit.index, hit.start).y - nextOffset + hit.yFraction * grid.size
+  ).toBeCloseTo(focus.y + hit.offsetY);
+  const final = gridGeometry(360, 4, count);
+  const aligned = gridViewportOffset(final, hit, focus.y, 640, physicalOffset, count);
+  expect(gridViewportOffset(final, null, focus.y, 640, aligned, count)).toBe(aligned);
+});
+
+test('原生列表等待增高时接着拖动，图片跟随新拖动的距离', () => {
+  const grid = gridGeometry(360, 3, 1000);
+  const pending = { target: 35000, from: 12000 };
+  expect(gridViewportOffset(grid, null, 200, 640, 12000, 1000, pending)).toBe(35000);
+  expect(gridViewportOffset(grid, null, 200, 640, 12060, 1000, pending)).toBe(35060);
+  expect(gridViewportOffset(grid, null, 200, 640, 35060, 1000)).toBe(35060);
+  const hit = {
+    columns: 3,
+    size: grid.size,
+    shiftY: gridHitShift(grid, null, 200, 640, 12060, 1000, pending),
+  };
+  expect(gridTapIndex(hit, 60, 40, 12060, 1000)).toBe(3 * Math.floor(35100 / grid.size));
 });
