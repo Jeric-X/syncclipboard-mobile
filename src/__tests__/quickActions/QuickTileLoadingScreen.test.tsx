@@ -230,10 +230,12 @@ it.each(['File', 'Group'] as const)('iOS 取消选目录后可重新保存 %s', 
   const content = { ...imageContent, type };
   await render(content);
   await act(async () => button('clipboard.save').props.onPress());
+  expect(JSON.stringify(root.toJSON())).toContain('history.saveCanceled');
   expect(pickSaveDirectory).toHaveBeenCalledTimes(1);
   expect(saveContentDataToDirectory).not.toHaveBeenCalled();
   expect(button('clipboard.save').props.disabled).toBe(false);
   await act(async () => button('clipboard.save').props.onPress());
+  expect(JSON.stringify(root.toJSON())).toContain('quickTile.savedToDevice');
   expect(saveContentDataToDirectory).toHaveBeenCalledWith(
     content,
     directory,
@@ -291,6 +293,7 @@ it.each(['File', 'Group'] as const)('%s 选择目录后无需等待进度即可�
     await saving;
   });
   expect(saveSignal.aborted).toBe(true);
+  expect(JSON.stringify(root.toJSON())).not.toContain('quickTile.saveFailed');
   expect(button('clipboard.save').props.disabled).toBe(false);
   expect(button('common.back').props.disabled).toBe(false);
   expect(complete).not.toHaveBeenCalled();
@@ -348,4 +351,52 @@ it.each(['File', 'Group'] as const)('%s 不显示图片复制操作，保留对�
   expect(Boolean(button('clipboard.open'))).toBe(type === 'File');
   expect(Boolean(button('clipboard.share'))).toBe(type === 'File');
   expect(complete).not.toHaveBeenCalled();
+});
+
+it.each(['ios', 'android'] as const)(
+  '%s 在保存状态行显示相册错误，重试成功后更新提示',
+  async (platform) => {
+    Platform.OS = platform;
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    jest.mocked(saveToGallery).mockRejectedValueOnce(new Error('photo access denied'));
+    await render(imageContent);
+    await act(async () => button('clipboard.save').props.onPress());
+    const card = JSON.stringify(root.toJSON());
+    const errorText = 'quickTile.saveFailed: photo access denied';
+    expect(card).toContain(errorText);
+    expect(card.indexOf(errorText)).toBeGreaterThan(card.indexOf('clipboard.save'));
+    expect(card.indexOf(errorText)).toBeLessThan(card.indexOf('common.back'));
+    let finish!: () => void;
+    let saving!: Promise<void>;
+    jest.mocked(saveToGallery).mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        })
+    );
+    await act(async () => {
+      saving = button('clipboard.save').props.onPress();
+    });
+    expect(JSON.stringify(root.toJSON())).not.toContain(errorText);
+    expect(JSON.stringify(root.toJSON())).toContain('clipboard.saving');
+    await act(async () => {
+      finish();
+      await saving;
+    });
+    expect(JSON.stringify(root.toJSON())).toContain('clipboard.savedToGallery');
+    expect(ToastAndroid.show).not.toHaveBeenCalled();
+    expect(complete).not.toHaveBeenCalled();
+  }
+);
+
+it.each(['ios', 'android'] as const)('%s 在结果卡显示目录写入失败，允许重试', async (platform) => {
+  Platform.OS = platform;
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  jest.mocked(pickSaveDirectory).mockResolvedValueOnce('file:///provider/destination');
+  jest.mocked(saveContentDataToDirectory).mockRejectedValueOnce(new Error('disk full'));
+  await render({ ...imageContent, type: 'File' });
+  await act(async () => button('clipboard.save').props.onPress());
+  expect(JSON.stringify(root.toJSON())).toContain('quickTile.saveFailed: disk full');
+  expect(button('clipboard.save').props.disabled).toBe(false);
+  expect(ToastAndroid.show).not.toHaveBeenCalled();
 });
