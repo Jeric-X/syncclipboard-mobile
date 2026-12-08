@@ -82,6 +82,7 @@ export interface NativeUtilModuleType {
   presentOpenInMenu(fileUri: string): Promise<boolean>;
   getLegacyHistoryDatabasePath(): string | null;
   moveTaskToBack(): boolean;
+  isMainWindowFocused(): boolean;
   getCurrentNetworkInfo(): NativeCurrentNetworkInfo;
   isLocationServicesEnabled(): boolean;
   openLocationSettings(): boolean;
@@ -161,6 +162,11 @@ export function getLegacyHistoryDatabasePath(): string | null {
  */
 export function moveTaskToBack(): boolean {
   return NativeUtilModule?.moveTaskToBack?.() ?? false;
+}
+
+/** 判断 Android 当前取得焦点的窗口是否属于主 Activity。 */
+export function isMainWindowFocused(): boolean {
+  return Platform.OS === 'android' && getNativeUtilModule().isMainWindowFocused();
 }
 
 /** 读取 Android 当前默认网络及其 LinkProperties。 */

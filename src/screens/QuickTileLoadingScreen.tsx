@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ToastAndroid, Linking, Platform } from 'react-native';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Linking } from 'react-native';
 import { Copy, ExternalLink, Download, Share } from 'react-native-feather';
 import { useTranslation } from 'react-i18next';
 import { SyncDirection } from '@/types/sync';
@@ -16,18 +16,23 @@ import { QuickLoadingPage, SuccessButtonConfig } from '@/components/QuickLoading
 import { saveContentDataToDirectory } from '@/utils/clipboard/clipboardContentUtils';
 import { saveSyncFileToUserPath } from '@/services/sync/SyncFileSaveService';
 import type { ProgressInfo } from 'native-util';
+import { AppMessageContext, showSystemToast } from '@/components/MessageToast';
 
 interface QuickTileLoadingScreenProps {
   direction: SyncDirection;
   onLoadingComplete: () => void;
   overlayMode?: boolean;
+  backgroundsOnComplete?: boolean;
 }
 
 export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
   direction,
   onLoadingComplete,
   overlayMode,
+  backgroundsOnComplete = false,
 }) => {
+  const showMessage = useContext(AppMessageContext) ?? showSystemToast;
+  const showCompletionMessage = backgroundsOnComplete ? showSystemToast : showMessage;
   const isUpload = direction === SyncDirection.Upload;
   const { t } = useTranslation();
 
@@ -100,7 +105,7 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
       if (isUpload && content?.type === 'Text' && !isTextInvalid(content.text)) {
         const preview = content.text.trim().replace(/\s+/g, ' ');
         const toastMessage = preview.length > 40 ? preview.slice(0, 40) + '…' : preview;
-        if (Platform.OS === 'android') ToastAndroid.show(toastMessage, ToastAndroid.SHORT);
+        showCompletionMessage(toastMessage);
       }
 
       // 下载了非文本文件时，存入 state，触发重渲染更新 successButtons
@@ -108,7 +113,7 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
         setFileContent(content);
       }
     },
-    [isUpload, t]
+    [isUpload, showCompletionMessage, t]
   );
 
   // 检测文本中的 URL
@@ -129,7 +134,7 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
     setCopyError(undefined);
     try {
       await localClipboard.setClipboardContent(fileContent, true);
-      if (Platform.OS === 'android') ToastAndroid.show(t('quickTile.copied'), ToastAndroid.SHORT);
+      showCompletionMessage(t('quickTile.copied'), 'success');
       onLoadingComplete();
     } catch (error) {
       console.error('[QuickTileLoadingScreen] Failed to copy content:', error);
@@ -138,7 +143,7 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
       activeActionRef.current = null;
       setIsCopying(false);
     }
-  }, [fileContent, onLoadingComplete, t]);
+  }, [fileContent, onLoadingComplete, showCompletionMessage, t]);
 
   // 取消保存
   const handleCancelSave = useCallback(() => {
@@ -157,17 +162,13 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
       // 图片类型直接保存到相册
       if (fileContent.type === 'Image') {
         await saveToGallery(fileContent.fileUri);
-        if (Platform.OS === 'android') {
-          ToastAndroid.show(t('clipboard.savedToGallery'), ToastAndroid.SHORT);
-        }
+        showMessage(t('clipboard.savedToGallery'), 'success');
         return;
       }
 
       // Group / File 类型：选择目录后保存（Group 自动解压）
       const directoryUri = await pickSaveDirectory(() => {
-        if (Platform.OS === 'android') {
-          ToastAndroid.show(t('history.saveCanceled'), ToastAndroid.SHORT);
-        }
+        showMessage(t('history.saveCanceled'), 'info');
       });
       if (!directoryUri) {
         return;
@@ -181,8 +182,7 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
       await saveContentDataToDirectory(fileContent, directoryUri, abortController.signal, (info) =>
         setSaveProgress(info)
       );
-      if (Platform.OS === 'android')
-        ToastAndroid.show(t('quickTile.savedToDevice'), ToastAndroid.SHORT);
+      showMessage(t('quickTile.savedToDevice'), 'success');
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
         // 用户取消，不显示错误
@@ -190,9 +190,7 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
       }
       console.error('[QuickTileLoadingScreen] Failed to save file:', error);
       const errorMessage = error instanceof Error ? error.message : String(error);
-      if (Platform.OS === 'android') {
-        ToastAndroid.show(`${t('quickTile.saveFailed')}: ${errorMessage}`, ToastAndroid.LONG);
-      }
+      showMessage(`${t('quickTile.saveFailed')}: ${errorMessage}`, 'error');
     } finally {
       setIsSaving(false);
       setCanCancelSave(false);
@@ -200,7 +198,7 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
       saveAbortControllerRef.current = null;
       activeActionRef.current = null;
     }
-  }, [fileContent, t]);
+  }, [fileContent, showMessage, t]);
 
   // 动态保存按钮配置（根据保存状态切换 label 和行为）
   const saveButtonConfig = useMemo((): SuccessButtonConfig => {

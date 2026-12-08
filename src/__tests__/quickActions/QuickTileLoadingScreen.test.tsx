@@ -2,6 +2,7 @@ import React from 'react';
 // @ts-expect-error React Native 的 Jest 依赖提供 renderer，但未附带类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
 import {
+  AccessibilityInfo,
   BackHandler,
   Platform,
   StyleSheet,
@@ -9,6 +10,7 @@ import {
   ToastAndroid,
   TouchableOpacity,
 } from 'react-native';
+import { AppMessageContext, useAppMessageToast } from '@/components/MessageToast';
 import { QuickTileLoadingScreen } from '@/screens/QuickTileLoadingScreen';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import {
@@ -19,7 +21,9 @@ import { pickSaveDirectory, saveToGallery } from '@/utils/fileActions';
 import { SyncDirection } from '@/types/sync';
 import type { ClipboardContent } from '@/types/clipboard';
 import { saveContentDataToDirectory } from '@/utils/clipboard/clipboardContentUtils';
-import type { ProgressInfo } from 'native-util';
+import { isMainWindowFocused, type ProgressInfo } from 'native-util';
+
+jest.mock('native-util', () => ({ isMainWindowFocused: jest.fn() }));
 
 // 保留真实页面的状态和交互，仅简化底层展示组件，避免原生依赖的冷启动转译占用测试超时预算。
 jest.mock('react-native/Libraries/Components/ScrollView/ScrollView', () => ({
@@ -76,6 +80,7 @@ jest.mock('@/services/sync/ClipboardSyncActions', () => ({
 
 const mockTranslate = (key: string) => key;
 const complete = jest.fn();
+const showMessage = jest.fn();
 const testGlobal = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
 let previousActEnvironment: boolean | undefined;
 let previousPlatform: typeof Platform.OS;
@@ -114,16 +119,19 @@ afterEach(async () => {
   jest.useRealTimers();
 });
 
-async function render(content: ClipboardContent) {
+async function render(content: ClipboardContent, mainApp = true, backgroundsOnComplete = false) {
   jest.mocked(fetchRemoteClipboard).mockResolvedValue(content);
   jest.mocked(setLocalClipboardFromRemote).mockResolvedValue(content);
   await act(async () => {
     root = TestRenderer.create(
-      <QuickTileLoadingScreen
-        direction={SyncDirection.Download}
-        onLoadingComplete={complete}
-        overlayMode
-      />
+      <AppMessageContext.Provider value={mainApp ? showMessage : null}>
+        <QuickTileLoadingScreen
+          backgroundsOnComplete={backgroundsOnComplete}
+          direction={SyncDirection.Download}
+          onLoadingComplete={complete}
+          overlayMode
+        />
+      </AppMessageContext.Provider>
     );
   });
 }
@@ -230,10 +238,12 @@ it.each(['File', 'Group'] as const)('iOS 取消选目录后可重新保存 %s', 
   const content = { ...imageContent, type };
   await render(content);
   await act(async () => button('clipboard.save').props.onPress());
+  expect(showMessage).toHaveBeenLastCalledWith('history.saveCanceled', 'info');
   expect(pickSaveDirectory).toHaveBeenCalledTimes(1);
   expect(saveContentDataToDirectory).not.toHaveBeenCalled();
   expect(button('clipboard.save').props.disabled).toBe(false);
   await act(async () => button('clipboard.save').props.onPress());
+  expect(showMessage).toHaveBeenLastCalledWith('quickTile.savedToDevice', 'success');
   expect(saveContentDataToDirectory).toHaveBeenCalledWith(
     content,
     directory,
@@ -291,6 +301,7 @@ it.each(['File', 'Group'] as const)('%s 选择目录后无需等待进度即可�
     await saving;
   });
   expect(saveSignal.aborted).toBe(true);
+  expect(showMessage).not.toHaveBeenCalled();
   expect(button('clipboard.save').props.disabled).toBe(false);
   expect(button('common.back').props.disabled).toBe(false);
   expect(complete).not.toHaveBeenCalled();
@@ -348,4 +359,74 @@ it.each(['File', 'Group'] as const)('%s 不显示图片复制操作，保留对�
   expect(Boolean(button('clipboard.open'))).toBe(type === 'File');
   expect(Boolean(button('clipboard.share'))).toBe(type === 'File');
   expect(complete).not.toHaveBeenCalled();
+});
+
+it.each(['ios', 'android'] as const)(
+  '%s 主界面显示相册和目录的保存错误，允许重试',
+  async (platform) => {
+    Platform.OS = platform;
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    jest.mocked(saveToGallery).mockRejectedValueOnce(new Error('photo access denied'));
+    await render(imageContent);
+    await act(async () => button('clipboard.save').props.onPress());
+    expect(showMessage).toHaveBeenLastCalledWith(
+      'quickTile.saveFailed: photo access denied',
+      'error'
+    );
+    await act(async () => button('clipboard.save').props.onPress());
+    expect(showMessage).toHaveBeenLastCalledWith('clipboard.savedToGallery', 'success');
+    await act(async () => root.unmount());
+    jest.mocked(pickSaveDirectory).mockResolvedValueOnce('file:///provider/destination');
+    jest.mocked(saveContentDataToDirectory).mockRejectedValueOnce(new Error('disk full'));
+    await render({ ...imageContent, type: 'File' });
+    await act(async () => button('clipboard.save').props.onPress());
+    expect(showMessage).toHaveBeenLastCalledWith('quickTile.saveFailed: disk full', 'error');
+    expect(button('clipboard.save').props.disabled).toBe(false);
+    expect(ToastAndroid.show).not.toHaveBeenCalled();
+  }
+);
+
+it('Android 独立快捷窗口保存后使用系统提示', async () => {
+  await render(imageContent, false);
+  await act(async () => button('clipboard.save').props.onPress());
+  expect(ToastAndroid.show).toHaveBeenCalledWith('clipboard.savedToGallery', ToastAndroid.SHORT);
+  expect(showMessage).not.toHaveBeenCalled();
+});
+
+it('Android 深链返回其他 App 时只对即将离开的操作使用系统提示', async () => {
+  await render(imageContent, true, true);
+  await act(async () => button('clipboard.save').props.onPress());
+  expect(showMessage).toHaveBeenLastCalledWith('clipboard.savedToGallery', 'success');
+  expect(ToastAndroid.show).not.toHaveBeenCalled();
+  await act(async () => button('quickTile.copyAndReturn').props.onPress());
+  expect(ToastAndroid.show).toHaveBeenCalledWith('quickTile.copied', ToastAndroid.SHORT);
+  expect(complete).toHaveBeenCalledTimes(1);
+});
+
+it('Android 其他 Activity 或原生弹窗获得焦点时回退系统提示，主窗口恢复后使用内置提示', async () => {
+  const announce = jest
+    .spyOn(AccessibilityInfo, 'announceForAccessibility')
+    .mockImplementation(() => {});
+  jest.spyOn(AccessibilityInfo, 'getRecommendedTimeoutMillis').mockResolvedValue(5000);
+  let current!: ReturnType<typeof useAppMessageToast>;
+  function Host() {
+    current = useAppMessageToast();
+    return null;
+  }
+  await act(async () => {
+    root = TestRenderer.create(<Host />);
+  });
+  jest.mocked(isMainWindowFocused).mockReturnValueOnce(false).mockReturnValueOnce(true);
+  await act(async () => current.showMessage('upload'));
+  expect(ToastAndroid.show).toHaveBeenCalledWith('upload', ToastAndroid.SHORT);
+  expect(current.message).toBeNull();
+  await act(async () => current.showMessage('saved', 'success'));
+  expect(current.message).toMatchObject({ text: 'saved', type: 'success', duration: 5000 });
+  const dismissSaved = current.handleMessageShown;
+  jest.mocked(isMainWindowFocused).mockReturnValue(true);
+  await act(async () => current.showMessage('retry', 'error'));
+  await act(async () => dismissSaved());
+  expect(current.message?.text).toBe('retry');
+  expect(announce).toHaveBeenCalledWith('saved');
+  expect(ToastAndroid.show).toHaveBeenCalledTimes(1);
 });

@@ -117,6 +117,12 @@ class NativeUtilModule : Module() {
             currentNetworkObserver.stop()
         }
 
+        Function("isMainWindowFocused") {
+            val activity = appContext.currentActivity ?: return@Function false
+            val launcher = activity.packageManager.getLaunchIntentForPackage(activity.packageName)
+            activity.componentName == launcher?.component && activity.hasWindowFocus()
+        }
+
         Function("moveTaskToBack") {
             appContext.currentActivity?.moveTaskToBack(true) ?: false
             true

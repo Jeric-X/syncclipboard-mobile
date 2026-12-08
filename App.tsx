@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import * as QuickActions from 'expo-quick-actions';
 import { FullWindowOverlay } from 'react-native-screens';
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ThemeProvider } from './src/contexts/ThemeContext';
 import { I18nProvider } from './src/contexts/I18nContext';
 import '@/i18n';
@@ -23,6 +23,12 @@ import { QuickTileLoadingScreen } from './src/screens/QuickTileLoadingScreen';
 import { SyncDirection } from './src/types/sync';
 import { useSettingsStore } from './src/stores';
 import { initLogger } from './src/utils/Logger';
+import { AppMessageContext, MessageToast, useAppMessageToast } from './src/components/MessageToast';
+import {
+  SafeAreaProvider,
+  SafeAreaView,
+  initialWindowMetrics,
+} from 'react-native-safe-area-context';
 import { useTheme } from './src/hooks/useTheme';
 import { setDynamicShortcuts } from 'shortcut';
 import { moveTaskToBack, setExcludeFromRecents } from 'native-util';
@@ -61,6 +67,7 @@ type AppMode = 'checking' | 'home';
 export default function App() {
   const [appMode, setAppMode] = useState<AppMode>('checking');
   // 快速操作覆盖层：始终以 overlay 形式显示，不卸载 AppNavigator/HomeScreen
+  const { message, showMessage, handleMessageShown } = useAppMessageToast();
   const nextShareId = useRef(0);
   const [shareRequest, setShareRequest] = useState<{ data: ShareData; key: number } | null>(null);
   const nextQuickActionId = useRef(0);
@@ -201,35 +208,63 @@ export default function App() {
     }
   }, [quickActionOverlay]);
 
-  const QuickActionLayer = Platform.OS === 'ios' ? FullWindowOverlay : Fragment;
+  const foregroundOverlay = (
+    <>
+      {quickActionOverlay && (
+        <View style={StyleSheet.absoluteFill}>
+          <QuickTileLoadingScreen
+            key={quickActionOverlay.key}
+            direction={quickActionOverlay.direction}
+            onLoadingComplete={closeQuickAction}
+            backgroundsOnComplete={Platform.OS === 'android' && quickActionOverlay.exitAfterSync}
+            overlayMode
+          />
+        </View>
+      )}
+      {message && (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <SafeAreaProvider initialMetrics={initialWindowMetrics} style={styles.messageOverlay}>
+            <SafeAreaView edges={['bottom', 'left', 'right']}>
+              <MessageToast
+                key={message.id}
+                message={message}
+                duration={message.duration}
+                onMessageShown={handleMessageShown}
+              />
+            </SafeAreaView>
+          </SafeAreaProvider>
+        </View>
+      )}
+    </>
+  );
 
   return (
     <GestureHandlerRootView style={styles.container}>
       <ThemeProvider>
         <I18nProvider>
-          <ThemedStatusBar />
-          <HomeNavigation mode={appMode} />
-          {shareRequest && (
-            <View style={StyleSheet.absoluteFill}>
-              <DirectShareReceiveScreen
-                key={shareRequest.key}
-                shareData={shareRequest.data}
-                onComplete={closeSharedContent}
-              />
-            </View>
-          )}
-          {quickActionOverlay && (
-            <QuickActionLayer>
+          <AppMessageContext.Provider value={showMessage}>
+            <ThemedStatusBar />
+            <HomeNavigation mode={appMode} />
+            {shareRequest && (
               <View style={StyleSheet.absoluteFill}>
-                <QuickTileLoadingScreen
-                  key={quickActionOverlay.key}
-                  direction={quickActionOverlay.direction}
-                  onLoadingComplete={closeQuickAction}
-                  overlayMode
+                <DirectShareReceiveScreen
+                  key={shareRequest.key}
+                  shareData={shareRequest.data}
+                  onComplete={closeSharedContent}
                 />
               </View>
-            </QuickActionLayer>
-          )}
+            )}
+            {(quickActionOverlay || message) &&
+              (Platform.OS === 'ios' ? (
+                <FullWindowOverlay
+                  unstable_accessibilityContainerViewIsModal={!!quickActionOverlay}
+                >
+                  {foregroundOverlay}
+                </FullWindowOverlay>
+              ) : (
+                foregroundOverlay
+              ))}
+          </AppMessageContext.Provider>
         </I18nProvider>
       </ThemeProvider>
     </GestureHandlerRootView>
@@ -256,6 +291,10 @@ function ThemedStatusBar() {
 }
 
 const styles = StyleSheet.create({
+  messageOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
   container: {
     flex: 1,
   },
