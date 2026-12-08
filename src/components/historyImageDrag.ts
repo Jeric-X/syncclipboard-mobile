@@ -58,37 +58,3 @@ export function getDismissOffset(
   }
   return Math.max(Math.min(0, start), start + dy);
 }
-
-/** 按删除前各页的屏幕位置，找到仍存在且离视口中心最近的图片。 */
-export function nearestSurvivingPage(
-  before: string[],
-  after: string[],
-  offset: number,
-  width: number,
-  rtl: boolean
-) {
-  'worklet';
-  const center = rtl ? before.length - 1 - offset / width : offset / width;
-  const survivors = new Set(after);
-  let nearest = -1;
-  for (let i = 0; i < before.length; i++) {
-    if (
-      survivors.has(before[i]) &&
-      (nearest < 0 || Math.abs(i - center) < Math.abs(nearest - center))
-    ) {
-      nearest = i;
-    }
-  }
-  return after.indexOf(before[nearest]);
-}
-
-/** 只允许对已停止且已对齐到当前图片的预览执行删除。 */
-export function isPageSettled(
-  offset: number,
-  page: number,
-  owner: string | null,
-  destination: number | null
-) {
-  'worklet';
-  return owner === null && destination === null && Math.abs(offset - page) < 0.5;
-}

@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 // @ts-expect-error React Native 提供了 renderer，但未提供类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
-import { Text, TextInput } from 'react-native';
+import { Alert, Text, TextInput } from 'react-native';
 import { HistoryScreen } from '@/screens/HistoryScreen';
 import { historyService } from '@/services/history/HistoryService';
 import type { HistoryChangeCallback } from '@/storage/HistoryStorage';
@@ -10,7 +10,7 @@ const mockNavigation = { addListener: jest.fn(), setOptions: jest.fn() };
 const mockTranslate = (key: string) => key;
 const mockSubscribeQueue = () => () => {};
 const mockHistory = {
-  items: [],
+  items: [] as { type: string; profileHash: string }[],
   selectedIds: new Set(),
   handleStorageChange: jest.fn(),
   refresh: jest.fn(),
@@ -71,7 +71,7 @@ jest.mock('@expo/vector-icons/Ionicons', () => 'Ionicons');
 jest.mock('expo-document-picker', () => ({}));
 jest.mock('expo-image-picker', () => ({}));
 jest.mock('expo-file-system/legacy', () => ({}));
-jest.mock('@/components/HistoryImageViewer', () => ({}));
+jest.mock('@/components/HistoryImageViewer', () => ({ HistoryImageViewer: 'ImagePreview' }));
 jest.mock('@/components/HistoryImageGrid', () => ({}));
 jest.mock('@/components/HistoryListItem', () => ({}));
 jest.mock('@/components/TransferQueueModal', () => ({ TransferQueueModal: () => null }));
@@ -79,6 +79,7 @@ jest.mock('@/components/MessageToast', () => ({ MessageToast: () => null }));
 jest.mock('@/screens/WordPickerScreen', () => ({}));
 
 beforeEach(() => {
+  mockSettings.config = { needsHistoryReorganize: true };
   jest.clearAllMocks();
   mockConvert.mockReset();
 });
@@ -196,3 +197,47 @@ it.each([true, false])(
     }
   }
 );
+
+it('确认删除后继续预览剩余图片，删除最后一张才关闭', async () => {
+  const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previous = env.IS_REACT_ACT_ENVIRONMENT;
+  env.IS_REACT_ACT_ENVIRONMENT = true;
+  const d = { type: 'Image', profileHash: 'D' };
+  const e = { type: 'Image', profileHash: 'E' };
+  mockHistory.items = [d, e];
+  mockSettings.config.needsHistoryReorganize = false;
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const remove = jest.spyOn(historyService, 'deleteItemWithTransfers').mockResolvedValue();
+  let screen: ReturnType<typeof TestRenderer.create>;
+  try {
+    await act(async () => {
+      screen = TestRenderer.create(<HistoryScreen />);
+    });
+    const tab = screen.root.findByType('TabView');
+    const scene = tab.props.renderScene({ route: tab.props.navigationState.routes[0] });
+    await act(async () =>
+      scene.props.children.props.renderItem({ item: e }).props.onPreviewImage(e)
+    );
+
+    for (const item of [e, d]) {
+      screen.root.findByType('ImagePreview').props.onDelete(item);
+      const confirm = alert.mock.lastCall?.[2]?.find((button) => button.style === 'destructive');
+      expect(confirm).toBeDefined();
+      await act(async () => confirm?.onPress?.());
+      expect(remove).toHaveBeenLastCalledWith(item);
+      mockHistory.items = mockHistory.items.filter((entry) => entry !== item);
+      await act(async () => screen.update(<HistoryScreen />));
+      if (item === e) {
+        expect(screen.root.findByType('ImagePreview').props.images).toEqual([d]);
+      } else {
+        expect(screen.root.findAllByType('ImagePreview')).toHaveLength(0);
+      }
+    }
+  } finally {
+    await act(async () => screen?.unmount());
+    alert.mockRestore();
+    remove.mockRestore();
+    mockHistory.items = [];
+    env.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});

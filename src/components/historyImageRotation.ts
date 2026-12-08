@@ -6,6 +6,17 @@ export function nearestQuarterTurn(current: number, orientation: number): number
   return orientation + 4 * Math.round((current - orientation) / 4);
 }
 
+function rotatedBounds(width: number, height: number, turns: number) {
+  'worklet';
+  if (Number.isInteger(turns)) {
+    return turns % 2 === 0 ? { width, height } : { width: height, height: width };
+  }
+  const angle = ((turns % 4) * Math.PI) / 2;
+  const cos = Math.abs(Math.cos(angle));
+  const sin = Math.abs(Math.sin(angle));
+  return { width: width * cos + height * sin, height: width * sin + height * cos };
+}
+
 /** 按当前角度的包围盒计算等比缩放，同时给平移手势提供屏幕坐标系中的边界。 */
 export function fitRotatedImage(
   imageWidth: number,
@@ -15,11 +26,7 @@ export function fitRotatedImage(
   turns: number
 ) {
   'worklet';
-  const angle = ((turns % 4) * Math.PI) / 2;
-  const cos = Number.isInteger(turns) ? (turns % 2 === 0 ? 1 : 0) : Math.abs(Math.cos(angle));
-  const sin = Number.isInteger(turns) ? 1 - cos : Math.abs(Math.sin(angle));
-  const width = imageWidth * cos + imageHeight * sin;
-  const height = imageWidth * sin + imageHeight * cos;
+  const { width, height } = rotatedBounds(imageWidth, imageHeight, turns);
   const scaleToFit = Math.min(viewportWidth / width, viewportHeight / height);
   const scale = Math.min(1, scaleToFit);
   const fittedWidth = width * scale;
@@ -35,4 +42,19 @@ export function fitRotatedImage(
     scale,
     doubleTapScale,
   };
+}
+
+/** 重力在屏幕平面上的投影决定照片朝向。平放或接近对角线时保留上一次方向。 */
+export function imageQuarterTurn(x: number, y: number, previous: number): number {
+  'worklet';
+  if (Math.hypot(x, y) < 4) {
+    return previous;
+  }
+  if (Math.abs(x) > Math.abs(y) * 1.25) {
+    return x > 0 ? -1 : 1;
+  }
+  if (Math.abs(y) > Math.abs(x) * 1.25) {
+    return y > 0 ? 2 : 0;
+  }
+  return previous;
 }

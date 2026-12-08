@@ -106,9 +106,8 @@ export function HistoryImageGrid({
   const visibleColumns = useSharedValue(initialColumns);
   const gridOpacity = useSharedValue(1);
   const measuredHeight = useSharedValue(0);
-  const snapping = useSharedValue(false);
+  const snapPhase = useSharedValue<'idle' | 'animating' | 'aligning'>('idle');
   const handoff = useSharedValue<{ target: number; from: number } | null>(null);
-  const snapFinished = useSharedValue(false);
   const scrollY = useSharedValue(0);
   const scroll = useAnimatedRef<ScrollView>();
   const count = data.length;
@@ -164,19 +163,16 @@ export function HistoryImageGrid({
     height: layout.value.height,
     opacity: gridOpacity.value,
   }));
-  const snapSettled = useDerivedValue(
-    () => snapFinished.value && visibleColumns.value === Math.ceil(density.value)
-  );
   const onScroll = useAnimatedScrollHandler({
     onScroll: (event) => {
       scrollY.value = event.contentOffset.y;
     },
     onBeginDrag: (event) => {
       scrollY.value = event.contentOffset.y;
-      if (!snapping.value || !anchor.value) {
+      if (snapPhase.value === 'idle' || !anchor.value) {
         return;
       }
-      snapping.value = false;
+      snapPhase.value = 'idle';
       const columns = Math.round(density.value);
       const { targetOffset } = gridLayout(
         columns,
@@ -198,7 +194,6 @@ export function HistoryImageGrid({
         }
       }
       anchor.value = null;
-      snapFinished.value = false;
     },
   });
   // 原生内容尚未增高时先让用户滚动，布局就绪后只校正一次并保留新拖动的位移。
@@ -226,7 +221,7 @@ export function HistoryImageGrid({
   useAnimatedReaction(
     () => ({
       offset: layout.value.targetOffset,
-      finished: snapSettled.value,
+      finished: snapPhase.value === 'aligning' && visibleColumns.value === Math.ceil(density.value),
       measured: measuredHeight.value,
       actual: scrollY.value,
     }),
@@ -238,8 +233,8 @@ export function HistoryImageGrid({
         // 内容高度发生变化时重试，直到原生滚动事件确认已到达目标位置。
         scrollTo(scroll, 0, offset, false);
       } else if (finished) {
+        snapPhase.value = 'idle';
         anchor.value = null;
-        snapFinished.value = false;
       }
     }
   );
@@ -265,9 +260,8 @@ export function HistoryImageGrid({
     .enabled(count > 0)
     .onStart((event) => {
       handoff.value = null;
-      snapping.value = false;
+      snapPhase.value = 'idle';
       cancelAnimation(density);
-      snapFinished.value = false;
       const { columns, size, left, targetOffset } = layout.value;
       const x = Math.max(0, Math.min(columns - 0.0001, (event.focalX - left) / size));
       const y = Math.max(0, ((targetOffset ?? scrollY.value) + event.focalY) / size);
@@ -287,11 +281,11 @@ export function HistoryImageGrid({
     .onFinalize(() => {
       if (anchor.value) {
         const columns = Math.round(density.value);
-        snapping.value = true;
+        snapPhase.value = 'animating';
         scheduleOnRN(onColumnsChange, columns);
         density.value = withTiming(columns, { duration: 130 }, (finished) => {
           if (finished) {
-            snapFinished.value = true;
+            snapPhase.value = 'aligning';
           }
         });
       }

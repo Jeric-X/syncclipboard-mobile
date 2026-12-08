@@ -2,8 +2,6 @@ import {
   getDismissOffset,
   getImageDragTarget,
   getPageDragTravel,
-  nearestSurvivingPage,
-  isPageSettled,
   releaseImagePagingOwner,
 } from '@/components/historyImageDrag';
 
@@ -77,18 +75,3 @@ test.each([
     expect(getPageDragTravel(target, reverse, 10)).toBe(stopped);
   }
 );
-
-test('拖动页消失时按原来的屏幕中心选择剩余图片，支持反向排列', () => {
-  const before = ['a', 'b', 'c', 'd'];
-  const after = ['a', 'c', 'd'];
-  expect(nearestSurvivingPage(before, after, 145, 100, false)).toBe(1);
-  expect(nearestSurvivingPage(before, after, 65, 100, false)).toBe(0);
-  expect(nearestSurvivingPage(before, after, 155, 100, true)).toBe(1);
-});
-
-test('仅允许删除已对齐且没有拖动或翻页动画的当前页', () => {
-  expect(isPageSettled(200, 200, null, null)).toBe(true);
-  expect(isPageSettled(150, 200, null, null)).toBe(false);
-  expect(isPageSettled(200, 200, 'a', null)).toBe(false);
-  expect(isPageSettled(200, 200, null, 300)).toBe(false);
-});

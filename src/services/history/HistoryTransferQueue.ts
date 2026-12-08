@@ -207,14 +207,9 @@ export class HistoryTransferQueue {
       return join(existing);
     }
 
-    // 用户重新提交失败的附件时，用新任务替换原来的重试计时器。
-    for (const [retry, timer] of this.retryTimers) {
-      if (retry.profileId === profileId && retry.type === type) {
-        clearTimeout(timer);
-        this.retryTimers.delete(retry);
-        retry.status = 'cancelled';
-        this.notifyStatusChanged(retry);
-      }
+    for (const retry of this.takeScheduledRetries(profileId, type)) {
+      retry.status = 'cancelled';
+      this.notifyStatusChanged(retry);
     }
     const task = this.createTask(profileId, type, displayName);
     if (immediate) {
@@ -245,13 +240,7 @@ export class HistoryTransferQueue {
    * 取消任务
    */
   cancelTask(profileId: string, type: TransferType): boolean {
-    const retry = Array.from(this.retryTimers.keys()).find(
-      (entry) => entry.profileId === profileId && entry.type === type
-    );
-    if (retry) {
-      clearTimeout(this.retryTimers.get(retry));
-      this.retryTimers.delete(retry);
-    }
+    const [retry] = this.takeScheduledRetries(profileId, type);
     const task = this.findTask(profileId, type) ?? retry;
     if (!task) {
       return false;
@@ -263,9 +252,7 @@ export class HistoryTransferQueue {
     this.notifyStatusChanged(task);
 
     // 从待处理队列移除
-    const pendingIndex = this.pendingTasks.findIndex(
-      (t) => t.profileId === profileId && t.type === type
-    );
+    const pendingIndex = this.pendingTasks.indexOf(task);
     if (pendingIndex >= 0) {
       this.pendingTasks.splice(pendingIndex, 1);
       this.taskCompletionResolvers.get(task)?.reject(abortError());
@@ -466,31 +453,13 @@ export class HistoryTransferQueue {
     console.log(`[HistoryTransferQueue] ProfileId: ${task.profileId}`);
     console.log(`[HistoryTransferQueue] Task created: ${new Date(task.createdTime).toISOString()}`);
 
-    const parsed = parseProfileId(task.profileId);
-    if (!parsed) {
-      console.error(`[HistoryTransferQueue] Invalid profileId format: ${task.profileId}`);
-      throw new Error(`Invalid profileId format: ${task.profileId}`);
-    }
-
-    console.log(
-      `[HistoryTransferQueue] Parsed profileId - type: ${parsed.type}, hash: ${parsed.hash}`
-    );
-
-    const signal = task.abortController.signal;
-    const item = await this.historyStorage.getItem(parsed.hash, signal);
-    if (item?.isDeleted) {
-      throw abortError();
-    }
-    if (!item) {
-      console.error(`[HistoryTransferQueue] Item not found with hash: ${parsed.hash}`);
-      throw new Error(`Item not found: ${parsed.hash}`);
-    }
+    const { hash, item, signal } = await this.loadTransferItem(task);
 
     console.log(`[HistoryTransferQueue] Item type: ${item.type}`);
     console.log(`[HistoryTransferQueue] Item text (fileName): ${item.text}`);
     console.log(`[HistoryTransferQueue] Item isLocalFileReady: ${isLocalFileReady(item)}`);
 
-    const historyDir = getHistoryFileDir(item.type, parsed.hash);
+    const historyDir = getHistoryFileDir(item.type, hash);
     if (!historyDir.exists) {
       historyDir.create();
     }
@@ -530,7 +499,7 @@ export class HistoryTransferQueue {
         ? await calculateFileHash(destinationUri, signal)
         : item.localClipboardHash;
     await this.historyStorage.updateItem(
-      parsed.hash,
+      hash,
       {
         fileUri: destinationUri,
         localClipboardHash,
@@ -560,19 +529,7 @@ export class HistoryTransferQueue {
       throw new HistoryAPINotInitializedError();
     }
 
-    const parsed = parseProfileId(task.profileId);
-    if (!parsed) {
-      throw new Error(`Invalid profileId format: ${task.profileId}`);
-    }
-
-    const signal = task.abortController.signal;
-    const item = await this.historyStorage.getItem(parsed.hash, signal);
-    if (item?.isDeleted) {
-      throw abortError();
-    }
-    if (!item) {
-      throw new Error(`Item not found: ${parsed.hash}`);
-    }
+    const { hash, item, signal } = await this.loadTransferItem(task);
 
     // 先检查服务器上是否已存在该记录
     try {
@@ -585,7 +542,7 @@ export class HistoryTransferQueue {
       } else {
         // 服务器已存在且未删除，直接标记为成功
         await this.historyStorage.updateItem(
-          parsed.hash,
+          hash,
           {
             version: existingRecord.version,
             lastModified: existingRecord.lastModified
@@ -640,19 +597,40 @@ export class HistoryTransferQueue {
     if (signal.aborted) {
       throw abortError();
     }
-    await this.historyStorage.updateSyncStatus(
-      parsed.hash,
-      HistorySyncStatus.Synced,
-      undefined,
-      signal
-    );
+    await this.historyStorage.updateSyncStatus(hash, HistorySyncStatus.Synced, undefined, signal);
 
     return historyItemToContent(item);
   }
 
-  /**
-   * 查找任务
-   */
+  private async loadTransferItem(task: TransferTask) {
+    const parsed = parseProfileId(task.profileId);
+    if (!parsed) {
+      throw new Error(`Invalid profileId format: ${task.profileId}`);
+    }
+    const { hash } = parsed;
+    const { signal } = task.abortController;
+    const item = await this.historyStorage.getItem(hash, signal);
+    if (!item) {
+      throw new Error(`Item not found: ${hash}`);
+    }
+    if (item.isDeleted) {
+      throw abortError();
+    }
+    return { hash, item, signal };
+  }
+
+  private takeScheduledRetries(profileId: string, type: TransferType): TransferTask[] {
+    const removed: TransferTask[] = [];
+    for (const [task, timer] of this.retryTimers) {
+      if (task.profileId === profileId && task.type === type) {
+        clearTimeout(timer);
+        this.retryTimers.delete(task);
+        removed.push(task);
+      }
+    }
+    return removed;
+  }
+
   private findTask(profileId: string, type: TransferType): TransferTask | undefined {
     const key = this.getTaskKey(profileId, type);
     const activeTask = this.activeTasks.get(key);

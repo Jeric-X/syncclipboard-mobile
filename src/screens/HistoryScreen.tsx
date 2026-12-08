@@ -55,11 +55,7 @@ import { isHistorySyncEnabled } from '@/utils/config';
 import { updateScopedSelection } from '@/utils/historySelection';
 import { historyService } from '@/services/history/HistoryService';
 import { getHistorySyncService } from '@/services/history/HistorySyncService';
-import {
-  getHistoryTransferQueue,
-  type TransferType,
-} from '@/services/history/HistoryTransferQueue';
-import { getProfileId } from '@/utils/clipboard/profileId';
+import type { TransferType } from '@/services/history/HistoryTransferQueue';
 import { File } from 'expo-file-system';
 
 export function HistoryScreen() {
@@ -908,11 +904,7 @@ export function HistoryScreen() {
   const handlePreviewDelete = (item: HistoryItem) => {
     confirmDelete(1, async () => {
       try {
-        await getHistoryTransferQueue().cancelProfileTransfers(
-          getProfileId(item.type, item.profileHash)
-        );
-        await historyService.softDeleteItem(item.profileHash);
-        setGallery((current) => (current === gallery ? null : current));
+        await historyService.deleteItemWithTransfers(item);
       } catch {
         showMessage(t('common.operationFailed'), 'error');
       }
