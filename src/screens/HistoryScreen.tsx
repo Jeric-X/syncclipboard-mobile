@@ -15,12 +15,15 @@ import {
   Animated,
   Easing,
   ActivityIndicator,
+  AccessibilityInfo,
+  Platform,
   useWindowDimensions,
   BackHandler,
 } from 'react-native';
 import { Check, RefreshCw, List } from 'react-native-feather';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { FlashList } from '@shopify/flash-list';
+import type { BottomTabNavigationOptions } from '@react-navigation/bottom-tabs';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
 import { pickClipboardImage } from '@/screens/pickClipboardImage';
@@ -111,6 +114,14 @@ export function HistoryScreen() {
   const { message, showMessage, clearMessage } = useMessageStore();
   const { setError } = useErrorStore();
   const isDebugMode = config?.debugMode ?? false;
+  const queueButton = useRef<View>(null);
+  const historyHeading = useRef<Text>(null);
+  const restoreQueueFocus = useCallback(() => {
+    const target = queueButton.current ?? historyHeading.current;
+    if (target && navigation.isFocused()) {
+      AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
+    }
+  }, [navigation]);
   const [showTransferQueue, setShowTransferQueue] = useState(false);
   const [importingFile, setImportingFile] = useState(false);
   const [isReorganizing, setIsReorganizing] = useState(false);
@@ -1236,9 +1247,28 @@ export function HistoryScreen() {
     handleClearAll,
   ]);
 
+  const renderHistoryTitle = useCallback<
+    Exclude<BottomTabNavigationOptions['headerTitle'], string | undefined>
+  >(
+    ({ children, tintColor, style, ...props }) => (
+      <Animated.Text
+        {...props}
+        ref={historyHeading}
+        role="heading"
+        aria-level={1}
+        numberOfLines={1}
+        style={[styles.headerTitle, { color: tintColor }, style]}
+      >
+        {children}
+      </Animated.Text>
+    ),
+    []
+  );
+
   // 设置标题栏菜单按钮
   useLayoutEffect(() => {
     navigation.setOptions({
+      headerTitle: renderHistoryTitle,
       headerShadowVisible: false,
       headerStyle: {
         backgroundColor: theme.colors.surface,
@@ -1251,6 +1281,10 @@ export function HistoryScreen() {
           <View style={styles.headerRightContainer}>
             {hasTasks && (
               <TouchableOpacity
+                ref={queueButton}
+                accessibilityRole="button"
+                accessibilityLabel={t('transfer.title')}
+                accessibilityValue={{ text: String(activeCount + pendingCount) }}
                 style={styles.queueButton}
                 onPress={() => setShowTransferQueue(true)}
                 hitSlop={{ top: 10, right: 5, bottom: 10, left: 5 }}
@@ -1286,6 +1320,8 @@ export function HistoryScreen() {
     activeCount,
     pendingCount,
     isReorganizing,
+    renderHistoryTitle,
+    t,
   ]);
 
   if (isReorganizing) {
@@ -1427,7 +1463,11 @@ export function HistoryScreen() {
       )}
 
       {/* 传输队列弹窗 */}
-      <TransferQueueModal visible={showTransferQueue} onClose={() => setShowTransferQueue(false)} />
+      <TransferQueueModal
+        visible={showTransferQueue}
+        onClose={() => setShowTransferQueue(false)}
+        onRestoreAccessibilityFocus={restoreQueueFocus}
+      />
 
       {/* 消息提示 */}
       {gallery ? (
@@ -1484,6 +1524,10 @@ const styles = StyleSheet.create({
   reorganizingText: {
     marginTop: 16,
     fontSize: 16,
+  },
+  headerTitle: {
+    fontSize: Platform.OS === 'ios' ? 17 : 20,
+    fontFamily: Platform.OS === 'ios' ? 'System' : 'sans-serif-medium',
   },
   headerRightContainer: {
     flexDirection: 'row',

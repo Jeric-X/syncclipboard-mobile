@@ -211,7 +211,7 @@ export default function App() {
       <ThemeProvider>
         <I18nProvider>
           <ThemedStatusBar />
-          <HomeNavigation mode={appMode} />
+          <HomeNavigation mode={appMode} covered={!!shareRequest || !!quickActionOverlay} />
           {shareRequest && (
             <View style={StyleSheet.absoluteFill}>
               <DirectShareReceiveScreen
@@ -237,10 +237,10 @@ export default function App() {
   );
 }
 
-function HomeNavigation({ mode }: { mode: AppMode }) {
+function HomeNavigation({ mode, covered }: { mode: AppMode; covered: boolean }) {
   const recovering = useForegroundRecovery(Boolean);
   return mode === 'checking' || recovering ? null : (
-    <ImagePreviewHost>
+    <ImagePreviewHost covered={covered}>
       <AppNavigator />
     </ImagePreviewHost>
   );
