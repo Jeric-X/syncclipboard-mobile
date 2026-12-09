@@ -69,12 +69,12 @@ it('等待面板布局后入场，连点两个选项只在退场结束后提交�
     .findAllByType(Animated.View)
     .find((node: { props: { pointerEvents?: string } }) => node.props.pointerEvents === 'none');
   const shade = StyleSheet.flatten(backdrop.props.style);
-  expect(shade).toMatchObject(StyleSheet.absoluteFillObject);
+  expect(shade).toMatchObject(StyleSheet.absoluteFill);
   expect(shade.transform).toBeUndefined();
   const progress = timing.mock.calls[0][0] as Animated.Value;
   const [{ translateY }] = StyleSheet.flatten(sheet().props.style).transform;
   for (const fraction of [1, 0.5, 0]) {
-    progress.setValue(fraction);
+    act(() => progress.setValue(fraction));
     expect(translateY.__getValue()).toBe(240 * fraction);
     expect(shade.opacity.__getValue()).toBe(1 - fraction);
   }
