@@ -10,6 +10,9 @@ interface Layer {
   children: React.ReactNode;
 }
 
+/** 导航内容被快捷卡片等上层界面覆盖时，编辑页暂停接收输入。 */
+export const NavigationCoveredContext = createContext(false);
+
 const NavigationOverlayContext = createContext<React.Dispatch<
   React.SetStateAction<Layer | null>
 > | null>(null);
@@ -78,7 +81,9 @@ export function NavigationOverlayHost({
           accessibilityElementsHidden={navigationHidden}
           importantForAccessibility={navigationHidden ? 'no-hide-descendants' : 'auto'}
         >
-          {children}
+          <NavigationCoveredContext.Provider value={covered}>
+            {children}
+          </NavigationCoveredContext.Provider>
         </View>
         {layer && (
           <View

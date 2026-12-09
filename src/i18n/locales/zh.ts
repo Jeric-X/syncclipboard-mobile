@@ -539,6 +539,7 @@ const zh = {
   },
 
   server: {
+    keepEditing: '继续编辑',
     addTitle: '添加服务器',
     editTitle: '编辑服务器',
     typeSection: '服务器类型',
