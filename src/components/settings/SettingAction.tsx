@@ -4,13 +4,16 @@
  */
 
 import React from 'react';
-import { TouchableOpacity, Text, StyleSheet, ActivityIndicator } from 'react-native';
+import { TouchableOpacity, type View, Text, StyleSheet, ActivityIndicator } from 'react-native';
 import { useTheme } from '@/hooks/useTheme';
 import { SettingItem, SettingItemProps } from './SettingItem';
 
 export interface SettingActionProps extends Omit<SettingItemProps, 'children'> {
   /** 按钮文字 */
   buttonText: string;
+
+  /** 用于操作结束后将读屏焦点还给按钮 */
+  buttonRef?: React.Ref<View>;
 
   /** 按钮点击回调 */
   onPress: () => void;
@@ -24,6 +27,7 @@ export interface SettingActionProps extends Omit<SettingItemProps, 'children'> {
 
 export const SettingAction: React.FC<SettingActionProps> = ({
   buttonText,
+  buttonRef,
   onPress,
   buttonStyle = 'primary',
   loading = false,
@@ -61,6 +65,7 @@ export const SettingAction: React.FC<SettingActionProps> = ({
   return (
     <SettingItem disabled={disabled} {...rest}>
       <TouchableOpacity
+        ref={buttonRef}
         style={[
           styles.button,
           {

@@ -1,3 +1,4 @@
+import { NavigationOverlay } from '@/components/NavigationOverlay';
 import {
   SettingAction,
   SettingDropdown,
@@ -14,13 +15,18 @@ import { MAX_STATISTICS_RECORDS, useStatisticsStore } from '@/stores/statisticsS
 import { extractVerificationCode } from '@/tasks/SmsUploadTask';
 import { saveLogsToFile, setLogLevel as setLoggerLogLevel, type LogLevel } from '@/utils';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  AccessibilityInfo,
   Alert,
+  Animated,
   FlatList,
+  Keyboard,
+  KeyboardAvoidingView,
   Modal,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -54,10 +60,6 @@ export const LogsAndDebugSettings = ({ showMessage }: SettingsModuleProps) => {
   const [localDebugUpdateCheckNoLimit, setLocalDebugUpdateCheckNoLimit] = useState(
     config?.debugUpdateCheckNoLimit ?? false
   );
-
-  const [showSmsTestModal, setShowSmsTestModal] = useState(false);
-
-  const [smsTestInput, setSmsTestInput] = useState('');
 
   const [showStatsModal, setShowStatsModal] = useState(false);
 
@@ -128,16 +130,6 @@ export const LogsAndDebugSettings = ({ showMessage }: SettingsModuleProps) => {
     } catch (error: unknown) {
       setLocalDebugUpdateCheckNoLimit(!enabled);
       showMessage(error instanceof Error ? error.message : t('common.setFailed'), 'error');
-    }
-  };
-
-  // 测试验证码短信提取
-  const handleTestSmsCode = () => {
-    const code = extractVerificationCode(smsTestInput);
-    if (code) {
-      Alert.alert(t('settings.smsExtractSuccess'), t('settings.smsExtractCode', { code }));
-    } else {
-      Alert.alert(t('settings.smsExtractFailed'), t('settings.smsExtractFailedMessage'));
     }
   };
 
@@ -267,16 +259,7 @@ export const LogsAndDebugSettings = ({ showMessage }: SettingsModuleProps) => {
           />
         )}
 
-        {localDebugModeEnabled && (
-          <SettingAction
-            label={t('settings.debugSmsTest')}
-            buttonText={t('common.test')}
-            onPress={() => {
-              setSmsTestInput('');
-              setShowSmsTestModal(true);
-            }}
-          />
-        )}
+        {localDebugModeEnabled && Platform.OS === 'android' && <SmsTestSetting />}
 
         {localDebugModeEnabled && (
           <SettingSwitch
@@ -297,61 +280,14 @@ export const LogsAndDebugSettings = ({ showMessage }: SettingsModuleProps) => {
       </SettingsSection>
 
       <Modal
-        visible={showSmsTestModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowSmsTestModal(false)}
-      >
-        <View style={[styles.smsTestModalOverlay, { backgroundColor: theme.colors.overlay }]}>
-          <View style={[styles.smsTestModalContent, { backgroundColor: theme.colors.surface }]}>
-            <Text style={[styles.smsTestModalTitle, { color: theme.colors.text }]}>
-              {t('settings.smsTestTitle')}
-            </Text>
-            <TextInput
-              style={[
-                styles.smsTestModalInput,
-                {
-                  color: theme.colors.text,
-                  borderColor: theme.colors.divider,
-                  backgroundColor: theme.colors.background,
-                },
-              ]}
-              placeholder={t('settings.smsTestInputPlaceholder')}
-              placeholderTextColor={theme.colors.textTertiary}
-              value={smsTestInput}
-              onChangeText={setSmsTestInput}
-              multiline
-              numberOfLines={4}
-              textAlignVertical="top"
-            />
-            <View style={styles.smsTestModalButtons}>
-              <TouchableOpacity
-                style={[styles.smsTestModalButton, { backgroundColor: theme.colors.divider }]}
-                onPress={() => setShowSmsTestModal(false)}
-              >
-                <Text style={[styles.smsTestModalButtonText, { color: theme.colors.text }]}>
-                  {t('common.cancel')}
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.smsTestModalButton, { backgroundColor: theme.colors.primary }]}
-                onPress={handleTestSmsCode}
-              >
-                <Text style={[styles.smsTestModalButtonText, { color: theme.colors.white }]}>
-                  {t('common.test')}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
-      <Modal
         visible={showStatsModal}
         transparent
         animationType="fade"
         onRequestClose={() => setShowStatsModal(false)}
       >
-        <View style={[styles.smsTestModalOverlay, { backgroundColor: theme.colors.overlay }]}>
+        <View
+          style={[styles.fill, styles.dialogContainer, { backgroundColor: theme.colors.overlay }]}
+        >
           <View
             style={[
               styles.smsTestModalContent,
@@ -418,9 +354,159 @@ export const LogsAndDebugSettings = ({ showMessage }: SettingsModuleProps) => {
   );
 };
 
+function SmsTestSetting() {
+  const { t } = useTranslation();
+  const { theme } = useTheme();
+  const [phase, setPhase] = useState<'closed' | 'open' | 'closing'>('closed');
+  const [smsTestInput, setSmsTestInput] = useState('');
+  const trigger = useRef<View>(null);
+  const input = useRef<TextInput>(null);
+  const blurInput = useCallback(() => input.current?.blur(), []);
+  const opacity = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (phase === 'closed') {
+      return;
+    }
+    let current = true;
+    let animation: Animated.CompositeAnimation | undefined;
+    const target = phase === 'open' ? 1 : 0;
+    const complete = () => {
+      if (!current) {
+        return;
+      }
+      // 被中断的退场动画也应释放浮层。
+      opacity.setValue(target);
+      if (phase === 'closing') {
+        setPhase('closed');
+      }
+    };
+    const transition = (reduceMotion: boolean) => {
+      if (!current) {
+        return;
+      }
+      if (reduceMotion) {
+        complete();
+        return;
+      }
+      animation = Animated.timing(opacity, {
+        toValue: target,
+        duration: 200,
+        useNativeDriver: true,
+      });
+      animation.start(complete);
+    };
+    void AccessibilityInfo.isReduceMotionEnabled().then(transition, () => transition(false));
+    return () => {
+      current = false;
+      animation?.stop();
+    };
+  }, [opacity, phase]);
+
+  const close = () => {
+    Keyboard.dismiss();
+    setPhase('closing');
+  };
+
+  // 测试验证码短信提取
+  const handleTestSmsCode = () => {
+    const code = extractVerificationCode(smsTestInput);
+    if (code) {
+      Alert.alert(t('settings.smsExtractSuccess'), t('settings.smsExtractCode', { code }));
+    } else {
+      Alert.alert(t('settings.smsExtractFailed'), t('settings.smsExtractFailedMessage'));
+    }
+  };
+
+  return (
+    <>
+      <SettingAction
+        buttonRef={trigger}
+        label={t('settings.debugSmsTest')}
+        buttonText={t('common.test')}
+        onPress={() => {
+          setSmsTestInput('');
+          setPhase('open');
+        }}
+      />
+      {phase !== 'closed' && (
+        <NavigationOverlay
+          onCovered={blurInput}
+          onRequestClose={close}
+          onRestoreAccessibilityFocus={() => {
+            if (trigger.current) {
+              AccessibilityInfo.sendAccessibilityEvent(trigger.current, 'focus');
+            }
+          }}
+        >
+          <Animated.View
+            style={[styles.fill, { backgroundColor: theme.colors.overlay, opacity }]}
+            pointerEvents={phase === 'open' ? 'auto' : 'none'}
+            importantForAccessibility={phase === 'open' ? 'auto' : 'no-hide-descendants'}
+          >
+            <KeyboardAvoidingView style={styles.fill} behavior="height">
+              <ScrollView
+                contentContainerStyle={[styles.smsTestScrollContent, styles.dialogContainer]}
+                keyboardShouldPersistTaps="handled"
+              >
+                <View
+                  style={[styles.smsTestModalContent, { backgroundColor: theme.colors.surface }]}
+                >
+                  <Text style={[styles.smsTestModalTitle, { color: theme.colors.text }]}>
+                    {t('settings.smsTestTitle')}
+                  </Text>
+                  <TextInput
+                    ref={input}
+                    style={[
+                      styles.smsTestModalInput,
+                      {
+                        color: theme.colors.text,
+                        borderColor: theme.colors.divider,
+                        backgroundColor: theme.colors.background,
+                      },
+                    ]}
+                    placeholder={t('settings.smsTestInputPlaceholder')}
+                    placeholderTextColor={theme.colors.textTertiary}
+                    value={smsTestInput}
+                    onChangeText={setSmsTestInput}
+                    multiline
+                    numberOfLines={4}
+                    textAlignVertical="top"
+                  />
+                  <View style={styles.smsTestModalButtons}>
+                    <TouchableOpacity
+                      style={[styles.smsTestModalButton, { backgroundColor: theme.colors.divider }]}
+                      accessibilityRole="button"
+                      onPress={close}
+                    >
+                      <Text style={[styles.smsTestModalButtonText, { color: theme.colors.text }]}>
+                        {t('common.cancel')}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.smsTestModalButton, { backgroundColor: theme.colors.primary }]}
+                      accessibilityRole="button"
+                      onPress={handleTestSmsCode}
+                    >
+                      <Text style={[styles.smsTestModalButtonText, { color: theme.colors.white }]}>
+                        {t('common.test')}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              </ScrollView>
+            </KeyboardAvoidingView>
+          </Animated.View>
+        </NavigationOverlay>
+      )}
+    </>
+  );
+}
+
 const styles = StyleSheet.create({
-  smsTestModalOverlay: {
-    flex: 1,
+  fill: { flex: 1 },
+  smsTestScrollContent: { flexGrow: 1 },
+  dialogContainer: {
     justifyContent: 'center',
     alignItems: 'center',
     padding: 24,

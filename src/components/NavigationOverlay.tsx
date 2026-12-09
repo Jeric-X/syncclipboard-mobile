@@ -7,6 +7,7 @@ interface Layer {
   onRestoreAccessibilityFocus?: () => void;
   onRequestClose: () => void;
   onDismiss?: () => void;
+  onCovered?: () => void;
   children: React.ReactNode;
 }
 
@@ -31,6 +32,12 @@ export function NavigationOverlayHost({
       previous.onDismiss?.();
     }
   }, [layer]);
+  const onCovered = layer?.onCovered;
+  useLayoutEffect(() => {
+    if (covered) {
+      onCovered?.();
+    }
+  }, [covered, onCovered]);
   const pendingFocus = useRef<Layer['onRestoreAccessibilityFocus']>(undefined);
   useLayoutEffect(() => {
     if (layer) {
