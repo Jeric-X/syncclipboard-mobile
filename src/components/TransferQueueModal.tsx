@@ -217,76 +217,42 @@ export const TransferQueueModal: React.FC<TransferQueueModalProps> = ({
       visible={visible}
       onRequestClose={onClose}
       onRestoreAccessibilityFocus={onRestoreAccessibilityFocus}
-      backdropColor={theme.colors.backdrop}
+      title={t('transfer.title')}
     >
-      <View style={[styles.modalContainer, { backgroundColor: theme.colors.surface }]}>
-        <View style={[styles.header, { borderBottomColor: theme.colors.border }]}>
-          <Text style={[styles.title, { color: theme.colors.text }]}>{t('transfer.title')}</Text>
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel={t('common.close')}
-            onPress={onClose}
-            style={styles.closeButton}
-          >
-            <X width={24} height={24} color={theme.colors.text} />
-          </TouchableOpacity>
+      <View style={styles.statsRow}>
+        <View style={styles.statItem}>
+          <Text style={[styles.statNumber, { color: theme.colors.primary }]}>{activeCount}</Text>
+          <Text style={[styles.statLabel, { color: theme.colors.textSecondary }]}>
+            {t('transfer.activeLabel')}
+          </Text>
         </View>
-
-        <View style={styles.statsRow}>
-          <View style={styles.statItem}>
-            <Text style={[styles.statNumber, { color: theme.colors.primary }]}>{activeCount}</Text>
-            <Text style={[styles.statLabel, { color: theme.colors.textSecondary }]}>
-              {t('transfer.activeLabel')}
-            </Text>
-          </View>
-          <View style={styles.statItem}>
-            <Text style={[styles.statNumber, { color: theme.colors.text }]}>{pendingCount}</Text>
-            <Text style={[styles.statLabel, { color: theme.colors.textSecondary }]}>
-              {t('transfer.pendingLabel')}
-            </Text>
-          </View>
+        <View style={styles.statItem}>
+          <Text style={[styles.statNumber, { color: theme.colors.text }]}>{pendingCount}</Text>
+          <Text style={[styles.statLabel, { color: theme.colors.textSecondary }]}>
+            {t('transfer.pendingLabel')}
+          </Text>
         </View>
-
-        {tasks.length === 0 ? (
-          <View style={styles.emptyContainer}>
-            <Text style={[styles.emptyText, { color: theme.colors.textSecondary }]}>
-              {t('transfer.empty')}
-            </Text>
-          </View>
-        ) : (
-          <FlatList
-            data={sortedTasks}
-            renderItem={renderTask}
-            keyExtractor={(item) => `${item.type}-${item.profileId}`}
-            contentContainerStyle={styles.listContent}
-          />
-        )}
       </View>
+
+      {tasks.length === 0 ? (
+        <View style={styles.emptyContainer}>
+          <Text style={[styles.emptyText, { color: theme.colors.textSecondary }]}>
+            {t('transfer.empty')}
+          </Text>
+        </View>
+      ) : (
+        <FlatList
+          data={sortedTasks}
+          renderItem={renderTask}
+          keyExtractor={(item) => `${item.type}-${item.profileId}`}
+          contentContainerStyle={styles.listContent}
+        />
+      )}
     </BottomSheetOverlay>
   );
 };
 
 const styles = StyleSheet.create({
-  modalContainer: {
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    maxHeight: '70%',
-    minHeight: '40%',
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 16,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  title: {
-    fontSize: 18,
-    fontWeight: '600',
-  },
-  closeButton: {
-    padding: 4,
-  },
   statsRow: {
     flexDirection: 'row',
     justifyContent: 'center',
@@ -306,7 +272,7 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingHorizontal: 16,
-    paddingBottom: 32,
+    paddingBottom: 4,
   },
   taskItem: {
     borderRadius: 8,
@@ -382,7 +348,6 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   emptyContainer: {
-    flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
     paddingVertical: 40,
