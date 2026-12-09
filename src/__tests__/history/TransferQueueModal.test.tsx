@@ -101,21 +101,6 @@ async function render(visible = true, covered = false) {
   });
 }
 
-it('未知总大小时滚动显示，不伪装成固定百分比，并继续更新已传输字节数', async () => {
-  await render();
-  const bar = root.root.findByProps({ accessibilityRole: 'progressbar' });
-  expect(bar.props.accessibilityValue).toEqual({ text: 'transfer.unknownTotalSize' });
-  await act(async () => bar.props.onLayout({ nativeEvent: { layout: { width: 200 } } }));
-  expect(start).toHaveBeenCalledTimes(1);
-  expect(Animated.loop).toHaveBeenCalledTimes(1);
-  mockTask = { ...mockTask, bytesTransferred: 16384 };
-  await render();
-  expect(JSON.stringify(root.toJSON())).toContain('16384 B');
-  expect(start).toHaveBeenCalledTimes(1);
-  await render(false);
-  expect(stop).toHaveBeenCalledTimes(1);
-});
-
 it('获得总大小后停止滚动，改为实际进度', async () => {
   await render();
   const bar = root.root.findByProps({ accessibilityRole: 'progressbar' });

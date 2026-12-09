@@ -21,7 +21,8 @@
     "plugin:build": "cd plugins && tsc -p tsconfig.json",
     "test": "jest",
     "test:watch": "jest --watch",
-    "test:coverage": "jest --coverage"
+    "test:coverage": "jest --coverage",
+    "postinstall": "patch-package --error-on-fail"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.1.1",
@@ -42,6 +43,7 @@
     "expo-crypto": "~55.0.9",
     "expo-document-picker": "~55.0.8",
     "expo-file-system": "~55.0.10",
+    "expo-image": "55.0.11",
     "expo-image-picker": "~55.0.11",
     "expo-intent-launcher": "~55.0.8",
     "expo-localization": "~55.0.15",
@@ -54,6 +56,7 @@
     "expo-system-ui": "~55.0.9",
     "i18next": "^26.2.0",
     "js-sha256": "^0.11.1",
+    "patch-package": "^8.0.1",
     "react": "19.2.0",
     "react-i18next": "^17.0.8",
     "react-native": "0.83.2",

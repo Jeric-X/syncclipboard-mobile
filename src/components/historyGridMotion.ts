@@ -316,3 +316,25 @@ export function gridTapIndex(
   const localY = contentY - row * size;
   return Math.min(localX, localY, size - localX, size - localY) >= 2 ? index : -1;
 }
+
+/** 普通滚动按一小批完整行补图，给视口前后的缩略图预留解码时间。 */
+export function scrollThumbnailWindow(
+  top: number,
+  height: number,
+  size: number,
+  columns: number,
+  count: number,
+  lead: number
+) {
+  'worklet';
+  const bias = Math.max(-height, Math.min(height, lead));
+  const before = 2 * height - bias;
+  const after = 2 * height + bias;
+  const batchRows = Math.max(1, Math.ceil(height / size / 4));
+  const batchHeight = size * batchRows;
+  const batchItems = columns * batchRows;
+  return {
+    start: Math.min(count, Math.max(0, Math.floor((top - before) / batchHeight) * batchItems)),
+    end: Math.min(count, Math.ceil((top + height + after) / batchHeight) * batchItems),
+  };
+}

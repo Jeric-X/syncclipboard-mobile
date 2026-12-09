@@ -1,0 +1,100 @@
+diff --git a/node_modules/expo-image/ios/ImageView.swift b/node_modules/expo-image/ios/ImageView.swift
+--- a/node_modules/expo-image/ios/ImageView.swift
++++ b/node_modules/expo-image/ios/ImageView.swift
+@@ -43,6 +43,13 @@
+    */
+   var sourceImage: UIImage?
+ 
++  private static let localImageSizes: NSCache<NSURL, NSValue> = {
++    let cache = NSCache<NSURL, NSValue>()
++    cache.countLimit = 512
++    return cache
++  }()
++  private var sizeLookup: Task<Void, Never>?
++
+   var pendingOperation: SDWebImageCombinedOperation?
+ 
+   var contentFit: ContentFit = .cover
+@@ -145,7 +152,7 @@
+ 
+   // MARK: - Implementation
+ 
+-  func reload(force: Bool = false) {
++  func reload(force: Bool = false, localSize: CGSize? = nil) {
+     if lockResource && !force {
+       return
+     }
+@@ -177,10 +184,27 @@
+     let shouldEarlyResize = imageTintColor != nil || enforceEarlyResizing || source.isPhotoLibraryAsset
+     if shouldEarlyResize {
+       context[.imagePreserveAspectRatio] = true
+-      context[.imageThumbnailPixelSize] = CGSize(
+-        width: sdImageView.bounds.size.width * screenScale,
+-        height: sdImageView.bounds.size.height * screenScale
+-      )
++      var target = sdImageView.bounds.size * screenScale
++      if enforceEarlyResizing, contentFit == .cover, let url = source.uri, url.isFileURL {
++        guard target.width > 0, target.height > 0 else { return }
++        if let size = localSize ?? Self.localImageSizes.object(forKey: url as NSURL)?.cgSizeValue {
++          target = coverThumbnailLimit(source: size, target: target)
++        } else {
++          sizeLookup = Task.detached(priority: .userInitiated) { [weak self] in
++            guard !Task.isCancelled else { return }
++            let size = localImagePixelSize(url)
++            await MainActor.run { [weak self] in
++              guard !Task.isCancelled, let self, self.bestSource?.uri == url else { return }
++              if let size {
++                Self.localImageSizes.setObject(NSValue(cgSize: size), forKey: url as NSURL)
++              }
++              self.reload(force: force, localSize: size ?? .zero)
++            }
++          }
++          return
++        }
++      }
++      context[.imageThumbnailPixelSize] = target
+     }
+ 
+     // Some loaders (e.g. PhotoLibraryAssetLoader) may need to know the screen scale.
+@@ -734,6 +758,8 @@
+   }
+ 
+   func cancelPendingOperation() {
++    sizeLookup?.cancel()
++    sizeLookup = nil
+     pendingOperation?.cancel()
+     pendingOperation = nil
+   }
+diff --git a/node_modules/expo-image/ios/Utils/ImageUtils.swift b/node_modules/expo-image/ios/Utils/ImageUtils.swift
+--- a/node_modules/expo-image/ios/Utils/ImageUtils.swift
++++ b/node_modules/expo-image/ios/Utils/ImageUtils.swift
+@@ -1,5 +1,6 @@
+ // Copyright 2022-present 650 Industries. All rights reserved.
+ 
++import ImageIO
+ internal import SDWebImage
+ import ExpoModulesCore
+ 
+@@ -273,3 +274,22 @@
+     return results.compactMap { $0 }
+   }
+ }
++
++// Read only the local file header. ImageIO applies EXIF orientation when decoding a thumbnail.
++func localImagePixelSize(_ url: URL) -> CGSize? {
++  guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
++        let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
++        let width = info[kCGImagePropertyPixelWidth] as? CGFloat,
++        let height = info[kCGImagePropertyPixelHeight] as? CGFloat,
++        width > 0, height > 0 else { return nil }
++  let orientation = info[kCGImagePropertyOrientation] as? Int ?? 1
++  return (5...8).contains(orientation) ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
++}
++
++func coverThumbnailLimit(source: CGSize, target: CGSize) -> CGSize {
++  guard source.width > 0, source.height > 0 else { return target }
++  let scale = min(1, max(target.width / source.width, target.height / source.height))
++  // A square limit on the longest edge works for both raw and EXIF-rotated pixels.
++  let edge = ceil(max(source.width, source.height) * scale)
++  return CGSize(width: edge, height: edge)
++}
