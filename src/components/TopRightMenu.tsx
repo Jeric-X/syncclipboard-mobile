@@ -5,8 +5,9 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
   AppState,
-  Modal,
+  I18nManager,
   Platform,
   Pressable,
   ScrollView,
@@ -15,9 +16,11 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
 import { useTranslation } from 'react-i18next';
 import { MoreVertical, ChevronRight } from 'react-native-feather';
 import { useTheme } from '@/hooks/useTheme';
+import { NavigationOverlay } from './NavigationOverlay';
 
 export interface MenuItemConfig {
   label: string;
@@ -38,41 +41,92 @@ export const TopRightMenu: React.FC<TopRightMenuProps> = ({ items, onClose }) =>
   const { theme } = useTheme();
   const { t } = useTranslation();
   const menuButtonRef = useRef<React.ComponentRef<typeof TouchableOpacity>>(null);
+  const navigation = useNavigation();
+  const containerRef = useRef<View>(null);
+  const openRef = useRef(false);
   const afterDismiss = useRef<(() => void) | undefined>(undefined);
   const [visible, setVisible] = useState(false);
-  const [top, setTop] = useState(60);
+  const [position, setPosition] = useState<{ paddingTop: number; paddingEnd: number } | null>(null);
   const [submenuIndex, setSubmenuIndex] = useState<number | null>(null);
   const visibleItems = (submenuIndex === null ? undefined : items[submenuIndex]?.submenu) ?? items;
 
   const open = () => {
-    menuButtonRef.current?.measure((_x, _y, _width, height, _pageX, pageY) => {
-      setTop(pageY + height + 4);
-      setVisible(true);
-    });
+    openRef.current = true;
+    setVisible(true);
   };
 
-  const close = useCallback(() => {
-    setVisible(false);
-    setSubmenuIndex(null);
-    onClose?.();
-  }, [onClose]);
+  const dismiss = useCallback(
+    (item?: MenuItemConfig) => {
+      if (!openRef.current) {
+        return;
+      }
+      openRef.current = false;
+      const finish = () => {
+        item?.onPress?.();
+        onClose?.();
+      };
+      setVisible(false);
+      setSubmenuIndex(null);
+      setPosition(null);
+      if (item && Platform.OS === 'ios') {
+        afterDismiss.current = finish;
+      } else {
+        finish();
+      }
+    },
+    [onClose]
+  );
+
+  const close = useCallback(() => dismiss(), [dismiss]);
+  const handleDismiss = () => {
+    if (openRef.current) {
+      // 同一宿主被其他浮层接管时，同步重置菜单状态。
+      close();
+      return;
+    }
+    const action = afterDismiss.current;
+    afterDismiss.current = undefined;
+    action?.();
+  };
 
   useEffect(() => {
     if (!visible) {
       return;
     }
+    const windowBlur =
+      Platform.OS === 'android' ? AppState.addEventListener('blur', close) : undefined;
+    const unsubscribeBlur = navigation.addListener('blur', close);
     const stateSubscription = AppState.addEventListener('change', (state) => {
       if (state !== 'active') {
         close();
       }
     });
-    return () => stateSubscription.remove();
-  }, [visible, close]);
+    return () => {
+      windowBlur?.remove();
+      unsubscribeBlur();
+      stateSubscription.remove();
+    };
+  }, [visible, navigation, close]);
 
-  const handleDismiss = () => {
-    const action = afterDismiss.current;
-    afterDismiss.current = undefined;
-    action?.();
+  const positionMenu = () => {
+    const container = containerRef.current?.getBoundingClientRect();
+    const button = menuButtonRef.current?.getBoundingClientRect();
+    if (!container || !button) {
+      return;
+    }
+    const endInset = I18nManager.isRTL
+      ? button.left - container.left
+      : container.right - button.right;
+    setPosition({
+      paddingTop: Math.max(0, button.bottom - container.top + 4),
+      paddingEnd: Math.max(0, endInset + 12),
+    });
+  };
+
+  const restoreFocus = () => {
+    if (menuButtonRef.current && navigation.isFocused()) {
+      AccessibilityInfo.sendAccessibilityEvent(menuButtonRef.current, 'focus');
+    }
   };
 
   const selectItem = (item: MenuItemConfig, index: number) => {
@@ -83,18 +137,7 @@ export const TopRightMenu: React.FC<TopRightMenuProps> = ({ items, onClose }) =>
       setSubmenuIndex(index);
       return;
     }
-    if (Platform.OS === 'ios') {
-      // iOS 系统选择器需要等菜单的原生视图控制器关闭后再呈现。
-      afterDismiss.current = () => {
-        item.onPress?.();
-        onClose?.();
-      };
-      setVisible(false);
-      setSubmenuIndex(null);
-      return;
-    }
-    item.onPress?.();
-    close();
+    dismiss(item);
   };
 
   return (
@@ -104,74 +147,75 @@ export const TopRightMenu: React.FC<TopRightMenuProps> = ({ items, onClose }) =>
         accessibilityRole="button"
         accessibilityLabel={t('common.moreOptions')}
         onPress={open}
+        onLayout={visible ? positionMenu : undefined}
         style={styles.headerButton}
         hitSlop={{ top: 10, right: 10, bottom: 10, left: 10 }}
       >
         <MoreVertical color={theme.colors.text} width={24} height={24} />
       </TouchableOpacity>
-      <Modal
-        visible={visible}
-        transparent
-        animationType="none"
-        onRequestClose={close}
-        onDismiss={handleDismiss}
-      >
-        <View
-          style={[styles.container, { paddingTop: top }]}
-          accessibilityViewIsModal
-          onAccessibilityEscape={close}
+      {visible && (
+        <NavigationOverlay
+          onRequestClose={close}
+          onDismiss={handleDismiss}
+          onRestoreAccessibilityFocus={restoreFocus}
         >
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            accessibilityRole="button"
-            accessibilityLabel={t('common.close')}
-            onPress={close}
-          />
-          <ScrollView
-            bounces={false}
-            keyboardShouldPersistTaps="handled"
-            style={[
-              styles.floatingMenu,
-              { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
-            ]}
-          >
-            {visibleItems.map((item, index) => (
-              <View key={item.label}>
-                <TouchableOpacity
-                  style={styles.menuItem}
-                  accessibilityRole="button"
-                  accessibilityState={{ disabled: !!item.disabled }}
-                  disabled={item.disabled}
-                  onPress={() => selectItem(item, index)}
-                >
-                  <Text
-                    style={[
-                      styles.menuItemText,
-                      {
-                        color: item.disabled
-                          ? theme.colors.textTertiary
-                          : item.color ||
-                            (item.destructive ? theme.colors.error : theme.colors.text),
-                      },
-                    ]}
-                  >
-                    {item.label}
-                  </Text>
-                  {item.submenu && (
-                    <ChevronRight color={theme.colors.textSecondary} width={16} height={16} />
-                  )}
-                  {item.icon && !item.disabled && !item.submenu && (
-                    <View style={styles.menuItemIcon}>{item.icon}</View>
-                  )}
-                </TouchableOpacity>
-                {index < visibleItems.length - 1 && (
-                  <View style={[styles.menuDivider, { backgroundColor: theme.colors.border }]} />
-                )}
-              </View>
-            ))}
-          </ScrollView>
-        </View>
-      </Modal>
+          <View ref={containerRef} onLayout={positionMenu} style={[styles.container, position]}>
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              accessibilityRole="button"
+              accessibilityLabel={t('common.close')}
+              onPress={close}
+            />
+            {position && (
+              <ScrollView
+                bounces={false}
+                keyboardShouldPersistTaps="handled"
+                style={[
+                  styles.floatingMenu,
+                  { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+                ]}
+              >
+                {visibleItems.map((item, index) => (
+                  <View key={item.label}>
+                    <TouchableOpacity
+                      style={styles.menuItem}
+                      accessibilityRole="button"
+                      accessibilityState={{ disabled: !!item.disabled }}
+                      disabled={item.disabled}
+                      onPress={() => selectItem(item, index)}
+                    >
+                      <Text
+                        style={[
+                          styles.menuItemText,
+                          {
+                            color: item.disabled
+                              ? theme.colors.textTertiary
+                              : item.color ||
+                                (item.destructive ? theme.colors.error : theme.colors.text),
+                          },
+                        ]}
+                      >
+                        {item.label}
+                      </Text>
+                      {item.submenu && (
+                        <ChevronRight color={theme.colors.textSecondary} width={16} height={16} />
+                      )}
+                      {item.icon && !item.disabled && !item.submenu && (
+                        <View style={styles.menuItemIcon}>{item.icon}</View>
+                      )}
+                    </TouchableOpacity>
+                    {index < visibleItems.length - 1 && (
+                      <View
+                        style={[styles.menuDivider, { backgroundColor: theme.colors.border }]}
+                      />
+                    )}
+                  </View>
+                ))}
+              </ScrollView>
+            )}
+          </View>
+        </NavigationOverlay>
+      )}
     </>
   );
 };
@@ -188,7 +232,6 @@ const styles = StyleSheet.create({
   },
   floatingMenu: {
     alignSelf: 'flex-end',
-    marginRight: 12,
     maxWidth: '95%',
     flexGrow: 0,
     flexShrink: 1,
