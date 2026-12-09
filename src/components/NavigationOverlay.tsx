@@ -6,6 +6,7 @@ interface Layer {
   allowBackgroundInteraction?: boolean;
   onRestoreAccessibilityFocus?: () => void;
   onRequestClose: () => void;
+  onDismiss?: () => void;
   children: React.ReactNode;
 }
 
@@ -22,6 +23,14 @@ export function NavigationOverlayHost({
   const active = !!layer && !layer.allowBackgroundInteraction && !covered;
   const navigationHidden = active || covered;
   const back = useRef(layer?.onRequestClose);
+  const previousLayer = useRef<Layer | null>(null);
+  useLayoutEffect(() => {
+    const previous = previousLayer.current;
+    previousLayer.current = layer;
+    if (previous && previous.id !== layer?.id) {
+      previous.onDismiss?.();
+    }
+  }, [layer]);
   const pendingFocus = useRef<Layer['onRestoreAccessibilityFocus']>(undefined);
   useLayoutEffect(() => {
     if (layer) {
