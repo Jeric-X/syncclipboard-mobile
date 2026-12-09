@@ -101,7 +101,15 @@ public final class NativeUtilModule: Module {
         return "success"
       }
     }
-    AsyncFunction("copyFile", NativeFile.copy)
+    AsyncFunction("copyFile") { (file: URL, destination: URL) in
+      try NativeFile.copy(file, to: destination)
+    }
+    Function("startCopyFile") { (file: URL, destination: URL) -> String in
+      self.startFileJob { _ in
+        try NativeFile.copy(file, to: destination, cancellable: true)
+        return "success"
+      }
+    }
     AsyncFunction("presentFilePreview") { (file: URL, promise: Promise) in
       // The main queue receives requests in bridge order. Only the most recent may present.
       self.previewRequest?.cancel()
