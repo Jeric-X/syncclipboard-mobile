@@ -372,6 +372,9 @@ export async function nativeCalculateFileMD5Base64(
   fileUri: string,
   signal?: AbortSignal
 ): Promise<string> {
+  if (signal?.aborted) {
+    throw Object.assign(new Error('Operation was aborted'), { name: 'AbortError' });
+  }
   const nativeModule = getNativeUtilModule();
   const jobId = nativeModule.startCalculateFileMD5Base64(fileUri);
 
