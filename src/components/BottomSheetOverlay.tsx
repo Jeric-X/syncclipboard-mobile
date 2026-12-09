@@ -16,7 +16,7 @@ import { X } from 'react-native-feather';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
-import { NavigationOverlay } from './ImagePreviewOverlay';
+import { NavigationOverlay } from './NavigationOverlay';
 
 interface BottomSheetOverlayProps {
   visible: boolean;

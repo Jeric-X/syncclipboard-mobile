@@ -2,7 +2,7 @@ import React from 'react';
 // @ts-expect-error React Native 的 Jest 依赖未附带 renderer 类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
 import { Text, View } from 'react-native';
-import { ImagePreviewHost, ImagePreviewOverlay } from '@/components/ImagePreviewOverlay';
+import { NavigationOverlay, NavigationOverlayHost } from '@/components/NavigationOverlay';
 
 it('退场立即释放导航，旧预览的更新和卸载不会覆盖新预览', () => {
   const globals = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
@@ -10,19 +10,19 @@ it('退场立即释放导航，旧预览的更新和卸载不会覆盖新预览'
   globals.IS_REACT_ACT_ENVIRONMENT = true;
   const close = jest.fn();
   const render = (old: 'open' | 'closing' | null, reopen = false) => (
-    <ImagePreviewHost>
+    <NavigationOverlayHost>
       <Text>navigation</Text>
       {old && (
-        <ImagePreviewOverlay onRequestClose={close} closing={old === 'closing'}>
+        <NavigationOverlay onRequestClose={close} allowBackgroundInteraction={old === 'closing'}>
           <Text>A</Text>
-        </ImagePreviewOverlay>
+        </NavigationOverlay>
       )}
       {reopen && (
-        <ImagePreviewOverlay onRequestClose={close} closing={false}>
+        <NavigationOverlay onRequestClose={close}>
           <Text>B</Text>
-        </ImagePreviewOverlay>
+        </NavigationOverlay>
       )}
-    </ImagePreviewHost>
+    </NavigationOverlayHost>
   );
   let tree: ReturnType<typeof TestRenderer.create>;
   try {

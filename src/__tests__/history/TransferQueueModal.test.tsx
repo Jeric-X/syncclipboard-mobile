@@ -15,7 +15,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import { ImagePreviewHost } from '@/components/ImagePreviewOverlay';
+import { NavigationOverlayHost } from '@/components/NavigationOverlay';
 import { TransferQueueModal } from '@/components/TransferQueueModal';
 
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 16 }) }));
@@ -84,14 +84,14 @@ afterEach(async () => {
 async function render(visible = true, covered = false) {
   await act(async () => {
     const screen = (
-      <ImagePreviewHost covered={covered}>
+      <NavigationOverlayHost covered={covered}>
         <Text testID="navigation">navigation</Text>
         <TransferQueueModal
           visible={visible}
           onClose={closeQueue}
           onRestoreAccessibilityFocus={restoreFocus}
         />
-      </ImagePreviewHost>
+      </NavigationOverlayHost>
     );
     if (root) {
       root.update(screen);
