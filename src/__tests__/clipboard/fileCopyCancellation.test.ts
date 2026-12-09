@@ -1,5 +1,5 @@
 import { createContentFromFile } from '@/utils/clipboard/clipboardContentUtils';
-import { calculateFileProfileHash } from '@/utils/hash';
+import { calculateFileHashes } from '@/utils/hash';
 
 jest.mock('@/services/clipboard/LocalClipboard', () => ({}));
 jest.mock('@/utils/fileActions', () => ({}));
@@ -7,7 +7,7 @@ jest.mock('@/utils/fileStorage', () => ({
   prepareTempFilePath: (name: string) => 'file:///tmp/' + name,
 }));
 jest.mock('@/utils/hash', () => ({
-  calculateFileProfileHash: jest.fn().mockResolvedValue('profile'),
+  calculateFileHashes: jest.fn().mockResolvedValue({ fileHash: 'bytes', profileHash: 'profile' }),
 }));
 jest.mock('native-util', () => jest.requireActual('../../../modules/native-util/src'));
 jest.mock('expo-modules-core', () => ({
@@ -32,7 +32,7 @@ it('skips native copying and hashing when already cancelled', async () => {
   controller.abort();
   await expect(prepare(controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
   expect(mockStartCopy).not.toHaveBeenCalled();
-  expect(calculateFileProfileHash).not.toHaveBeenCalled();
+  expect(calculateFileHashes).not.toHaveBeenCalled();
 });
 
 it('cancels the running copy before hashing and allows a fresh retry', async () => {
@@ -50,7 +50,7 @@ it('cancels the running copy before hashing and allows a fresh retry', async () 
   controller.abort();
   await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
   expect(mockCancel).toHaveBeenCalledWith('first');
-  expect(calculateFileProfileHash).not.toHaveBeenCalled();
+  expect(calculateFileHashes).not.toHaveBeenCalled();
 
   await expect(prepare(new AbortController().signal)).resolves.toMatchObject({
     profileHash: 'profile',

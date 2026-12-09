@@ -2,7 +2,7 @@ import { File } from 'expo-file-system';
 import { nativeSetClipboardImageFromFile } from 'native-util';
 import { LocalClipboard } from '@/services/clipboard/LocalClipboard';
 import { historyStorage } from '@/storage/HistoryStorage';
-import { calculateFileHash, calculateTextHash } from '@/utils/hash';
+import { calculateFileHash, calculateFileHashes, calculateTextHash } from '@/utils/hash';
 import { getHistoryFileUri } from '@/utils/fileStorage';
 import * as clipboardProxy from '@/utils/clipboardProxy';
 import { clipboardContentToItem, historyItemToContent } from '@/utils/clipboard/convert';
@@ -22,7 +22,7 @@ jest.mock('@/storage/HistoryStorage', () => ({
 jest.mock('@/utils/hash', () => ({
   calculateFileHash: jest.fn(),
   calculateTextHash: jest.fn(),
-  calculateFileProfileHash: jest.fn().mockResolvedValue('original-profile'),
+  calculateFileHashes: jest.fn(),
 }));
 jest.mock('@/utils/fileActions', () => ({ copyFileToDirectory: jest.fn() }));
 jest.mock('@/utils/fileStorage', () => ({
@@ -48,6 +48,7 @@ const fileHash = 'A'.repeat(64);
 beforeEach(() => {
   jest.clearAllMocks();
   jest.mocked(calculateFileHash).mockResolvedValue(fileHash);
+  jest.mocked(calculateFileHashes).mockResolvedValue({ fileHash, profileHash: 'original-profile' });
   jest.mocked(nativeSetClipboardImageFromFile).mockResolvedValue(true);
   jest.mocked(File).mockImplementation(
     (uri) =>

@@ -154,19 +154,12 @@ export async function calculateFileHash(
   }
 }
 
-/**
- * 计算文件的 profileHash（按照服务器规则）
- * 规则：profileHash = SHA256(fileHashName + "|" + fileHash.ToUpper())
- *
- * @param fileUri 文件 URI
- * @param fileName 文件名（可选，为空时从 fileUri 提取）
- * @returns profileHash 字符串
- */
-export async function calculateFileProfileHash(
+/** 读取一次文件，得到文件内容摘要及按服务器命名规则计算的 profileHash。 */
+export async function calculateFileHashes(
   fileUri: string,
   fileName?: string,
   signal?: AbortSignal
-): Promise<string> {
+): Promise<{ fileHash: string; profileHash: string }> {
   throwIfAborted(signal);
   // 1. 计算文件内容的 hash
   const fileHash = await calculateFileHash(fileUri, signal);
@@ -183,6 +176,16 @@ export async function calculateFileProfileHash(
   const combinedString = `${fileHashName}|${fileHash.toUpperCase()}`;
   const profileHash = await calculateTextHash(combinedString, signal);
 
+  return { fileHash, profileHash };
+}
+
+/** 按服务器规则计算文件的 profileHash，省略文件名时使用 URI 中的名称。 */
+export async function calculateFileProfileHash(
+  fileUri: string,
+  fileName?: string,
+  signal?: AbortSignal
+): Promise<string> {
+  const { profileHash } = await calculateFileHashes(fileUri, fileName, signal);
   return profileHash;
 }
 

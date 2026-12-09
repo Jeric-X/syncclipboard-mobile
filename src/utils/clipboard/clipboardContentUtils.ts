@@ -1,6 +1,6 @@
 import { File, Directory } from 'expo-file-system';
 import { nativeCopyFile, nativeUnzipFile, nativeZipFiles } from 'native-util';
-import { calculateFileHash, calculateFileProfileHash, calculateGroupHash } from '@/utils/hash';
+import { calculateFileHash, calculateFileHashes, calculateGroupHash } from '@/utils/hash';
 import type { GroupEntry } from '@/utils/hash';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { prepareTempFilePath } from '@/utils/fileStorage';
@@ -42,7 +42,7 @@ export async function createContentFromFile(
     await nativeCopyFile(sourceFile.uri, tempPath, options?.signal);
   }
 
-  const profileHash = await calculateFileProfileHash(tempPath, fileName, options?.signal);
+  const { fileHash, profileHash } = await calculateFileHashes(tempPath, fileName, options?.signal);
   const resolvedSize = fileSize ?? new File(tempPath).size;
 
   return {
@@ -52,8 +52,7 @@ export async function createContentFromFile(
     fileName,
     fileSize: resolvedSize,
     profileHash,
-    localClipboardHash:
-      contentType === 'Image' ? await calculateFileHash(tempPath, options?.signal) : profileHash,
+    localClipboardHash: contentType === 'Image' ? fileHash : profileHash,
     hasData: true,
     timestamp: Date.now(),
   };
