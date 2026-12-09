@@ -18,6 +18,7 @@ import {
 import { ImagePreviewHost } from '@/components/ImagePreviewOverlay';
 import { TransferQueueModal } from '@/components/TransferQueueModal';
 
+jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 16 }) }));
 jest.mock('react-native-feather', () => ({
   X: 'X',
   Upload: 'Upload',
