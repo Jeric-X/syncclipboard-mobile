@@ -17,7 +17,9 @@ enum NativeFile {
 
     if cancellable {
       try Task.checkCancellation()
-      _ = try stage(sourceFile, at: temporary) { _, _ in }
+      if !cloneWritableFile(sourceFile, to: temporary) {
+        _ = try stage(sourceFile, at: temporary) { _, _ in }
+      }
     } else {
       try files.copyItem(at: sourceFile, to: temporary)
     }
@@ -27,6 +29,14 @@ enum NativeFile {
     guard rename(temporary.path, destination.path) == 0 else {
       throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
     }
+  }
+
+  private static func cloneWritableFile(_ source: URL, to temporary: URL) -> Bool {
+    // A clone inherits flags that can prevent chmod, rename, or cleanup of the temporary file.
+    var info = stat()
+    let restricted = UInt32(UF_IMMUTABLE | SF_IMMUTABLE | UF_APPEND | SF_APPEND | SF_NOUNLINK)
+    guard stat(source.path, &info) == 0, info.st_flags & restricted == 0 else { return false }
+    return clonefile(source.path, temporary.path, 0) == 0
   }
 
   static func copyToDirectory(_ source: URL, directory: URL, name: String, overwrite: Bool,
