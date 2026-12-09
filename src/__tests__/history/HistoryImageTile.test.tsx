@@ -3,7 +3,7 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { Image } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
-import { GridThumbnailFrame } from '@/components/HistoryImageGrid';
+import { GridCell, GridThumbnailFrame } from '@/components/HistoryImageGrid';
 import { HistoryImage, HistoryThumbnailFrame } from '@/components/HistoryImageTile';
 import type { HistoryItem } from '@/types/clipboard';
 
@@ -84,5 +84,40 @@ test('捏合期间保持原有图片的解码尺寸，新挂载的图片从当�
   live.value = settled.value = 80;
   act(() => view.update(frame('next')));
   expect(style()).toEqual({ width: 80, height: 80, transform: [{ scale: 1 }] });
+  act(() => view.unmount());
+});
+
+test('滚动窗口移动时只渲染新进入窗口的图片', () => {
+  const records = ['first', 'second', 'third'].map((profileHash) => ({ ...item, profileHash }));
+  const renderItem = jest.fn(() => null);
+  const layout = {
+    value: {
+      grid: { lower: 3, upper: 3, size: 100, progress: 0 },
+      origins: { lower: { x: 0, y: 0 }, upper: { x: 0, y: 0 } },
+      baseColumns: 3,
+      pivot: 0,
+      count: 3,
+    },
+  } as React.ComponentProps<typeof GridCell>['layout'];
+  const window = (start: number) => (
+    <>
+      {records.slice(start, start + 2).map((record, i) => (
+        <GridCell
+          key={record.profileHash}
+          layout={layout}
+          index={start + i}
+          item={record}
+          renderItem={renderItem}
+        />
+      ))}
+    </>
+  );
+  let view: ReturnType<typeof TestRenderer.create>;
+  act(() => {
+    view = TestRenderer.create(window(0));
+  });
+  renderItem.mockClear();
+  act(() => view.update(window(1)));
+  expect(renderItem.mock.calls).toEqual([[{ item: records[2], transitionOnly: true }]]);
   act(() => view.unmount());
 });

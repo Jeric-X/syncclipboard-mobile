@@ -1,4 +1,5 @@
 import {
+  scrollThumbnailWindow,
   gridGeometry,
   leftAlignedGridOrigins,
   gridViewportOffset,
@@ -293,4 +294,17 @@ test('一到六列的每个中间布局共用左边缘，只有右侧能出现�
       }
     }
   }
+});
+
+test('单指滚动为前后图片留出解码时间，按少量完整行挂载', () => {
+  const first = scrollThumbnailWindow(3100, 600, 100, 4, 400, 600);
+  const next = scrollThumbnailWindow(3300, 600, 100, 4, 400, 600);
+  expect(first.start).toBeLessThanOrEqual(4 * (31 - 6));
+  expect(first.end).toBeGreaterThanOrEqual(4 * (37 + 18));
+  const backward = scrollThumbnailWindow(3100, 600, 100, 4, 400, -600);
+  expect(backward.start).toBeLessThanOrEqual(4 * (31 - 18));
+  expect(backward.end).toBeGreaterThanOrEqual(4 * (37 + 6));
+  expect(scrollThumbnailWindow(3099, 600, 100, 4, 400, 599)).toEqual(first);
+  expect(next.end - first.end).toBe(8);
+  expect(scrollThumbnailWindow(0, 600, 100, 4, 7, 600)).toEqual({ start: 0, end: 7 });
 });
