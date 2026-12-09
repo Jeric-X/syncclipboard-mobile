@@ -89,7 +89,7 @@ const en: DeepString<typeof zh> = {
     openLink: 'Open URL',
     wordPick: 'Word Picker',
     open: 'Open',
-    noAppForFile: 'No installed app can open this file.',
+    previewUnavailable: 'This file cannot be previewed.',
     save: 'Save',
     share: 'Share',
     download: 'Download',
@@ -556,6 +556,7 @@ const en: DeepString<typeof zh> = {
   },
 
   server: {
+    keepEditing: 'Keep editing',
     addTitle: 'Add Server',
     editTitle: 'Edit Server',
     typeSection: 'Server Type',

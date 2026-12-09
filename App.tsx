@@ -9,15 +9,14 @@ import {
   Platform,
 } from 'react-native';
 import * as QuickActions from 'expo-quick-actions';
-import { FullWindowOverlay } from 'react-native-screens';
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ThemeProvider } from './src/contexts/ThemeContext';
 import { I18nProvider } from './src/contexts/I18nContext';
 import '@/i18n';
 import { readIosShareData } from './src/utils/iosSharing';
 import { DirectShareReceiveScreen } from './src/screens/DirectShareReceiveScreen';
 import type { ShareData } from './src/QuickActionApp';
-import { ImagePreviewHost } from './src/components/ImagePreviewOverlay';
+import { NavigationOverlayHost } from './src/components/NavigationOverlay';
 import { AppNavigator } from './src/navigation/AppNavigator';
 import { QuickTileLoadingScreen } from './src/screens/QuickTileLoadingScreen';
 import { SyncDirection } from './src/types/sync';
@@ -96,8 +95,14 @@ export default function App() {
     const shareData = readIosShareData();
     if (!shareData) return;
 
+    // 收到分享时就让之前的快捷操作失效，包括还在等待冷启动链接的操作。
+    ++nextQuickActionId.current;
+    setQuickActionOverlay(null);
+    const key = ++nextShareId.current;
     await requestServiceRuntime('ui');
-    setShareRequest({ data: shareData, key: ++nextShareId.current });
+    if (key === nextShareId.current) {
+      setShareRequest({ data: shareData, key });
+    }
   }, []);
 
   const closeSharedContent = useCallback(() => {
@@ -201,14 +206,12 @@ export default function App() {
     }
   }, [quickActionOverlay]);
 
-  const QuickActionLayer = Platform.OS === 'ios' ? FullWindowOverlay : Fragment;
-
   return (
     <GestureHandlerRootView style={styles.container}>
       <ThemeProvider>
         <I18nProvider>
           <ThemedStatusBar />
-          <HomeNavigation mode={appMode} />
+          <HomeNavigation mode={appMode} covered={!!shareRequest || !!quickActionOverlay} />
           {shareRequest && (
             <View style={StyleSheet.absoluteFill}>
               <DirectShareReceiveScreen
@@ -219,16 +222,14 @@ export default function App() {
             </View>
           )}
           {quickActionOverlay && (
-            <QuickActionLayer>
-              <View style={StyleSheet.absoluteFill}>
-                <QuickTileLoadingScreen
-                  key={quickActionOverlay.key}
-                  direction={quickActionOverlay.direction}
-                  onLoadingComplete={closeQuickAction}
-                  overlayMode
-                />
-              </View>
-            </QuickActionLayer>
+            <View accessibilityViewIsModal style={StyleSheet.absoluteFill}>
+              <QuickTileLoadingScreen
+                key={quickActionOverlay.key}
+                direction={quickActionOverlay.direction}
+                onLoadingComplete={closeQuickAction}
+                overlayMode
+              />
+            </View>
           )}
         </I18nProvider>
       </ThemeProvider>
@@ -236,12 +237,12 @@ export default function App() {
   );
 }
 
-function HomeNavigation({ mode }: { mode: AppMode }) {
+function HomeNavigation({ mode, covered }: { mode: AppMode; covered: boolean }) {
   const recovering = useForegroundRecovery(Boolean);
   return mode === 'checking' || recovering ? null : (
-    <ImagePreviewHost>
+    <NavigationOverlayHost covered={covered}>
       <AppNavigator />
-    </ImagePreviewHost>
+    </NavigationOverlayHost>
   );
 }
 

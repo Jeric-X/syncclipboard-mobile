@@ -82,7 +82,7 @@ const zh = {
     openLink: '打开链接',
     wordPick: '分词',
     open: '打开',
-    noAppForFile: '没有已安装的 App 可以打开此文件。',
+    previewUnavailable: '此文件不支持预览。',
     save: '保存',
     share: '分享',
     download: '下载',
@@ -539,6 +539,7 @@ const zh = {
   },
 
   server: {
+    keepEditing: '继续编辑',
     addTitle: '添加服务器',
     editTitle: '编辑服务器',
     typeSection: '服务器类型',

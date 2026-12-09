@@ -79,7 +79,7 @@ interface ClipboardImageFile {
 }
 
 export interface NativeUtilModuleType {
-  presentOpenInMenu(fileUri: string): Promise<boolean>;
+  presentFilePreview(fileUri: string): Promise<boolean>;
   getLegacyHistoryDatabasePath(): string | null;
   moveTaskToBack(): boolean;
   getCurrentNetworkInfo(): NativeCurrentNetworkInfo;
@@ -93,6 +93,7 @@ export interface NativeUtilModuleType {
   startCalculateFileHash(fileUri: string): string;
   waitForJob(jobId: string): Promise<string>;
   cancelJob(jobId: string): Promise<void>;
+  startCopyFile(srcUri: string, destUri: string): string;
   copyFile(srcUri: string, destUri: string): Promise<void>;
   startUploadFile(url: string, headers: Record<string, string>, fileUri: string): string;
   startDownloadFile(url: string, headers: Record<string, string>, fileUri: string): string;
@@ -135,12 +136,12 @@ function getNativeUtilModule(): NativeUtilModuleType {
 
 export const isNativeModuleAvailable = NativeUtilModule !== null;
 
-/** 显示 iOS 文件打开菜单，没有可用的接收应用时返回 false。 */
-export async function presentOpenInMenu(fileUri: string): Promise<boolean> {
+/** 显示 iOS 系统文件预览，不支持预览时返回 false。 */
+export async function presentFilePreview(fileUri: string): Promise<boolean> {
   if (Platform.OS !== 'ios') {
     return false;
   }
-  return getNativeUtilModule().presentOpenInMenu(fileUri);
+  return getNativeUtilModule().presentFilePreview(fileUri);
 }
 
 /** 将原始图片文件添加到 iOS 系统照片图库。 */
@@ -257,8 +258,17 @@ export async function nativeSetClipboardImageFromFile(fileUri: string): Promise<
   return getNativeUtilModule().setClipboardImageFromFile(fileUri);
 }
 
-export async function nativeCopyFile(srcUri: string, destUri: string): Promise<void> {
-  await getNativeUtilModule().copyFile(srcUri, destUri);
+/** Copy to a local file URI. A cancelled copy leaves the previous file intact. */
+export async function nativeCopyFile(
+  srcUri: string,
+  destUri: string,
+  signal?: AbortSignal
+): Promise<void> {
+  const nativeModule = getNativeUtilModule();
+  if (!signal) {
+    return nativeModule.copyFile(srcUri, destUri);
+  }
+  await runCopyJob(nativeModule, () => nativeModule.startCopyFile(srcUri, destUri), signal);
 }
 
 export async function nativeCopyFileToDirectory(
@@ -270,7 +280,20 @@ export async function nativeCopyFileToDirectory(
   onProgress?: (info: ProgressInfo) => void
 ): Promise<void> {
   const nativeModule = getNativeUtilModule();
+  await runCopyJob(
+    nativeModule,
+    () => nativeModule.startCopyFileToDirectory(srcUri, directoryUri, fileName, overwrite),
+    signal,
+    onProgress
+  );
+}
 
+async function runCopyJob(
+  nativeModule: NativeUtilModuleType,
+  start: () => string,
+  signal?: AbortSignal,
+  onProgress?: (info: ProgressInfo) => void
+): Promise<void> {
   if (signal?.aborted) {
     throw Object.assign(new Error('Copy aborted'), { name: 'AbortError' });
   }
@@ -295,12 +318,7 @@ export async function nativeCopyFileToDirectory(
     }
   };
   try {
-    resolvedJobId = nativeModule.startCopyFileToDirectory(
-      srcUri,
-      directoryUri,
-      fileName,
-      overwrite
-    );
+    resolvedJobId = start();
     signal?.addEventListener('abort', abortHandler);
     await nativeModule.waitForJob(resolvedJobId);
   } catch (error) {
@@ -372,6 +390,9 @@ export async function nativeCalculateFileMD5Base64(
   fileUri: string,
   signal?: AbortSignal
 ): Promise<string> {
+  if (signal?.aborted) {
+    throw Object.assign(new Error('Operation was aborted'), { name: 'AbortError' });
+  }
   const nativeModule = getNativeUtilModule();
   const jobId = nativeModule.startCalculateFileMD5Base64(fileUri);
 

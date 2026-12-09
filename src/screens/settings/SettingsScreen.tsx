@@ -10,6 +10,7 @@ import { useTheme } from '@/hooks/useTheme';
 import type { SettingsDetailSection, SettingsStackParamList } from '@/navigation/types';
 import { networkAutoSwitchService } from '@/services/NetworkAutoSwitchService';
 import { useSettingsStore } from '@/stores';
+import { useIsFocused } from '@react-navigation/native';
 import type { StackScreenProps } from '@react-navigation/stack';
 import React, { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -46,7 +47,11 @@ type Props = StackScreenProps<SettingsStackParamList, 'SettingsMain' | 'Settings
 /** 根据路由挂载对应设置模块，避免后台页面执行无关模块的初始化。 */
 export const SettingsScreen = ({ navigation, route }: Props) => {
   const visibleSections = detailSections.filter((item) => item.isVisible?.() ?? true);
-  const section = visibleSections.find((item) => item.section === route.params?.section)?.section;
+  const detail = route.params && 'section' in route.params ? route.params.section : undefined;
+  const section = visibleSections.find((item) => item.section === detail)?.section;
+  const saved =
+    route.params && 'serverSaved' in route.params ? route.params.serverSaved : undefined;
+  const focused = useIsFocused();
   const isMainPage = route.name === 'SettingsMain';
   const { theme } = useTheme();
   const { t } = useTranslation();
@@ -57,6 +62,16 @@ export const SettingsScreen = ({ navigation, route }: Props) => {
     if (!isLoaded) void loadConfig();
   }, [isLoaded, loadConfig]);
 
+  useEffect(() => {
+    if (focused && saved) {
+      showMessage(
+        t(saved === 'added' ? 'settings.serverAdded' : 'settings.serverUpdated'),
+        'success'
+      );
+      navigation.setParams({ serverSaved: undefined });
+    }
+  }, [focused, navigation, saved, showMessage, t]);
+
   return (
     <SafeAreaView
       style={[styles.container, { backgroundColor: theme.colors.background }]}
@@ -65,7 +80,11 @@ export const SettingsScreen = ({ navigation, route }: Props) => {
       <ScrollView style={styles.container} contentContainerStyle={styles.content}>
         {isMainPage && (
           <>
-            <ServerSettings showMessage={showMessage} />
+            <ServerSettings
+              showMessage={showMessage}
+              onAdd={() => navigation.navigate('ServerEditor')}
+              onEdit={(serverId) => navigation.navigate('ServerEditor', { serverId })}
+            />
             <SettingsSection title={t('settings.generalSection')}>
               {!!config?.servers.length && (
                 <NetworkAutoSwitchItem onPress={() => navigation.navigate('NetworkAutoSwitch')} />

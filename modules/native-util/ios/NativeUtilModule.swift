@@ -2,8 +2,23 @@ import ExpoModulesCore
 import Foundation
 import ImageIO
 import Photos
+import QuickLook
 import UIKit
 import UniformTypeIdentifiers
+
+private final class FilePreviewSource: NSObject, QLPreviewControllerDataSource {
+  let file: NSURL
+
+  init(file: URL) {
+    self.file = file as NSURL
+  }
+
+  func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+
+  func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
+    file
+  }
+}
 
 public final class NativeUtilModule: Module {
   typealias JobCompletion = (Result<String, Exception>) -> Void
@@ -15,8 +30,10 @@ public final class NativeUtilModule: Module {
 
   private let jobQueue = DispatchQueue(label: "syncclipboard.native-jobs")
   private var jobs: [String: Job] = [:]
-  // UIKit requires the caller to retain the controller while its menu is on screen.
-  private var openInController: UIDocumentInteractionController?
+  // QLPreviewController keeps a weak reference to its data source.
+  private var previewSource: FilePreviewSource?
+  private weak var filePreview: QLPreviewController?
+  private var previewRequest: Task<Void, Never>?
   let hashProgress = HashProgressObserver()
 
   public func definition() -> ModuleDefinition {
@@ -84,22 +101,29 @@ public final class NativeUtilModule: Module {
         return "success"
       }
     }
-    AsyncFunction("copyFile", NativeFile.copy)
-    AsyncFunction("presentOpenInMenu") { (file: URL) -> Bool in
-      guard file.isFileURL, FileManager.default.isReadableFile(atPath: file.path) else {
-        throw CocoaError(.fileReadNoSuchFile)
+    AsyncFunction("copyFile") { (file: URL, destination: URL) in
+      try NativeFile.copy(file, to: destination)
+    }
+    Function("startCopyFile") { (file: URL, destination: URL) -> String in
+      self.startFileJob { _ in
+        try NativeFile.copy(file, to: destination, cancellable: true)
+        return "success"
       }
-      guard let view = self.appContext?.utilities?.currentViewController()?.viewIfLoaded,
-            view.window != nil else {
-        throw Exception(name: "MissingViewController", description: "No active view to present the file menu.")
+    }
+    AsyncFunction("presentFilePreview") { (file: URL, promise: Promise) in
+      // The main queue receives requests in bridge order. Only the most recent may present.
+      self.previewRequest?.cancel()
+      self.previewRequest = Task { @MainActor in
+        do {
+          let supported = try await self.replaceFilePreview(with: file)
+          promise.resolve(supported)
+        } catch is CancellationError {
+          // A later Open superseded this request; there is no error to display.
+          promise.resolve(true)
+        } catch {
+          promise.reject(error)
+        }
       }
-      let controller = UIDocumentInteractionController(url: file)
-      let anchor = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
-      let presented = controller.presentOpenInMenu(from: anchor, in: view, animated: true)
-      if presented {
-        self.openInController = controller
-      }
-      return presented
     }.runOnQueue(.main)
     AsyncFunction("saveImageToPhotoLibrary") { (file: URL) async throws in
       guard file.isFileURL, let source = CGImageSourceCreateWithURL(file as CFURL, nil),
@@ -124,6 +148,41 @@ public final class NativeUtilModule: Module {
     AsyncFunction("setClipboardImageFromFile") { (file: URL) async throws -> Bool in
       try await NativeClipboardImage.copy(from: file)
     }
+  }
+
+  @MainActor
+  private func replaceFilePreview(with file: URL) async throws -> Bool {
+    try Task.checkCancellation()
+    if let previous = filePreview {
+      while let host = previous.presentingViewController, host.presentedViewController === previous {
+        // A swipe can finish or cancel. Recheck UIKit's actual state before dismissing.
+        if previous.isBeingPresented || previous.isBeingDismissed || previous.transitionCoordinator != nil {
+          try await Task.sleep(nanoseconds: 16_000_000)
+          continue
+        }
+        await withCheckedContinuation { continuation in
+          host.dismiss(animated: true) { continuation.resume() }
+        }
+        break
+      }
+    }
+    try Task.checkCancellation()
+    guard file.isFileURL, FileManager.default.isReadableFile(atPath: file.path) else {
+      throw CocoaError(.fileReadNoSuchFile)
+    }
+    guard QLPreviewController.canPreview(file as NSURL) else { return false }
+    guard let presenter = appContext?.utilities?.currentViewController(),
+          presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
+          !presenter.isBeingDismissed, !(presenter is QLPreviewController) else {
+      throw Exception(name: "MissingViewController", description: "No active view to present the file preview.")
+    }
+    let source = FilePreviewSource(file: file)
+    let preview = QLPreviewController()
+    previewSource = source
+    filePreview = preview
+    preview.dataSource = source
+    presenter.present(preview, animated: true)
+    return true
   }
 
   private func startZipJob(_ work: @escaping ((Int64, Int64) -> Void) async throws -> Void) -> String {
