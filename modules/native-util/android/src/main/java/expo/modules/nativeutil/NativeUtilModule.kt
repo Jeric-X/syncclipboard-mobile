@@ -297,6 +297,7 @@ class NativeUtilModule : Module() {
                             if (totalBytes > 0) {
                                 val progress = bytesRead.toDouble() / totalBytes.toDouble()
                                 sendEvent(EVENT_HASH_PROGRESS, mapOf(
+                                    "jobId" to jobId,
                                     "progress" to progress,
                                     "bytesRead" to bytesRead.toDouble(),
                                     "totalBytes" to totalBytes.toDouble()
