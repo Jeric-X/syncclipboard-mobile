@@ -32,6 +32,8 @@ public final class NativeUtilModule: Module {
   private var jobs: [String: Job] = [:]
   // QLPreviewController keeps a weak reference to its data source.
   private var previewSource: FilePreviewSource?
+  private weak var filePreview: QLPreviewController?
+  private var previewRequest: Task<Void, Never>?
   let hashProgress = HashProgressObserver()
 
   public func definition() -> ModuleDefinition {
@@ -100,22 +102,20 @@ public final class NativeUtilModule: Module {
       }
     }
     AsyncFunction("copyFile", NativeFile.copy)
-    AsyncFunction("presentFilePreview") { (file: URL) -> Bool in
-      guard file.isFileURL, FileManager.default.isReadableFile(atPath: file.path) else {
-        throw CocoaError(.fileReadNoSuchFile)
+    AsyncFunction("presentFilePreview") { (file: URL, promise: Promise) in
+      // The main queue receives requests in bridge order. Only the most recent may present.
+      self.previewRequest?.cancel()
+      self.previewRequest = Task { @MainActor in
+        do {
+          let supported = try await self.replaceFilePreview(with: file)
+          promise.resolve(supported)
+        } catch is CancellationError {
+          // A later Open superseded this request; there is no error to display.
+          promise.resolve(true)
+        } catch {
+          promise.reject(error)
+        }
       }
-      guard QLPreviewController.canPreview(file as NSURL) else { return false }
-      guard let presenter = self.appContext?.utilities?.currentViewController(),
-            presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
-            !presenter.isBeingDismissed, !(presenter is QLPreviewController) else {
-        throw Exception(name: "MissingViewController", description: "No active view to present the file preview.")
-      }
-      let source = FilePreviewSource(file: file)
-      let preview = QLPreviewController()
-      self.previewSource = source
-      preview.dataSource = source
-      presenter.present(preview, animated: true)
-      return true
     }.runOnQueue(.main)
     AsyncFunction("saveImageToPhotoLibrary") { (file: URL) async throws in
       guard file.isFileURL, let source = CGImageSourceCreateWithURL(file as CFURL, nil),
@@ -140,6 +140,41 @@ public final class NativeUtilModule: Module {
     AsyncFunction("setClipboardImageFromFile") { (file: URL) async throws -> Bool in
       try await NativeClipboardImage.copy(from: file)
     }
+  }
+
+  @MainActor
+  private func replaceFilePreview(with file: URL) async throws -> Bool {
+    try Task.checkCancellation()
+    if let previous = filePreview {
+      while let host = previous.presentingViewController, host.presentedViewController === previous {
+        // A swipe can finish or cancel. Recheck UIKit's actual state before dismissing.
+        if previous.isBeingPresented || previous.isBeingDismissed || previous.transitionCoordinator != nil {
+          try await Task.sleep(nanoseconds: 16_000_000)
+          continue
+        }
+        await withCheckedContinuation { continuation in
+          host.dismiss(animated: true) { continuation.resume() }
+        }
+        break
+      }
+    }
+    try Task.checkCancellation()
+    guard file.isFileURL, FileManager.default.isReadableFile(atPath: file.path) else {
+      throw CocoaError(.fileReadNoSuchFile)
+    }
+    guard QLPreviewController.canPreview(file as NSURL) else { return false }
+    guard let presenter = appContext?.utilities?.currentViewController(),
+          presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
+          !presenter.isBeingDismissed, !(presenter is QLPreviewController) else {
+      throw Exception(name: "MissingViewController", description: "No active view to present the file preview.")
+    }
+    let source = FilePreviewSource(file: file)
+    let preview = QLPreviewController()
+    previewSource = source
+    filePreview = preview
+    preview.dataSource = source
+    presenter.present(preview, animated: true)
+    return true
   }
 
   private func startZipJob(_ work: @escaping ((Int64, Int64) -> Void) async throws -> Void) -> String {
