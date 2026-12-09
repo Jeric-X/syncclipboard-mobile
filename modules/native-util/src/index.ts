@@ -2,7 +2,7 @@ import { Platform } from 'react-native';
 import { requireNativeModule, type EventSubscription } from 'expo-modules-core';
 
 export interface HashProgressEvent {
-  jobId?: string;
+  jobId: string;
   progress: number;
   bytesRead: number;
   totalBytes: number;
@@ -351,7 +351,9 @@ export async function nativeCalculateFileHash(
   try {
     if (onProgress) {
       progressSub = nativeModule.addListener('onHashProgress', (event: HashProgressEvent) => {
-        if (event.jobId === undefined || event.jobId === jobId) onProgress(event.progress);
+        if (jobId && event.jobId === jobId) {
+          onProgress(event.progress);
+        }
       });
     }
     jobId = nativeModule.startCalculateFileHash(fileUri);
