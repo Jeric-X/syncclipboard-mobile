@@ -14,7 +14,7 @@ const NavigationOverlayContext = createContext<React.Dispatch<
 > | null>(null);
 
 /** 业务浮层覆盖整个导航区域；其上方有快捷卡片时，由卡片接管交互。 */
-export function ImagePreviewHost({
+export function NavigationOverlayHost({
   children,
   covered = false,
 }: React.PropsWithChildren<{ covered?: boolean }>) {
@@ -94,7 +94,7 @@ export function NavigationOverlay(props: Omit<Layer, 'id'>) {
   const id = useId();
   const mounting = useRef(true);
   if (!publish) {
-    throw new Error('NavigationOverlay requires ImagePreviewHost');
+    throw new Error('NavigationOverlay requires NavigationOverlayHost');
   }
   useLayoutEffect(() => {
     const isNew = mounting.current;
@@ -109,14 +109,6 @@ export function NavigationOverlay(props: Omit<Layer, 'id'>) {
     [publish, id]
   );
   return null;
-}
-
-/** 图片预览退场时可立即交还页面交互，底部面板默认持有交互至卸载。 */
-export function ImagePreviewOverlay({
-  closing,
-  ...props
-}: Omit<Layer, 'id' | 'allowBackgroundInteraction'> & { closing: boolean }) {
-  return <NavigationOverlay {...props} allowBackgroundInteraction={closing} />;
 }
 
 const styles = StyleSheet.create({ fill: { flex: 1 } });

@@ -2,7 +2,7 @@ import React from 'react';
 // @ts-expect-error React Native 的 Jest 依赖未附带 renderer 类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
 import { AccessibilityInfo, Animated, Modal, StyleSheet } from 'react-native';
-import { ImagePreviewHost } from '@/components/ImagePreviewOverlay';
+import { NavigationOverlayHost } from '@/components/NavigationOverlay';
 import { ServerSelect } from '@/components/ServerSelect';
 
 jest.mock('react-native-feather', () => ({ X: 'X', ChevronDown: 'ChevronDown', Check: 'Check' }));
@@ -29,9 +29,9 @@ afterEach(() => {
 async function open(onSelect: (id: string) => void) {
   await act(async () => {
     root = TestRenderer.create(
-      <ImagePreviewHost>
+      <NavigationOverlayHost>
         <ServerSelect servers={servers} selectedServerId="a" onSelect={onSelect} />
-      </ImagePreviewHost>
+      </NavigationOverlayHost>
     );
   });
   await act(async () => root.root.findByProps({ testID: 'server-select' }).props.onPress());

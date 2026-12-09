@@ -19,7 +19,7 @@ import { hasImageAttachment } from './HistoryImageTile';
 import { HistoryImagePage } from './HistoryImagePage';
 import { useHistoryImagePager } from './useHistoryImagePager';
 import type { PreviewSource } from './historyImagePreviewSource';
-import { ImagePreviewOverlay } from './ImagePreviewOverlay';
+import { NavigationOverlay } from './NavigationOverlay';
 import { StarIcon } from './StarIcon';
 import { MessageToast } from './MessageToast';
 import { useTheme } from '@/hooks/useTheme';
@@ -243,7 +243,10 @@ export function HistoryImageViewer({
   );
 
   return (
-    <ImagePreviewOverlay onRequestClose={closePreview} closing={phase === 'closing'}>
+    <NavigationOverlay
+      onRequestClose={closePreview}
+      allowBackgroundInteraction={phase === 'closing'}
+    >
       <GestureHandlerRootView
         pointerEvents={phase === 'open' ? 'auto' : 'none'}
         onAccessibilityEscape={closePreview}
@@ -394,7 +397,7 @@ export function HistoryImageViewer({
           </>
         )}
       </GestureHandlerRootView>
-    </ImagePreviewOverlay>
+    </NavigationOverlay>
   );
 }
 const styles = StyleSheet.create({
