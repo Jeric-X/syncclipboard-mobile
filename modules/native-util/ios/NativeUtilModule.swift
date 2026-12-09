@@ -2,8 +2,23 @@ import ExpoModulesCore
 import Foundation
 import ImageIO
 import Photos
+import QuickLook
 import UIKit
 import UniformTypeIdentifiers
+
+private final class FilePreviewSource: NSObject, QLPreviewControllerDataSource {
+  let file: NSURL
+
+  init(file: URL) {
+    self.file = file as NSURL
+  }
+
+  func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+
+  func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
+    file
+  }
+}
 
 public final class NativeUtilModule: Module {
   typealias JobCompletion = (Result<String, Exception>) -> Void
@@ -15,8 +30,8 @@ public final class NativeUtilModule: Module {
 
   private let jobQueue = DispatchQueue(label: "syncclipboard.native-jobs")
   private var jobs: [String: Job] = [:]
-  // UIKit requires the caller to retain the controller while its menu is on screen.
-  private var openInController: UIDocumentInteractionController?
+  // QLPreviewController keeps a weak reference to its data source.
+  private var previewSource: FilePreviewSource?
   let hashProgress = HashProgressObserver()
 
   public func definition() -> ModuleDefinition {
@@ -85,21 +100,22 @@ public final class NativeUtilModule: Module {
       }
     }
     AsyncFunction("copyFile", NativeFile.copy)
-    AsyncFunction("presentOpenInMenu") { (file: URL) -> Bool in
+    AsyncFunction("presentFilePreview") { (file: URL) -> Bool in
       guard file.isFileURL, FileManager.default.isReadableFile(atPath: file.path) else {
         throw CocoaError(.fileReadNoSuchFile)
       }
-      guard let view = self.appContext?.utilities?.currentViewController()?.viewIfLoaded,
-            view.window != nil else {
-        throw Exception(name: "MissingViewController", description: "No active view to present the file menu.")
+      guard QLPreviewController.canPreview(file as NSURL) else { return false }
+      guard let presenter = self.appContext?.utilities?.currentViewController(),
+            presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
+            !presenter.isBeingDismissed, !(presenter is QLPreviewController) else {
+        throw Exception(name: "MissingViewController", description: "No active view to present the file preview.")
       }
-      let controller = UIDocumentInteractionController(url: file)
-      let anchor = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
-      let presented = controller.presentOpenInMenu(from: anchor, in: view, animated: true)
-      if presented {
-        self.openInController = controller
-      }
-      return presented
+      let source = FilePreviewSource(file: file)
+      let preview = QLPreviewController()
+      self.previewSource = source
+      preview.dataSource = source
+      presenter.present(preview, animated: true)
+      return true
     }.runOnQueue(.main)
     AsyncFunction("saveImageToPhotoLibrary") { (file: URL) async throws in
       guard file.isFileURL, let source = CGImageSourceCreateWithURL(file as CFURL, nil),

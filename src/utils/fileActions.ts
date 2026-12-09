@@ -11,7 +11,7 @@ import * as Sharing from 'expo-sharing';
 import { Alert, Platform } from 'react-native';
 import {
   nativeCopyFileToDirectory,
-  presentOpenInMenu,
+  presentFilePreview,
   resetSharingState,
   saveImageToPhotoLibrary,
   type ProgressInfo,
@@ -93,15 +93,15 @@ export function getMimeTypeFromUri(fileUri: string): string {
 }
 
 /**
- * 通过系统应用打开文件，iOS 展示可接收该文件的应用菜单。
+ * 打开文件，在 iOS 上使用系统预览。
  * - APK 安装失败时自动跳转"安装未知来源"设置页
  * - Android 7+ 要求使用 content:// URI
  */
 export async function openFile(fileUri: string): Promise<void> {
   if (Platform.OS === 'ios') {
     try {
-      if (!(await presentOpenInMenu(fileUri))) {
-        Alert.alert(i18n.t('history.openFailed'), i18n.t('clipboard.noAppForFile'));
+      if (!(await presentFilePreview(fileUri))) {
+        Alert.alert(i18n.t('history.openFailed'), i18n.t('clipboard.previewUnavailable'));
       }
     } catch (error) {
       Alert.alert(i18n.t('history.openFailed'), error instanceof Error ? error.message : undefined);
