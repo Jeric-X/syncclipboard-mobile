@@ -42,6 +42,7 @@ jest.mock('@/stores/transferQueueStore', () => ({
 }));
 
 const closeQueue = jest.fn();
+const restoreFocus = jest.fn();
 const mockSubscribe = jest.fn(() => jest.fn());
 let mockTask = {
   profileId: 'image',
@@ -84,11 +85,18 @@ async function render(visible = true, covered = false) {
     const screen = (
       <ImagePreviewHost covered={covered}>
         <Text testID="navigation">navigation</Text>
-        <TransferQueueModal visible={visible} onClose={closeQueue} />
+        <TransferQueueModal
+          visible={visible}
+          onClose={closeQueue}
+          onRestoreAccessibilityFocus={restoreFocus}
+        />
       </ImagePreviewHost>
     );
-    if (root) root.update(screen);
-    else root = TestRenderer.create(screen);
+    if (root) {
+      root.update(screen);
+    } else {
+      root = TestRenderer.create(screen);
+    }
   });
 }
 
@@ -233,3 +241,22 @@ it('减少动态效果时直接显示和关闭面板', async () => {
   expect(root.root.findAllByType(FlatList)).toHaveLength(0);
   expect(timing).not.toHaveBeenCalled();
 });
+
+it.each(['ios', 'android'] as const)(
+  '%s 读屏开启时，队列和快捷卡片都退场后才归还焦点',
+  async (os) => {
+    const originalOS = Platform.OS;
+    Platform.OS = os;
+    try {
+      jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockResolvedValue(true);
+      jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
+      await render();
+      await render(false, true);
+      expect(restoreFocus).not.toHaveBeenCalled();
+      await render(false);
+      expect(restoreFocus).toHaveBeenCalledTimes(1);
+    } finally {
+      Platform.OS = originalOS;
+    }
+  }
+);

@@ -11,6 +11,7 @@ import { formatFileSize } from '@/utils';
 interface TransferQueueModalProps {
   visible: boolean;
   onClose: () => void;
+  onRestoreAccessibilityFocus?: () => void;
 }
 
 const statusColors: Record<string, string> = {
@@ -78,7 +79,11 @@ const IndeterminateTransferProgress = ({
   );
 };
 
-export const TransferQueueModal: React.FC<TransferQueueModalProps> = ({ visible, onClose }) => {
+export const TransferQueueModal: React.FC<TransferQueueModalProps> = ({
+  visible,
+  onClose,
+  onRestoreAccessibilityFocus,
+}) => {
   const { theme } = useTheme();
   const { t } = useTranslation();
   const { tasks, subscribe, pendingCount, activeCount } = useTransferQueueStore();
@@ -211,6 +216,7 @@ export const TransferQueueModal: React.FC<TransferQueueModalProps> = ({ visible,
     <BottomSheetOverlay
       visible={visible}
       onRequestClose={onClose}
+      onRestoreAccessibilityFocus={onRestoreAccessibilityFocus}
       backdropColor={theme.colors.backdrop}
     >
       <View style={[styles.modalContainer, { backgroundColor: theme.colors.surface }]}>

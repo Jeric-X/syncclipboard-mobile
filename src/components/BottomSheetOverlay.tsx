@@ -14,6 +14,7 @@ interface BottomSheetOverlayProps {
   visible: boolean;
   onRequestClose: () => void;
   backdropColor: string;
+  onRestoreAccessibilityFocus?: () => void;
 }
 
 /** 底部面板开场时收起键盘，退场完成并卸载后才交还导航的交互。 */
@@ -21,6 +22,7 @@ export function BottomSheetOverlay({
   visible,
   onRequestClose,
   backdropColor,
+  onRestoreAccessibilityFocus,
   children,
 }: React.PropsWithChildren<BottomSheetOverlayProps>) {
   const { height } = useWindowDimensions();
@@ -80,7 +82,10 @@ export function BottomSheetOverlay({
     }
   };
   return (
-    <NavigationOverlay onRequestClose={requestClose}>
+    <NavigationOverlay
+      onRequestClose={requestClose}
+      onRestoreAccessibilityFocus={onRestoreAccessibilityFocus}
+    >
       <Animated.View
         pointerEvents={visible ? 'auto' : 'none'}
         accessibilityElementsHidden={!visible}

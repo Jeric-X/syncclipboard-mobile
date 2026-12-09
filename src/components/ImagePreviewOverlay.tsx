@@ -1,9 +1,10 @@
 import React, { createContext, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
-import { BackHandler, Platform, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, BackHandler, Platform, StyleSheet, View } from 'react-native';
 
 interface Layer {
   id: string;
   allowBackgroundInteraction?: boolean;
+  onRestoreAccessibilityFocus?: () => void;
   onRequestClose: () => void;
   children: React.ReactNode;
 }
@@ -21,6 +22,32 @@ export function ImagePreviewHost({
   const active = !!layer && !layer.allowBackgroundInteraction && !covered;
   const navigationHidden = active || covered;
   const back = useRef(layer?.onRequestClose);
+  const pendingFocus = useRef<Layer['onRestoreAccessibilityFocus']>(undefined);
+  useLayoutEffect(() => {
+    if (layer) {
+      pendingFocus.current = layer.onRestoreAccessibilityFocus;
+      return;
+    }
+    const restore = pendingFocus.current;
+    if (covered || !restore) {
+      return;
+    }
+    let current = true;
+    void AccessibilityInfo.isScreenReaderEnabled().then(
+      (enabled) => {
+        if (current) {
+          pendingFocus.current = undefined;
+          if (enabled) {
+            restore();
+          }
+        }
+      },
+      () => {}
+    );
+    return () => {
+      current = false;
+    };
+  }, [layer, covered]);
   useLayoutEffect(() => {
     back.current = layer?.onRequestClose;
   }, [layer]);
