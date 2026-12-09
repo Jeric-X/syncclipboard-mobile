@@ -18,6 +18,7 @@ import { HistoryScreen } from '@/screens/HistoryScreen';
 import { SettingsScreen } from '@/screens/settings/SettingsScreen';
 import { createStackNavigator, type StackCardStyleInterpolator } from '@react-navigation/stack';
 import { NetworkAutoSwitchScreen } from '@/screens/settings/NetworkAutoSwitchScreen';
+import { ServerEditorScreen } from '@/screens/settings/ServerEditorScreen';
 import { NetworkRuleEditorScreen } from '@/screens/settings/NetworkRuleEditorScreen';
 import { CurrentNetworkScreen } from '@/screens/settings/CurrentNetworkScreen';
 import type { SettingsStackParamList } from './types';
@@ -82,6 +83,13 @@ const SettingsStackNavigator = () => {
         name="NetworkRuleEditor"
         component={NetworkRuleEditorScreen}
         options={{ title: t('networkAutoSwitch.ruleEditorTitle') }}
+      />
+      <SettingsStack.Screen
+        name="ServerEditor"
+        component={ServerEditorScreen}
+        options={({ route }) => ({
+          title: t(route.params ? 'server.editTitle' : 'server.addTitle'),
+        })}
       />
       <SettingsStack.Screen
         name="CurrentNetwork"

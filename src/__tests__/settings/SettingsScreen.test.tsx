@@ -5,6 +5,8 @@ import { Platform } from 'react-native';
 import { SettingsScreen } from '@/screens/settings/SettingsScreen';
 import type { SettingsDetailSection } from '@/navigation/types';
 
+let mockFocused = true;
+jest.mock('@react-navigation/native', () => ({ useIsFocused: () => mockFocused }));
 jest.mock('@/components', () => ({ MessageToast: 'MessageToast' }));
 jest.mock('@/components/settings', () => ({
   SettingItem: 'SettingItem',
@@ -165,4 +167,41 @@ it('配置服务器后，自动切换入口位于同步和历史记录之前并�
   expect(autoSwitch.findByType('ThemedSwitch').props.value).toBe(true);
   await act(async () => autoSwitch.props.onPress());
   expect(navigate).toHaveBeenCalledWith('NetworkAutoSwitch');
+});
+
+it.each(['android', 'ios'] as const)(
+  '%s 的服务器新增和编辑打开设置页，只传服务器 ID',
+  async (platform) => {
+    Platform.OS = platform;
+    await act(async () => {
+      root = TestRenderer.create(screen());
+    });
+    const list = root.root.findByType('ServerSettings');
+    await act(async () => list.props.onAdd());
+    expect(navigate).toHaveBeenLastCalledWith('ServerEditor');
+    await act(async () => list.props.onEdit('server-1'));
+    expect(navigate).toHaveBeenLastCalledWith('ServerEditor', { serverId: 'server-1' });
+  }
+);
+
+it('从其他标签返回设置后才显示保存成功', async () => {
+  const setParams = jest.fn();
+  const props = {
+    navigation: { navigate, setParams },
+    route: { key: 'main', name: 'SettingsMain', params: { serverSaved: 'updated' } },
+  } as unknown as React.ComponentProps<typeof SettingsScreen>;
+  mockFocused = false;
+  try {
+    await act(async () => {
+      root = TestRenderer.create(<SettingsScreen {...props} />);
+    });
+    expect(setParams).not.toHaveBeenCalled();
+    mockFocused = true;
+    setParams.mockImplementation(() => root.update(screen()));
+    await act(async () => root.update(<SettingsScreen {...props} />));
+    expect(setParams).toHaveBeenCalledWith({ serverSaved: undefined });
+    expect(root.root.findByType('MessageToast').props.message.text).toBe('settings.serverUpdated');
+  } finally {
+    mockFocused = true;
+  }
 });

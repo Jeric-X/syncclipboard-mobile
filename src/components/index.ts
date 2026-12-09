@@ -3,7 +3,6 @@
  * 统一导出所有组件
  */
 
-export { ServerConfigModal } from './ServerConfigModal';
 export { ServerListItem } from './ServerListItem';
 export { CurrentClipboardCard } from './CurrentClipboardCard';
 export { SyncStatusIndicator } from './SyncStatusIndicator';

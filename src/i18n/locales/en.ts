@@ -556,6 +556,7 @@ const en: DeepString<typeof zh> = {
   },
 
   server: {
+    keepEditing: 'Keep editing',
     addTitle: 'Add Server',
     editTitle: 'Edit Server',
     typeSection: 'Server Type',
