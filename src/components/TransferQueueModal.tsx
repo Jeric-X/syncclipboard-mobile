@@ -1,16 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  Modal,
-  Pressable,
-  TouchableOpacity,
-  FlatList,
-  Animated,
-  Easing,
-} from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, FlatList, Animated, Easing } from 'react-native';
 import { X, Upload, Download, AlertCircle, Clock, CheckCircle } from 'react-native-feather';
+import { BottomSheetOverlay } from './BottomSheetOverlay';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from 'react-i18next';
 import { useTransferQueueStore } from '@/stores/transferQueueStore';
@@ -217,64 +208,59 @@ export const TransferQueueModal: React.FC<TransferQueueModalProps> = ({ visible,
   });
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable
-        style={[styles.overlay, { backgroundColor: theme.colors.backdrop }]}
-        onPress={onClose}
-      >
-        <Pressable
-          style={[styles.modalContainer, { backgroundColor: theme.colors.surface }]}
-          onPress={(e) => e.stopPropagation()}
-        >
-          <View style={[styles.header, { borderBottomColor: theme.colors.border }]}>
-            <Text style={[styles.title, { color: theme.colors.text }]}>{t('transfer.title')}</Text>
-            <TouchableOpacity onPress={onClose} style={styles.closeButton}>
-              <X width={24} height={24} color={theme.colors.text} />
-            </TouchableOpacity>
-          </View>
+    <BottomSheetOverlay
+      visible={visible}
+      onRequestClose={onClose}
+      backdropColor={theme.colors.backdrop}
+    >
+      <View style={[styles.modalContainer, { backgroundColor: theme.colors.surface }]}>
+        <View style={[styles.header, { borderBottomColor: theme.colors.border }]}>
+          <Text style={[styles.title, { color: theme.colors.text }]}>{t('transfer.title')}</Text>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={t('common.close')}
+            onPress={onClose}
+            style={styles.closeButton}
+          >
+            <X width={24} height={24} color={theme.colors.text} />
+          </TouchableOpacity>
+        </View>
 
-          <View style={styles.statsRow}>
-            <View style={styles.statItem}>
-              <Text style={[styles.statNumber, { color: theme.colors.primary }]}>
-                {activeCount}
-              </Text>
-              <Text style={[styles.statLabel, { color: theme.colors.textSecondary }]}>
-                {t('transfer.activeLabel')}
-              </Text>
-            </View>
-            <View style={styles.statItem}>
-              <Text style={[styles.statNumber, { color: theme.colors.text }]}>{pendingCount}</Text>
-              <Text style={[styles.statLabel, { color: theme.colors.textSecondary }]}>
-                {t('transfer.pendingLabel')}
-              </Text>
-            </View>
+        <View style={styles.statsRow}>
+          <View style={styles.statItem}>
+            <Text style={[styles.statNumber, { color: theme.colors.primary }]}>{activeCount}</Text>
+            <Text style={[styles.statLabel, { color: theme.colors.textSecondary }]}>
+              {t('transfer.activeLabel')}
+            </Text>
           </View>
+          <View style={styles.statItem}>
+            <Text style={[styles.statNumber, { color: theme.colors.text }]}>{pendingCount}</Text>
+            <Text style={[styles.statLabel, { color: theme.colors.textSecondary }]}>
+              {t('transfer.pendingLabel')}
+            </Text>
+          </View>
+        </View>
 
-          {tasks.length === 0 ? (
-            <View style={styles.emptyContainer}>
-              <Text style={[styles.emptyText, { color: theme.colors.textSecondary }]}>
-                {t('transfer.empty')}
-              </Text>
-            </View>
-          ) : (
-            <FlatList
-              data={sortedTasks}
-              renderItem={renderTask}
-              keyExtractor={(item) => `${item.type}-${item.profileId}`}
-              contentContainerStyle={styles.listContent}
-            />
-          )}
-        </Pressable>
-      </Pressable>
-    </Modal>
+        {tasks.length === 0 ? (
+          <View style={styles.emptyContainer}>
+            <Text style={[styles.emptyText, { color: theme.colors.textSecondary }]}>
+              {t('transfer.empty')}
+            </Text>
+          </View>
+        ) : (
+          <FlatList
+            data={sortedTasks}
+            renderItem={renderTask}
+            keyExtractor={(item) => `${item.type}-${item.profileId}`}
+            contentContainerStyle={styles.listContent}
+          />
+        )}
+      </View>
+    </BottomSheetOverlay>
   );
 };
 
 const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
   modalContainer: {
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,

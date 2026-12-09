@@ -3,19 +3,23 @@ import { BackHandler, Platform, StyleSheet, View } from 'react-native';
 
 interface Layer {
   id: string;
-  closing: boolean;
+  allowBackgroundInteraction?: boolean;
   onRequestClose: () => void;
   children: React.ReactNode;
 }
 
-const PreviewContext = createContext<React.Dispatch<React.SetStateAction<Layer | null>> | null>(
-  null
-);
+const NavigationOverlayContext = createContext<React.Dispatch<
+  React.SetStateAction<Layer | null>
+> | null>(null);
 
-/** 预览覆盖整个导航区域。退场动画继续绘制，触摸和辅助功能立即交还当前页面。 */
-export function ImagePreviewHost({ children }: React.PropsWithChildren) {
+/** 业务浮层覆盖整个导航区域；其上方有快捷卡片时，由卡片接管交互。 */
+export function ImagePreviewHost({
+  children,
+  covered = false,
+}: React.PropsWithChildren<{ covered?: boolean }>) {
   const [layer, setLayer] = useState<Layer | null>(null);
-  const active = !!layer && !layer.closing;
+  const active = !!layer && !layer.allowBackgroundInteraction && !covered;
+  const navigationHidden = active || covered;
   const back = useRef(layer?.onRequestClose);
   useLayoutEffect(() => {
     back.current = layer?.onRequestClose;
@@ -30,13 +34,13 @@ export function ImagePreviewHost({ children }: React.PropsWithChildren) {
     }
   }, [active]);
   return (
-    <PreviewContext.Provider value={setLayer}>
+    <NavigationOverlayContext.Provider value={setLayer}>
       <View style={styles.fill}>
         <View
           style={styles.fill}
-          pointerEvents={active ? 'none' : 'auto'}
-          accessibilityElementsHidden={active}
-          importantForAccessibility={active ? 'no-hide-descendants' : 'auto'}
+          pointerEvents={navigationHidden ? 'none' : 'auto'}
+          accessibilityElementsHidden={navigationHidden}
+          importantForAccessibility={navigationHidden ? 'no-hide-descendants' : 'auto'}
         >
           {children}
         </View>
@@ -54,16 +58,16 @@ export function ImagePreviewHost({ children }: React.PropsWithChildren) {
           </View>
         )}
       </View>
-    </PreviewContext.Provider>
+    </NavigationOverlayContext.Provider>
   );
 }
 
-export function ImagePreviewOverlay(props: Omit<Layer, 'id'>) {
-  const publish = useContext(PreviewContext);
+export function NavigationOverlay(props: Omit<Layer, 'id'>) {
+  const publish = useContext(NavigationOverlayContext);
   const id = useId();
   const mounting = useRef(true);
   if (!publish) {
-    throw new Error('ImagePreviewOverlay requires ImagePreviewHost');
+    throw new Error('NavigationOverlay requires ImagePreviewHost');
   }
   useLayoutEffect(() => {
     const isNew = mounting.current;
@@ -78,6 +82,14 @@ export function ImagePreviewOverlay(props: Omit<Layer, 'id'>) {
     [publish, id]
   );
   return null;
+}
+
+/** 图片预览退场时可立即交还页面交互，底部面板默认持有交互至卸载。 */
+export function ImagePreviewOverlay({
+  closing,
+  ...props
+}: Omit<Layer, 'id' | 'allowBackgroundInteraction'> & { closing: boolean }) {
+  return <NavigationOverlay {...props} allowBackgroundInteraction={closing} />;
 }
 
 const styles = StyleSheet.create({ fill: { flex: 1 } });
