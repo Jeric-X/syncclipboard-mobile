@@ -195,6 +195,43 @@ it('iOS 冷启动期间收到的分享在就绪后交给接收页', async () => 
   expect(root.root.findByType(DirectShareReceiveScreen).props.shareData).toBe(shareData);
 });
 
+it('iOS 快捷下载期间收到分享时关闭旧卡片并显示接收页', async () => {
+  Platform.OS = 'ios';
+  jest.mocked(Linking.getInitialURL).mockResolvedValue('syncclipboard://quick-download');
+  const subscribe = jest.spyOn(Linking, 'addEventListener');
+  await act(async () => {
+    root = TestRenderer.create(<App />);
+  });
+  expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(1);
+  const shareData = { type: 'text', text: 'shared' } as const;
+  const onUrl = subscribe.mock.calls.find(([event]) => event === 'url')![1];
+  await act(async () => {
+    jest.mocked(readIosShareData).mockReturnValueOnce(shareData);
+    onUrl({ url: 'syncclipboard://expo-sharing' });
+  });
+  expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(0);
+  expect(root.root.findByType(DirectShareReceiveScreen).props.shareData).toBe(shareData);
+});
+
+it('iOS 收到分享后忽略迟到的冷启动下载链接', async () => {
+  Platform.OS = 'ios';
+  let finish!: (url: string) => void;
+  jest.mocked(Linking.getInitialURL).mockReturnValue(
+    new Promise((resolve) => {
+      finish = resolve;
+    })
+  );
+  const shareData = { type: 'text', text: 'shared' } as const;
+  jest.mocked(readIosShareData).mockReturnValueOnce(shareData);
+  await act(async () => {
+    root = TestRenderer.create(<App />);
+  });
+  expect(root.root.findByType(DirectShareReceiveScreen).props.shareData).toBe(shareData);
+  await act(async () => finish('syncclipboard://quick-download'));
+  expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(0);
+  expect(root.root.findByType(DirectShareReceiveScreen).props.shareData).toBe(shareData);
+});
+
 it('分享页仍打开时再次收到同一组文件会挂载新的接收页', async () => {
   Platform.OS = 'ios';
   const subscribe = jest.spyOn(Linking, 'addEventListener');

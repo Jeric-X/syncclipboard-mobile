@@ -3,8 +3,9 @@
  * 右上角菜单组件 - 用于首页和历史记录页面
  */
 
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AppState,
   Modal,
   Platform,
   Pressable,
@@ -50,11 +51,23 @@ export const TopRightMenu: React.FC<TopRightMenuProps> = ({ items, onClose }) =>
     });
   };
 
-  const close = () => {
+  const close = useCallback(() => {
     setVisible(false);
     setSubmenuIndex(null);
     onClose?.();
-  };
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!visible) {
+      return;
+    }
+    const stateSubscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') {
+        close();
+      }
+    });
+    return () => stateSubscription.remove();
+  }, [visible, close]);
 
   const handleDismiss = () => {
     const action = afterDismiss.current;

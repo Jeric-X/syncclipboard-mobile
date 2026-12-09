@@ -9,8 +9,7 @@ import {
   Platform,
 } from 'react-native';
 import * as QuickActions from 'expo-quick-actions';
-import { FullWindowOverlay } from 'react-native-screens';
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ThemeProvider } from './src/contexts/ThemeContext';
 import { I18nProvider } from './src/contexts/I18nContext';
 import '@/i18n';
@@ -96,8 +95,14 @@ export default function App() {
     const shareData = readIosShareData();
     if (!shareData) return;
 
+    // 收到分享时就让之前的快捷操作失效，包括还在等待冷启动链接的操作。
+    ++nextQuickActionId.current;
+    setQuickActionOverlay(null);
+    const key = ++nextShareId.current;
     await requestServiceRuntime('ui');
-    setShareRequest({ data: shareData, key: ++nextShareId.current });
+    if (key === nextShareId.current) {
+      setShareRequest({ data: shareData, key });
+    }
   }, []);
 
   const closeSharedContent = useCallback(() => {
@@ -201,8 +206,6 @@ export default function App() {
     }
   }, [quickActionOverlay]);
 
-  const QuickActionLayer = Platform.OS === 'ios' ? FullWindowOverlay : Fragment;
-
   return (
     <GestureHandlerRootView style={styles.container}>
       <ThemeProvider>
@@ -219,16 +222,14 @@ export default function App() {
             </View>
           )}
           {quickActionOverlay && (
-            <QuickActionLayer>
-              <View style={StyleSheet.absoluteFill}>
-                <QuickTileLoadingScreen
-                  key={quickActionOverlay.key}
-                  direction={quickActionOverlay.direction}
-                  onLoadingComplete={closeQuickAction}
-                  overlayMode
-                />
-              </View>
-            </QuickActionLayer>
+            <View accessibilityViewIsModal style={StyleSheet.absoluteFill}>
+              <QuickTileLoadingScreen
+                key={quickActionOverlay.key}
+                direction={quickActionOverlay.direction}
+                onLoadingComplete={closeQuickAction}
+                overlayMode
+              />
+            </View>
           )}
         </I18nProvider>
       </ThemeProvider>
