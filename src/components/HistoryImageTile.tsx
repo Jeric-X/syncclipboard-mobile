@@ -1,10 +1,18 @@
-import React, { useState } from 'react';
+import React, { createContext, useContext, useState } from 'react';
 import { Image, Pressable, StyleSheet, View, type ImageProps } from 'react-native';
 import { File } from 'expo-file-system';
+import { Image as ExpoImage } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
 import type { HistoryItem } from '@/types/clipboard';
+
+export const HISTORY_TILE_PADDING = 2;
+
+/** 网格提供与格子同步缩放的绘制区域，预览使用自己的图像尺寸。 */
+export const HistoryThumbnailFrame = createContext<
+  ((image: React.ReactNode) => React.ReactNode) | null
+>(null);
 
 /** 仅在预览解码失败时检查附件，保留本地文件的分享和传输操作。 */
 export function hasImageAttachment(item: HistoryItem): boolean {
@@ -26,6 +34,7 @@ export function HistoryImage({
   onLoad?: ImageProps['onLoad'];
   onError?: (item: HistoryItem) => void;
 }) {
+  const renderFrame = useContext(HistoryThumbnailFrame);
   const [failedItem, setFailedItem] = useState<HistoryItem>();
   const {
     theme: { colors },
@@ -33,6 +42,25 @@ export function HistoryImage({
   const { t } = useTranslation();
   const label = item.dataName || item.text || t('common.typeImage');
   if (item.fileUri && item !== failedItem) {
+    const handleError = () => {
+      setFailedItem(item);
+      onError?.(item);
+    };
+    if (renderFrame && !fullSize) {
+      return renderFrame(
+        <ExpoImage
+          accessible={false}
+          accessibilityLabel={label}
+          style={StyleSheet.absoluteFill}
+          source={{ uri: item.fileUri }}
+          contentFit="cover"
+          cachePolicy="memory"
+          enforceEarlyResizing
+          autoplay
+          onError={handleError}
+        />
+      );
+    }
     return (
       <Image
         accessible={fullSize}
@@ -42,10 +70,7 @@ export function HistoryImage({
         onLoad={onLoad}
         resizeMethod={fullSize ? 'resize' : 'auto'}
         resizeMode={fullSize ? 'contain' : 'cover'}
-        onError={() => {
-          setFailedItem(item);
-          onError?.(item);
-        }}
+        onError={handleError}
       />
     );
   }
@@ -115,7 +140,7 @@ export function HistoryImageHitTarget({
 }
 
 const styles = StyleSheet.create({
-  cell: { width: '100%', aspectRatio: 1, padding: 2 },
+  cell: { width: '100%', aspectRatio: 1, padding: HISTORY_TILE_PADDING },
   tile: {
     flex: 1,
     overflow: 'hidden',

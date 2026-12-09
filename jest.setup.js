@@ -14,6 +14,8 @@ jest.mock('expo-crypto', () => ({
   },
 }));
 
+jest.mock('expo-image', () => ({ Image: 'ExpoImage' }));
+
 jest.mock('expo-sqlite', () => ({ openDatabaseAsync: jest.fn() }));
 
 jest.mock('expo-clipboard', () => ({

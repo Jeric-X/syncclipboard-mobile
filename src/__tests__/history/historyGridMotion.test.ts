@@ -1,8 +1,5 @@
 import {
   gridGeometry,
-  gridMountWindow,
-  gridMountRanges,
-  gridLayerBounds,
   leftAlignedGridOrigins,
   gridViewportOffset,
   gridMotionOrigins,
@@ -293,64 +290,6 @@ test('一到六列的每个中间布局共用左边缘，只有右侧能出现�
           expect(grid.lower * grid.size).toBeLessThan(width);
           expect(grid.upper * grid.size).toBeGreaterThan(width);
         }
-      }
-    }
-  }
-});
-
-test('连续往返缩放时已挂载的缩略图复用到松手，窗口随焦点远移仍然有界', () => {
-  const wide = gridMountWindow(121, 211, 900);
-  let mounted = wide;
-  for (let cycle = 0; cycle < 60; cycle++) {
-    mounted = gridMountWindow(159, 177, 900, mounted, 120);
-    expect(mounted).toEqual(wide);
-    mounted = gridMountWindow(121, 211, 900, mounted, 120);
-    expect(mounted).toEqual(wide);
-  }
-  expect(gridMountWindow(600, 669, 900, mounted, 120)).toEqual({ start: 600, end: 672 });
-  const expanded = gridMountWindow(205, 233, 900, mounted, 120);
-  expect(expanded).toEqual({ start: 120, end: 240 });
-  expect(gridMountWindow(159, 177, 900, expanded, 0)).toEqual({ start: 144, end: 192 });
-  expect(gridMountWindow(0, 9, 9, mounted, 120)).toEqual({ start: 0, end: 9 });
-});
-
-test('从六列开始捏合时复用已经预载的窗口，移出后才按当前预算换窗', () => {
-  const initial = { start: 504, end: 768, hitStart: 504, hitEnd: 768, overlay: null };
-  const requested = { start: 580, end: 691, firstHit: 580, lastHit: 691, capacity: 186 };
-  const mounted = gridMountRanges(requested, 1000, initial);
-  expect(mounted).toEqual({ ...initial, overlay: { start: 576, end: 696 } });
-  expect(gridMountRanges({ ...requested, start: 600, end: 650 }, 1000, mounted)).toBe(mounted);
-  const moved = gridMountRanges({ ...requested, start: 755, end: 834 }, 1000, mounted);
-  expect(moved).toEqual({
-    start: 744,
-    end: 840,
-    hitStart: 504,
-    hitEnd: 768,
-    overlay: { start: 744, end: 840 },
-  });
-  expect(gridMountRanges({ ...requested, capacity: 0 }, 1000, mounted)).toEqual({
-    start: 576,
-    end: 696,
-    hitStart: 576,
-    hitEnd: 696,
-    overlay: null,
-  });
-});
-
-test('一层格子只做一次整体变换，缩放和反向时每张图片仍对准原来的焦点', () => {
-  const pivot = 8431;
-  const first = 8395;
-  for (const density of [3, 3.02, 3.7, 4, 4.4, 4.8, 4.01, 3.99, 3]) {
-    const grid = gridGeometry(390, density, 9000);
-    for (const columns of [grid.lower, grid.upper]) {
-      const origin = { x: (pivot % columns) * grid.size, y: 150100.25 };
-      const bounds = gridLayerBounds(grid, columns, pivot, origin.y, 9000);
-      for (const index of [first, first + 1, pivot, pivot + 67]) {
-        const point = layerPosition(grid, columns, index, pivot, origin);
-        const row = Math.floor(index / columns);
-        expect(((index % columns) / columns) * bounds.width).toBeCloseTo(point.x);
-        expect(bounds.y + (row / Math.ceil(9000 / columns)) * bounds.height).toBeCloseTo(point.y);
-        expect(bounds.width / columns).toBeCloseTo(grid.size);
       }
     }
   }

@@ -1,4 +1,4 @@
-import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -18,7 +18,9 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { MIN_GRID_COLUMNS, MAX_GRID_COLUMNS } from '@/hooks/useHistoryDisplaySettings';
 import type { HistoryItem } from '@/types/clipboard';
 import {
+  layerPosition,
   layerCoverage,
+  matchingIndex,
   gridMotionOrigins,
   leftAlignedGridOrigins,
   anchoredOffset,
@@ -27,15 +29,13 @@ import {
   type GridHitLayout,
   gridTapIndex,
   gridGeometry,
-  gridMountRanges,
-  type GridMountRanges,
-  gridLayerBounds,
   gridPosition,
   gridPinchAnchor,
   gridAnchorPosition,
   smoothPinchSample,
   trackOutsideBand,
 } from './historyGridMotion';
+import { HISTORY_TILE_PADDING, HistoryThumbnailFrame } from './HistoryImageTile';
 
 const SCALE_TOLERANCE = 0.015;
 const FOCUS_TOLERANCE = 2;
@@ -71,133 +71,56 @@ type GridAnchor = ReturnType<typeof gridPinchAnchor> & {
   startScale: number;
 };
 
-type CellLayout = { columns: number; other: number; rowShift: number; weight: number };
-
 function GridCell({
   layout,
-  overlay,
-  count,
+  overlay = false,
   index,
   children,
 }: {
-  layout: DerivedValue<CellLayout>;
-  overlay: boolean;
-  count: number;
+  layout: DerivedValue<LayerLayout>;
+  overlay?: boolean;
   index: number;
   children: React.ReactNode;
 }) {
-  const frames = useMemo(
-    () =>
-      Array.from({ length: MAX_GRID_COLUMNS }, (_, i) => {
-        const columns = i + 1;
-        return {
-          left: `${((index % columns) * 100) / columns}%` as const,
-          top: `${(Math.floor(index / columns) * 100) / Math.ceil(count / columns)}%` as const,
-          width: `${100 / columns}%` as const,
-        };
-      }),
-    [count, index]
-  );
   const style = useAnimatedStyle(() => {
-    const { columns, other, rowShift, weight } = layout.value;
-    const col = index % columns;
-    const row = Math.floor(index / columns);
-    let opacity = 1;
-    if (overlay) {
-      const sameCell = col === index % other && row === Math.floor(index / other) + rowShift;
-      opacity = Number(!sameCell);
-    } else if (weight > 0) {
-      const coverage = layerCoverage({ x: col, y: row }, 1, other, 0, { x: 0, y: rowShift }, count);
+    const { grid, baseColumns, pivot, origins, count } = layout.value;
+    const otherColumns = baseColumns === grid.lower ? grid.upper : grid.lower;
+    const columns = overlay ? otherColumns : baseColumns;
+    const origin = columns === grid.lower ? origins.lower : origins.upper;
+    const otherOrigin = otherColumns === grid.lower ? origins.lower : origins.upper;
+    const point = layerPosition(grid, columns, index, pivot, origin);
+    const { size, progress } = grid;
+    const blend = otherColumns === grid.upper ? progress : 1 - progress;
+    const weight = blend * blend * (3 - 2 * blend);
+    let opacity = overlay ? weight : 1;
+    if (overlay && weight > 0) {
+      const base = layerPosition(
+        grid,
+        baseColumns,
+        index,
+        pivot,
+        baseColumns === grid.lower ? origins.lower : origins.upper
+      );
+      // 同一张图已在底层完整呈现，避免新图层加载占位符遮住它。
+      if (base.x === point.x && base.y === point.y) {
+        opacity = 0;
+      }
+    } else if (!overlay && weight > 0) {
+      const aligned = origin.x === otherOrigin.x && origin.y === otherOrigin.y;
+      const coverage = aligned
+        ? Number(matchingIndex(index, columns, otherColumns, pivot, count) >= 0)
+        : layerCoverage(point, size, otherColumns, pivot, otherOrigin, count);
       opacity = 1 - weight * (1 - coverage);
     }
-    return { ...frames[columns - 1], opacity };
-  });
-  return <Animated.View style={[styles.thumbnail, style]}>{children}</Animated.View>;
-}
-
-function GridLayer({
-  layout,
-  offset,
-  overlay = false,
-  data,
-  range,
-  renderItem,
-}: {
-  layout: DerivedValue<LayerLayout>;
-  offset: DerivedValue<number>;
-  overlay?: boolean;
-  data: Props['data'];
-  range: { start: number; end: number };
-  renderItem: Props['renderItem'];
-}) {
-  const columns = useDerivedValue(() => {
-    const { grid, baseColumns } = layout.value;
-    if (overlay && baseColumns === grid.lower) {
-      return grid.upper;
-    }
-    return overlay ? grid.lower : baseColumns;
-  });
-  const otherColumns = useDerivedValue(() => {
-    const { grid } = layout.value;
-    return columns.value === grid.lower ? grid.upper : grid.lower;
-  });
-  const rowShift = useDerivedValue(() => {
-    const { grid, origins, pivot } = layout.value;
-    const cols = columns.value,
-      other = otherColumns.value;
-    const lowerShift = (origins.upper.y - origins.lower.y) / grid.size;
-    const delta = cols === grid.lower ? lowerShift : -lowerShift;
-    return delta + Math.floor(pivot / cols) - Math.floor(pivot / other);
-  });
-  const weight = useDerivedValue(() => {
-    const { grid, baseColumns } = layout.value;
-    if (grid.upper === grid.lower) {
-      return 0;
-    }
-    const blend = baseColumns === grid.lower ? grid.progress : 1 - grid.progress;
-    return blend * blend * (3 - 2 * blend);
-  });
-  // 顶层整层淡入，只在覆盖关系改变时更新它的格子。
-  const cellWeight = useDerivedValue(() => (overlay ? 0 : weight.value));
-  const cellLayout = useDerivedValue(() => ({
-    columns: columns.value,
-    other: otherColumns.value,
-    rowShift: rowShift.value,
-    weight: cellWeight.value,
-  }));
-  const { start, end } = range;
-  const style = useAnimatedStyle(() => {
-    const { grid, origins, pivot, count } = layout.value;
-    const cols = columns.value;
-    const origin = cols === grid.lower ? origins.lower : origins.upper;
-    const { y, width, height } = gridLayerBounds(grid, cols, pivot, origin.y, count);
     return {
-      opacity: overlay ? weight.value : 1,
-      width,
-      height,
-      transform: [{ translateY: y - offset.value }],
+      opacity,
+      left: point.x,
+      top: point.y,
+      width: size,
+      height: size,
     };
   });
-  return (
-    <Animated.View
-      pointerEvents="none"
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      style={[styles.visualLayer, style]}
-    >
-      {data.slice(start, end).map((item, i) => (
-        <GridCell
-          key={item.profileHash}
-          index={start + i}
-          count={data.length}
-          layout={cellLayout}
-          overlay={overlay}
-        >
-          {renderItem({ item, transitionOnly: true })}
-        </GridCell>
-      ))}
-    </Animated.View>
-  );
+  return <Animated.View style={[styles.cell, style]}>{children}</Animated.View>;
 }
 
 function GridTarget({
@@ -205,20 +128,48 @@ function GridTarget({
   index,
   children,
 }: {
-  layout: DerivedValue<GridLayout>;
+  layout: DerivedValue<GridHitLayout>;
   index: number;
   children: React.ReactNode;
 }) {
   const style = useAnimatedStyle(() => {
-    const { lower: columns, size } = layout.value;
+    const { columns, size, shiftY } = layout.value;
     return {
       left: (index % columns) * size,
-      top: Math.floor(index / columns) * size,
+      top: Math.floor(index / columns) * size + shiftY,
       width: size,
       height: size,
     };
   });
   return <Animated.View style={[styles.cell, style]}>{children}</Animated.View>;
+}
+
+/** 附近新挂载的图片按此刻的格宽解码；已经挂载的图片在松手前复用原尺寸。 */
+export function GridThumbnailFrame({
+  liveSide,
+  settledSide,
+  children,
+}: {
+  liveSide: Pick<DerivedValue<number>, 'value'>;
+  settledSide: Pick<DerivedValue<number>, 'value'>;
+  children: React.ReactNode;
+}) {
+  const decodeSide = useSharedValue(0);
+  useAnimatedReaction(
+    () => settledSide.value,
+    (side) => {
+      if (side > 0) {
+        decodeSide.value = side;
+      } else if (decodeSide.value === 0) {
+        decodeSide.value = liveSide.value;
+      }
+    }
+  );
+  const style = useAnimatedStyle(() => {
+    const size = decodeSide.value || liveSide.value;
+    return { width: size, height: size, transform: [{ scale: liveSide.value / size }] };
+  });
+  return <Animated.View style={style}>{children}</Animated.View>;
 }
 
 /** 双指移动时在 UI 线程计算每张图片的行、列与尺寸。只挂载视口及其前后的图片。 */
@@ -251,15 +202,8 @@ export function HistoryImageGrid({
   const count = data.length;
   const anchor = useSharedValue<GridAnchor | null>(null);
   const focusY = useSharedValue(0);
-  const [range, setRange] = useState<GridMountRanges>({
-    start: 0,
-    end: 48,
-    hitStart: 0,
-    hitEnd: 48,
-    overlay: null,
-  });
-
-  const mounted = useSharedValue(range);
+  const [showOverlay, setShowOverlay] = useState(false);
+  const [range, setRange] = useState({ start: 0, end: 48, hitStart: 0, hitEnd: 48 });
 
   useImperativeHandle(
     activeListRef,
@@ -271,6 +215,18 @@ export function HistoryImageGrid({
   );
 
   const layout = useDerivedValue(() => gridGeometry(viewport.value.width, density.value, count));
+  const thumbnailSide = useDerivedValue(() =>
+    Math.max(1, layout.value.size - 2 * HISTORY_TILE_PADDING)
+  );
+  const settledSide = useDerivedValue(() => (anchor.value ? 0 : thumbnailSide.value));
+  const renderThumbnailFrame = useCallback(
+    (image: React.ReactNode) => (
+      <GridThumbnailFrame liveSide={thumbnailSide} settledSide={settledSide}>
+        {image}
+      </GridThumbnailFrame>
+    ),
+    [thumbnailSide, settledSide]
+  );
   const layers = useDerivedValue(() => {
     const grid = layout.value;
     const pivot = Math.max(0, Math.min(count - 1, anchor.value?.index ?? 0));
@@ -299,6 +255,12 @@ export function HistoryImageGrid({
       handoff.value
     )
   );
+  const viewportLayerStyle = useAnimatedStyle(() => {
+    return {
+      height: Math.max(layout.value.height, viewport.value.height),
+      transform: [{ translateY: -displayOffset.value }],
+    };
+  });
   const target = useDerivedValue(() => {
     if (!anchor.value || count === 0) {
       return null;
@@ -332,9 +294,6 @@ export function HistoryImageGrid({
     columns: hitColumns.value,
     size: hitSize.value,
     shiftY: hitShift.value,
-  }));
-  const targetLayerStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: hitShift.value }],
   }));
   const contentStyle = useAnimatedStyle(() => {
     if (anchor.value) {
@@ -373,6 +332,7 @@ export function HistoryImageGrid({
       } else {
         handoff.value = { target: targetOffset, from: scrollY.value };
       }
+      scheduleOnRN(setShowOverlay, false);
       anchor.value = null;
     },
   });
@@ -417,6 +377,7 @@ export function HistoryImageGrid({
         scrollTo(scroll, 0, offset, false);
       } else if (finished) {
         snapPhase.value = 'idle';
+        scheduleOnRN(setShowOverlay, false);
         anchor.value = null;
       }
     }
@@ -426,13 +387,11 @@ export function HistoryImageGrid({
     () => {
       const { grid, pivot, origins } = layers.value;
       const top = Math.max(0, displayOffset.value);
-      const height = viewport.value.height;
-      const zooming = anchor.value !== null;
-      const buffer = zooming ? height / 4 : height;
+      const buffer = viewport.value.height;
       const first = (columns: number, originY: number) =>
         (Math.floor(pivot / columns) + Math.floor((top - buffer - originY) / grid.size)) * columns;
       const last = (columns: number, originY: number) =>
-        (Math.floor(pivot / columns) + Math.ceil((top + height + buffer - originY) / grid.size)) *
+        (Math.floor(pivot / columns) + Math.ceil((top + 2 * buffer - originY) / grid.size)) *
         columns;
       const start = Math.max(
         0,
@@ -445,19 +404,21 @@ export function HistoryImageGrid({
       const hit = hitLayout.value;
       const hitTop = scrollY.value - hit.shiftY;
       const firstHit = Math.max(0, Math.floor((hitTop - buffer) / hit.size) * hit.columns);
-      const lastHit = Math.ceil((hitTop + height + buffer) / hit.size) * hit.columns;
-      const capacity = zooming
-        ? Math.ceil((height + 2 * buffer) / (viewport.value.width / MAX_GRID_COLUMNS)) *
-            MAX_GRID_COLUMNS +
-          72
-        : 0;
-      return { start, end, firstHit, lastHit, capacity };
+      const lastHit = Math.ceil((hitTop + 2 * buffer) / hit.size) * hit.columns;
+      return {
+        start: Math.floor(start / 24) * 24,
+        end: Math.min(count, Math.ceil(end / 24) * 24),
+        hitStart: Math.floor(firstHit / 24) * 24,
+        hitEnd: Math.min(count, Math.ceil(lastHit / 24) * 24),
+      };
     },
-    (requested) => {
-      const previous = mounted.value;
-      const next = gridMountRanges(requested, count, previous);
-      if (next !== previous) {
-        mounted.value = next;
+    (next, previous) => {
+      if (
+        next.start !== previous?.start ||
+        next.end !== previous?.end ||
+        next.hitStart !== previous?.hitStart ||
+        next.hitEnd !== previous?.hitEnd
+      ) {
         scheduleOnRN(setRange, next);
       }
     }
@@ -494,6 +455,7 @@ export function HistoryImageGrid({
         // 先保留已显示的格子，过渡层加载时也能看到原图。
         baseParity.value = grid.lower % 2;
       }
+      scheduleOnRN(setShowOverlay, true);
       pinchActive.value = true;
       focusY.value = event.focalY;
       input.value = { y: event.focalY, logScale: 0 };
@@ -604,6 +566,31 @@ export function HistoryImageGrid({
       scheduleOnRN(activateItem, true);
     });
 
+  const visualLayer = (
+    <View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={StyleSheet.absoluteFill}
+    >
+      {data.slice(range.start, range.end).map((item, offset) => (
+        <GridCell key={item.profileHash} index={range.start + offset} layout={layers}>
+          {renderItem({ item, transitionOnly: true })}
+        </GridCell>
+      ))}
+      {showOverlay &&
+        data.slice(range.start, range.end).map((item, offset) => (
+          <GridCell
+            overlay
+            key={'overlay:' + item.profileHash}
+            index={range.start + offset}
+            layout={layers}
+          >
+            {renderItem({ item, transitionOnly: true })}
+          </GridCell>
+        ))}
+    </View>
+  );
   return (
     <GestureDetector gesture={Gesture.Simultaneous(pinch, Gesture.Exclusive(hold, tap))}>
       <View
@@ -616,25 +603,16 @@ export function HistoryImageGrid({
         }}
       >
         {count > 0 && (
-          <>
-            <GridLayer
-              layout={layers}
-              offset={displayOffset}
-              data={data}
-              range={range}
-              renderItem={renderItem}
-            />
-            {range.overlay && (
-              <GridLayer
-                overlay
-                layout={layers}
-                offset={displayOffset}
-                data={data}
-                range={range.overlay}
-                renderItem={renderItem}
-              />
-            )}
-          </>
+          <Animated.View
+            pointerEvents="none"
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={[styles.visualLayer, viewportLayerStyle]}
+          >
+            <HistoryThumbnailFrame.Provider value={renderThumbnailFrame}>
+              {visualLayer}
+            </HistoryThumbnailFrame.Provider>
+          </Animated.View>
         )}
         <Animated.ScrollView
           pinchGestureEnabled={false}
@@ -652,20 +630,17 @@ export function HistoryImageGrid({
             <ListEmptyComponent />
           ) : (
             <Animated.View style={contentStyle}>
-              <Animated.View
-                style={[StyleSheet.absoluteFill, targetLayerStyle]}
-                pointerEvents="none"
-              >
+              <View style={StyleSheet.absoluteFill} pointerEvents="none">
                 {data.slice(range.hitStart, range.hitEnd).map((item, offset) => (
                   <GridTarget
                     key={item.profileHash}
                     index={range.hitStart + offset}
-                    layout={hitGrid}
+                    layout={hitLayout}
                   >
                     {renderItem({ item })}
                   </GridTarget>
                 ))}
-              </Animated.View>
+              </View>
             </Animated.View>
           )}
         </Animated.ScrollView>
@@ -676,7 +651,6 @@ export function HistoryImageGrid({
 
 const styles = StyleSheet.create({
   viewport: { flex: 1, overflow: 'hidden' },
-  visualLayer: { position: 'absolute', top: 0, left: 0 },
+  visualLayer: { position: 'absolute', top: 0, left: 0, right: 0 },
   cell: { position: 'absolute' },
-  thumbnail: { position: 'absolute', aspectRatio: 1 },
 });
