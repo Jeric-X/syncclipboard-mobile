@@ -390,38 +390,17 @@ class NativeUtilModule : Module() {
                     val output = root.createFile(resolvedName, guessMimeType(resolvedName), overwrite)
 
                     output.use { out ->
-                        FileInputStream(src).channel.use { srcChannel ->
-                            val destChannel = Channels.newChannel(out)
-                            val size = srcChannel.size()
-                            var bytesCopied = 0L
-                            var lastReportTime = 0L
-
-                            while (bytesCopied < size) {
-                                if (cancelFlag.get()) {
-                                    cancelFlags.remove(jobId)
-                                    future.complete(CancelledException())
-                                    return@submit
-                                }
-
-                                val chunkSize = minOf(size - bytesCopied, CHUNK_SIZE.toLong())
-                                val transferred = srcChannel.transferTo(bytesCopied, chunkSize, destChannel)
-                                bytesCopied += transferred
-
-                                val currentTime = System.currentTimeMillis()
-                                if (currentTime - lastReportTime >= 500) {
-                                    lastReportTime = currentTime
-                                    val progress = if (size > 0) {
-                                        minOf(1.0, bytesCopied.toDouble() / size.toDouble())
-                                    } else {
-                                        1.0
-                                    }
-                                    sendEvent(EVENT_COPY_PROGRESS, mapOf(
-                                        "jobId" to jobId,
-                                        "progress" to progress,
-                                        "bytesCopied" to bytesCopied.toDouble(),
-                                        "totalBytes" to size.toDouble()
-                                    ))
-                                }
+                        var lastReportTime = 0L
+                        copyChunks(src, out, cancelFlag) { copied, size ->
+                            val now = System.currentTimeMillis()
+                            if (now - lastReportTime >= 500) {
+                                lastReportTime = now
+                                sendEvent(EVENT_COPY_PROGRESS, mapOf(
+                                    "jobId" to jobId,
+                                    "progress" to copied.toDouble() / size.toDouble(),
+                                    "bytesCopied" to copied.toDouble(),
+                                    "totalBytes" to size.toDouble()
+                                ))
                             }
                         }
                     }
@@ -434,6 +413,9 @@ class NativeUtilModule : Module() {
                         "totalBytes" to src.length().toDouble()
                     ))
                     future.complete("success")
+                } catch (e: CancelledException) {
+                    cancelFlags.remove(jobId)
+                    future.complete(e)
                 } catch (e: Exception) {
                     NativeLogger.e("NativeCopyFileToDirectory", "Copy file failed", e)
                     cancelFlags.remove(jobId)
@@ -461,22 +443,38 @@ class NativeUtilModule : Module() {
                             return@submit
                         }
 
-                    FileInputStream(src).channel.use { srcChannel ->
-                        outputStream.use { output ->
-                            val destChannel = Channels.newChannel(output)
-                            var position = 0L
-                            val size = srcChannel.size()
-                            while (position < size) {
-                                position += srcChannel.transferTo(position, size - position, destChannel)
-                            }
-                        }
-                    }
+                    outputStream.use { copyChunks(src, it) }
 
                     promise.resolve(null)
                 } catch (e: Exception) {
                     promise.reject(CopyErrorException(e.message ?: "Unknown error", e))
                 }
             }
+        }
+
+        Function("startCopyFile") { srcUri: String, destUri: String ->
+            val jobId = UUID.randomUUID().toString()
+            val cancelFlag = AtomicBoolean(false)
+            val future = CompletableFuture<Any>()
+            cancelFlags[jobId] = cancelFlag
+            pendingJobs[jobId] = future
+            executor.submit {
+                val result = try {
+                    val dest = Uri.parse(destUri)
+                    if (dest.scheme != "file" || dest.path == null) {
+                        throw CopyErrorException("Cancellable copy requires a local file destination")
+                    }
+                    copyLocalFile(File(resolveFilePath(srcUri)), File(dest.path!!), cancelFlag)
+                    "success"
+                } catch (e: CodedException) {
+                    e
+                } catch (e: Exception) {
+                    CopyErrorException(e.message ?: "Copy failed", e)
+                }
+                cancelFlags.remove(jobId)
+                future.complete(result)
+            }
+            jobId
         }
 
         Function("startZipFiles") { fileUris: List<String>, destUri: String ->
@@ -1236,6 +1234,51 @@ class NativeUtilModule : Module() {
         if (!response.isSuccessful) {
             val message = try { response.body?.string().orEmpty() } catch (_: IOException) { "" }
             throw HttpErrorException(response.code, message)
+        }
+    }
+
+    private fun copyChunks(
+        source: File,
+        output: OutputStream,
+        cancelFlag: AtomicBoolean? = null,
+        progress: ((Long, Long) -> Unit)? = null
+    ) {
+        FileInputStream(source).channel.use { input ->
+            val destination = Channels.newChannel(output)
+            val size = input.size()
+            var copied = 0L
+            while (copied < size) {
+                if (cancelFlag?.get() == true) {
+                    throw CancelledException()
+                }
+                val count = input.transferTo(copied, minOf(size - copied, CHUNK_SIZE.toLong()), destination)
+                if (count == 0L) {
+                    throw IOException("Source ended before the copy completed")
+                }
+                copied += count
+                progress?.invoke(copied, size)
+            }
+        }
+    }
+
+    private fun copyLocalFile(source: File, destination: File, cancelFlag: AtomicBoolean) {
+        if (cancelFlag.get()) {
+            throw CancelledException()
+        }
+        if (!source.isFile) {
+            throw FileNotFoundException(source.path)
+        }
+        val temporary = File.createTempFile(".copy-", ".tmp", destination.absoluteFile.parentFile)
+        try {
+            FileOutputStream(temporary).use { copyChunks(source, it, cancelFlag) }
+            synchronized(cancelFlag) {
+                if (cancelFlag.get()) {
+                    throw CancelledException()
+                }
+                Os.rename(temporary.path, destination.path)
+            }
+        } finally {
+            temporary.delete()
         }
     }
 

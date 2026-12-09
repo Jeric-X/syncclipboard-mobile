@@ -39,7 +39,7 @@ export async function createContentFromFile(
   const sourceFile = new File(sourceUri);
 
   if (sourceFile.uri !== tempPath) {
-    await nativeCopyFile(sourceFile.uri, tempPath);
+    await nativeCopyFile(sourceFile.uri, tempPath, options?.signal);
   }
 
   const profileHash = await calculateFileProfileHash(tempPath, fileName, options?.signal);
