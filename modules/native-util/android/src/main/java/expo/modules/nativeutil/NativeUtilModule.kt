@@ -8,9 +8,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
-import android.os.SystemClock
 import android.os.PowerManager
-import android.provider.DocumentsContract
 import android.provider.Settings
 import android.system.Os
 import android.webkit.MimeTypeMap
@@ -24,7 +22,6 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import androidx.core.content.FileProvider
-import androidx.documentfile.provider.DocumentFile
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody
 import okhttp3.Response
@@ -33,9 +30,6 @@ import java.nio.channels.Channels
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
-import java.util.zip.CheckedInputStream
-import java.util.zip.CRC32
-import java.util.zip.ZipFile
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import java.util.concurrent.CompletableFuture
@@ -392,27 +386,24 @@ class NativeUtilModule : Module() {
                             return@submit
                         }
 
-                    ArchiveOutput.singleFileWrite(destUri, { checkCancellation(cancelFlag) }) {
-                        // createFile 内部自动处理 SAF → MediaStore 回退
-                        // overwrite=false 且同名文件存在时抛出 IOException
-                        val output = root.createFile(resolvedName, guessMimeType(resolvedName), overwrite)
+                    // createFile 内部自动处理 SAF → MediaStore 回退
+                    // overwrite=false 且同名文件存在时抛出 IOException
+                    val output = root.createFile(resolvedName, guessMimeType(resolvedName), overwrite)
 
-                        output.use { out ->
-                            var lastReportTime = 0L
-                            copyChunks(src, out, cancelFlag) { copied, size ->
-                                val now = System.currentTimeMillis()
-                                if (now - lastReportTime >= 500) {
-                                    lastReportTime = now
-                                    sendEvent(EVENT_COPY_PROGRESS, mapOf(
-                                        "jobId" to jobId,
-                                        "progress" to copied.toDouble() / size.toDouble(),
-                                        "bytesCopied" to copied.toDouble(),
-                                        "totalBytes" to size.toDouble()
-                                    ))
-                                }
+                    output.use { out ->
+                        var lastReportTime = 0L
+                        copyChunks(src, out, cancelFlag) { copied, size ->
+                            val now = System.currentTimeMillis()
+                            if (now - lastReportTime >= 500) {
+                                lastReportTime = now
+                                sendEvent(EVENT_COPY_PROGRESS, mapOf(
+                                    "jobId" to jobId,
+                                    "progress" to copied.toDouble() / size.toDouble(),
+                                    "bytesCopied" to copied.toDouble(),
+                                    "totalBytes" to size.toDouble()
+                                ))
                             }
                         }
-
                     }
 
                     cancelFlags.remove(jobId)
@@ -447,14 +438,15 @@ class NativeUtilModule : Module() {
                     }
 
                     val dest = Uri.parse(destUri)
-                    ArchiveOutput.singleFileWrite(dest, {}) {
-                        val output = appContext.reactContext?.contentResolver?.openOutputStream(dest)
-                            ?: throw OpenFailedException(destUri)
-                        output.use { copyChunks(src, it) }
-                    }
+                    val outputStream = appContext.reactContext?.contentResolver?.openOutputStream(dest)
+                        ?: run {
+                            promise.reject(OpenFailedException(destUri))
+                            return@submit
+                        }
+
+                    outputStream.use { copyChunks(src, it) }
+
                     promise.resolve(null)
-                } catch (e: OpenFailedException) {
-                    promise.reject(e)
                 } catch (e: Exception) {
                     promise.reject(CopyErrorException(e.message ?: "Unknown error", e))
                 }
@@ -487,15 +479,270 @@ class NativeUtilModule : Module() {
         }
 
         Function("startZipFiles") { fileUris: List<String>, destUri: String ->
-            startArchiveJob { context, flag, report ->
-                writeArchive(context, fileUris.map { File(resolveFilePath(it)) }, Uri.parse(destUri), flag, report)
+            val jobId = UUID.randomUUID().toString()
+            val cancelFlag = AtomicBoolean(false)
+            cancelFlags[jobId] = cancelFlag
+            val future = CompletableFuture<Any>()
+            pendingJobs[jobId] = future
+
+            executor.submit {
+                var temporary: File? = null
+                val result = try {
+                    checkZipCancellation(cancelFlag)
+                    val files = fileUris.map { File(resolveFilePath(it)) }
+                    val nonExistent = files.firstOrNull { !it.exists() }
+                    if (nonExistent != null) {
+                        throw FileNotFoundException(nonExistent.absolutePath)
+                    }
+
+                    val totalBytes = files.sumOf { it.length() }
+                    var bytesWritten = 0L
+                    var lastReportTime = 0L
+                    val buffer = ByteArray(UPLOAD_BUFFER_SIZE)
+
+                    val dest = Uri.parse(destUri)
+                    val localTarget = when (dest.scheme) {
+                        null, "file" -> File(resolveFilePath(destUri)).absoluteFile
+                        else -> null
+                    }
+                    checkZipCancellation(cancelFlag)
+                    val outputStream = if (localTarget != null) {
+                        val staging = File.createTempFile(".group-", ".zip", localTarget.parentFile)
+                        temporary = staging
+                        staging.outputStream()
+                    } else {
+                        appContext.reactContext?.contentResolver?.openOutputStream(dest)
+                            ?: throw OpenFailedException(destUri)
+                    }
+
+                    ZipOutputStream(outputStream).use { zipOut ->
+                        for (file in files) {
+                            checkZipCancellation(cancelFlag)
+
+                            val entry = ZipEntry(file.name)
+                            zipOut.putNextEntry(entry)
+
+                            FileInputStream(file).use { input ->
+                                var read: Int
+                                while (input.read(buffer).also { read = it } != -1) {
+                                    checkZipCancellation(cancelFlag)
+                                    zipOut.write(buffer, 0, read)
+                                    bytesWritten += read
+
+                                    val currentTime = System.currentTimeMillis()
+                                    if (currentTime - lastReportTime >= 500) {
+                                        lastReportTime = currentTime
+                                        val progress = if (totalBytes > 0) {
+                                            bytesWritten.toDouble() / totalBytes.toDouble()
+                                        } else {
+                                            -1.0
+                                        }
+                                        sendEvent(EVENT_ZIP_PROGRESS, mapOf(
+                                            "jobId" to jobId,
+                                            "progress" to progress,
+                                            "bytesWritten" to bytesWritten.toDouble(),
+                                            "totalBytes" to totalBytes.toDouble()
+                                        ))
+                                    }
+                                }
+                            }
+                            zipOut.closeEntry()
+                        }
+                    }
+
+                    synchronized(cancelFlag) {
+                        checkZipCancellation(cancelFlag)
+                        if (localTarget != null) {
+                            Os.rename(checkNotNull(temporary).path, localTarget.path)
+                        }
+                    }
+                    sendEvent(EVENT_ZIP_PROGRESS, mapOf(
+                        "jobId" to jobId,
+                        "progress" to 1.0,
+                        "bytesWritten" to bytesWritten.toDouble(),
+                        "totalBytes" to bytesWritten.toDouble()
+                    ))
+                    "success"
+                } catch (e: CodedException) {
+                    e
+                } catch (e: Exception) {
+                    ZipErrorException(e.message ?: "Unknown error", e)
+                } finally {
+                    temporary?.delete()
+                    cancelFlags.remove(jobId)
+                }
+                future.complete(result)
             }
+
+            return@Function jobId
         }
 
         Function("startUnzipFile") { zipUri: String, destDirUri: String ->
-            startArchiveJob { context, flag, report ->
-                extractArchive(context, File(resolveFilePath(zipUri)), Uri.parse(destDirUri), flag, report)
+            val jobId = UUID.randomUUID().toString()
+            val cancelFlag = AtomicBoolean(false)
+            cancelFlags[jobId] = cancelFlag
+            val future = CompletableFuture<Any>()
+            pendingJobs[jobId] = future
+
+            executor.submit {
+                try {
+                    checkZipCancellation(cancelFlag)
+                    val context = appContext.reactContext
+                    if (context == null) {
+                        cancelFlags.remove(jobId)
+                        future.complete(ZipErrorException("No context available"))
+                        return@submit
+                    }
+
+                    val zipFile = File(resolveFilePath(zipUri))
+                    if (!zipFile.exists()) {
+                        cancelFlags.remove(jobId)
+                        future.complete(FileNotFoundException(zipFile.absolutePath))
+                        return@submit
+                    }
+
+                    val totalBytes = expandedZipSize(zipFile, cancelFlag)
+                    var bytesRead = 0L
+                    var lastReportTime = 0L
+                    val buffer = ByteArray(CHUNK_SIZE)
+
+                    // 使用 WritableLocation 统一处理 SAF 和 MediaStore 写入路径
+                    // 内部自动检测 Downloads 根目录并在 SAF 失败时回退到 MediaStore
+                    val destUri = Uri.parse(destDirUri)
+                    val root = WritableLocation.fromUri(context, destUri)
+
+                    if (root == null || !root.exists()) {
+                        cancelFlags.remove(jobId)
+                        future.complete(ZipErrorException("Destination directory does not exist"))
+                        return@submit
+                    }
+
+                    // 已创建目录的缓存，key 为相对于 root 的路径（如 "a/b/c"），避免重复 SAF findFile 调用
+                    val createdDirs = HashMap<String, WritableLocation>()
+
+                    java.util.zip.ZipInputStream(FileInputStream(zipFile)).use { zipIn ->
+                        var entry: java.util.zip.ZipEntry?
+                        while (zipIn.nextEntry.also { entry = it } != null) {
+                            checkZipCancellation(cancelFlag)
+
+                            val entryName = entry!!.name
+                            val isDirectory = entry!!.isDirectory
+                            if (BuildConfig.DEBUG) {
+                                android.util.Log.d("NativeUnzip", "Processing entry: $entryName, isDir: $isDirectory")
+                            }
+
+                            // Zip Slip 防护：拒绝包含 ..、反斜杠、或以 / 开头的条目名，
+                            // 防止恶意 zip 文件将内容写入目标目录之外的位置。
+                            if (!isSafeZipEntry(entryName)) {
+                                android.util.Log.w("NativeUnzip", "Skipping unsafe zip entry: $entryName")
+                                zipIn.closeEntry()
+                                continue
+                            }
+
+                            // 解析路径并导航/创建父目录层级（利用缓存避免重复 SAF 调用）
+                            val pathParts = entryName.split("/")
+                            var current: WritableLocation = root
+                            val dirPath = StringBuilder()
+
+                            for (i in 0 until pathParts.size - 1) {
+                                val dirName = pathParts[i]
+                                if (dirName.isEmpty()) continue
+
+                                if (dirPath.isNotEmpty()) dirPath.append("/")
+                                dirPath.append(dirName)
+                                val dirPathStr = dirPath.toString()
+
+                                // 先从缓存获取，命中则直接使用，避免 SAF findFile
+                                var subDir = createdDirs[dirPathStr]
+                                if (subDir == null) {
+                                    subDir = current.createDirectory(dirName, overwrite = true)
+                                    if (subDir == null) {
+                                        if (BuildConfig.DEBUG) {
+                                            android.util.Log.e("NativeUnzip", "Failed to create dir: $dirName")
+                                        }
+                                        cancelFlags.remove(jobId)
+                                        future.complete(ZipErrorException("Failed to create directory: $dirName"))
+                                        return@submit
+                                    }
+                                    createdDirs[dirPathStr] = subDir
+                                }
+                                current = subDir
+                            }
+
+                            if (isDirectory) {
+                                // 纯目录条目：确保目录被创建
+                                val dirName = pathParts.last()
+                                if (dirName.isNotEmpty()) {
+                                    if (dirPath.isNotEmpty()) dirPath.append("/")
+                                    dirPath.append(dirName)
+                                    val dirPathStr = dirPath.toString()
+                                    if (!createdDirs.containsKey(dirPathStr)) {
+                                        val created = current.createDirectory(dirName, overwrite = true)
+                                        if (created != null) {
+                                            createdDirs[dirPathStr] = created
+                                        }
+                                    }
+                                }
+                            } else {
+                                // 文件条目
+                                val fileName = pathParts.last()
+                                if (BuildConfig.DEBUG) {
+                                    android.util.Log.d("NativeUnzip", "Creating file: $fileName")
+                                }
+
+                                // createFile 内部已通过 URI 构造 + getType 判断存在性，跳过 findFile 遍历
+                                checkZipCancellation(cancelFlag)
+                                val output = current.createFile(fileName, guessMimeType(fileName), overwrite = true)
+
+                                output.use { out ->
+                                    var read: Int
+                                    while (zipIn.read(buffer).also { read = it } != -1) {
+                                        checkZipCancellation(cancelFlag)
+                                        out.write(buffer, 0, read)
+                                        bytesRead += read
+
+                                        val currentTime = System.currentTimeMillis()
+                                        if (currentTime - lastReportTime >= 500) {
+                                            lastReportTime = currentTime
+                                            val progress = if (totalBytes > 0) {
+                                                minOf(1.0, bytesRead.toDouble() / totalBytes.toDouble())
+                                            } else {
+                                                -1.0
+                                            }
+                                            sendEvent(EVENT_ZIP_PROGRESS, mapOf(
+                                                "jobId" to jobId,
+                                                "progress" to progress,
+                                                "bytesWritten" to bytesRead.toDouble(),
+                                                "totalBytes" to totalBytes.toDouble()
+                                            ))
+                                        }
+                                    }
+                                }
+                            }
+                            zipIn.closeEntry()
+                        }
+                    }
+
+                    checkZipCancellation(cancelFlag)
+                    cancelFlags.remove(jobId)
+                    sendEvent(EVENT_ZIP_PROGRESS, mapOf(
+                        "jobId" to jobId,
+                        "progress" to 1.0,
+                        "bytesWritten" to bytesRead.toDouble(),
+                        "totalBytes" to bytesRead.toDouble()
+                    ))
+                    future.complete("success")
+                } catch (e: CancelledException) {
+                    cancelFlags.remove(jobId)
+                    future.complete(e)
+                } catch (e: Exception) {
+                    NativeLogger.e("NativeUnzip", "Unzip failed", e)
+                    cancelFlags.remove(jobId)
+                    future.complete(ZipErrorException(e.message ?: "Unknown error", e))
+                }
             }
+
+            return@Function jobId
         }
 
         Function("startUploadFile") { url: String, headers: Map<String, String>, fileUri: String ->
@@ -645,7 +892,12 @@ class NativeUtilModule : Module() {
                         }
                     }
 
-                    publishLocalFile(temporary, file, cancelFlag)
+                    synchronized(cancelFlag) {
+                        if (cancelFlag.get()) {
+                            throw CancelledException()
+                        }
+                        Os.rename(temporary.path, file.path)
+                    }
                     future.complete("success")
                 } catch (e: Exception) {
                     runCatching { staging?.delete() }
@@ -964,206 +1216,6 @@ class NativeUtilModule : Module() {
 
     }
 
-    private fun startArchiveJob(work: (Context, AtomicBoolean, (Long, Long) -> Unit) -> Unit): String {
-        val id = UUID.randomUUID().toString()
-        val flag = AtomicBoolean()
-        val future = CompletableFuture<Any>()
-        cancelFlags[id] = flag
-        pendingJobs[id] = future
-        executor.submit {
-            val result = try {
-                val context = appContext.reactContext ?: throw IOException("No context available")
-                work(context, flag) { bytes, total ->
-                    sendEvent(EVENT_ZIP_PROGRESS, mapOf(
-                        "jobId" to id, "progress" to when {
-                            total > 0 -> bytes.toDouble() / total
-                            total == 0L -> 1.0
-                            else -> -1.0
-                        },
-                        "bytesWritten" to bytes.toDouble(), "totalBytes" to total.toDouble()
-                    ))
-                }
-                "success"
-            } catch (e: CodedException) {
-                e
-            } catch (e: Exception) {
-                ZipErrorException(e.message ?: "Archive operation failed", e)
-            } finally {
-                cancelFlags.remove(id)
-            }
-            future.complete(result)
-        }
-        return id
-    }
-
-    private fun checkCancellation(flag: AtomicBoolean) {
-        if (flag.get()) {
-            throw CancelledException()
-        }
-    }
-
-    private class ArchiveProgress(val total: Long, val report: (Long, Long) -> Unit) {
-        var bytes = 0L
-            private set
-        private var nextReport = 0L
-
-        fun advance(count: Int) {
-            bytes += count
-            val now = SystemClock.elapsedRealtime()
-            if (bytes != total && now >= nextReport) {
-                report(bytes, total)
-                nextReport = now + 500
-            }
-        }
-
-        fun complete() = report(bytes, bytes)
-    }
-
-    private fun writeArchive(
-        context: Context, files: List<File>, destination: Uri,
-        cancelFlag: AtomicBoolean, report: (Long, Long) -> Unit
-    ) {
-        fun checkCancelled() = checkCancellation(cancelFlag)
-        checkCancelled()
-        val sizes = files.map {
-            checkCancelled()
-            if (!it.isFile) {
-                throw FileNotFoundException(it.path)
-            }
-            it.length()
-        }
-        val progress = ArchiveProgress(sizes.sum(), report)
-        val target = when (destination.scheme) {
-            null, "file" -> File(destination.path ?: destination.toString())
-            "content" -> null
-            else -> throw OpenFailedException(destination.toString())
-        }
-        val temp = File.createTempFile(".group-", ".zip", target?.absoluteFile?.parentFile ?: context.cacheDir)
-        try {
-            val buffer = ByteArray(128 * 1024)
-            ZipOutputStream(temp.outputStream().buffered()).use { zip ->
-                files.forEachIndexed { index, file ->
-                    checkCancelled()
-                    zip.putNextEntry(ZipEntry(file.name))
-                    // 日志导出也使用此入口。压缩开始时已有的字节，允许日志随后继续追加。
-                    var remaining = sizes[index]
-                    file.inputStream().use { input ->
-                        while (remaining > 0) {
-                            checkCancelled()
-                            val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-                            if (count < 0) {
-                                throw IOException("Source ended during compression: $file")
-                            }
-                            zip.write(buffer, 0, count)
-                            remaining -= count
-                            progress.advance(count)
-                        }
-                    }
-                    zip.closeEntry()
-                }
-            }
-            if (target != null) {
-                publishLocalFile(temp, target, cancelFlag)
-            } else {
-                ArchiveOutput.run(context, destination, ::checkCancelled) { transaction ->
-                    transaction.overwrite(destination).use { output ->
-                        temp.inputStream().use { transaction.copy(it, output) }
-                    }
-                }
-            }
-        } finally {
-            temp.delete()
-        }
-        progress.complete()
-    }
-
-    private fun extractArchive(
-        context: Context, zipFile: File, destination: Uri,
-        cancelFlag: AtomicBoolean, report: (Long, Long) -> Unit
-    ) {
-        fun checkCancelled() = checkCancellation(cancelFlag)
-        checkCancelled()
-        if (!zipFile.isFile) {
-            throw FileNotFoundException(zipFile.path)
-        }
-        val root = if (destination.scheme == "content") {
-            DocumentFile.fromTreeUri(context, destination)
-        } else {
-            DocumentFile.fromFile(File(destination.path ?: destination.toString()))
-        } ?: throw IOException("Destination directory does not exist")
-        if (!root.isDirectory) {
-            throw IOException("Destination is not a directory")
-        }
-        val downloads = downloadsRelativePath(root.uri)
-        ZipFile(zipFile).use { archive ->
-            var total = 0L
-            var metadata = 0L
-            val budget = Runtime.getRuntime().maxMemory() / 8
-            for (entry in archive.entries()) {
-                checkCancelled()
-                if (!isSafeZipEntry(entry.name)) {
-                    continue
-                }
-                // 为每个条目及其隐式父目录预留回滚记录空间，包括零字节文件。
-                metadata += 1024L * (1 + entry.name.count { it == '/' }) + 4L * entry.name.length
-                if (metadata > budget) {
-                    throw IOException("Too many archive entries to roll back safely")
-                }
-                if (!entry.isDirectory && total >= 0) {
-                    total = if (entry.size < 0 || Long.MAX_VALUE - total < entry.size) -1 else total + entry.size
-                }
-            }
-            val progress = ArchiveProgress(total, report)
-            ArchiveOutput.run(context, root.uri, ::checkCancelled) { transaction ->
-                for (entry in archive.entries()) {
-                    checkCancelled()
-                    if (!isSafeZipEntry(entry.name)) {
-                        continue
-                    }
-                    if (!entry.isDirectory && entry.name.substringAfterLast('/') == ".") {
-                        throw IOException("Invalid file name: ${entry.name}")
-                    }
-                    val parts = entry.name.split('/').filter { it.isNotEmpty() && it != "." }
-                    if (parts.isEmpty()) {
-                        continue
-                    }
-                    val parents = if (entry.isDirectory) parts else parts.dropLast(1)
-                    var current: DocumentFile = root
-                    for (part in parents) {
-                        current = transaction.directory(current, part)
-                    }
-                    if (entry.isDirectory) {
-                        continue
-                    }
-                    val name = parts.last()
-                    val mediaPath = downloads?.let { base -> base + parents.joinToString("") { "$it/" } }
-                    val crc = CRC32()
-                    val start = progress.bytes
-                    CheckedInputStream(archive.getInputStream(entry), crc).use { input ->
-                        transaction.file(current, name, guessMimeType(name), mediaPath).use { output ->
-                            transaction.copy(input, output, progress::advance)
-                        }
-                    }
-                    if ((entry.size >= 0 && progress.bytes - start != entry.size) || crc.value != entry.crc) {
-                        throw IOException("Incomplete or corrupt archive entry: ${entry.name}")
-                    }
-                }
-            }
-            progress.complete()
-        }
-    }
-
-    private fun downloadsRelativePath(uri: Uri): String? {
-        if (uri.authority != "com.android.externalstorage.documents" && uri.authority != "com.android.providers.downloads.documents") {
-            return null
-        }
-        val id = DocumentsContract.getDocumentId(uri).trimEnd('/')
-        if (id.equals("downloads", true) || id.equals("primary:Download", true)) {
-            return ""
-        }
-        return if (id.startsWith("primary:Download/", true)) id.substringAfter('/') + "/" else null
-    }
-
     private fun streamingBody(length: Long, type: String?, write: (OutputStream) -> Unit) = object : RequestBody() {
         override fun contentLength() = length
         override fun contentType() = type?.toMediaTypeOrNull()
@@ -1202,12 +1254,30 @@ class NativeUtilModule : Module() {
         }
     }
 
-    private fun publishLocalFile(temporary: File, target: File, cancelFlag: AtomicBoolean) {
-        ArchiveOutput.singleFileWrite(Uri.fromFile(target), { checkCancellation(cancelFlag) }) {
-            synchronized(cancelFlag) {
-                checkCancellation(cancelFlag)
-                Os.rename(temporary.path, target.path)
+    private fun checkZipCancellation(cancelFlag: AtomicBoolean) {
+        if (cancelFlag.get()) {
+            throw CancelledException()
+        }
+    }
+
+    private fun expandedZipSize(file: File, cancelFlag: AtomicBoolean): Long {
+        return try {
+            java.util.zip.ZipFile(file).use { zip ->
+                var total = 0L
+                for (entry in zip.entries()) {
+                    checkZipCancellation(cancelFlag)
+                    if (entry.isDirectory || !isSafeZipEntry(entry.name)) {
+                        continue
+                    }
+                    if (entry.size < 0) {
+                        return -1L
+                    }
+                    total += entry.size
+                }
+                total
             }
+        } catch (_: IOException) {
+            -1L
         }
     }
 
@@ -1221,7 +1291,12 @@ class NativeUtilModule : Module() {
         val temporary = File.createTempFile(".copy-", ".tmp", destination.absoluteFile.parentFile)
         try {
             FileOutputStream(temporary).use { copyChunks(source, it, cancelFlag) }
-            publishLocalFile(temporary, destination, cancelFlag)
+            synchronized(cancelFlag) {
+                if (cancelFlag.get()) {
+                    throw CancelledException()
+                }
+                Os.rename(temporary.path, destination.path)
+            }
         } finally {
             temporary.delete()
         }
