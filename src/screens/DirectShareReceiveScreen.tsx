@@ -76,14 +76,21 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
         const fileListText = entries.map((e) => e.fileName).join(', ');
         setLoadingText(t('shareReceive.processingMultipleFiles', { count: entries.length }));
         setPreviewText(fileListText);
+        setProgress(null);
 
         const content = await createContentFromMultipleFiles(entries, {
           signal,
           onProgress: ({ current, total }) => {
             setLoadingText(t('shareReceive.processingFileProgress', { current, total }));
           },
+          onZipProgress: (info) => {
+            setLoadingText(t('shareReceive.packingFiles'));
+            setProgress(info);
+          },
         });
 
+        setLoadingText(t('shareReceive.uploadingFile'));
+        setProgress(null);
         await setRemoteClipboard(content, signal, (info) => {
           setProgress(info ?? null);
         });

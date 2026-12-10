@@ -25,6 +25,8 @@ export interface CreateContentFromFileOptions {
   signal?: AbortSignal;
   /** 多文件处理时的文件级别进度回调 */
   onProgress?: (info: FileProgressInfo) => void;
+  /** 打包开始时和原生压缩期间的字节进度 */
+  onZipProgress?: (info: ProgressInfo) => void;
 }
 
 export async function createContentFromFile(
@@ -117,7 +119,12 @@ export async function createContentFromMultipleFiles(
   const zipFileName = `File_${timestamp}_${randomPart}.zip`;
   const zipPath = prepareTempFilePath(zipFileName);
 
-  await nativeZipFiles(sourceUris, zipPath, signal);
+  options?.onZipProgress?.({
+    progress: 0,
+    bytesTransferred: 0,
+    totalBytes: groupEntries.reduce((size, entry) => size + entry.length, 0),
+  });
+  await nativeZipFiles(sourceUris, zipPath, signal, options?.onZipProgress);
 
   // Step 4: 获取 zip 文件信息并返回
   const zipFile = new File(zipPath);
