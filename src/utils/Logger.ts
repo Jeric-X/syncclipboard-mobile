@@ -2,7 +2,8 @@ import { logger, consoleTransport } from 'react-native-logs';
 import { Paths, Directory, File } from 'expo-file-system';
 import { writeAsStringAsync } from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
-import { nativeZipFiles } from 'native-util';
+import { randomUUID } from 'expo-crypto';
+import { flushNativeLogs, nativeCopyFile, nativeZipFiles, shareLogArchive } from 'native-util';
 import * as Application from 'expo-application';
 import { saveFile } from './fileActions';
 import i18n from '@/i18n';
@@ -65,7 +66,7 @@ const customFileTransport = (props: {
 }): void => {
   try {
     if (!LOG_DIR.exists) {
-      LOG_DIR.create();
+      LOG_DIR.create({ idempotent: true });
     }
 
     const today = new Date();
@@ -225,6 +226,7 @@ export function calculateLogSize(): number {
 }
 
 export function clearLogs(): void {
+  flushNativeLogs();
   if (LOG_DIR.exists) {
     const files = LOG_DIR.list();
     for (const entry of files) {
@@ -251,7 +253,7 @@ export function cleanOldLogs(): void {
   const files = LOG_DIR.list();
   for (const entry of files) {
     if (entry instanceof File && entry.name.endsWith('.txt')) {
-      const match = entry.name.match(/app_(\d{4}-\d{2}-\d{2})\.txt/);
+      const match = entry.name.match(/^(?:app|swift)_(\d{4}-\d{2}-\d{2})\.txt$/);
       if (match) {
         const fileDate = new Date(match[1]);
         if (fileDate < cutoffDate) {
@@ -283,30 +285,55 @@ export function getLogFileUris(): string[] {
     .map((file) => file.uri);
 }
 
-export async function saveLogsToFile(signal?: AbortSignal): Promise<void> {
-  if (Platform.OS !== 'android') {
-    throw new Error('saveLogsToFile is only supported on Android');
+export async function saveLogsToFile(signal?: AbortSignal): Promise<'saved' | 'shareSheetClosed'> {
+  if (Platform.OS !== 'android' && Platform.OS !== 'ios') {
+    throw new Error('Log export requires Android or iOS');
   }
 
+  flushNativeLogs();
   const fileUris = getLogFileUris();
   if (fileUris.length === 0) {
     throw new Error(i18n.t('settings.noLogsToExport'));
   }
 
-  const timestamp = formatLocalDateTime(new Date());
-  const zipFileName = `logs_${timestamp}.zip`;
-  const cacheDir = new Directory(Paths.cache);
-  const tempZipFile = new File(cacheDir, zipFileName);
+  const zipName = `logs_${formatLocalDateTime(new Date())}.zip`;
+  const isIOS = Platform.OS === 'ios';
+  const directory = isIOS ? new Directory(Paths.cache, 'log-exports', randomUUID()) : Paths.cache;
+  const zip = new File(directory, zipName);
+  if (isIOS) {
+    directory.create({ intermediates: true });
+  }
+
   try {
-    await nativeZipFiles(fileUris, tempZipFile.uri, signal);
-    await saveFile(tempZipFile.uri, zipFileName);
+    let inputs = fileUris;
+    if (isIOS) {
+      // iOS 的 ZIP 写入器校验源文件长度，先取快照以便写日志期间也能导出。
+      inputs = [];
+      for (const uri of fileUris) {
+        const snapshot = new File(directory, new File(uri).name);
+        await nativeCopyFile(uri, snapshot.uri, signal);
+        inputs.push(snapshot.uri);
+      }
+    }
+    await nativeZipFiles(inputs, zip.uri, signal);
+    if (signal?.aborted) {
+      throw Object.assign(new Error('Export canceled'), { name: 'AbortError' });
+    }
+    if (isIOS) {
+      await shareLogArchive(zip.uri);
+      return 'shareSheetClosed';
+    }
+    await saveFile(zip.uri, zip.name);
+    return 'saved';
   } finally {
     try {
-      if (tempZipFile.exists) {
-        tempZipFile.delete();
+      if (isIOS) {
+        directory.delete();
+      } else if (zip.exists) {
+        zip.delete();
       }
     } catch {
-      // ignore cleanup errors
+      // 临时文件由系统缓存管理。
     }
   }
 }

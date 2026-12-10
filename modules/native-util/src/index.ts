@@ -80,6 +80,8 @@ interface ClipboardImageFile {
 
 export interface NativeUtilModuleType {
   presentFilePreview(fileUri: string): Promise<boolean>;
+  flushNativeLogs(): void;
+  shareLogArchive(fileUri: string): Promise<void>;
   getLegacyHistoryDatabasePath(): string | null;
   moveTaskToBack(): boolean;
   getCurrentNetworkInfo(): NativeCurrentNetworkInfo;
@@ -135,6 +137,21 @@ function getNativeUtilModule(): NativeUtilModuleType {
 }
 
 export const isNativeModuleAvailable = NativeUtilModule !== null;
+
+/** 导出或清除前等待 Swift 原生日志写入完成。 */
+export function flushNativeLogs(): void {
+  if (Platform.OS === 'ios') {
+    getNativeUtilModule().flushNativeLogs();
+  }
+}
+
+/** 等待 iOS 分享面板结束，包括在选定的分享操作内取消。 */
+export async function shareLogArchive(fileUri: string): Promise<void> {
+  if (Platform.OS !== 'ios') {
+    throw new Error('Log archive sharing requires iOS');
+  }
+  await getNativeUtilModule().shareLogArchive(fileUri);
+}
 
 /** 显示 iOS 系统文件预览，不支持预览时返回 false。 */
 export async function presentFilePreview(fileUri: string): Promise<boolean> {

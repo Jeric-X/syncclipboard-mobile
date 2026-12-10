@@ -185,8 +185,10 @@ export const LogsAndDebugSettings = ({ showMessage }: SettingsModuleProps) => {
     setIsExportingLogs(true);
 
     try {
-      await saveLogsToFile(abortController.signal);
-      showMessage(t('settings.logsSaved'), 'success');
+      const result = await saveLogsToFile(abortController.signal);
+      if (result === 'saved') {
+        showMessage(t('settings.logsSaved'), 'success');
+      }
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
         showMessage(t('settings.exportCanceled'), 'info');
