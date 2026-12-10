@@ -520,6 +520,9 @@ async function runZipJob(
   let resolvedJobId: string | null = null;
   if (onProgress) {
     progressSub = nativeModule.addListener('onZipProgress', (event: ZipProgressEvent) => {
+      if (signal?.aborted) {
+        return;
+      }
       if (resolvedJobId && event.jobId === resolvedJobId) {
         onProgress({
           progress: event.progress,
