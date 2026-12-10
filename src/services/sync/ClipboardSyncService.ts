@@ -12,7 +12,6 @@
  */
 
 import { ClipboardChangeCallback } from '../../types/clipboard';
-import type { ClipboardContent } from '../../types/clipboard';
 import { clipboardMonitor } from '../clipboard/ClipboardMonitor';
 import { localClipboard } from '../clipboard/LocalClipboard';
 import { clipboardSyncState } from './SyncState';
@@ -36,6 +35,13 @@ class ClipboardSyncService {
   private readonly _cleanups: Array<() => void> = [];
 
   private constructor() {
+    // 远端复制可能在监听暂停后才完成，恢复监听时仍需识别其来源。
+    localClipboard.registerRemoteCopiedCallback((content) => {
+      const hash = content.profileHash || content.text;
+      if (hash) {
+        getClipboardChangedHandler().setLastLocalProfileHash(hash);
+      }
+    });
     // 同步服务暂停时，在途的远端处理仍可能继续；真实切服始终使其失效。
     subscribeActiveClientChange(() => getClipboardChangedHandler().resetLastRemoteProfileHash());
   }
@@ -59,7 +65,6 @@ class ClipboardSyncService {
     this._applyConfig(cfg);
     this._registerBgUploadChecker();
     this._registerBgDownloadChecker();
-    this._registerRemoteCopiedCallback();
     this._subscribeToRemoteClipboard();
     this._subscribeToClipboardChanges();
     this._subscribeToHistoryChanges();
@@ -95,15 +100,6 @@ class ClipboardSyncService {
     const checker = () => this._bgDownloadEnabled;
     remoteClipboardMonitor.addBackgroundRunningChecker(checker);
     this._cleanups.push(() => remoteClipboardMonitor.removeBackgroundRunningChecker(checker));
-  }
-
-  private _registerRemoteCopiedCallback(): void {
-    const callback = (content: ClipboardContent) => {
-      const hash = content.profileHash || content.text || null;
-      if (hash) getClipboardChangedHandler().setLastLocalProfileHash(hash);
-    };
-    localClipboard.registerRemoteCopiedCallback(callback);
-    this._cleanups.push(() => localClipboard.registerRemoteCopiedCallback(null));
   }
 
   private _subscribeToRemoteClipboard(): void {
