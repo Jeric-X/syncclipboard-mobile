@@ -486,13 +486,13 @@ class NativeUtilModule : Module() {
             pendingJobs[jobId] = future
 
             executor.submit {
-                try {
+                var temporary: File? = null
+                val result = try {
+                    checkZipCancellation(cancelFlag)
                     val files = fileUris.map { File(resolveFilePath(it)) }
                     val nonExistent = files.firstOrNull { !it.exists() }
                     if (nonExistent != null) {
-                        cancelFlags.remove(jobId)
-                        future.complete(FileNotFoundException(nonExistent.absolutePath))
-                        return@submit
+                        throw FileNotFoundException(nonExistent.absolutePath)
                     }
 
                     val totalBytes = files.sumOf { it.length() }
@@ -501,25 +501,23 @@ class NativeUtilModule : Module() {
                     val buffer = ByteArray(UPLOAD_BUFFER_SIZE)
 
                     val dest = Uri.parse(destUri)
-                    val outputStream = if (dest.scheme == "file") {
-                        val path = dest.path ?: destUri.removePrefix("file://")
-                        FileOutputStream(path)
+                    val localTarget = when (dest.scheme) {
+                        null, "file" -> File(resolveFilePath(destUri)).absoluteFile
+                        else -> null
+                    }
+                    checkZipCancellation(cancelFlag)
+                    val outputStream = if (localTarget != null) {
+                        val staging = File.createTempFile(".group-", ".zip", localTarget.parentFile)
+                        temporary = staging
+                        staging.outputStream()
                     } else {
                         appContext.reactContext?.contentResolver?.openOutputStream(dest)
-                            ?: run {
-                                cancelFlags.remove(jobId)
-                                future.complete(OpenFailedException(destUri))
-                                return@submit
-                            }
+                            ?: throw OpenFailedException(destUri)
                     }
 
                     ZipOutputStream(outputStream).use { zipOut ->
                         for (file in files) {
-                            if (cancelFlag.get()) {
-                                cancelFlags.remove(jobId)
-                                future.complete(CancelledException())
-                                return@submit
-                            }
+                            checkZipCancellation(cancelFlag)
 
                             val entry = ZipEntry(file.name)
                             zipOut.putNextEntry(entry)
@@ -527,11 +525,7 @@ class NativeUtilModule : Module() {
                             FileInputStream(file).use { input ->
                                 var read: Int
                                 while (input.read(buffer).also { read = it } != -1) {
-                                    if (cancelFlag.get()) {
-                                        cancelFlags.remove(jobId)
-                                        future.complete(CancelledException())
-                                        return@submit
-                                    }
+                                    checkZipCancellation(cancelFlag)
                                     zipOut.write(buffer, 0, read)
                                     bytesWritten += read
 
@@ -556,19 +550,28 @@ class NativeUtilModule : Module() {
                         }
                     }
 
-                    cancelFlags.remove(jobId)
-                    val progress = if (totalBytes > 0) 1.0 else -1.0
+                    synchronized(cancelFlag) {
+                        checkZipCancellation(cancelFlag)
+                        if (localTarget != null) {
+                            Os.rename(checkNotNull(temporary).path, localTarget.path)
+                        }
+                    }
                     sendEvent(EVENT_ZIP_PROGRESS, mapOf(
                         "jobId" to jobId,
-                        "progress" to progress,
+                        "progress" to 1.0,
                         "bytesWritten" to bytesWritten.toDouble(),
-                        "totalBytes" to totalBytes.toDouble()
+                        "totalBytes" to bytesWritten.toDouble()
                     ))
-                    future.complete("success")
+                    "success"
+                } catch (e: CodedException) {
+                    e
                 } catch (e: Exception) {
+                    ZipErrorException(e.message ?: "Unknown error", e)
+                } finally {
+                    temporary?.delete()
                     cancelFlags.remove(jobId)
-                    future.complete(ZipErrorException(e.message ?: "Unknown error", e))
                 }
+                future.complete(result)
             }
 
             return@Function jobId
@@ -583,6 +586,7 @@ class NativeUtilModule : Module() {
 
             executor.submit {
                 try {
+                    checkZipCancellation(cancelFlag)
                     val context = appContext.reactContext
                     if (context == null) {
                         cancelFlags.remove(jobId)
@@ -597,15 +601,7 @@ class NativeUtilModule : Module() {
                         return@submit
                     }
 
-                    // 预计算解压后总大小（未压缩），用于准确进度展示
-                    // ZipEntry.size 在未知时可能为 -1，需过滤并回退
-                    val totalBytes = try {
-                        java.util.zip.ZipFile(zipFile).use { zf ->
-                            zf.entries().asSequence().sumOf { if (it.size > 0) it.size else 0L }
-                        }.takeIf { it > 0 } ?: zipFile.length()
-                    } catch (e: Exception) {
-                        zipFile.length() // 回退到压缩文件大小
-                    }
+                    val totalBytes = expandedZipSize(zipFile, cancelFlag)
                     var bytesRead = 0L
                     var lastReportTime = 0L
                     val buffer = ByteArray(CHUNK_SIZE)
@@ -627,11 +623,7 @@ class NativeUtilModule : Module() {
                     java.util.zip.ZipInputStream(FileInputStream(zipFile)).use { zipIn ->
                         var entry: java.util.zip.ZipEntry?
                         while (zipIn.nextEntry.also { entry = it } != null) {
-                            if (cancelFlag.get()) {
-                                cancelFlags.remove(jobId)
-                                future.complete(CancelledException())
-                                return@submit
-                            }
+                            checkZipCancellation(cancelFlag)
 
                             val entryName = entry!!.name
                             val isDirectory = entry!!.isDirectory
@@ -699,16 +691,13 @@ class NativeUtilModule : Module() {
                                 }
 
                                 // createFile 内部已通过 URI 构造 + getType 判断存在性，跳过 findFile 遍历
+                                checkZipCancellation(cancelFlag)
                                 val output = current.createFile(fileName, guessMimeType(fileName), overwrite = true)
 
                                 output.use { out ->
                                     var read: Int
                                     while (zipIn.read(buffer).also { read = it } != -1) {
-                                        if (cancelFlag.get()) {
-                                            cancelFlags.remove(jobId)
-                                            future.complete(CancelledException())
-                                            return@submit
-                                        }
+                                        checkZipCancellation(cancelFlag)
                                         out.write(buffer, 0, read)
                                         bytesRead += read
 
@@ -734,15 +723,18 @@ class NativeUtilModule : Module() {
                         }
                     }
 
+                    checkZipCancellation(cancelFlag)
                     cancelFlags.remove(jobId)
-                    val progress = if (totalBytes > 0) 1.0 else -1.0
                     sendEvent(EVENT_ZIP_PROGRESS, mapOf(
                         "jobId" to jobId,
-                        "progress" to progress,
+                        "progress" to 1.0,
                         "bytesWritten" to bytesRead.toDouble(),
-                        "totalBytes" to totalBytes.toDouble()
+                        "totalBytes" to bytesRead.toDouble()
                     ))
                     future.complete("success")
+                } catch (e: CancelledException) {
+                    cancelFlags.remove(jobId)
+                    future.complete(e)
                 } catch (e: Exception) {
                     NativeLogger.e("NativeUnzip", "Unzip failed", e)
                     cancelFlags.remove(jobId)
@@ -1259,6 +1251,33 @@ class NativeUtilModule : Module() {
                 copied += count
                 progress?.invoke(copied, size)
             }
+        }
+    }
+
+    private fun checkZipCancellation(cancelFlag: AtomicBoolean) {
+        if (cancelFlag.get()) {
+            throw CancelledException()
+        }
+    }
+
+    private fun expandedZipSize(file: File, cancelFlag: AtomicBoolean): Long {
+        return try {
+            java.util.zip.ZipFile(file).use { zip ->
+                var total = 0L
+                for (entry in zip.entries()) {
+                    checkZipCancellation(cancelFlag)
+                    if (entry.isDirectory || !isSafeZipEntry(entry.name)) {
+                        continue
+                    }
+                    if (entry.size < 0) {
+                        return -1L
+                    }
+                    total += entry.size
+                }
+                total
+            }
+        } catch (_: IOException) {
+            -1L
         }
     }
 
