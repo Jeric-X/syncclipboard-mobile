@@ -90,6 +90,8 @@ class NativeUtilModule : Module() {
     override fun definition() = ModuleDefinition {
         Name("NativeUtilModule")
 
+        Function("flushNativeLogs") { NativeLogger.flush() }
+
         View(PreviewStatusBarView::class) {
             Prop("hidden") { view: PreviewStatusBarView, hidden: Boolean ->
                 view.setHidden(hidden)
@@ -478,7 +480,7 @@ class NativeUtilModule : Module() {
             jobId
         }
 
-        Function("startZipFiles") { fileUris: List<String>, destUri: String ->
+        val startZipFiles = { fileUris: List<String>, destUri: String ->
             val jobId = UUID.randomUUID().toString()
             val cancelFlag = AtomicBoolean(false)
             cancelFlags[jobId] = cancelFlag
@@ -574,8 +576,10 @@ class NativeUtilModule : Module() {
                 future.complete(result)
             }
 
-            return@Function jobId
+            jobId
         }
+        Function("startZipFiles", startZipFiles)
+        Function("startZipLogFiles", startZipFiles)
 
         Function("startUnzipFile") { zipUri: String, destDirUri: String ->
             val jobId = UUID.randomUUID().toString()

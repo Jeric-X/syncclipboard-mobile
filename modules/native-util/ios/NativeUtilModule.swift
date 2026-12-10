@@ -43,7 +43,7 @@ public final class NativeUtilModule: Module {
     Events("onUploadProgress", "onDownloadProgress", "onHashProgress", "onZipProgress", "onCopyProgress")
 
     OnCreate {
-      NativeLogger.cleanAbandonedExports()
+      NativeLogger.cleanOldFiles()
       let info = Bundle.main.infoDictionary
       let version = info?["CFBundleShortVersionString"] as? String ?? "unknown"
       let build = info?["CFBundleVersion"] as? String ?? "unknown"
@@ -58,6 +58,20 @@ public final class NativeUtilModule: Module {
     Function("startCalculateFileHash", startFileSHA256)
     Function("startZipFiles") { (files: [URL], destination: URL) -> String in
       self.startZipJob { report in try NativeZip.write(files, to: destination, progress: report) }
+    }
+    Function("startZipLogFiles") { (files: [URL], destination: URL) -> String in
+      self.startZipJob { report in
+        // NativeZip verifies input lengths. Clone the logs so writers can keep appending.
+        let snapshots = destination.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: snapshots, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: snapshots) }
+        let inputs = try files.map { file in
+          let snapshot = snapshots.appendingPathComponent(file.lastPathComponent)
+          try NativeFile.copy(file, to: snapshot, cancellable: true)
+          return snapshot
+        }
+        try NativeZip.write(inputs, to: destination, progress: report)
+      }
     }
     Function("startUnzipFile") { (file: URL, directory: URL) -> String in
       self.startZipJob { report in try await NativeUnzip.extract(file, to: directory, progress: report) }
@@ -312,8 +326,26 @@ public final class NativeUtilModule: Module {
     }
   }()
 
-  fileprivate static func cleanAbandonedExports() {
-    queue.async { _ = cleanPreviousProcessExports }
+  fileprivate static func cleanOldFiles() {
+    queue.async {
+      _ = cleanPreviousProcessExports
+      let files = FileManager.default
+      guard let documents = files.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+      let directory = documents.appendingPathComponent("logs", isDirectory: true)
+      guard let logs = try? files.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey]) else { return }
+      var calendar = Calendar(identifier: .gregorian)
+      calendar.timeZone = formatter.timeZone
+      guard let cutoffDate = calendar.date(byAdding: .day, value: -3, to: Date()) else { return }
+      let cutoff = formatter.string(from: cutoffDate).prefix(10)
+      for file in logs {
+        let name = file.lastPathComponent
+        guard name.range(of: #"^swift_[0-9]{4}-[0-9]{2}-[0-9]{2}\.txt$"#, options: .regularExpression) != nil else { continue }
+        let day = name.dropFirst("swift_".count).dropLast(".txt".count)
+        guard day <= cutoff,
+              (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+        try? files.removeItem(at: file)
+      }
+    }
   }
 
   @objc public static func log(_ level: NativeLogLevel, tag: String, message: String) {

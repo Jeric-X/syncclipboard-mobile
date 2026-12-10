@@ -3,7 +3,7 @@ import { Paths, Directory, File } from 'expo-file-system';
 import { writeAsStringAsync } from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
 import { randomUUID } from 'expo-crypto';
-import { flushNativeLogs, nativeCopyFile, nativeZipFiles, shareLogArchive } from 'native-util';
+import { flushNativeLogs, zipLogFiles, shareLogArchive } from 'native-util';
 import * as Application from 'expo-application';
 import { saveFile } from './fileActions';
 import i18n from '@/i18n';
@@ -154,22 +154,33 @@ export function initLogger(config?: Partial<LogConfig>): void {
 }
 
 function logSystemInfoOnce(): void {
-  if (hasLoggedSystemInfo) return;
+  if (hasLoggedSystemInfo) {
+    return;
+  }
   hasLoggedSystemInfo = true;
 
-  if (Platform.OS !== 'android') return;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const c = (Platform as any).constants;
+  const system = Platform.constants as {
+    systemName?: string;
+    osVersion?: string;
+    Release?: string;
+    Version?: number;
+    Manufacturer?: string;
+    Model?: string;
+    interfaceIdiom?: string;
+  };
   const appVersion = Application.nativeApplicationVersion ?? 'unknown';
   const buildVersion = Application.nativeBuildVersion ?? 'unknown';
-  const androidRelease: string = c?.Release ?? 'unknown';
-  const apiLevel: number = Platform.Version as number;
-  const model: string = c?.Model ?? 'unknown';
-  const manufacturer: string = c?.manufacturer ?? 'unknown';
-  logInstance.info(
-    `App started | version: ${appVersion} (build ${buildVersion}) | ` +
-      `Android ${androidRelease} (API ${apiLevel}) | ${manufacturer} ${model}`
-  );
+  const release = system.osVersion ?? system.Release ?? Platform.Version;
+  const api = system.Version ? ` (API ${system.Version})` : '';
+  const device = [system.Manufacturer, system.Model ?? system.interfaceIdiom]
+    .filter(Boolean)
+    .join(' ');
+  const details = [
+    `App started | version: ${appVersion} (build ${buildVersion})`,
+    `${system.systemName ?? Platform.OS} ${release}${api}`,
+    device,
+  ];
+  logInstance.info(details.filter(Boolean).join(' | '));
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -246,22 +257,19 @@ export function cleanOldLogs(): void {
     return;
   }
 
-  const today = new Date();
-  const cutoffDate = new Date(today);
+  const cutoffDate = new Date();
   cutoffDate.setDate(cutoffDate.getDate() - MAX_LOG_DAYS);
+  const cutoff = formatLocalDate(cutoffDate);
 
   const files = LOG_DIR.list();
   for (const entry of files) {
     if (entry instanceof File && entry.name.endsWith('.txt')) {
-      const match = entry.name.match(/^(?:app|swift)_(\d{4}-\d{2}-\d{2})\.txt$/);
-      if (match) {
-        const fileDate = new Date(match[1]);
-        if (fileDate < cutoffDate) {
-          try {
-            entry.delete();
-          } catch {
-            // ignore
-          }
+      const match = entry.name.match(/^app_(\d{4}-\d{2}-\d{2})\.txt$/);
+      if (match && match[1] <= cutoff) {
+        try {
+          entry.delete();
+        } catch {
+          // ignore
         }
       }
     }
@@ -297,29 +305,16 @@ export async function saveLogsToFile(signal?: AbortSignal): Promise<'saved' | 's
   }
 
   const zipName = `logs_${formatLocalDateTime(new Date())}.zip`;
-  const isIOS = Platform.OS === 'ios';
-  const directory = isIOS ? new Directory(Paths.cache, 'log-exports', randomUUID()) : Paths.cache;
+  const directory = new Directory(Paths.cache, 'log-exports', randomUUID());
   const zip = new File(directory, zipName);
-  if (isIOS) {
-    directory.create({ intermediates: true });
-  }
+  directory.create({ intermediates: true });
 
   try {
-    let inputs = fileUris;
-    if (isIOS) {
-      // iOS 的 ZIP 写入器校验源文件长度，先取快照以便写日志期间也能导出。
-      inputs = [];
-      for (const uri of fileUris) {
-        const snapshot = new File(directory, new File(uri).name);
-        await nativeCopyFile(uri, snapshot.uri, signal);
-        inputs.push(snapshot.uri);
-      }
-    }
-    await nativeZipFiles(inputs, zip.uri, signal);
+    await zipLogFiles(fileUris, zip.uri, signal);
     if (signal?.aborted) {
       throw Object.assign(new Error('Export canceled'), { name: 'AbortError' });
     }
-    if (isIOS) {
+    if (Platform.OS === 'ios') {
       await shareLogArchive(zip.uri);
       return 'shareSheetClosed';
     }
@@ -327,11 +322,7 @@ export async function saveLogsToFile(signal?: AbortSignal): Promise<'saved' | 's
     return 'saved';
   } finally {
     try {
-      if (isIOS) {
-        directory.delete();
-      } else if (zip.exists) {
-        zip.delete();
-      }
+      directory.delete();
     } catch {
       // 临时文件由系统缓存管理。
     }

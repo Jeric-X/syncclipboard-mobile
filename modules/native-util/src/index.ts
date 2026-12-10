@@ -106,6 +106,7 @@ export interface NativeUtilModuleType {
     fileUri: string | null
   ): string;
   startZipFiles(fileUris: string[], destUri: string): string;
+  startZipLogFiles(fileUris: string[], destUri: string): string;
   startUnzipFile(zipUri: string, destDirUri: string): string;
   startCopyFileToDirectory(
     srcUri: string,
@@ -138,11 +139,9 @@ function getNativeUtilModule(): NativeUtilModuleType {
 
 export const isNativeModuleAvailable = NativeUtilModule !== null;
 
-/** 导出或清除前等待 Swift 原生日志写入完成。 */
+/** 导出或清除前等待此前入队的原生日志写入完成。 */
 export function flushNativeLogs(): void {
-  if (Platform.OS === 'ios') {
-    getNativeUtilModule().flushNativeLogs();
-  }
+  NativeUtilModule?.flushNativeLogs();
 }
 
 /** 等待 iOS 分享面板结束，包括在选定的分享操作内取消。 */
@@ -503,6 +502,21 @@ export async function nativeZipFiles(
     'Zip aborted',
     signal,
     onProgress
+  );
+}
+
+/** 打包仍在写入的日志文件。 */
+export async function zipLogFiles(
+  fileUris: string[],
+  destUri: string,
+  signal?: AbortSignal
+): Promise<void> {
+  const nativeModule = getNativeUtilModule();
+  return runZipJob(
+    nativeModule,
+    () => nativeModule.startZipLogFiles(fileUris, destUri),
+    'Zip aborted',
+    signal
   );
 }
 
