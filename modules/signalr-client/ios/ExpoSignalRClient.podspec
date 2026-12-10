@@ -13,6 +13,7 @@ Pod::Spec.new do |s|
   s.swift_version = '5.9'
   s.static_framework = true
   s.dependency 'ExpoModulesCore'
+  s.dependency 'NativeUtil'
   spm_dependency(s, url: 'https://github.com/dotnet/signalr-client-swift.git',
                  requirement: { kind: 'exactVersion', version: '1.0.0' },
                  products: ['SignalRClient'])

@@ -13,10 +13,9 @@ import java.util.concurrent.Executors
 
 /**
  * 文件日志工具，同时输出到 Logcat 和文件。
- * 日志文件存放在 app filesDir/logs/ 目录下，命名为 kotlin_YYYY-MM-DD.log
+ * 日志文件存放在 app filesDir/logs/ 目录下，命名为 kotlin_YYYY-MM-DD.txt
  */
 object NativeLogger {
-    private const val MAX_LOG_DAYS = 3
     private const val LOG_FOLDER = "logs"
 
     private var logDir: File? = null
@@ -33,8 +32,19 @@ object NativeLogger {
         logDir = File(context.filesDir, LOG_FOLDER).also { dir ->
             if (!dir.exists()) dir.mkdirs()
         }
-        cleanOldLogs()
+        // Application.onCreate runs once per app process, before the first export.
+        executor.execute {
+            val exports = File(context.cacheDir, "log-exports")
+            if (exports.exists() && !exports.deleteRecursively()) {
+                Log.w("NativeLogger", "Failed to clean abandoned log exports")
+            }
+        }
         logSystemInfo(context)
+    }
+
+    /** 等待此前提交到单线程队列的日志写完。 */
+    fun flush() {
+        executor.submit {}.get()
     }
 
     private fun logSystemInfo(context: Context) {
@@ -142,28 +152,6 @@ object NativeLogger {
                 FileWriter(file, true).use { it.write(line) }
             } catch (e: Exception) {
                 Log.e("NativeLogger", "Failed to write log file", e)
-            }
-        }
-    }
-
-    private fun cleanOldLogs() {
-        val dir = logDir ?: return
-        executor.execute {
-            try {
-                val cutoff = System.currentTimeMillis() - MAX_LOG_DAYS * 24 * 60 * 60 * 1000L
-                dir.listFiles()?.filter { file ->
-                    file.name.startsWith("kotlin_") && file.name.endsWith(".txt")
-                }?.forEach { file ->
-                    val dateStr = file.name.removePrefix("kotlin_").removeSuffix(".txt")
-                    try {
-                        val fileDate = dateFormat.parse(dateStr)
-                        if (fileDate != null && fileDate.time < cutoff) {
-                            file.delete()
-                        }
-                    } catch (_: Exception) {}
-                }
-            } catch (e: Exception) {
-                Log.e("NativeLogger", "Failed to clean old logs", e)
             }
         }
     }

@@ -1,4 +1,5 @@
 import Foundation
+import NativeUtil
 import OSLog
 import SignalRClient
 
@@ -17,21 +18,28 @@ struct HubEndpoint {
 
   func makeHub() -> HubConnection {
     var options = HttpConnectionOptions()
-    options.logLevel = .warning
-    options.logHandler = TransportLogHandler()
+    let handler = SignalRLogHandler()
+    options.logHandler = handler
     if let authorization {
       options.headers = ["Authorization": authorization]
     }
-    return HubConnectionBuilder().withUrl(url: url.absoluteString, options: options).build()
+    return HubConnectionBuilder()
+      .withUrl(url: url.absoluteString, options: options)
+      .withLogLevel(logLevel: .warning)
+      .withLogHandler(logHandler: handler)
+      .build()
   }
 }
 
 /// SDK 的传输诊断可能包含完整 URL 和连接令牌，只公开日志来源。
-private struct TransportLogHandler: LogHandler {
+private struct SignalRLogHandler: LogHandler {
   private let logger = Logger(subsystem: "com.jericx.syncclipboardmobile", category: "SignalR")
 
   func log(logLevel: LogLevel, message: LogMessage, file: String, function: String, line: UInt) {
     let level: OSLogType = logLevel == .error ? .error : .default
+    // SDK 消息可能含凭据。文件日志只保留诊断所在的源码位置。
+    let source = URL(fileURLWithPath: file).lastPathComponent
+    NativeLogger.log(logLevel == .error ? .error : .warning, tag: "SignalR", message: "\(source):\(line) \(function)")
     logger.log(level: level, "[\(file, privacy: .public):\(line)] \(message.description, privacy: .private)")
   }
 }

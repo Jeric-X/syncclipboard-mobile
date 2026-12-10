@@ -1,6 +1,8 @@
+import Darwin
 import ExpoModulesCore
 import Foundation
 import ImageIO
+import OSLog
 import Photos
 import QuickLook
 import UIKit
@@ -40,6 +42,15 @@ public final class NativeUtilModule: Module {
     Name("NativeUtilModule")
     Events("onUploadProgress", "onDownloadProgress", "onHashProgress", "onZipProgress", "onCopyProgress")
 
+    OnCreate {
+      NativeLogger.cleanAbandonedExports()
+      let info = Bundle.main.infoDictionary
+      let version = info?["CFBundleShortVersionString"] as? String ?? "unknown"
+      let build = info?["CFBundleVersion"] as? String ?? "unknown"
+      let system = ProcessInfo.processInfo.operatingSystemVersionString
+      NativeLogger.log(.info, tag: "NativeUtil", message: "Started | version: \(version) (build \(build)) | \(system)")
+    }
+
     OnStartObserving("onHashProgress") { self.hashProgress.setObserved(true) }
     OnStopObserving("onHashProgress") { self.hashProgress.setObserved(false) }
     Function("calculateStringMD5Base64", NativeHash.stringMD5)
@@ -47,6 +58,20 @@ public final class NativeUtilModule: Module {
     Function("startCalculateFileHash", startFileSHA256)
     Function("startZipFiles") { (files: [URL], destination: URL) -> String in
       self.startZipJob { report in try NativeZip.write(files, to: destination, progress: report) }
+    }
+    Function("startZipLogFiles") { (files: [URL], destination: URL) -> String in
+      self.startZipJob { report in
+        // NativeZip verifies input lengths. Clone the logs so writers can keep appending.
+        let snapshots = destination.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: snapshots, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: snapshots) }
+        let inputs = try files.map { file in
+          let snapshot = snapshots.appendingPathComponent(file.lastPathComponent)
+          try NativeFile.copy(file, to: snapshot, cancellable: true)
+          return snapshot
+        }
+        try NativeZip.write(inputs, to: destination, progress: report)
+      }
     }
     Function("startUnzipFile") { (file: URL, directory: URL) -> String in
       self.startZipJob { report in try await NativeUnzip.extract(file, to: directory, progress: report) }
@@ -110,6 +135,29 @@ public final class NativeUtilModule: Module {
         return "success"
       }
     }
+    // 用户导出或清除日志时，先等待已经排队的写入。
+    Function("flushNativeLogs") { NativeLogger.queue.sync {} }
+    AsyncFunction("shareLogArchive") { (file: URL, promise: Promise) in
+      guard file.isFileURL, FileManager.default.isReadableFile(atPath: file.path) else {
+        throw CocoaError(.fileReadNoSuchFile)
+      }
+      guard let presenter = self.appContext?.utilities?.currentViewController(),
+            presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
+            !presenter.isBeingDismissed else {
+        throw Exception(name: "MissingViewController", description: "No active view to share the log archive.")
+      }
+      let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+      sheet.completionWithItemsHandler = { _, _, _, error in
+        if let error { promise.reject(error) } else { promise.resolve(nil) }
+      }
+      if let popover = sheet.popoverPresentationController {
+        popover.sourceView = presenter.view
+        let bounds = presenter.view.bounds
+        popover.sourceRect = CGRect(x: bounds.midX, y: bounds.midY, width: 1, height: 1)
+        popover.permittedArrowDirections = []
+      }
+      presenter.present(sheet, animated: true)
+    }.runOnQueue(.main)
     AsyncFunction("presentFilePreview") { (file: URL, promise: Promise) in
       // The main queue receives requests in bridge order. Only the most recent may present.
       self.previewRequest?.cancel()
@@ -235,6 +283,71 @@ public final class NativeUtilModule: Module {
         waiter.settle(with: result)
       } else {
         self.jobs[jobId] = .finished(result)
+      }
+    }
+  }
+}
+
+@objc public enum NativeLogLevel: Int {
+  case debug, info, warning, error
+
+  fileprivate var label: String {
+    switch self {
+    case .debug: return "DEBUG"
+    case .info: return "INFO"
+    case .warning: return "WARN"
+    case .error: return "ERROR"
+    }
+  }
+}
+
+/// 所有原生模块共用的文件日志。调用方只传可随诊断包分享的内容。
+@objc public final class NativeLogger: NSObject {
+  fileprivate static let queue = DispatchQueue(label: "SyncClipboard.NativeLogger")
+  private static let diagnostics = Logger(subsystem: "com.jericx.syncclipboardmobile", category: "NativeLogger")
+  private static let formatter: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = .autoupdatingCurrent
+    formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+    return formatter
+  }()
+
+  // 每个进程只清理一次。JS 重新加载时已有的分享面板仍可读取自己的 ZIP。
+  private static let cleanPreviousProcessExports: Void = {
+    guard let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
+    let directory = cache.appendingPathComponent("log-exports", isDirectory: true)
+    do {
+      try FileManager.default.removeItem(at: directory)
+    } catch let error as CocoaError where error.code == .fileNoSuchFile {
+      return
+    } catch {
+      diagnostics.error("Failed to clean log exports: \(error.localizedDescription, privacy: .private)")
+    }
+  }()
+
+  fileprivate static func cleanAbandonedExports() {
+    queue.async { _ = cleanPreviousProcessExports }
+  }
+
+  @objc public static func log(_ level: NativeLogLevel, tag: String, message: String) {
+    let date = Date()
+    queue.async {
+      do {
+        let files = FileManager.default
+        let documents = try files.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        let directory = documents.appendingPathComponent("logs", isDirectory: true)
+        try files.createDirectory(at: directory, withIntermediateDirectories: true)
+        let timestamp = formatter.string(from: date)
+        let file = directory.appendingPathComponent("swift_\(timestamp.prefix(10)).txt")
+        let fd = open(file.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? handle.close() }
+        let entry = "\(timestamp) \(level.label) [\(tag)]: \(message)\n"
+        try handle.write(contentsOf: Data(entry.utf8))
+      } catch {
+        diagnostics.error("Failed to write native log: \(error.localizedDescription, privacy: .private)")
       }
     }
   }
