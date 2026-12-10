@@ -655,6 +655,7 @@ const en: DeepString<typeof zh> = {
     uploadingFile: 'Uploading file…',
     processingMultipleFiles: 'Processing {{count}} files…',
     processingFileProgress: 'Processing file {{current}}/{{total}}…',
+    packingFiles: 'Packing files…',
     resolving: 'Resolving shared content…',
     success: 'Received and uploaded',
     failed: 'Processing failed',

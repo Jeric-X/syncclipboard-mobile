@@ -638,6 +638,7 @@ const zh = {
     uploadingFile: '正在上传文件…',
     processingMultipleFiles: '正在处理 {{count}} 个文件…',
     processingFileProgress: '正在处理文件 {{current}}/{{total}}…',
+    packingFiles: '正在打包文件…',
     resolving: '正在解析分享内容…',
     success: '接收并上传成功',
     failed: '处理失败',
