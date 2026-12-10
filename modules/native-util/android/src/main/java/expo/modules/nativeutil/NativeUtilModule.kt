@@ -1019,7 +1019,7 @@ class NativeUtilModule : Module() {
         fun complete() = report(bytes, bytes)
     }
 
-    internal fun writeArchive(
+    private fun writeArchive(
         context: Context, files: List<File>, destination: Uri,
         cancelFlag: AtomicBoolean, report: (Long, Long) -> Unit
     ) {
@@ -1077,7 +1077,7 @@ class NativeUtilModule : Module() {
         progress.complete()
     }
 
-    internal fun extractArchive(
+    private fun extractArchive(
         context: Context, zipFile: File, destination: Uri,
         cancelFlag: AtomicBoolean, report: (Long, Long) -> Unit
     ) {
