@@ -1,10 +1,16 @@
 import React, { memo, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { Platform, type ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import {
+  Gesture,
+  GestureDetector,
+  type GestureType,
+  type TouchData,
+} from 'react-native-gesture-handler';
 import Animated, {
   Easing,
   cancelAnimation,
   scrollTo,
+  useAnimatedProps,
   useAnimatedReaction,
   useAnimatedRef,
   useAnimatedScrollHandler,
@@ -36,6 +42,12 @@ import {
   smoothPinchSample,
   trackOutsideBand,
 } from './historyGridMotion';
+import {
+  HistoryRefreshControl,
+  HistoryScrollView,
+  useCategorySwipe,
+  useHistoryScrollEnabled,
+} from './HistoryCategoryGesture';
 import { HISTORY_TILE_PADDING, HistoryThumbnailFrame } from './HistoryImageTile';
 
 const SCALE_TOLERANCE = 0.015;
@@ -46,13 +58,18 @@ export interface HistoryGridScrollRef {
 }
 
 interface Props {
+  trackVisibleImages?: boolean;
   initialColumns: number;
   onColumnsChange: (columns: number) => void;
   data: readonly HistoryItem[];
   onPressItem: (item: HistoryItem) => void;
   onLongPressItem: (item: HistoryItem) => void;
   activeListRef?: React.RefObject<HistoryGridScrollRef | null>;
-  renderItem: (info: { item: HistoryItem; transitionOnly?: boolean }) => React.ReactNode;
+  renderItem: (info: {
+    item: HistoryItem;
+    transitionOnly?: boolean;
+    visible?: boolean;
+  }) => React.ReactNode;
   ListEmptyComponent: () => React.ReactNode;
   refreshing: boolean;
   onRefresh?: () => void;
@@ -69,8 +86,17 @@ type LayerLayout = {
 type GridAnchor = ReturnType<typeof gridPinchAnchor> & {
   contentHeight: number;
   startDensity: number;
-  startScale: number;
+  startSpan: number;
 };
+
+function pinchSample([first, second]: TouchData[]) {
+  'worklet';
+  return {
+    span: Math.max(1, Math.hypot(first.x - second.x, first.y - second.y)),
+    focalX: (first.x + second.x) / 2,
+    focalY: (first.y + second.y) / 2,
+  };
+}
 
 export const GridCell = memo(function GridCell({
   layout,
@@ -133,11 +159,13 @@ export const GridCell = memo(function GridCell({
 const GridTarget = memo(function GridTarget({
   layout,
   index,
+  visible,
   item,
   renderItem,
 }: {
   layout: DerivedValue<GridHitLayout>;
   index: number;
+  visible: boolean;
   item: HistoryItem;
   renderItem: Props['renderItem'];
 }) {
@@ -150,7 +178,9 @@ const GridTarget = memo(function GridTarget({
       height: size,
     };
   });
-  return <Animated.View style={[styles.cell, style]}>{renderItem({ item })}</Animated.View>;
+  return (
+    <Animated.View style={[styles.cell, style]}>{renderItem({ item, visible })}</Animated.View>
+  );
 });
 
 /** 附近新挂载的图片按此刻的格宽解码；已经挂载的图片在松手前复用原尺寸。 */
@@ -183,6 +213,7 @@ export function GridThumbnailFrame({
 
 /** 双指移动时在 UI 线程计算每张图片的行、列与尺寸。只挂载视口及其前后的图片。 */
 export function HistoryImageGrid({
+  trackVisibleImages = false,
   initialColumns,
   onColumnsChange,
   onPressItem,
@@ -195,8 +226,19 @@ export function HistoryImageGrid({
   onRefresh,
 }: Props) {
   const { width, height } = useWindowDimensions();
-  const viewport = useSharedValue({ width, height });
+  const { onDown, onMove, onUp, reset, dragging } = useCategorySwipe();
+  const viewport = useSharedValue({ width, height, measured: false });
   const density = useSharedValue(initialColumns);
+  const touchGestureRef = useRef<GestureType>(undefined);
+  const ownsScroll = useSharedValue(false);
+  const scrollEnabled = useDerivedValue(() => !ownsScroll.value && !dragging.value);
+  const canRefresh = onRefresh !== undefined;
+  // Android 的刷新控件包在原生滚动视图外面，保持它挂载才能保留手势绑定和滚动位置。
+  const mountRefreshControl = Platform.OS === 'android' || canRefresh;
+  const refreshProps = useAnimatedProps(() => ({ enabled: canRefresh && scrollEnabled.value }));
+  const remainingY = useSharedValue<number | null>(null);
+  const lastMidpointY = useSharedValue(0);
+  const pendingPinch = useSharedValue<ReturnType<typeof pinchSample> | null>(null);
   const pinchActive = useSharedValue(false);
   const baseParity = useSharedValue(initialColumns % 2);
   const input = useSharedValue({ y: 0, logScale: 0 });
@@ -209,11 +251,19 @@ export function HistoryImageGrid({
   const scrollY = useSharedValue(0);
   const preloadLead = useSharedValue(height);
   const scroll = useAnimatedRef<ScrollView>();
+  useHistoryScrollEnabled(scroll, scrollEnabled);
   const count = data.length;
   const anchor = useSharedValue<GridAnchor | null>(null);
   const focusY = useSharedValue(0);
   const [showOverlay, setShowOverlay] = useState(false);
-  const [range, setRange] = useState({ start: 0, end: 48, hitStart: 0, hitEnd: 48 });
+  const [range, setRange] = useState({
+    start: 0,
+    end: 48,
+    hitStart: 0,
+    hitEnd: 48,
+    visibleStart: 0,
+    visibleEnd: 0,
+  });
 
   useImperativeHandle(
     activeListRef,
@@ -443,8 +493,14 @@ export function HistoryImageGrid({
       const hitTop = scrollY.value - hit.shiftY;
       const firstHit = Math.max(0, Math.floor((hitTop - buffer) / hit.size) * hit.columns);
       const lastHit = Math.ceil((hitTop + 2 * buffer) / hit.size) * hit.columns;
+      // 缓冲区仅用于绘制。列数过渡结束、原生视口已有尺寸时才启动可见行的下载。
+      const settled = trackVisibleImages && viewport.value.measured && !anchor.value;
       return {
         ...visual,
+        visibleStart: settled ? Math.max(0, Math.floor(hitTop / hit.size) * hit.columns) : 0,
+        visibleEnd: settled
+          ? Math.min(count, Math.ceil((hitTop + buffer) / hit.size) * hit.columns)
+          : 0,
         hitStart: Math.floor(firstHit / 24) * 24,
         hitEnd: Math.min(count, Math.ceil(lastHit / 24) * 24),
       };
@@ -454,6 +510,8 @@ export function HistoryImageGrid({
         next.start !== previous?.start ||
         next.end !== previous?.end ||
         next.hitStart !== previous?.hitStart ||
+        next.visibleStart !== previous?.visibleStart ||
+        next.visibleEnd !== previous?.visibleEnd ||
         next.hitEnd !== previous?.hitEnd
       ) {
         scheduleOnRN(setRange, next);
@@ -468,95 +526,173 @@ export function HistoryImageGrid({
     },
     [pinchGeneration]
   );
-  const pinch = Gesture.Pinch()
-    .enabled(count > 0)
-    .onStart((event) => {
-      const y = displayOffset.value + event.focalY;
-      handoff.value = null;
-      snapPhase.value = 'idle';
-      cancelAnimation(density);
-      const grid = layout.value;
-      const { pivot, origins } = layers.value;
-      const hit = gridPinchAnchor(
-        grid,
-        pivot,
-        origins.lower,
-        event.focalX,
-        y,
-        count,
-        origins.upper
-      );
-      reanchor.value = 1;
-      reanchor.value = withTiming(0, { duration: 160, easing: Easing.out(Easing.cubic) });
-      if (!anchor.value) {
-        // 先保留已显示的格子，过渡层加载时也能看到原图。
-        baseParity.value = grid.lower % 2;
+  function startPinch({ focalX, focalY, span }: ReturnType<typeof pinchSample>) {
+    'worklet';
+    pendingPinch.value = null;
+    const y = displayOffset.value + focalY;
+    handoff.value = null;
+    snapPhase.value = 'idle';
+    cancelAnimation(density);
+    const grid = layout.value;
+    const { pivot, origins } = layers.value;
+    const hit = gridPinchAnchor(grid, pivot, origins.lower, focalX, y, count, origins.upper);
+    reanchor.value = 1;
+    reanchor.value = withTiming(0, { duration: 160, easing: Easing.out(Easing.cubic) });
+    if (!anchor.value) {
+      // 先保留已显示的格子，过渡层加载时也能看到原图。
+      baseParity.value = grid.lower % 2;
+    }
+    scheduleOnRN(setShowOverlay, true);
+    pinchActive.value = true;
+    focusY.value = focalY;
+    input.value = { y: focalY, logScale: 0 };
+    logScale.value = 0;
+    anchor.value = {
+      ...hit,
+      contentHeight: Math.max(measuredHeight.value, viewport.value.height),
+      startDensity: density.value,
+      startSpan: span,
+    };
+    const generation = ++pinchGeneration.value;
+    let lastFrame = performance.now();
+    const followInput = () => {
+      if (!pinchActive.value || !anchor.value || generation !== pinchGeneration.value) {
+        return;
       }
-      scheduleOnRN(setShowOverlay, true);
-      pinchActive.value = true;
-      focusY.value = event.focalY;
-      input.value = { y: event.focalY, logScale: 0 };
-      logScale.value = 0;
-      anchor.value = {
-        ...hit,
-        contentHeight: Math.max(measuredHeight.value, viewport.value.height),
-        startDensity: density.value,
-        startScale: event.scale,
-      };
-      const generation = ++pinchGeneration.value;
-      let lastFrame = performance.now();
-      const followInput = () => {
-        if (!pinchActive.value || !anchor.value || generation !== pinchGeneration.value) {
+      const now = performance.now();
+      const elapsed = now - lastFrame;
+      lastFrame = now;
+      const target = input.value;
+      focusY.value = smoothPinchSample(focusY.value, target.y, FOCUS_TOLERANCE, elapsed);
+      const next = smoothPinchSample(logScale.value, target.logScale, SCALE_TOLERANCE, elapsed);
+      logScale.value = next;
+      density.value = Math.max(
+        MIN_GRID_COLUMNS,
+        Math.min(MAX_GRID_COLUMNS, anchor.value.startDensity / Math.exp(next))
+      );
+      requestAnimationFrame(followInput);
+    };
+    requestAnimationFrame(followInput);
+  }
+  function finishPinch() {
+    'worklet';
+    if (!pinchActive.value) {
+      return;
+    }
+    pinchActive.value = false;
+    const intended = anchor.value
+      ? anchor.value.startDensity / Math.exp(input.value.logScale)
+      : density.value;
+    const columns = Math.max(MIN_GRID_COLUMNS, Math.min(MAX_GRID_COLUMNS, Math.round(intended)));
+    if (columns !== snapColumns.value) {
+      snapColumns.value = columns;
+      scheduleOnRN(onColumnsChange, columns);
+    }
+    snapPhase.value = 'animating';
+    const timing = { duration: 200, easing: Easing.out(Easing.cubic) };
+    focusY.value = withTiming(input.value.y, timing);
+    density.value = withTiming(columns, timing, (finished) => {
+      if (finished) {
+        snapPhase.value = 'aligning';
+      }
+    });
+  }
+
+  const pinch = Gesture.Manual()
+    .withRef(touchGestureRef)
+    .onTouchesDown((event, manager) => {
+      onDown(event);
+      if (count > 0 && event.numberOfTouches >= 2 && !dragging.value) {
+        manager.activate();
+        ownsScroll.value = true;
+        remainingY.value = null;
+        if (event.numberOfTouches === 2 && !pinchActive.value) {
+          const sample = pinchSample(event.allTouches);
+          pendingPinch.value = sample;
+          lastMidpointY.value = sample.focalY;
+        }
+      }
+    })
+    .onTouchesMove((event, manager) => {
+      onMove(event, manager);
+      if (dragging.value) {
+        return;
+      }
+      if (event.numberOfTouches === 1 && remainingY.value !== null) {
+        const y = event.allTouches[0].y;
+        const delta = remainingY.value - y;
+        remainingY.value = y;
+        if (anchor.value) {
+          // 吸附期间接着拖动，保持缩放锚点与手指的相对位置。
+          cancelAnimation(focusY);
+          focusY.value -= delta;
+          input.value = { ...input.value, y: focusY.value };
+        } else {
+          const offset = Math.max(
+            0,
+            Math.min(layout.value.height - viewport.value.height, scrollY.value + delta)
+          );
+          scrollTo(scroll, 0, offset, false);
+          scrollY.value = offset;
+        }
+        return;
+      }
+      if (event.numberOfTouches !== 2) {
+        return;
+      }
+      const { span, focalY } = pinchSample(event.allTouches);
+      // 双指平移不滚动列表。再次改变间距时只跟随本帧的焦点位移。
+      const shift = focalY - lastMidpointY.value;
+      lastMidpointY.value = focalY;
+      const initial = pendingPinch.value;
+      if (initial !== null) {
+        if (Math.abs(Math.log(span / initial.span)) <= SCALE_TOLERANCE) {
           return;
         }
-        const now = performance.now();
-        const elapsed = now - lastFrame;
-        lastFrame = now;
-        const target = input.value;
-        focusY.value = smoothPinchSample(focusY.value, target.y, FOCUS_TOLERANCE, elapsed);
-        const next = smoothPinchSample(logScale.value, target.logScale, SCALE_TOLERANCE, elapsed);
-        logScale.value = next;
-        density.value = Math.max(
-          MIN_GRID_COLUMNS,
-          Math.min(MAX_GRID_COLUMNS, anchor.value.startDensity / Math.exp(next))
-        );
-        requestAnimationFrame(followInput);
-      };
-      requestAnimationFrame(followInput);
-    })
-    .onUpdate((event) => {
+        startPinch(initial);
+      }
       if (!pinchActive.value || !anchor.value) {
         return;
       }
       const previous = input.value;
-      input.value = {
-        y: trackOutsideBand(previous.y, event.focalY, FOCUS_TOLERANCE),
-        logScale: trackOutsideBand(
-          previous.logScale,
-          Math.log(event.scale / anchor.value.startScale),
-          SCALE_TOLERANCE
-        ),
-      };
+      const next = trackOutsideBand(
+        previous.logScale,
+        Math.log(span / anchor.value.startSpan),
+        SCALE_TOLERANCE
+      );
+      if (next !== previous.logScale) {
+        input.value = {
+          y: previous.y + shift,
+          logScale: next,
+        };
+      }
+    })
+    .onTouchesUp((event, manager) => {
+      const { remaining } = onUp(event, manager);
+      if (remaining.length === 2 && ownsScroll.value && !dragging.value) {
+        const sample = pinchSample(remaining);
+        lastMidpointY.value = sample.focalY;
+        if (pinchActive.value) {
+          startPinch(sample);
+        } else {
+          pendingPinch.value = sample;
+        }
+      }
+      if (remaining.length < 2 && (pinchActive.value || pendingPinch.value !== null)) {
+        pendingPinch.value = null;
+        finishPinch();
+        remainingY.value = remaining[0]?.y ?? null;
+      }
+      if (!remaining.length) {
+        manager.end();
+      }
     })
     .onFinalize(() => {
-      if (!pinchActive.value) {
-        return;
-      }
-      pinchActive.value = false;
-      const intended = anchor.value
-        ? anchor.value.startDensity / Math.exp(input.value.logScale)
-        : density.value;
-      const columns = Math.max(MIN_GRID_COLUMNS, Math.min(MAX_GRID_COLUMNS, Math.round(intended)));
-      snapColumns.value = columns;
-      snapPhase.value = 'animating';
-      scheduleOnRN(onColumnsChange, columns);
-      const timing = { duration: 200, easing: Easing.out(Easing.cubic) };
-      focusY.value = withTiming(input.value.y, timing);
-      density.value = withTiming(columns, timing, (finished) => {
-        if (finished) {
-          snapPhase.value = 'aligning';
-        }
-      });
+      reset();
+      pendingPinch.value = null;
+      finishPinch();
+      ownsScroll.value = false;
+      remainingY.value = null;
     });
 
   const pressed = useRef<HistoryItem | undefined>(undefined);
@@ -576,7 +712,7 @@ export function HistoryImageGrid({
     manager
   ) => {
     'worklet';
-    if (event.numberOfTouches !== 1 || pinchActive.value) {
+    if (event.numberOfTouches !== 1 || pinchActive.value || dragging.value) {
       manager.fail();
       return;
     }
@@ -592,7 +728,7 @@ export function HistoryImageGrid({
     .maxDistance(10)
     .onTouchesDown(touchDown)
     .onEnd((_event, success) => {
-      if (success) {
+      if (success && !ownsScroll.value && !dragging.value) {
         scheduleOnRN(activateItem, false);
       }
     });
@@ -600,7 +736,9 @@ export function HistoryImageGrid({
     .maxDistance(10)
     .onTouchesDown(touchDown)
     .onStart(() => {
-      scheduleOnRN(activateItem, true);
+      if (!ownsScroll.value && !dragging.value) {
+        scheduleOnRN(activateItem, true);
+      }
     });
 
   const visualLayer = (
@@ -641,11 +779,13 @@ export function HistoryImageGrid({
         onLayout={(event) => {
           const { width, height } = event.nativeEvent.layout;
           if (width > 0 && height > 0) {
-            viewport.value = { width, height };
+            viewport.value = { width, height, measured: true };
           }
         }}
       >
-        <Animated.ScrollView
+        <HistoryScrollView
+          simultaneousHandlers={touchGestureRef}
+          disallowInterruption={false}
           pinchGestureEnabled={false}
           ref={scroll}
           onScroll={onScroll}
@@ -654,7 +794,15 @@ export function HistoryImageGrid({
           }}
           scrollEventThrottle={16}
           refreshControl={
-            onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} /> : undefined
+            mountRefreshControl ? (
+              <HistoryRefreshControl
+                simultaneousHandlers={touchGestureRef}
+                animatedProps={refreshProps}
+                enabled={canRefresh}
+                refreshing={canRefresh && refreshing}
+                onRefresh={onRefresh}
+              />
+            ) : undefined
           }
         >
           {count === 0 ? (
@@ -676,6 +824,10 @@ export function HistoryImageGrid({
                   <GridTarget
                     key={item.profileHash}
                     index={range.hitStart + offset}
+                    visible={
+                      range.hitStart + offset >= range.visibleStart &&
+                      range.hitStart + offset < range.visibleEnd
+                    }
                     layout={hitLayout}
                     item={item}
                     renderItem={renderItem}
@@ -684,7 +836,7 @@ export function HistoryImageGrid({
               </View>
             </Animated.View>
           )}
-        </Animated.ScrollView>
+        </HistoryScrollView>
       </View>
     </GestureDetector>
   );

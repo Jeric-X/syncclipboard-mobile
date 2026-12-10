@@ -16,18 +16,19 @@ import {
   Easing,
   ActivityIndicator,
   AccessibilityInfo,
+  AppState,
   Platform,
-  useWindowDimensions,
   BackHandler,
 } from 'react-native';
 import { Check, RefreshCw, List } from 'react-native-feather';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { FlashList } from '@shopify/flash-list';
+import { HistoryRows } from '@/components/HistoryRows';
 import type { BottomTabNavigationOptions } from '@react-navigation/bottom-tabs';
-import { useNavigation, useFocusEffect } from '@react-navigation/native';
+import { useNavigation, useFocusEffect, useIsFocused } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
 import { pickClipboardImage } from '@/screens/pickClipboardImage';
-import { TabView, TabBar, type Route } from 'react-native-tab-view';
+import type { Route } from 'react-native-tab-view';
+import { HistoryCategoryPager } from '@/components/HistoryCategoryPager';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
 import { useHistoryStore } from '@/stores/historyStore';
@@ -41,6 +42,7 @@ import { HistoryImageTile } from '@/components/HistoryImageTile';
 import { HistoryImageViewer } from '@/components/HistoryImageViewer';
 import { measurePreviewSource, type PreviewSource } from '@/components/historyImagePreviewSource';
 import { HistoryImageGrid, type HistoryGridScrollRef } from '@/components/HistoryImageGrid';
+import { HistoryCategoryGesture } from '@/components/HistoryCategoryGesture';
 import { HistoryListItem } from '@/components/HistoryListItem';
 import { MessageToast } from '@/components/MessageToast';
 import { TopRightMenu, type MenuItemConfig } from '@/components/TopRightMenu';
@@ -105,8 +107,14 @@ export function HistoryScreen() {
     setImageGridColumns,
     isLoading: loadingDisplaySettings,
   } = useHistoryDisplaySettings();
-  const layout = useWindowDimensions();
 
+  const focused = useIsFocused();
+  const [appState, setAppState] = useState(AppState.currentState);
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', setAppState);
+    setAppState(AppState.currentState);
+    return () => subscription.remove();
+  }, []);
   const [searchText, setSearchText] = useState('');
   const [tabIndex, setTabIndex] = useState(0);
   const [isMultiSelectMode, setIsMultiSelectMode] = useState(false);
@@ -195,7 +203,7 @@ export function HistoryScreen() {
     return unsubscribe;
   }, [navigation]);
 
-  // 搜索防抖（含初始加载）— 仅按关键词搜索，分类筛选由 TabView 在客户端完成
+  // 搜索防抖（含初始加载）— 仅按关键词搜索，分类筛选在客户端完成
   useEffect(() => {
     if (isReorganizing) {
       return;
@@ -880,28 +888,24 @@ export function HistoryScreen() {
 
   const previewNodes = useRef(new Map<string, View>());
   const sceneViewport = useRef<View>(null);
-  const measurePreview = useCallback(
-    (hash: string): PreviewSource | null => {
-      const category = tabRoutes[tabIndex].key;
-      return measurePreviewSource(
-        previewNodes.current.get(category + ':' + hash),
-        sceneViewport.current,
-        category === 'Image' ? 4 : 8,
-        'cover'
-      );
-    },
-    [tabRoutes, tabIndex]
-  );
+  const measurePreview = useCallback((hash: string, category: string): PreviewSource | null => {
+    return measurePreviewSource(
+      previewNodes.current.get(category + ':' + hash),
+      sceneViewport.current,
+      category === 'Image' ? 4 : 8,
+      'cover'
+    );
+  }, []);
   const gallerySession = useRef(0);
   const [gallery, setGallery] = useState<{
     session: number;
     ids: string[];
     initialHash: string;
+    category: string;
     source: PreviewSource | null;
   } | null>(null);
   const openGallery = useCallback(
-    (item: HistoryItem) => {
-      const category = tabRoutes[tabIndex].key;
+    (item: HistoryItem, category: string) => {
       const ids = filteredItemsByTab[category]
         .filter((image) => image.type === 'Image')
         .map((image) => image.profileHash);
@@ -909,10 +913,11 @@ export function HistoryScreen() {
         session: ++gallerySession.current,
         ids,
         initialHash: item.profileHash,
-        source: measurePreview(item.profileHash),
+        category,
+        source: measurePreview(item.profileHash, category),
       });
     },
-    [filteredItemsByTab, tabIndex, tabRoutes, measurePreview]
+    [filteredItemsByTab, measurePreview]
   );
 
   const handlePreviewDelete = (item: HistoryItem) => {
@@ -940,7 +945,11 @@ export function HistoryScreen() {
 
   const renderItem = useCallback(
     (
-      { item, transitionOnly }: { item: HistoryItem; transitionOnly?: boolean },
+      {
+        item,
+        transitionOnly,
+        visible,
+      }: { item: HistoryItem; transitionOnly?: boolean; visible?: boolean },
       category: string
     ) => {
       if (transitionOnly) {
@@ -955,6 +964,7 @@ export function HistoryScreen() {
       const key = category + ':' + item.profileHash;
       return (
         <HistoryListItem
+          visibleForDownload={visible}
           thumbnail={category === 'Image'}
           previewRef={(node) => {
             if (node) {
@@ -966,7 +976,7 @@ export function HistoryScreen() {
               };
             }
           }}
-          onPreviewImage={openGallery}
+          onPreviewImage={(image) => openGallery(image, category)}
           item={item}
           onCopy={handleItemPress}
           onShare={handleShare}
@@ -1077,9 +1087,11 @@ export function HistoryScreen() {
     }));
   }, [tabRoutes, tabIndex, filteredItemsByTab]);
 
+  const historyVisible =
+    focused && appState === 'active' && !gallery && !showTransferQueue && wordPickerText === null;
   // 渲染每个 Tab 的内容
   const renderScene = useCallback(
-    ({ route }: { route: Route }) => {
+    ({ route, settled }: { route: Route; settled: boolean }) => {
       if (route.key === 'Image' && loadingDisplaySettings) {
         return null;
       }
@@ -1094,39 +1106,53 @@ export function HistoryScreen() {
         refreshing: isRefreshing,
         onRefresh: historySyncEnabled ? () => handleIncrementalSync(true) : undefined,
       };
-      const renderTabItem = (info: { item: HistoryItem; transitionOnly?: boolean }) =>
-        renderItem(info, route.key);
-      return (
-        <View
-          ref={activeListRef ? sceneViewport : undefined}
-          collapsable={false}
-          style={styles.container}
-        >
-          {route.key === 'Image' ? (
+      const trackVisibleImages =
+        historyVisible &&
+        settled &&
+        historySyncEnabled &&
+        config?.historyImageAutoDownload !== 'off';
+      const renderTabItem = (info: {
+        item: HistoryItem;
+        transitionOnly?: boolean;
+        visible?: boolean;
+      }) => renderItem({ ...info, visible: historyVisible && settled && info.visible }, route.key);
+      if (route.key === 'Image') {
+        return (
+          <View style={styles.container}>
             <HistoryImageGrid
-              onPressItem={isMultiSelectMode ? handleMultiSelectPress : openGallery}
+              onPressItem={
+                isMultiSelectMode
+                  ? handleMultiSelectPress
+                  : (image) => openGallery(image, route.key)
+              }
               onLongPressItem={handleItemLongPress}
+              trackVisibleImages={trackVisibleImages}
               initialColumns={imageGridColumns}
               onColumnsChange={setImageGridColumns}
               {...sharedProps}
               activeListRef={activeListRef}
               renderItem={renderTabItem}
             />
-          ) : (
-            <FlashList
-              {...sharedProps}
-              ref={
-                activeListRef
-                  ? (list) => {
-                      activeListRef.current = list;
-                    }
-                  : undefined
-              }
-              renderItem={renderTabItem}
-              contentContainerStyle={styles.listContent}
-            />
+          </View>
+        );
+      }
+      return (
+        <HistoryCategoryGesture>
+          {(renderScrollComponent) => (
+            <View style={styles.container}>
+              <HistoryRows
+                trackVisibleImages={
+                  trackVisibleImages && (route.key === 'all' || route.key === 'starred')
+                }
+                renderScrollComponent={renderScrollComponent}
+                {...sharedProps}
+                activeListRef={activeListRef}
+                renderItem={renderTabItem}
+                contentContainerStyle={styles.listContent}
+              />
+            </View>
           )}
-        </View>
+        </HistoryCategoryGesture>
       );
     },
     [
@@ -1137,6 +1163,8 @@ export function HistoryScreen() {
       imageGridColumns,
       setImageGridColumns,
       loadingDisplaySettings,
+      config?.historyImageAutoDownload,
+      historyVisible,
       filteredItemsByTab,
       tabRoutes,
       tabIndex,
@@ -1147,21 +1175,6 @@ export function HistoryScreen() {
       historySyncEnabled,
       handleIncrementalSync,
     ]
-  );
-
-  // 自定义 TabBar
-  const renderTabBar = useCallback(
-    (props: Parameters<NonNullable<React.ComponentProps<typeof TabView>['renderTabBar']>>[0]) => (
-      <TabBar
-        {...props}
-        style={[styles.tabBar, { backgroundColor: theme.colors.surface }]}
-        indicatorStyle={[styles.tabIndicator, { backgroundColor: theme.colors.primary }]}
-        activeColor={theme.colors.primary}
-        inactiveColor={theme.colors.textSecondary}
-        pressColor={theme.colors.border}
-      />
-    ),
-    [theme]
   );
 
   // 菜单项配置
@@ -1372,14 +1385,12 @@ export function HistoryScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* 分类 TabView */}
-      <TabView
-        navigationState={{ index: tabIndex, routes: tabRoutes }}
-        renderScene={renderScene}
+      <HistoryCategoryPager
+        viewportRef={sceneViewport}
+        index={tabIndex}
+        routes={tabRoutes}
         onIndexChange={setTabIndex}
-        initialLayout={{ width: layout.width }}
-        renderTabBar={renderTabBar}
-        lazy
+        renderScene={renderScene}
       />
 
       {/* 多选操作栏 */}
@@ -1476,7 +1487,7 @@ export function HistoryScreen() {
           images={galleryImages}
           initialHash={gallery.initialHash}
           initialSource={gallery.source}
-          measureSource={measurePreview}
+          measureSource={(hash) => measurePreview(hash, gallery.category)}
           onClose={() => setGallery((current) => (current === gallery ? null : current))}
           onDelete={handlePreviewDelete}
           onStar={handleToggleStar}
@@ -1585,25 +1596,6 @@ const styles = StyleSheet.create({
   clearSearchButtonText: {
     fontSize: 14,
     fontWeight: '500',
-  },
-  tabBar: {
-    elevation: 0,
-    shadowOpacity: 0,
-  },
-  tabIndicator: {
-    height: 3,
-    borderRadius: 1.5,
-    width: 24,
-    marginHorizontal: 'auto',
-  },
-  tab: {
-    width: 'auto',
-    paddingHorizontal: 16,
-  },
-  tabLabel: {
-    fontSize: 14,
-    fontWeight: '500',
-    textTransform: 'none',
   },
   listContent: {
     paddingVertical: 8,

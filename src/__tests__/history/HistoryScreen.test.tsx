@@ -30,6 +30,7 @@ const mockConvert = jest.fn();
 
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => mockNavigation,
+  useIsFocused: () => mockFocused,
   useFocusEffect: (callback: () => void) => mockFocusEffect(callback),
 }));
 let mockFocused = true;
@@ -65,7 +66,10 @@ jest.mock('@/utils/fileActions', () => ({}));
 jest.mock('@/utils/fileStorage', () => ({}));
 jest.mock('@/utils/clipboard/clipboardContentUtils', () => ({}));
 jest.mock('@/utils/clipboard/convert', () => ({}));
-jest.mock('react-native-tab-view', () => ({ TabView: 'TabView' }));
+jest.mock('@/components/HistoryCategoryGesture', () => ({
+  HistoryCategoryGesture: 'CategoryGesture',
+}));
+jest.mock('@/components/HistoryCategoryPager', () => ({ HistoryCategoryPager: 'HistoryPager' }));
 jest.mock('@shopify/flash-list', () => ({}));
 jest.mock('@expo/vector-icons/Ionicons', () => 'Ionicons');
 jest.mock('expo-document-picker', () => ({}));
@@ -214,10 +218,10 @@ it('确认删除后继续预览剩余图片，删除最后一张才关闭', asyn
     await act(async () => {
       screen = TestRenderer.create(<HistoryScreen />);
     });
-    const tab = screen.root.findByType('TabView');
-    const scene = tab.props.renderScene({ route: tab.props.navigationState.routes[0] });
+    const tab = screen.root.findByType('HistoryPager');
+    const scene = tab.props.renderScene({ route: tab.props.routes[0] });
     await act(async () =>
-      scene.props.children.props.renderItem({ item: e }).props.onPreviewImage(e)
+      scene.props.children().props.children.props.renderItem({ item: e }).props.onPreviewImage(e)
     );
 
     for (const item of [e, d]) {
@@ -240,5 +244,26 @@ it('确认删除后继续预览剩余图片，删除最后一张才关闭', asyn
     remove.mockRestore();
     mockHistory.items = [];
     env.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+it('文本切到图片的动画期间，点击已露出的网格缩略图按图片分类打开预览', async () => {
+  const image = { type: 'Image', profileHash: 'visible' };
+  mockHistory.items = [image];
+  mockSettings.config.needsHistoryReorganize = false;
+  let screen: ReturnType<typeof TestRenderer.create>;
+  try {
+    await act(async () => {
+      screen = TestRenderer.create(<HistoryScreen />);
+    });
+    const pager = screen.root.findByType('HistoryPager');
+    await act(async () => pager.props.onIndexChange(1));
+    expect(pager.props.routes[pager.props.index].key).toBe('Text');
+    const scene = pager.props.renderScene({ route: { key: 'Image' } });
+    await act(async () => scene.props.children.props.onPressItem(image));
+    expect(screen.root.findByType('ImagePreview').props.images).toEqual([image]);
+  } finally {
+    await act(async () => screen?.unmount());
+    mockHistory.items = [];
   }
 });

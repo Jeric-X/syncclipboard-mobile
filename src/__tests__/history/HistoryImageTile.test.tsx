@@ -8,14 +8,19 @@ import { HistoryImage, HistoryThumbnailFrame } from '@/components/HistoryImageTi
 import type { HistoryItem } from '@/types/clipboard';
 
 jest.mock('react-native-worklets', () => ({}));
-jest.mock('react-native-gesture-handler', () => ({}));
+jest.mock('react-native-gesture-handler', () => ({
+  createNativeWrapper: (component: unknown) => component,
+}));
 jest.mock('@/hooks/useHistoryDisplaySettings', () => ({
   MIN_GRID_COLUMNS: 1,
   MAX_GRID_COLUMNS: 6,
 }));
 jest.mock('react-native-reanimated', () => ({
   __esModule: true,
-  default: { View: 'AnimatedThumbnail' },
+  default: {
+    View: 'AnimatedThumbnail',
+    createAnimatedComponent: (component: unknown) => component,
+  },
   useSharedValue: (initial: number) =>
     jest.requireActual('react').useRef({ value: initial }).current,
   useAnimatedStyle: (read: () => unknown) => read(),

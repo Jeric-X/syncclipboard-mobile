@@ -3,11 +3,21 @@
  * 历史记录列表项组件
  */
 
-import React, { useState, forwardRef, useMemo, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, Pressable, Image, TouchableOpacity, Linking } from 'react-native';
+import React, { useState, useContext, forwardRef, useMemo, useEffect, useRef } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  Pressable,
+  Image,
+  TouchableOpacity,
+  Linking,
+  type GestureResponderEvent,
+} from 'react-native';
 import { Copy, Download, Share, Link2, Scissors } from 'react-native-feather';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { hasImageAttachment, HistoryImageHitTarget } from './HistoryImageTile';
+import { HistoryListPressContext } from './historyCategorySwipe';
 import { StarIcon } from './StarIcon';
 import { ClipboardTypeIcon } from './ClipboardTypeIcon';
 import { useTheme } from '@/hooks/useTheme';
@@ -37,6 +47,7 @@ interface HistoryListItemProps {
   onWordPick?: (text: string) => void;
   previewRef?: React.Ref<View>;
   onPreviewImage?: (item: HistoryItem) => void;
+  visibleForDownload?: boolean;
   thumbnail?: boolean;
   showFullImage?: boolean;
   showDebugInfo?: boolean;
@@ -68,6 +79,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
       onWordPick,
       previewRef,
       onPreviewImage,
+      visibleForDownload = false,
       thumbnail = false,
       showFullImage = false,
       showDebugInfo = false,
@@ -82,6 +94,16 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
     _ref
   ) => {
     const { theme } = useTheme();
+    const allowsPress = useContext(HistoryListPressContext);
+    const tap = (action?: () => void) => {
+      if (action) {
+        return (event: GestureResponderEvent) => {
+          if (allowsPress(event)) {
+            action();
+          }
+        };
+      }
+    };
     const { t } = useTranslation();
     const tasks = useTransferQueueStore((state) => state.tasks);
     const [failedImage, setFailedImage] = useState<{ item: HistoryItem; missing: boolean }>();
@@ -95,16 +117,27 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
       (state) => state.config?.historyImageAutoDownload ?? 'wifi'
     );
 
-    // 组件挂载或 item/设置 变化时触发自动下载（FlashList 复用场景）
-    const autoDownloadAttempt = useRef<AbortController | null>(null);
+    // 已入队状态仅属于当前条目，遮挡或滚出视口时保留，避免覆盖用户的取消操作。
+    const autoDownloadAttempt = useRef<AbortController | 'queued' | null>(null);
     useEffect(() => {
       return () => {
-        autoDownloadAttempt.current?.abort();
+        const attempt = autoDownloadAttempt.current;
+        if (attempt !== 'queued') {
+          attempt?.abort();
+        }
         autoDownloadAttempt.current = null;
       };
     }, [item.type, item.profileHash, imageAutoDownload, enableHistorySync, localFileReady]);
 
     useEffect(() => {
+      if (!visibleForDownload) {
+        const attempt = autoDownloadAttempt.current;
+        if (attempt && attempt !== 'queued') {
+          attempt.abort();
+          autoDownloadAttempt.current = null;
+        }
+        return;
+      }
       if (autoDownloadAttempt.current || item.type !== 'Image' || localFileReady) {
         return;
       }
@@ -129,13 +162,13 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
 
           queued = await getHistorySyncService().enqueueTransfer('download', item, attempt.signal);
         } finally {
-          if (!queued && autoDownloadAttempt.current === attempt) {
-            autoDownloadAttempt.current = null;
+          if (autoDownloadAttempt.current === attempt) {
+            autoDownloadAttempt.current = queued ? 'queued' : null;
           }
         }
       };
       void doAutoDownload().catch(() => {});
-    }, [item, localFileReady, enableHistorySync, imageAutoDownload]);
+    }, [item, localFileReady, enableHistorySync, imageAutoDownload, visibleForDownload]);
 
     const profileId = getProfileId(item.type, item.profileHash);
     const activeTask = tasks.find(
@@ -237,8 +270,8 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
     }
     return (
       <Pressable
-        onLongPress={() => onLongPress(item)}
-        onPress={handlePress ? () => handlePress(item) : undefined}
+        onLongPress={tap(() => onLongPress(item))}
+        onPress={tap(handlePress ? () => handlePress(item) : undefined)}
         style={({ pressed }) => [
           styles.touchable,
           isMultiSelectMode && styles.touchableMultiSelect,
@@ -348,7 +381,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                 )}
                 {/* 传输中状态 - 复用按钮显示取消 */}
                 {enableHistorySync && isTransferring && (
-                  <TouchableOpacity style={styles.syncBadge} onPress={handleCancelTransfer}>
+                  <TouchableOpacity style={styles.syncBadge} onPress={tap(handleCancelTransfer)}>
                     <Ionicons
                       name="close-circle"
                       size={14}
@@ -373,7 +406,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                 )}
                 {/* 同步状态显示，仅当启用同步且不在传输中时显示 */}
                 {enableHistorySync && !isTransferring && item.syncStatus !== undefined && (
-                  <TouchableOpacity style={styles.syncBadge} onPress={() => onUpload?.(item)}>
+                  <TouchableOpacity style={styles.syncBadge} onPress={tap(() => onUpload?.(item))}>
                     <Ionicons
                       name={
                         item.syncStatus === 1
@@ -443,7 +476,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                 {showDownload && (
                   <TouchableOpacity
                     style={styles.syncBadge}
-                    onPress={() => onDownload?.(item)}
+                    onPress={tap(() => onDownload?.(item))}
                     disabled={!onDownload}
                   >
                     <Ionicons
@@ -469,7 +502,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                 {onToggleStar && (
                   <TouchableOpacity
                     style={styles.actionButton}
-                    onPress={() => onToggleStar(item)}
+                    onPress={tap(() => onToggleStar(item))}
                     hitSlop={{ top: 10, right: 10, bottom: 10, left: 10 }}
                   >
                     <StarIcon
@@ -482,7 +515,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                 {item.type === 'Text' && detectedUrl && (
                   <TouchableOpacity
                     style={styles.actionButton}
-                    onPress={() => Linking.openURL(detectedUrl)}
+                    onPress={tap(() => Linking.openURL(detectedUrl))}
                     hitSlop={{ top: 10, right: 10, bottom: 10, left: 10 }}
                   >
                     <Link2
@@ -495,7 +528,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                 {item.type === 'Text' && onWordPick && item.text && (
                   <TouchableOpacity
                     style={styles.actionButton}
-                    onPress={() => onWordPick(item.text!)}
+                    onPress={tap(() => onWordPick(item.text!))}
                     hitSlop={{ top: 10, right: 10, bottom: 10, left: 10 }}
                   >
                     <Scissors
@@ -508,7 +541,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                 {item.type === 'Text' && (
                   <TouchableOpacity
                     style={styles.actionButton}
-                    onPress={() => onCopy(item)}
+                    onPress={tap(() => onCopy(item))}
                     hitSlop={{ top: 10, right: 10, bottom: 10, left: 10 }}
                   >
                     <Copy
@@ -523,7 +556,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                     {hasAttachment && onSave && (
                       <TouchableOpacity
                         style={styles.actionButton}
-                        onPress={isSavingItem ? onCancelSave : () => onSave(item)}
+                        onPress={tap(isSavingItem ? onCancelSave : () => onSave(item))}
                         hitSlop={{ top: 10, right: 10, bottom: 10, left: 10 }}
                       >
                         {isSavingItem ? (
@@ -541,7 +574,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                     {hasAttachment && (
                       <TouchableOpacity
                         style={styles.actionButton}
-                        onPress={() => onShare(item)}
+                        onPress={tap(() => onShare(item))}
                         hitSlop={{ top: 10, right: 10, bottom: 10, left: 10 }}
                       >
                         <Share width={15} height={15} color={theme.colors.primary} />
@@ -550,7 +583,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                     {imageAvailable && showImageCopyButton !== false && (
                       <TouchableOpacity
                         style={styles.actionButton}
-                        onPress={() => onCopy(item)}
+                        onPress={tap(() => onCopy(item))}
                         hitSlop={{ top: 10, right: 10, bottom: 10, left: 10 }}
                       >
                         <Copy
@@ -567,7 +600,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                     {item.fileUri && onOpen && (
                       <TouchableOpacity
                         style={styles.actionButton}
-                        onPress={() => onOpen(item)}
+                        onPress={tap(() => onOpen(item))}
                         hitSlop={{ top: 10, right: 10, bottom: 10, left: 10 }}
                       >
                         <MaterialCommunityIcons
@@ -580,7 +613,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                     {item.fileUri && onSave && (
                       <TouchableOpacity
                         style={styles.actionButton}
-                        onPress={isSavingItem ? onCancelSave : () => onSave(item)}
+                        onPress={tap(isSavingItem ? onCancelSave : () => onSave(item))}
                         hitSlop={{ top: 10, right: 10, bottom: 10, left: 10 }}
                       >
                         {isSavingItem ? (
@@ -598,7 +631,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                     {localFileReady && (
                       <TouchableOpacity
                         style={styles.actionButton}
-                        onPress={() => onShare(item)}
+                        onPress={tap(() => onShare(item))}
                         hitSlop={{ top: 10, right: 10, bottom: 10, left: 10 }}
                       >
                         <Share width={15} height={15} color={theme.colors.primary} />
@@ -611,7 +644,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                     {item.fileUri && onSave && (
                       <TouchableOpacity
                         style={styles.actionButton}
-                        onPress={isSavingItem ? onCancelSave : () => onSave(item)}
+                        onPress={tap(isSavingItem ? onCancelSave : () => onSave(item))}
                         hitSlop={{ top: 10, right: 10, bottom: 10, left: 10 }}
                       >
                         {isSavingItem ? (
