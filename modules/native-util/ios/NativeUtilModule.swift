@@ -43,7 +43,7 @@ public final class NativeUtilModule: Module {
     Events("onUploadProgress", "onDownloadProgress", "onHashProgress", "onZipProgress", "onCopyProgress")
 
     OnCreate {
-      NativeLogger.cleanOldFiles()
+      NativeLogger.cleanAbandonedExports()
       let info = Bundle.main.infoDictionary
       let version = info?["CFBundleShortVersionString"] as? String ?? "unknown"
       let build = info?["CFBundleVersion"] as? String ?? "unknown"
@@ -326,26 +326,8 @@ public final class NativeUtilModule: Module {
     }
   }()
 
-  fileprivate static func cleanOldFiles() {
-    queue.async {
-      _ = cleanPreviousProcessExports
-      let files = FileManager.default
-      guard let documents = files.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
-      let directory = documents.appendingPathComponent("logs", isDirectory: true)
-      guard let logs = try? files.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey]) else { return }
-      var calendar = Calendar(identifier: .gregorian)
-      calendar.timeZone = formatter.timeZone
-      guard let cutoffDate = calendar.date(byAdding: .day, value: -3, to: Date()) else { return }
-      let cutoff = formatter.string(from: cutoffDate).prefix(10)
-      for file in logs {
-        let name = file.lastPathComponent
-        guard name.range(of: #"^swift_[0-9]{4}-[0-9]{2}-[0-9]{2}\.txt$"#, options: .regularExpression) != nil else { continue }
-        let day = name.dropFirst("swift_".count).dropLast(".txt".count)
-        guard day <= cutoff,
-              (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
-        try? files.removeItem(at: file)
-      }
-    }
+  fileprivate static func cleanAbandonedExports() {
+    queue.async { _ = cleanPreviousProcessExports }
   }
 
   @objc public static func log(_ level: NativeLogLevel, tag: String, message: String) {

@@ -7,7 +7,6 @@ import android.util.Log
 import java.io.File
 import java.io.FileWriter
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -17,7 +16,6 @@ import java.util.concurrent.Executors
  * 日志文件存放在 app filesDir/logs/ 目录下，命名为 kotlin_YYYY-MM-DD.txt
  */
 object NativeLogger {
-    private const val MAX_LOG_DAYS = 3
     private const val LOG_FOLDER = "logs"
 
     private var logDir: File? = null
@@ -41,7 +39,6 @@ object NativeLogger {
                 Log.w("NativeLogger", "Failed to clean abandoned log exports")
             }
         }
-        cleanOldLogs()
         logSystemInfo(context)
     }
 
@@ -155,26 +152,6 @@ object NativeLogger {
                 FileWriter(file, true).use { it.write(line) }
             } catch (e: Exception) {
                 Log.e("NativeLogger", "Failed to write log file", e)
-            }
-        }
-    }
-
-    private fun cleanOldLogs() {
-        val dir = logDir ?: return
-        executor.execute {
-            try {
-                val calendar = Calendar.getInstance(dateFormat.timeZone, Locale.US)
-                calendar.add(Calendar.DAY_OF_MONTH, -MAX_LOG_DAYS)
-                val cutoff = dateFormat.format(calendar.time)
-                val logName = Regex("""kotlin_([0-9]{4}-[0-9]{2}-[0-9]{2})\.txt""")
-                dir.listFiles()?.forEach { file ->
-                    val day = logName.matchEntire(file.name)?.groupValues?.get(1)
-                    if (file.isFile && day != null && day <= cutoff) {
-                        file.delete()
-                    }
-                }
-            } catch (e: Exception) {
-                Log.e("NativeLogger", "Failed to clean old logs", e)
             }
         }
     }

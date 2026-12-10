@@ -261,16 +261,16 @@ export function cleanOldLogs(): void {
   cutoffDate.setDate(cutoffDate.getDate() - MAX_LOG_DAYS);
   const cutoff = formatLocalDate(cutoffDate);
 
-  const files = LOG_DIR.list();
-  for (const entry of files) {
-    if (entry instanceof File && entry.name.endsWith('.txt')) {
-      const match = entry.name.match(/^app_(\d{4}-\d{2}-\d{2})\.txt$/);
-      if (match && match[1] <= cutoff) {
-        try {
-          entry.delete();
-        } catch {
-          // ignore
-        }
+  for (const entry of LOG_DIR.list()) {
+    if (!(entry instanceof File)) {
+      continue;
+    }
+    const match = entry.name.match(/^(?:app|kotlin|swift)_(\d{4}-\d{2}-\d{2})\.txt$/);
+    if (match && match[1] <= cutoff) {
+      try {
+        entry.delete();
+      } catch {
+        // ignore
       }
     }
   }
