@@ -70,7 +70,7 @@ async function download(
   queue.onTaskStatusChanged((task) => snapshots.push({ ...task }));
   const report = jest.fn();
   const result = await queue.enqueue(`${type}-hash`, 'download', 'download', { progress: report })
-    .awaiter;
+    .task.awaiter;
   expect(result.fileUri).toBe('file://history/data');
   expect(queue.getActiveCount()).toBe(0);
   expect(snapshots.at(-1)?.status).toBe('completed');
@@ -152,7 +152,7 @@ it('keeps early image downloads pending until the history API is bound, then dra
   const states: string[] = [];
   queue.onTaskStatusChanged((task) => states.push(task.status));
   await queue.start();
-  const task = queue.enqueue('Image-early', 'download', 'Image-early');
+  const task = queue.enqueue('Image-early', 'download', 'Image-early').task;
   void task.awaiter.catch(() => {});
   try {
     await jest.advanceTimersByTimeAsync(5000);
@@ -220,12 +220,12 @@ test('clearing the queue cancels an upload, a pending download and a delayed ret
   try {
     queue.setHistoryAPI(api as unknown as IHistoryAPI);
     await queue.start();
-    const retry = queue.enqueue('File-retry', 'download', 'File-retry');
+    const retry = queue.enqueue('File-retry', 'download', 'File-retry').task;
     await expect(retry.awaiter).rejects.toThrow();
     expect(retry.status).toBe('waitForRetry');
-    const active = queue.enqueue('File-same', 'upload', 'File-same');
+    const active = queue.enqueue('File-same', 'upload', 'File-same').task;
     const signal = await started.promise;
-    const pending = queue.enqueue('File-pending', 'download', 'File-pending');
+    const pending = queue.enqueue('File-pending', 'download', 'File-pending').task;
 
     queue.setHistoryAPI(null);
     expect(signal.aborted).toBe(true);
@@ -246,7 +246,7 @@ test('clearing the queue cancels an upload, a pending download and a delayed ret
         return newUpload.promise;
       },
     } as unknown as IHistoryAPI);
-    const replacement = queue.enqueue('File-same', 'upload', 'File-same');
+    const replacement = queue.enqueue('File-same', 'upload', 'File-same').task;
     await newStarted.promise;
     oldUpload.resolve();
     await jest.advanceTimersByTimeAsync(5000);
@@ -275,10 +275,10 @@ test('删除前只取消该记录的传输，并等待已开始的任务退出',
       return finished.promise;
     },
   } as unknown as IHistoryAPI);
-  const upload = queue.enqueue('File-same', 'upload', 'same', {});
+  const upload = queue.enqueue('File-same', 'upload', 'same', {}).task;
   const signal = await started.promise;
-  const pending = queue.enqueue('File-same', 'download', 'same');
-  const other = queue.enqueue('File-other', 'upload', 'other');
+  const pending = queue.enqueue('File-same', 'download', 'same').task;
+  const other = queue.enqueue('File-other', 'upload', 'other').task;
   let done = false;
   const cancelled = queue.cancelProfileTransfers('File-same').then(() => {
     done = true;

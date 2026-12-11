@@ -140,7 +140,10 @@ it.each(['Text', 'Image', 'File', 'Group'] as const)(
     const attachment = { ...content, type };
     const { signal } = new AbortController();
     const progress = jest.fn();
-    mockQueue.enqueue.mockReturnValue({ awaiter: Promise.resolve(attachment) });
+    mockQueue.enqueue.mockReturnValue({
+      task: { awaiter: Promise.resolve(attachment) },
+      reused: false,
+    });
     const upload = uploadForSyncClipboard(attachment, initialClient, progress, signal);
     await nextTurn();
     expect(mockQueue.enqueue).not.toHaveBeenCalled();
@@ -158,7 +161,10 @@ it('waits before submitting an immediate attachment download', async () => {
   const finish = pauseBinding();
   const progress = jest.fn();
   const { signal } = new AbortController();
-  mockQueue.enqueue.mockReturnValue({ awaiter: Promise.resolve(downloaded) });
+  mockQueue.enqueue.mockReturnValue({
+    task: { awaiter: Promise.resolve(downloaded) },
+    reused: false,
+  });
   const download = downloadForSyncClipboard(content, server, progress, signal);
   await nextTurn();
   expect(mockQueue.enqueue).not.toHaveBeenCalled();
@@ -210,7 +216,7 @@ test('a clipboard upload cannot enter a replacement history queue without a call
   const original = makeClient(server.url);
   const replacement = makeClient('https://second.test');
   jest.mocked(getAPIClient).mockResolvedValue(original);
-  mockQueue.enqueue.mockReturnValue({ awaiter: Promise.resolve(content) });
+  mockQueue.enqueue.mockReturnValue({ task: { awaiter: Promise.resolve(content) }, reused: false });
   const finish = pauseBinding();
   const pending = getClientService().setRemoteClipboard(content);
   const outcome = pending.catch((error: unknown) => error);
@@ -239,7 +245,10 @@ test('a download rechecks the binding after saving its local history record', as
   });
   const binding = deferred();
   mockResetCursor.mockReturnValueOnce(binding.promise);
-  mockQueue.enqueue.mockReturnValue({ awaiter: Promise.resolve(downloaded) });
+  mockQueue.enqueue.mockReturnValue({
+    task: { awaiter: Promise.resolve(downloaded) },
+    reused: false,
+  });
   const download = downloadForSyncClipboard(content, server);
   await saving.promise;
   const current = makeClient('https://second.test');

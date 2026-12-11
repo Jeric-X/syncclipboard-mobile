@@ -182,13 +182,13 @@ export class HistoryTransferQueue {
     return task;
   }
 
-  /** 将任务同步加入当前已绑定的队列，相同任务复用同一份完成结果。 */
+  /** 将任务同步加入当前已绑定的队列，返回任务及本次是否复用了已有任务。 */
   enqueue(
     profileId: string,
     type: TransferType,
     displayName: string,
     immediate?: { progress?: ProgressCallback; signal?: AbortSignal }
-  ): TransferTask {
+  ): { task: TransferTask; reused: boolean } {
     const join = (task: TransferTask) => {
       if (immediate) {
         task.isImmediateTask = true;
@@ -204,7 +204,7 @@ export class HistoryTransferQueue {
       throw abortError();
     }
     if (existing) {
-      return join(existing);
+      return { task: join(existing), reused: true };
     }
 
     for (const retry of this.takeScheduledRetries(profileId, type)) {
@@ -223,7 +223,7 @@ export class HistoryTransferQueue {
       this.notifyStatusChanged(task);
       this.signalQueue();
     }
-    return task;
+    return { task, reused: false };
   }
 
   /** 删除前停止该记录的上传、下载和重试，并等已开始的文件操作退出。 */

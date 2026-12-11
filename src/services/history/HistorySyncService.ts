@@ -35,7 +35,7 @@ import {
   type ProgressCallback,
   type TransferType,
 } from './HistoryTransferQueue';
-import { abortError, subscribeToAbort } from '@/utils/async';
+import { abortError, subscribeToAbort, waitAsync } from '@/utils/async';
 import { getProfileId } from '@/utils/clipboard/profileId';
 import { getAPIClient, subscribeActiveClientChange } from '../ClientFactory';
 
@@ -1024,14 +1024,19 @@ export class HistorySyncService {
         console.error('[HistorySyncService] Failed to add history item before download:', error);
       }
     }
-    const task = await this.whenReady(() => {
+    const transfer = await this.whenReady(() => {
       if (expectedClient && this.historyAPI !== expectedClient) {
         throw abortError();
       }
       return this.enqueue(type, content, { progress, signal });
     }, signal);
-    if (!task) {
+    if (!transfer) {
       throw abortError();
+    }
+    const { task, reused } = transfer;
+    if (type === 'download' && reused) {
+      // 剪贴板切换时释放本次等待，历史队列继续原下载。
+      return waitAsync(task.awaiter, signal);
     }
     return task.awaiter;
   }
