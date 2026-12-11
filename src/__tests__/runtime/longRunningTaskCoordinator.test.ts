@@ -1,5 +1,5 @@
-import { LongRunningTaskCoordinator } from '../longRunningTask/LongRunningTaskCoordinator';
-import { LongRunningTask } from '../longRunningTask/LongRunningTask';
+import { LongRunningTaskCoordinator } from '../../longRunningTask/LongRunningTaskCoordinator';
+import { LongRunningTask } from '../../longRunningTask/LongRunningTask';
 
 class TestTask extends LongRunningTask {
   running = false;
@@ -75,6 +75,42 @@ describe('shared sync runtime lifecycle', () => {
     await manager.refresh(true);
     expect(task.running).toBe(false);
     expect(task.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('reapplies background policy when a config refresh resumes monitoring before foreground dispatch', async () => {
+    class Coordinator extends LongRunningTaskCoordinator {
+      enterBackground() {
+        foreground = false;
+        this.noteBackgroundTransition();
+        return this.refresh();
+      }
+    }
+
+    let foreground = false;
+    const manager = new Coordinator(
+      async () => ({ foreground, backgroundEnabled: false }),
+      jest.fn()
+    );
+    const monitor = new TestTask('monitor');
+    manager.register(monitor, true);
+    await manager.startAll();
+    expect(monitor.onBackground).toHaveBeenCalledTimes(1);
+
+    let backgroundRefresh!: Promise<void>;
+    monitor.onConfigChanged.mockImplementationOnce(async () => {
+      backgroundRefresh = manager.enterBackground();
+    });
+    foreground = true;
+    await manager.refresh(true);
+    await backgroundRefresh;
+    expect(monitor.onForeground).not.toHaveBeenCalled();
+    expect(monitor.onBackground).toHaveBeenCalledTimes(2);
+
+    await manager.refresh(true);
+    expect(monitor.onBackground).toHaveBeenCalledTimes(2);
+    foreground = true;
+    await manager.refresh();
+    expect(monitor.onForeground).toHaveBeenCalledTimes(1);
   });
 
   it('starts network selection and sync callbacks before clipboard monitoring', async () => {
