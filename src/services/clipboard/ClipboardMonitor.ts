@@ -44,6 +44,7 @@ export class ClipboardMonitor {
   private recheckAfterReconnect = false;
   private checkGeneration: number = 0;
   private contentVersion = 0;
+  private sessionSubscribers = new WeakSet<ClipboardChangeCallback>();
   private readonly deliveredVersion = new WeakMap<ClipboardChangeCallback, number>();
   private lastChangeWasStoppedWrite = false;
 
@@ -83,6 +84,8 @@ export class ClipboardMonitor {
       return;
     }
 
+    // 完整启动重建订阅基线，已送达的主动写入仍按内容版本去重。
+    this.sessionSubscribers = new WeakSet(this.callbacks);
     this.isMonitoring = true;
     if (!this.readOncePerForeground) {
       await this.startMonitoring();
@@ -136,9 +139,10 @@ export class ClipboardMonitor {
    */
   addCallback(callback: ClipboardChangeCallback): void {
     // 首次订阅从已有基线开始；停监期间的主动写入仍需交给新订阅。
-    if (!this.deliveredVersion.has(callback) && !this.lastChangeWasStoppedWrite) {
+    if (!this.sessionSubscribers.has(callback) && !this.lastChangeWasStoppedWrite) {
       this.deliveredVersion.set(callback, this.contentVersion);
     }
+    this.sessionSubscribers.add(callback);
     this.callbacks.add(callback);
   }
 

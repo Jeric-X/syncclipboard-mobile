@@ -15,7 +15,8 @@ jest.mock('@/services/clipboard/LocalClipboard', () => ({
   localClipboard: { registerCopyLifecycleCallbacks: jest.fn() },
 }));
 
-it('首次前台订阅只接收后台基线之后的新复制', async () => {
+it.each([false, true])('首次前台订阅只接收后台基线之后的新复制，重启=%s', async (restart) => {
+  AppState.currentState = 'background';
   const clipboard = new LocalClipboard();
   const read = jest.fn(async () => ({ type: 'Text' as const, text: 'old', hasData: false }));
   clipboard.getClipboardContent = read;
@@ -24,6 +25,17 @@ it('首次前台订阅只接收后台基线之后的新复制', async () => {
   const sync = jest.fn();
   monitor.addCallback(history);
   try {
+    if (restart) {
+      monitor.addCallback(sync);
+      read.mockResolvedValueOnce({ type: 'Text', text: 'previous session', hasData: false });
+      await monitor.start();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(sync).toHaveBeenCalledTimes(1);
+      await monitor.stop();
+      monitor.removeCallback(sync);
+      sync.mockClear();
+      history.mockClear();
+    }
     await monitor.start();
     await monitor.triggerCheck();
     expect(history).toHaveBeenCalledTimes(1);
@@ -57,6 +69,13 @@ it('后台已读回停监期间写入的内容时，首次同步订阅仍接收�
     await monitor.triggerCheck();
     expect(sync).toHaveBeenCalledTimes(1);
     expect(sync).toHaveBeenCalledWith(written);
+    await monitor.stop();
+    monitor.removeCallback(sync);
+    await monitor.start();
+    await monitor.triggerCheck();
+    monitor.addCallback(sync);
+    await monitor.triggerCheck();
+    expect(sync).toHaveBeenCalledTimes(1);
   } finally {
     await monitor.stop();
   }
