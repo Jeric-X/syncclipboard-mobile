@@ -10,8 +10,11 @@ import {
   HistoryGridLayer,
   gridBlendAt,
   gridCellAtPoint,
+  gridLayerLayout,
+  gridLayerPinchAnchor,
   useGridCrossfade,
 } from '@/components/HistoryGridLayer';
+import { anchoredOffset, gridGeometry } from '@/components/historyGridMotion';
 import { HistoryImage, HistoryThumbnailFrame } from '@/components/HistoryImageTile';
 import { HistoryCategoryPager } from '@/components/HistoryCategoryPager';
 import { gridTouchSample, useHistoryGridTouch } from '@/components/useHistoryGridTouch';
@@ -222,7 +225,7 @@ test('首次横拖可以中途改为缩放，第三指抬起后仍屏蔽分类�
 
 test('调整格宽和松手时保持原生图片的解码尺寸，只缩放整层', () => {
   const viewport = {
-    value: { width: 300, size: 100, pivot: 0, pivotY: 0, corrections: [], remaining: 0 },
+    value: { offset: 0, width: 300, size: 100, pivot: 0, pivotY: 0, corrections: [], remaining: 0 },
   };
   const viewWindow = { value: { offset: 0, height: 300, lead: 0 } };
   const props = {
@@ -279,8 +282,55 @@ test('中途换目标保留底图；按合成后的可见比例决定命中，�
   act(() => view.unmount());
 });
 
+test('顶部换列时，淡出的旧布局和淡入的新布局都不能在第一张图上方露出空行', () => {
+  const viewport = {
+    width: 360,
+    size: 150,
+    pivot: 2,
+    pivotY: 90,
+    offset: 0,
+    corrections: [],
+    remaining: 0,
+  };
+  const layers = gridBlendAt({ columns: [3, 2], from: [1, 0], to: [1, 1] }, 0.25);
+  expect(gridLayerLayout(viewport, 3).shiftY).toBe(0);
+  expect(gridCellAtPoint(viewport, layers, 30, 15, 12)).toEqual({ columns: 3, index: 0 });
+  // 列表中段仍按手指位置重排；接近顶部时第一行最多移到视口上沿。
+  expect(gridLayerLayout({ ...viewport, offset: 120 }, 3).shiftY).toBe(90);
+  expect(gridLayerLayout({ ...viewport, offset: 40 }, 3).shiftY).toBe(40);
+});
+
+test('从列表顶部放大时用第一张图作锚点，滚入列表后仍以手指下的图片为锚点', () => {
+  const viewport = {
+    width: 360,
+    size: 120,
+    pivot: 0,
+    pivotY: 0,
+    offset: 0,
+    corrections: [],
+    remaining: 0,
+  };
+  const blend = gridBlendAt({ columns: [3], from: [1], to: [1] }, 1);
+  const top = gridLayerPinchAnchor(viewport, blend, 290, 175, 24);
+  expect([top.index, top.start.y, top.yFraction]).toEqual([0, 0, 0]);
+  const enlarged = gridGeometry(360, 2, 24);
+  expect(anchoredOffset(enlarged, top, 175, 480, 24)).toBe(0);
+  expect(anchoredOffset(enlarged, top, 125, 480, 24)).toBe(50);
+  const scrolled = gridLayerPinchAnchor({ ...viewport, offset: 90 }, blend, 290, 175, 24);
+  expect(scrolled.index).toBe(8);
+  expect(scrolled.yFraction).toBeCloseTo(25 / 120);
+});
+
 test('次要图层露在右侧的图片仍能点中', () => {
-  const viewport = { width: 360, size: 90, pivot: 0, pivotY: 0, corrections: [], remaining: 0 };
+  const viewport = {
+    offset: 0,
+    width: 360,
+    size: 90,
+    pivot: 0,
+    pivotY: 0,
+    corrections: [],
+    remaining: 0,
+  };
   const layers = gridBlendAt({ columns: [3, 4], from: [1, 0], to: [1, 1] }, 0.2);
   expect(gridCellAtPoint(viewport, layers, 300, 30, 20)).toEqual({ columns: 4, index: 3 });
   const tied = gridBlendAt({ columns: [3, 4], from: [1, 0], to: [1, 1] }, 0.5);

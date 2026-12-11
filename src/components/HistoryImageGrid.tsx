@@ -43,6 +43,7 @@ import {
   useGridCrossfade,
   gridLayerLayout,
   gridCellAtPoint,
+  gridLayerPinchAnchor,
 } from './HistoryGridLayer';
 import { useImagePageGesture } from './HistoryCategoryPager';
 import { useHistoryGridTouch } from './useHistoryGridTouch';
@@ -180,6 +181,7 @@ export function HistoryImageGrid({
       : gridPosition(grid, index);
     return {
       width,
+      offset: displayOffset.value,
       pivot: index,
       pivotY: position.y,
       corrections: corrections.value,
@@ -394,14 +396,8 @@ export function HistoryImageGrid({
       if (count === 0) {
         return;
       }
-      const previousOffset = displayOffset.value;
-      const y = previousOffset + focalY;
-      const { size, pivot: previousPivot, pivotY } = layerViewport.value;
-      const { columns } = gridCellAtPoint(layerViewport.value, composition.value, x, y, count);
-      const visibleGrid = gridGeometry(columns * size, columns, count);
-      const adjustment = (corrections.value[columns] ?? 0) * correctionWeight.value;
-      const origin = { x: (previousPivot % columns) * size, y: pivotY + adjustment };
-      const hit = gridPinchAnchor(visibleGrid, previousPivot, origin, x, y, count);
+      const previous = layerViewport.value;
+      const hit = gridLayerPinchAnchor(previous, composition.value, x, focalY, count);
       handoff.value = null;
       snapPhase.value = 'idle';
       cancelAnimation(density);
@@ -425,9 +421,9 @@ export function HistoryImageGrid({
       // 在淡化途中换焦点时，每一层都从刚才的屏幕坐标继续移动。
       for (let col = MIN_GRID_COLUMNS; col <= MAX_GRID_COLUMNS; col++) {
         if (composition.value.alpha[col] > 0) {
-          const rows = Math.floor(hit.index / col) - Math.floor(previousPivot / col);
-          const prior = (corrections.value[col] ?? 0) * correctionWeight.value;
-          offsets[col] = pivotY + rows * size + prior - previousOffset - nextY;
+          const layer = gridLayerLayout(previous, col);
+          const rowTop = layer.shiftY + Math.floor(hit.index / col) * layer.size;
+          offsets[col] = rowTop - previous.offset - nextY;
         }
       }
       anchor.value = nextAnchor;

@@ -10,7 +10,13 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import type { HistoryItem } from '@/types/clipboard';
-import { scrollThumbnailWindow, gridTapIndex, type GridHitLayout } from './historyGridMotion';
+import {
+  scrollThumbnailWindow,
+  gridTapIndex,
+  gridGeometry,
+  gridPinchAnchor,
+  type GridHitLayout,
+} from './historyGridMotion';
 import { useTheme } from '@/hooks/useTheme';
 import { HistoryThumbnailFrame } from './HistoryImageTile';
 
@@ -19,6 +25,7 @@ export type GridRenderer = (info: {
   transitionOnly?: boolean;
 }) => React.ReactNode;
 export interface GridLayerViewport {
+  offset: number;
   width: number;
   size: number;
   pivot: number;
@@ -100,11 +107,9 @@ export function gridBlendAt(blend: Blend, progress: number) {
 export function gridLayerLayout(viewport: GridLayerViewport, columns: number): GridHitLayout {
   'worklet';
   const { size, pivot, pivotY, corrections, remaining } = viewport;
-  return {
-    columns,
-    size,
-    shiftY: pivotY - Math.floor(pivot / columns) * size + (corrections[columns] ?? 0) * remaining,
-  };
+  const origin =
+    pivotY - Math.floor(pivot / columns) * size + (corrections[columns] ?? 0) * remaining;
+  return { columns, size, shiftY: Math.min(origin, Math.max(0, viewport.offset)) };
 }
 
 /** 交叉淡化的边缘可能只有次要图层有图片，选择该点实际可见的格子。 */
@@ -142,6 +147,28 @@ export function gridCellAtPoint(
     }
   }
   return { columns, index };
+}
+
+/** 从实际可见的图层取捏合锚点。已经贴顶时，以第一张图的上沿为换列原点。 */
+export function gridLayerPinchAnchor(
+  viewport: GridLayerViewport,
+  composition: ReturnType<typeof gridBlendAt>,
+  x: number,
+  focalY: number,
+  count: number
+) {
+  'worklet';
+  const y = viewport.offset + focalY;
+  const { columns } = gridCellAtPoint(viewport, composition, x, y, count);
+  const { size, shiftY } = gridLayerLayout(viewport, columns);
+  const grid = gridGeometry(columns * size, columns, count);
+  const origin = { x: 0, y: shiftY };
+  const atTop = viewport.offset <= 0 && shiftY >= 0;
+  if (atTop) {
+    const first = gridPinchAnchor(grid, 0, origin, 0, shiftY, count);
+    return { ...first, offsetY: shiftY - y };
+  }
+  return gridPinchAnchor(grid, 0, origin, x, y, count);
 }
 
 /** 新目标立即从当前混合画面开始计时；完成后仅保留最终图层的原生图片。 */
