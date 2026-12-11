@@ -118,6 +118,7 @@ export class ClipboardMonitor {
     }
 
     this.isMonitoring = false;
+    this.sessionSubscribers = new WeakSet();
 
     // 停止轮询
     await this.stopMonitoring();

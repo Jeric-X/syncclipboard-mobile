@@ -80,3 +80,29 @@ it('后台已读回停监期间写入的内容时，首次同步订阅仍接收�
     await monitor.stop();
   }
 });
+
+it('完整停止后的前台订阅不补发上一会话退订后的被动读取', async () => {
+  AppState.currentState = 'active';
+  const clipboard = new LocalClipboard();
+  const read = jest.fn(async () => ({ type: 'Text' as const, text: 'A', hasData: false }));
+  clipboard.getClipboardContent = read;
+  const monitor = new ClipboardMonitor(clipboard);
+  const sync = jest.fn();
+  monitor.addCallback(sync);
+  try {
+    await monitor.start();
+    await monitor.triggerCheck();
+    expect(sync).toHaveBeenCalledTimes(1);
+    sync.mockClear();
+    monitor.removeCallback(sync);
+    read.mockResolvedValue({ type: 'Text', text: 'B', hasData: false });
+    await monitor.triggerCheck();
+    await monitor.stop();
+    monitor.addCallback(sync);
+    await monitor.start();
+    await monitor.triggerCheck();
+    expect(sync).not.toHaveBeenCalled();
+  } finally {
+    await monitor.stop();
+  }
+});
