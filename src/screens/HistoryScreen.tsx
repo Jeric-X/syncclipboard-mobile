@@ -1099,8 +1099,6 @@ export function HistoryScreen() {
   const renderScene = useCallback(
     ({
       route,
-      dragImagePage,
-      settleImagePage,
     }: Parameters<React.ComponentProps<typeof HistoryCategoryPager>['renderScene']>[0]) => {
       if (route.key === 'Image' && loadingDisplaySettings) {
         return null;
@@ -1130,8 +1128,6 @@ export function HistoryScreen() {
               onLongPressItem={handleItemLongPress}
               initialColumns={imageGridColumns}
               onColumnsChange={setImageGridColumns}
-              onSwipeDrag={dragImagePage}
-              onSwipe={settleImagePage}
               {...sharedProps}
               activeListRef={activeListRef}
               renderItem={renderTabItem}
@@ -1408,7 +1404,7 @@ export function HistoryScreen() {
       <HistoryCategoryPager
         navigationState={{ index: tabIndex, routes: tabRoutes }}
         renderScene={renderScene}
-        nativeImageSwipe={screenReaderEnabled || loadingDisplaySettings}
+        nativePaging={screenReaderEnabled}
         onIndexChange={setTabIndex}
         initialWidth={layout.width}
         renderTabBar={renderTabBar}

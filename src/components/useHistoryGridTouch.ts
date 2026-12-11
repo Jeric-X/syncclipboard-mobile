@@ -38,8 +38,8 @@ interface Actions {
   movePinch: (distance: number) => void;
   endPinch: () => void;
   scrollBy: (dy: number) => void;
-  onSwipeDrag: (distance: number) => void;
-  onSwipe: (direction: number) => void;
+  pageGesture?: ReturnType<typeof Gesture.Pan>;
+  blockPageSwipe?: () => void;
   armRemainingHold: (x: number, y: number) => number;
   remainingHold: (x: number, y: number, index: number) => boolean;
 }
@@ -50,8 +50,8 @@ export function useHistoryGridTouch({
   movePinch,
   endPinch,
   scrollBy,
-  onSwipe,
-  onSwipeDrag,
+  pageGesture,
+  blockPageSwipe,
   armRemainingHold,
   remainingHold,
 }: Actions) {
@@ -60,22 +60,9 @@ export function useHistoryGridTouch({
   const axis = useSharedValue<'none' | 'vertical' | 'horizontal'>('none');
   const owned = useSharedValue(false);
   const holdDelay = useSharedValue(0);
-  const drag = useSharedValue(0);
-  const active = useSharedValue(false);
-  const cancelDrag = () => {
-    'worklet';
-    if (drag.value !== 0) {
-      if (active.value) {
-        onSwipeDrag(0);
-      }
-      drag.value = 0;
-    }
-  };
-  const held = useSharedValue(false);
   const consumeHold = () => {
     'worklet';
-    held.value = true;
-    cancelDrag();
+    blockPageSwipe?.();
   };
   const handle = (next: Sample) => {
     'worklet';
@@ -85,7 +72,6 @@ export function useHistoryGridTouch({
     }
     if (next.kind === 'pinch') {
       owned.value = true;
-      cancelDrag();
       if (previous.kind !== 'pinch' || previous.ids !== next.ids) {
         start.value = next;
         beginPinch(next.x, next.y, next.distance);
@@ -98,20 +84,11 @@ export function useHistoryGridTouch({
       endPinch();
     }
     if (next.kind === 'idle') {
-      if (drag.value !== 0) {
-        const direction = Math.abs(drag.value) >= 40 ? -Math.sign(drag.value) : 0;
-        if (active.value) {
-          onSwipe(direction);
-        }
-        drag.value = 0;
-      }
-      active.value = false;
       owned.value = false;
       start.value = next;
       return;
     }
     if (previous.kind !== 'single' || previous.id !== next.id) {
-      held.value = false;
       start.value = next;
       lastY.value = next.y;
       axis.value = 'none';
@@ -146,12 +123,7 @@ export function useHistoryGridTouch({
         axis.value = 'vertical';
       }
     }
-    if (axis.value === 'horizontal' && !held.value) {
-      drag.value = dx;
-      if (active.value) {
-        onSwipeDrag(dx);
-      }
-    } else if (owned.value && axis.value === 'vertical') {
+    if (owned.value && axis.value === 'vertical') {
       scrollBy(lastY.value - next.y);
     }
     lastY.value = next.y;
@@ -161,15 +133,8 @@ export function useHistoryGridTouch({
   const touch = Gesture.Manual()
     .shouldCancelWhenOutside(false)
     .simultaneousWithExternalGesture(native, innerScroll)
-    .onStart(() => {
-      active.value = true;
-      if (drag.value !== 0) {
-        onSwipeDrag(drag.value);
-      }
-    })
     .onTouchesDown((e, manager) => {
       if (e.allTouches.length === 1 && start.value.kind !== 'idle') {
-        cancelDrag();
         handle({ kind: 'idle' });
       }
       const wasOwned = owned.value;
@@ -217,7 +182,6 @@ export function useHistoryGridTouch({
         return;
       }
       const wasOwned = owned.value;
-      cancelDrag();
       handle({ kind: 'idle' });
       if (wasOwned) {
         manager.end();
@@ -226,8 +190,12 @@ export function useHistoryGridTouch({
       }
     })
     .onFinalize(() => {
-      cancelDrag();
       handle({ kind: 'idle' });
     });
+  if (pageGesture) {
+    native.simultaneousWithExternalGesture(pageGesture);
+    innerScroll.simultaneousWithExternalGesture(pageGesture);
+    touch.simultaneousWithExternalGesture(pageGesture);
+  }
   return { touch, native, innerScroll, owned, consumeHold };
 }

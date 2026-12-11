@@ -27,6 +27,7 @@ jest.mock('@/components/useHistoryGridTouch', () => {
   return { ...actual, useHistoryGridTouch: jest.fn(actual.useHistoryGridTouch) };
 });
 jest.mock('react-native-worklets', () => ({
+  __esModule: true,
   scheduleOnUI: (callback: (...args: unknown[]) => void, ...args: unknown[]) => callback(...args),
   scheduleOnRN: (callback: (...args: unknown[]) => void, ...args: unknown[]) => callback(...args),
 }));
@@ -57,7 +58,6 @@ jest.mock('react-native-reanimated', () => ({
   useSharedValue: (initial: number) =>
     jest.requireActual('react').useRef({ value: initial }).current,
   ReduceMotion: { Never: 'never' },
-  useScrollOffset: () => ({ value: 320 }),
   useAnimatedRef: () => jest.requireActual('react').useRef(jest.fn()).current,
   scrollTo: jest.fn(),
   cancelAnimation: jest.fn(),
@@ -168,8 +168,7 @@ test('首次横拖可以中途改为缩放，第三指抬起后仍屏蔽分类�
     beginPinch: jest.fn(),
     movePinch: jest.fn(),
     endPinch: jest.fn(),
-    onSwipeDrag: jest.fn(),
-    onSwipe: jest.fn(),
+    blockPageSwipe: jest.fn(),
     scrollBy: jest.fn(),
     remainingHold: jest.fn(),
     armRemainingHold: jest.fn(),
@@ -204,15 +203,8 @@ test('首次横拖可以中途改为缩放，第三指抬起后仍屏蔽分类�
     c = point(2, 200);
   handlers.onTouchesDown!(event([point(0, 10)]), manager);
   handlers.onTouchesMove!(event([a]), manager);
-  // 原生纵向惯性可以先持有手势。分类页必须等手动识别器真正激活才跟手。
-  expect(actions.onSwipeDrag).not.toHaveBeenCalled();
-  const activate = () =>
-    handlers.onStart!({} as Parameters<NonNullable<typeof handlers.onStart>>[0]);
-  activate();
-  manager.activate.mockImplementation(activate);
-  expect(actions.onSwipeDrag).toHaveBeenLastCalledWith(85);
+  expect(controller.owned.value).toBe(true);
   handlers.onTouchesDown!(event([a, b]), manager);
-  expect(actions.onSwipeDrag).toHaveBeenLastCalledWith(0);
   handlers.onTouchesDown!(event([a, b, c]), manager);
   handlers.onTouchesUp!(event([a, b, c], [c]), manager);
   handlers.onTouchesMove!(event([a, point(1, 140)]), manager);
@@ -225,7 +217,6 @@ test('首次横拖可以中途改为缩放，第三指抬起后仍屏蔽分类�
   handlers.onTouchesMove!(event([point(0, 95, 48)]), manager);
   expect(actions.scrollBy).toHaveBeenCalledWith(32);
   handlers.onTouchesUp!(event([a], [a]), manager);
-  expect(actions.onSwipe).not.toHaveBeenCalled();
   expect(controller.owned.value).toBe(false);
   handlers.onTouchesDown!(event([a]), manager);
   handlers.onTouchesDown!(event([a, b]), manager);
@@ -235,18 +226,16 @@ test('首次横拖可以中途改为缩放，第三指抬起后仍屏蔽分类�
   handlers.onTouchesDown!(event([a]), manager);
   handlers.onTouchesMove!(event([point(0, 170)]), manager);
   handlers.onTouchesCancelled!(event([point(0, 170)], [point(0, 170)]), manager);
-  expect(actions.onSwipe).not.toHaveBeenCalled();
   handlers.onTouchesDown!(event([point(0, 10)]), manager);
   handlers.onTouchesMove!(event([point(0, 48)]), manager);
   const release = point(0, 55);
   handlers.onTouchesUp!(event([release], [release]), manager);
-  expect(actions.onSwipe).toHaveBeenCalledWith(-1);
-  actions.onSwipe.mockClear();
+  expect(controller.owned.value).toBe(false);
   handlers.onTouchesDown!(event([a]), manager);
   controller.consumeHold();
+  expect(actions.blockPageSwipe).toHaveBeenCalled();
   handlers.onTouchesMove!(event([point(0, 170)]), manager);
   handlers.onTouchesUp!(event([point(0, 170)], [point(0, 170)]), manager);
-  expect(actions.onSwipe).not.toHaveBeenCalled();
   act(() => view.unmount());
 });
 
@@ -265,8 +254,6 @@ test('视觉图层与点击区域同属原生滚动内容', () => {
         onColumnsChange={jest.fn()}
         onPressItem={jest.fn()}
         onLongPressItem={jest.fn()}
-        onSwipeDrag={jest.fn()}
-        onSwipe={jest.fn()}
       />
     );
   });
@@ -292,8 +279,6 @@ test('Android 启用下拉刷新时，位置更新直接绑定到内层滚动容
           onColumnsChange={jest.fn()}
           onPressItem={jest.fn()}
           onLongPressItem={jest.fn()}
-          onSwipeDrag={jest.fn()}
-          onSwipe={jest.fn()}
         />
       );
     });
@@ -315,8 +300,7 @@ test('两指同向上下移动只传递指距，松开一指后重新判定纵�
     beginPinch: jest.fn(),
     movePinch: jest.fn(),
     endPinch: jest.fn(),
-    onSwipeDrag: jest.fn(),
-    onSwipe: jest.fn(),
+    blockPageSwipe: jest.fn(),
     scrollBy: jest.fn(),
     remainingHold: jest.fn(),
     armRemainingHold: () => -1,
@@ -345,7 +329,6 @@ test('两指同向上下移动只传递指距，松开一指后重新判定纵�
   expect(actions.beginPinch).toHaveBeenCalledWith(60, 200, 80);
   expect(actions.movePinch.mock.calls).toEqual([[80], [80], [120]]);
   expect(actions.scrollBy).not.toHaveBeenCalled();
-  expect(actions.onSwipeDrag).not.toHaveBeenCalled();
   touch.handlers.onTouchesUp!(event(pts(500, 140), [pts(500, 140)[1]]), manager);
   touch.handlers.onTouchesMove!(event([pts(465)[0]]), manager);
   expect(actions.scrollBy).toHaveBeenCalledWith(35);
@@ -371,8 +354,6 @@ test('双指移动和吸附期间不驱动原生滚动，吸附结束只对齐�
         onColumnsChange={jest.fn()}
         onPressItem={jest.fn()}
         onLongPressItem={jest.fn()}
-        onSwipeDrag={jest.fn()}
-        onSwipe={jest.fn()}
       />
     );
   });
@@ -578,94 +559,130 @@ test('次要图层露在右侧的图片仍能点中', () => {
   expect(gridCellAtPoint(viewport, layers, 30, 120, 20)).toEqual({ columns: 3, index: 3 });
 });
 
-test('图片分类拖动真实分页容器，第二指加入时回到图片，松手才提交分类', () => {
+test('图片页横拖途中加入第二指时立即回正，短拖松手在 UI 线程回弹', () => {
   const routes = ['Text', 'Image', 'File'].map((key) => ({ key }));
-  const renderScene = jest.fn(
-    (_scene: Parameters<React.ComponentProps<typeof HistoryCategoryPager>['renderScene']>[0]) =>
-      null
-  );
-  const onIndexChange = jest.fn();
+  const selected = jest.fn();
   let view: ReturnType<typeof TestRenderer.create>;
   act(() => {
     view = TestRenderer.create(
       <HistoryCategoryPager
         navigationState={{ index: 1, routes }}
         initialWidth={320}
-        nativeImageSwipe={false}
-        onIndexChange={onIndexChange}
+        nativePaging={false}
+        onIndexChange={selected}
         renderTabBar={() => null}
-        renderScene={renderScene}
+        renderScene={() => null}
       />
     );
   });
-  expect(renderScene.mock.calls.map(([scene]) => scene.route.key)).toEqual([
-    'Text',
-    'Image',
-    'File',
-  ]);
-  const [, [grid]] = renderScene.mock.calls;
-  grid.dragImagePage(-75);
-  expect(scrollTo).toHaveBeenLastCalledWith(expect.any(Function), 395, 0, false);
-  const pager = view.root.findByType(Animated.ScrollView);
-  grid.dragImagePage(-190);
-  pager.props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x: 510 } } });
-  expect(onIndexChange).not.toHaveBeenCalled();
-  grid.dragImagePage(50);
-  expect(scrollTo).toHaveBeenLastCalledWith(expect.any(Function), 270, 0, false);
-  grid.dragImagePage(0);
+  const pan = view.root.findAllByType('GestureDetector')[0].props.gesture.handlers;
+  const a = { id: 0, absoluteX: 150, absoluteY: 180 },
+    b = { ...a, id: 1 };
+  pan.onTouchesDown({ allTouches: [a] });
+  pan.onUpdate({ absoluteX: 80, numberOfPointers: 1 });
+  act(() => pan.onTouchesDown({ allTouches: [a, b] }));
   expect(scrollTo).toHaveBeenLastCalledWith(expect.any(Function), 320, 0, false);
-  act(() => grid.settleImagePage(0));
-  expect(onIndexChange).not.toHaveBeenCalled();
-  grid.dragImagePage(-190);
-  const [readPosition] = jest.mocked(useAnimatedReaction).mock.lastCall!;
-  let startOffset: unknown;
-  jest.mocked(withTiming).mockImplementationOnce((target) => {
-    startOffset = readPosition();
-    return target;
-  });
-  // 模拟纵向快速滚动后 JS 仍在更新图片列表，松手吸附必须能立即启动。
+  pan.onUpdate({ absoluteX: 45, numberOfPointers: 2 });
+  pan.onTouchesUp({ allTouches: [a, b], changedTouches: [b] });
+  pan.onUpdate({ absoluteX: 132, absoluteY: 180, numberOfPointers: 1 });
   const busyJS = jest.spyOn(worklets, 'scheduleOnRN').mockImplementation(() => {});
   try {
-    act(() => grid.settleImagePage(1));
+    act(() => pan.onEnd({ absoluteX: 132 }, true));
   } finally {
     busyJS.mockRestore();
   }
-  expect(startOffset).toBe(510);
-  expect(onIndexChange).not.toHaveBeenCalled();
-  const finishPage = jest.mocked(withTiming).mock.lastCall![2]!;
-  jest.mocked(scrollTo).mockClear();
-  // 松手后的迟到触点、以及上一轮原生滚动的回调，都不能再移动或取消分页。
-  act(() => {
-    grid.dragImagePage(75);
-    pager.props.onScrollBeginDrag();
-  });
-  expect(scrollTo).not.toHaveBeenCalled();
-  act(() => finishPage(true));
-  expect(onIndexChange).toHaveBeenCalledWith(2);
-  onIndexChange.mockClear();
-  act(() =>
-    view.update(
-      <HistoryCategoryPager
-        navigationState={{ index: 2, routes }}
-        initialWidth={320}
-        nativeImageSwipe={false}
-        onIndexChange={onIndexChange}
-        renderTabBar={() => null}
-        renderScene={renderScene}
-      />
-    )
-  );
-  act(() => pager.props.onScrollBeginDrag());
-  pager.props.onScrollEndDrag({
-    nativeEvent: { contentOffset: { x: 0 }, targetContentOffset: { x: 0 } },
-  });
-  expect(onIndexChange).toHaveBeenCalledWith(0);
-  onIndexChange.mockClear();
-  act(() => pager.props.onScrollBeginDrag());
-  act(() => pager.props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x: 410 } } }));
   expect(withTiming).toHaveBeenLastCalledWith(320, { duration: 230 }, expect.any(Function));
-  act(() => jest.mocked(withTiming).mock.lastCall![2]!(true));
-  expect(scrollTo).toHaveBeenLastCalledWith(expect.any(Function), 320, 0, false);
-  expect(onIndexChange).toHaveBeenCalledWith(1);
+  act(() => view.unmount());
+});
+
+test('连续三次横滑从全部到文件，文件的两侧仍是图片和收藏', () => {
+  const routes = ['All', 'Text', 'Image', 'File', 'Favorites'].map((key) => ({ key }));
+  const selected = jest.fn();
+  let view: ReturnType<typeof TestRenderer.create>;
+  act(() => {
+    view = TestRenderer.create(
+      <HistoryCategoryPager
+        navigationState={{ index: 0, routes }}
+        initialWidth={320}
+        nativePaging={false}
+        onIndexChange={selected}
+        renderTabBar={() => null}
+        renderScene={() => null}
+      />
+    );
+  });
+  const swipe = (dx: number) => {
+    const pan = view.root.findAllByType('GestureDetector')[0].props.gesture.handlers;
+    const point = { id: 0, absoluteX: 160, absoluteY: 160, x: 160, y: 160 };
+    const end = { ...point, absoluteX: 160 + dx, x: 160 + dx };
+    act(() => {
+      pan.onTouchesDown({ allTouches: [point], changedTouches: [point] });
+      pan.onUpdate({ absoluteX: end.absoluteX, numberOfPointers: 1 });
+      pan.onEnd({ absoluteX: end.absoluteX }, true);
+      pan.onFinalize();
+    });
+    return jest.mocked(withTiming).mock.lastCall!;
+  };
+  const first = swipe(-110);
+  const pages = () => view.root.findByType(Animated.ScrollView).props.children;
+  expect(
+    pages().every(
+      (scene: React.ReactElement<{ pointerEvents?: string }>) =>
+        scene.props.pointerEvents === 'none'
+    )
+  ).toBe(true);
+  const second = swipe(-110);
+  const third = swipe(-110);
+  expect([first[0], second[0], third[0]]).toEqual([320, 640, 960]);
+  act(() => {
+    third[2]!(true);
+    second[2]!(true);
+    first[2]!(true);
+  });
+  expect(selected.mock.calls).toEqual([[3]]);
+  const favorite = swipe(-110);
+  expect(favorite[0]).toBe(1280);
+  act(() => favorite[2]!(true));
+  const file = swipe(110);
+  act(() => file[2]!(true));
+  const image = swipe(110);
+  expect(image[0]).toBe(640);
+  act(() => view.unmount());
+});
+
+test('原生辅助滑动接管时忽略上次惯性的结束事件', () => {
+  const selected = jest.fn();
+  const routes = ['All', 'Text', 'Image', 'File'].map((key) => ({ key }));
+  let view: ReturnType<typeof TestRenderer.create>;
+  act(() => {
+    view = TestRenderer.create(
+      <HistoryCategoryPager
+        navigationState={{ index: 0, routes }}
+        initialWidth={320}
+        nativePaging
+        onIndexChange={selected}
+        renderTabBar={() => null}
+        renderScene={() => null}
+      />
+    );
+  });
+  const scroll = view.root.findByType(Animated.ScrollView);
+  expect(scroll.props.scrollEnabled).toBe(true);
+  act(() => {
+    scroll.props.onScrollBeginDrag();
+    scroll.props.onScrollEndDrag({
+      nativeEvent: { contentOffset: { x: 280 }, velocity: { x: 1 } },
+    });
+    scroll.props.onScrollBeginDrag();
+    scroll.props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x: 320 } } });
+  });
+  expect(selected).not.toHaveBeenCalled();
+  act(() => {
+    scroll.props.onScrollEndDrag({
+      nativeEvent: { contentOffset: { x: 620 }, velocity: { x: 1 } },
+    });
+    scroll.props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x: 640 } } });
+  });
+  expect(selected).toHaveBeenCalledWith(2);
   act(() => view.unmount());
 });

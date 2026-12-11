@@ -20,12 +20,17 @@ import {
   scrollTo,
   useAnimatedReaction,
   useAnimatedRef,
-  useScrollOffset,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 import type { Route, TabView } from 'react-native-tab-view';
+
+const dismissKeyboard = () => Keyboard.dismiss();
+
+type PagerPan = ReturnType<typeof Gesture.Pan>;
+const SwipeContext = createContext<{ pan: PagerPan; block: () => void } | null>(null);
+export const useCategorySwipe = () => useContext(SwipeContext);
 
 type PageGesture = GestureType | ComposedGesture;
 type AttachGesture = (gesture: PageGesture) => () => void;
@@ -63,14 +68,12 @@ function PageViewport({
 
 interface Scene {
   route: Route;
-  dragImagePage: (distance: number) => void;
-  settleImagePage: (direction: number) => void;
 }
 
 interface Props {
   navigationState: { index: number; routes: Route[] };
   initialWidth: number;
-  nativeImageSwipe: boolean;
+  nativePaging: boolean;
   onIndexChange: (index: number) => void;
   renderTabBar: NonNullable<React.ComponentProps<typeof TabView>['renderTabBar']>;
   renderScene: (scene: Scene) => React.ReactNode;
@@ -80,7 +83,7 @@ interface Props {
 export function HistoryCategoryPager({
   navigationState,
   initialWidth,
-  nativeImageSwipe,
+  nativePaging,
   onIndexChange,
   renderTabBar,
   renderScene,
@@ -99,11 +102,9 @@ export function HistoryCategoryPager({
       return new Set(previous).add(index);
     });
   }, [index]);
-  const scroller = useRef<ScrollView | null>(null);
   const native = useAnimatedRef<NonNullable<ReturnType<ScrollView['getNativeScrollRef']>>>();
   const attachScroll = useCallback(
     (view: ScrollView | null) => {
-      scroller.current = view;
       const host = view?.getNativeScrollRef();
       if (host) {
         native(host);
@@ -112,8 +113,6 @@ export function HistoryCategoryPager({
     [native]
   );
   const physical = physicalIndex(index);
-  const activePage = useRef(physical);
-  activePage.current = physical;
   const initialX = useRef(new Animated.Value(physical * initialWidth)).current;
   const position = useMemo(
     () =>
@@ -131,111 +130,149 @@ export function HistoryCategoryPager({
       }),
     [initialX]
   );
-  const nativeDrag = useRef(false);
-  const actualX = useScrollOffset(native);
+  // 所有触摸分类共用同一个目标页。即使 React 还在渲染上一页，连续滑动也从最新目标接续。
+  const page = useSharedValue(physical);
   const animatedX = useSharedValue(-1);
-  const imageSwipeLocked = useSharedValue(false);
-  const imageDragX = useSharedValue<number | null>(null);
-  const navigationId = useSharedValue(0);
-  const [imageMoving, setImageMoving] = useState(false);
-  const imageIndex = routes.findIndex((route) => route.key === 'Image');
-  const finishNavigation = (id: number, logical: number, target: number, leavingImage: boolean) => {
-    if (navigationId.value !== id) {
+  const generation = useSharedValue(0);
+  const dragOrigin = useSharedValue<number | null>(null);
+  const finger = useSharedValue<{ x: number; y: number } | null>(null);
+  const blocked = useSharedValue(false);
+  const needsDirection = useSharedValue(false);
+  const [moving, setMoving] = useState(false);
+  const prepare = (id: number, logical: number) => {
+    if (generation.value !== id) {
       return;
     }
-    imageSwipeLocked.value = logical !== imageIndex;
-    initialX.setValue(target);
-    if (leavingImage) {
-      Keyboard.dismiss();
-      onIndexChange(logical);
+    setMoving(true);
+    setVisited((previous) => {
+      const next = new Set(previous);
+      for (let i = Math.max(0, logical - 1); i <= Math.min(last, logical + 1); i++) {
+        next.add(i);
+      }
+      return next.size === previous.size ? previous : next;
+    });
+  };
+  const commit = (id: number, logical: number, target: number) => {
+    if (generation.value !== id) {
+      return;
     }
-    setImageMoving(false);
+    initialX.setValue(target);
+    onIndexChange(logical);
+    setMoving(false);
   };
   useAnimatedReaction(
     () => animatedX.value,
-    (offset) => {
-      if (offset >= 0) {
-        scrollTo(native, offset, 0, false);
+    (x) => {
+      if (x >= 0) {
+        scrollTo(native, x, 0, false);
       }
     }
   );
-  // 横拖和松手吸附在同一 UI 线程上完成；JS 只在到站时同步分类。
-  const animatePage = (logical: number, releasedAt?: number) => {
+  const settle = (destination: number, animate: boolean, releasedAt?: number) => {
     'worklet';
-    const page = rtl ? last - logical : logical;
-    const target = page * width;
-    const adjacent = Math.abs(logical - index) <= 1;
-    const leavingImage = index === imageIndex && logical !== imageIndex;
-    const id = ++navigationId.value;
-    imageSwipeLocked.value = true;
+    const next = Math.max(0, Math.min(last, destination));
+    const logical = rtl ? last - next : next;
+    const target = next * width;
+    const start = releasedAt ?? (animatedX.value >= 0 ? animatedX.value : page.value * width);
+    const id = ++generation.value;
+    page.value = next;
+    dragOrigin.value = null;
     cancelAnimation(animatedX);
-    const start = releasedAt ?? imageDragX.value ?? actualX.value;
-    imageDragX.value = null;
     const finish = () => {
       scrollTo(native, target, 0, false);
       animatedX.value = -1;
-      scheduleOnRN(finishNavigation, id, logical, target, leavingImage);
+      scheduleOnRN(commit, id, logical, target);
     };
-    if (!adjacent || Math.abs(start - target) <= 1) {
+    if (!animate || Math.abs(start - target) <= 1) {
       finish();
       return;
     }
+    scheduleOnRN(prepare, id, logical);
     animatedX.value = start;
     animatedX.value = withTiming(target, { duration: 230 }, (finished) => {
-      if (finished && navigationId.value === id) {
+      if (finished && generation.value === id) {
         finish();
       }
     });
   };
+  const block = () => {
+    'worklet';
+    blocked.value = true;
+    if (dragOrigin.value !== null) {
+      settle(page.value, false);
+    }
+  };
+  const pan = Gesture.Pan()
+    .enabled(!nativePaging)
+    .activeOffsetX([-10, 10])
+    .failOffsetY([-12, 12])
+    .onTouchesDown((e) => {
+      if (e.allTouches.length !== 1) {
+        block();
+        finger.value = null;
+        return;
+      }
+      const p = e.allTouches[0];
+      finger.value = { x: p.absoluteX, y: p.absoluteY };
+      blocked.value = false;
+      needsDirection.value = false;
+    })
+    .onTouchesUp((e) => {
+      if (finger.value !== null) {
+        return;
+      }
+      const remaining = e.allTouches.filter((p) => !e.changedTouches.some((up) => up.id === p.id));
+      if (remaining.length === 1) {
+        const p = remaining[0];
+        finger.value = { x: p.absoluteX, y: p.absoluteY };
+        blocked.value = false;
+        needsDirection.value = true;
+      }
+    })
+    .onUpdate((e) => {
+      if (blocked.value || !finger.value || e.numberOfPointers !== 1) {
+        return;
+      }
+      const dx = e.absoluteX - finger.value.x;
+      if (needsDirection.value) {
+        if (Math.abs(dx) <= 10 || Math.abs(dx) <= Math.abs(e.absoluteY - finger.value.y)) {
+          return;
+        }
+        needsDirection.value = false;
+      }
+      if (dragOrigin.value === null) {
+        ++generation.value;
+        dragOrigin.value = animatedX.value >= 0 ? animatedX.value : page.value * width;
+        cancelAnimation(animatedX);
+      }
+      animatedX.value = Math.max(0, Math.min(last * width, dragOrigin.value - dx));
+    })
+    .onEnd((e, success) => {
+      if (!success || blocked.value || !finger.value || needsDirection.value) {
+        return;
+      }
+      const dx = e.absoluteX - finger.value.x;
+      const step = Math.abs(dx) >= 40 ? -Math.sign(dx) : 0;
+      settle(page.value + step, true);
+      if (step !== 0) {
+        scheduleOnRN(dismissKeyboard);
+      }
+    })
+    .onFinalize(() => {
+      if (dragOrigin.value !== null) {
+        settle(page.value, true);
+      }
+      finger.value = null;
+    });
   const contentWidth = useRef(0);
-  const jumpToIndex = (logical: number, releasedAt?: number) => {
-    if (logical < 0 || logical > last) {
+  const nativePhase = useRef<'idle' | 'dragging' | 'coasting'>('idle');
+  const finishNativeDrag = (offset: number) => {
+    if (!nativePaging || nativePhase.current !== 'coasting' || width <= 0) {
       return;
     }
-    const imageArrival = logical === imageIndex;
-    const leavingImage = index === imageIndex && !imageArrival;
-    nativeDrag.current = false;
-    setImageMoving(imageArrival || leavingImage);
-    scheduleOnUI(animatePage, logical, releasedAt);
-    if (logical !== index && !leavingImage) {
-      Keyboard.dismiss();
-      onIndexChange(logical);
-    }
-  };
-  const finishPage = (offset: number) => {
-    if (!nativeDrag.current || width <= 0) {
-      return;
-    }
-    const page = Math.max(0, Math.min(last, Math.round(offset / width)));
-    nativeDrag.current = false;
-    const logical = physicalIndex(page);
-    if (Math.abs(offset - page * width) > 1) {
-      jumpToIndex(logical, offset);
-      return;
-    }
-    imageSwipeLocked.value = logical !== imageIndex;
-    onIndexChange(logical);
-  };
-  const imagePage = physicalIndex(imageIndex);
-  const manualImageSwipe = !nativeImageSwipe && index === imageIndex;
-  const dragImagePage = (distance: number) => {
-    'worklet';
-    if (manualImageSwipe && !imageSwipeLocked.value) {
-      const drag = Math.max(-width, Math.min(width, distance));
-      const offset = Math.max(0, Math.min(width * last, imagePage * width - drag));
-      imageDragX.value = distance === 0 ? null : offset;
-      scrollTo(native, offset, 0, false);
-    }
-  };
-  const settleImagePage = (direction: number) => {
-    'worklet';
-    if (!manualImageSwipe || imageSwipeLocked.value) {
-      return;
-    }
-    // 松手后立即交出横向位移，迟到的移动事件不能覆盖吸附终点。
-    const next = imageIndex + (rtl ? -direction : direction);
-    scheduleOnRN(setImageMoving, true);
-    animatePage(Math.max(0, Math.min(last, next)));
+    nativePhase.current = 'idle';
+    const destination = Math.round(offset / width);
+    scheduleOnUI(settle, destination, true, offset);
   };
   const orderedRoutes = rtl ? [...routes].reverse() : routes;
   return (
@@ -245,70 +282,86 @@ export function HistoryCategoryPager({
         options: undefined,
         position,
         layout: { width, height: 0 },
-        jumpTo: (key) => jumpToIndex(routes.findIndex((route) => route.key === key)),
-      })}
-      <PageViewport imageActive={manualImageSwipe && !imageMoving}>
-        <Animated.ScrollView
-          ref={attachScroll}
-          style={styles.pages}
-          horizontal
-          pagingEnabled
-          directionalLockEnabled
-          showsHorizontalScrollIndicator={false}
-          scrollEnabled={!manualImageSwipe && !imageMoving}
-          scrollEventThrottle={16}
-          onScroll={trackScroll}
-          onContentSizeChange={(nextWidth) => {
-            if (nextWidth !== contentWidth.current) {
-              contentWidth.current = nextWidth;
-              imageSwipeLocked.value = index !== imageIndex;
-              imageDragX.value = null;
-              navigationId.value++;
-              cancelAnimation(animatedX);
-              animatedX.value = -1;
-              setImageMoving(false);
-              scroller.current?.scrollTo({ x: activePage.current * width, animated: false });
-            }
-          }}
-          onScrollBeginDrag={() => {
-            if (manualImageSwipe || imageMoving) {
-              return;
-            }
-            navigationId.value++;
-            cancelAnimation(animatedX);
-            animatedX.value = -1;
-            nativeDrag.current = true;
-            setImageMoving(false);
+        jumpTo: (key) => {
+          const logical = routes.findIndex((route) => route.key === key);
+          if (logical >= 0) {
             Keyboard.dismiss();
-          }}
-          onScrollEndDrag={({ nativeEvent }) => {
-            const x = nativeEvent.contentOffset.x;
-            const target = nativeEvent.targetContentOffset?.x;
-            const atTarget =
-              target === undefined ? !nativeEvent.velocity?.x : Math.abs(target - x) <= 1;
-            if (atTarget) {
-              finishPage(x);
-            }
-          }}
-          onMomentumScrollEnd={(event) => finishPage(event.nativeEvent.contentOffset.x)}
-        >
-          {orderedRoutes.map((route, page) => {
-            const logical = physicalIndex(page);
-            const active = index === logical;
-            return (
-              <View
-                key={route.key}
-                style={[styles.page, rtl && styles.rtlPage, { width }]}
-                accessibilityElementsHidden={!active}
-                importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
+            scheduleOnUI(settle, physicalIndex(logical), Math.abs(logical - index) <= 1);
+          }
+        },
+      })}
+      <SwipeContext.Provider value={{ pan, block }}>
+        <GestureDetector gesture={pan}>
+          <View style={styles.pager} collapsable={false}>
+            <PageViewport imageActive={!nativePaging && routes[index]?.key === 'Image' && !moving}>
+              <Animated.ScrollView
+                ref={attachScroll}
+                style={styles.pages}
+                horizontal
+                pagingEnabled
+                directionalLockEnabled
+                showsHorizontalScrollIndicator={false}
+                scrollEnabled={nativePaging}
+                scrollEventThrottle={16}
+                onScroll={trackScroll}
+                onContentSizeChange={(nextWidth) => {
+                  if (nextWidth !== contentWidth.current) {
+                    contentWidth.current = nextWidth;
+                    scheduleOnUI(() => {
+                      'worklet';
+                      settle(page.value, false);
+                    });
+                  }
+                }}
+                onScrollBeginDrag={() => {
+                  if (!nativePaging) {
+                    return;
+                  }
+                  nativePhase.current = 'dragging';
+                  scheduleOnUI(() => {
+                    'worklet';
+                    ++generation.value;
+                    cancelAnimation(animatedX);
+                    animatedX.value = -1;
+                  });
+                  Keyboard.dismiss();
+                }}
+                onScrollEndDrag={({ nativeEvent }) => {
+                  if (nativePhase.current !== 'dragging') {
+                    return;
+                  }
+                  nativePhase.current = 'coasting';
+                  const x = nativeEvent.contentOffset.x;
+                  const target = nativeEvent.targetContentOffset?.x;
+                  const atTarget =
+                    target === undefined ? !nativeEvent.velocity?.x : Math.abs(target - x) <= 1;
+                  if (atTarget) {
+                    finishNativeDrag(x);
+                  }
+                }}
+                onMomentumScrollEnd={(event) => finishNativeDrag(event.nativeEvent.contentOffset.x)}
               >
-                {(visited.has(logical) || Math.abs(index - logical) <= 1) &&
-                  renderScene({ route, dragImagePage, settleImagePage })}
-              </View>
-            );
-          })}
-        </Animated.ScrollView>
-      </PageViewport>
+                {orderedRoutes.map((route, page) => {
+                  const logical = physicalIndex(page);
+                  const active = index === logical;
+                  return (
+                    <View
+                      key={route.key}
+                      style={[styles.page, rtl && styles.rtlPage, { width }]}
+                      pointerEvents={active && !moving ? 'auto' : 'none'}
+                      accessibilityElementsHidden={!active}
+                      importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
+                    >
+                      {(visited.has(logical) || Math.abs(index - logical) <= 1) &&
+                        renderScene({ route })}
+                    </View>
+                  );
+                })}
+              </Animated.ScrollView>
+            </PageViewport>
+          </View>
+        </GestureDetector>
+      </SwipeContext.Provider>
     </View>
   );
 }

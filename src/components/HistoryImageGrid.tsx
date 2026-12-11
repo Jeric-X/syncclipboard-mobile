@@ -51,7 +51,7 @@ import {
   gridCellAtPoint,
   gridLayerPinchAnchor,
 } from './HistoryGridLayer';
-import { useImagePageGesture } from './HistoryCategoryPager';
+import { useCategorySwipe, useImagePageGesture } from './HistoryCategoryPager';
 import { useHistoryGridTouch } from './useHistoryGridTouch';
 
 const AnimatedRefreshControl = Animated.createAnimatedComponent(RefreshControl);
@@ -62,8 +62,6 @@ export interface HistoryGridScrollRef {
 }
 
 interface Props {
-  onSwipeDrag: (distance: number) => void;
-  onSwipe: (direction: number) => void;
   initialColumns: number;
   onColumnsChange: (columns: number) => void;
   data: readonly HistoryItem[];
@@ -86,8 +84,6 @@ type GridAnchor = ReturnType<typeof gridPinchAnchor> & {
 /** 双指移动时在 UI 线程计算每张图片的行、列与尺寸。只挂载视口及其前后的图片。 */
 export function HistoryImageGrid({
   initialColumns,
-  onSwipeDrag,
-  onSwipe,
   onColumnsChange,
   onPressItem,
   onLongPressItem,
@@ -336,9 +332,10 @@ export function HistoryImageGrid({
     );
   };
   const pressedColumns = useSharedValue(0);
+  const categorySwipe = useCategorySwipe();
   const { touch, native, innerScroll, owned, consumeHold } = useHistoryGridTouch({
-    onSwipeDrag,
-    onSwipe,
+    pageGesture: categorySwipe?.pan,
+    blockPageSwipe: categorySwipe?.block,
     armRemainingHold: (x, y) => {
       'worklet';
       const { index } = cellUnderFinger(x, y);
