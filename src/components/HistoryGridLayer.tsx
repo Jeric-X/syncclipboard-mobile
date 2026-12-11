@@ -193,7 +193,7 @@ export function useGridCrossfade(initial: number) {
       });
       blend.value = { columns: next.columns, from, to };
       progress.value = 0;
-      progress.value = withTiming(1, { duration: 400 }, (finished) => {
+      progress.value = withTiming(1, { duration: 300 }, (finished) => {
         if (finished) {
           blend.value = { columns: [next.active], from: [1], to: [1] };
           scheduleOnRN(settle, next.revision);
@@ -287,7 +287,10 @@ export function HistoryGridLayer({
     const top = Math.floor(offset / step) * step - step;
     return { top, height: height + 3 * step };
   });
-  const windowStyle = useAnimatedStyle(() => bounds.value);
+  const windowStyle = useAnimatedStyle(() => ({
+    height: bounds.value.height,
+    transform: [{ translateY: bounds.value.top - viewWindow.value.offset }],
+  }));
   const transform = useAnimatedStyle(() => ({
     transform: [
       { translateY: layout.value.shiftY - bounds.value.top },
@@ -322,7 +325,7 @@ export function HistoryGridLayer({
 }
 
 const styles = StyleSheet.create({
-  blendWindow: { position: 'absolute', left: 0, right: 0, overflow: 'hidden' },
+  blendWindow: { position: 'absolute', top: 0, left: 0, right: 0, overflow: 'hidden' },
   imagePlane: { transformOrigin: 'top left' },
   cell: { position: 'absolute' },
 });

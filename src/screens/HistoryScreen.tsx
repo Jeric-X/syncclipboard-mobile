@@ -16,7 +16,6 @@ import {
   Easing,
   ActivityIndicator,
   AccessibilityInfo,
-  I18nManager,
   Platform,
   useWindowDimensions,
   BackHandler,
@@ -28,7 +27,7 @@ import type { BottomTabNavigationOptions } from '@react-navigation/bottom-tabs';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
 import { pickClipboardImage } from '@/screens/pickClipboardImage';
-import { TabView, TabBar, type Route } from 'react-native-tab-view';
+import { type TabView, TabBar, type Route } from 'react-native-tab-view';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
 import { useHistoryStore } from '@/stores/historyStore';
@@ -38,6 +37,7 @@ import { useTransferQueueStore } from '@/stores/transferQueueStore';
 import { useHistoryDisplaySettings } from '@/hooks/useHistoryDisplaySettings';
 import { HistoryItem, ClipboardContent, createHistoryItem } from '@/types/clipboard';
 import { HistoryFilter } from '@/types/storage';
+import { HistoryCategoryPager } from '@/components/HistoryCategoryPager';
 import { HistoryImageTile } from '@/components/HistoryImageTile';
 import { HistoryImageViewer } from '@/components/HistoryImageViewer';
 import { measurePreviewSource, type PreviewSource } from '@/components/historyImagePreviewSource';
@@ -1097,7 +1097,11 @@ export function HistoryScreen() {
 
   // 渲染每个 Tab 的内容
   const renderScene = useCallback(
-    ({ route }: { route: Route }) => {
+    ({
+      route,
+      dragImagePage,
+      settleImagePage,
+    }: Parameters<React.ComponentProps<typeof HistoryCategoryPager>['renderScene']>[0]) => {
       if (route.key === 'Image' && loadingDisplaySettings) {
         return null;
       }
@@ -1126,18 +1130,8 @@ export function HistoryScreen() {
               onLongPressItem={handleItemLongPress}
               initialColumns={imageGridColumns}
               onColumnsChange={setImageGridColumns}
-              onSwipe={(direction) => {
-                if (screenReaderEnabled) {
-                  return;
-                }
-                const step = I18nManager.isRTL ? -direction : direction;
-                setTabIndex((index) => {
-                  if (tabRoutes[index]?.key !== 'Image') {
-                    return index;
-                  }
-                  return Math.max(0, Math.min(tabRoutes.length - 1, index + step));
-                });
-              }}
+              onSwipeDrag={dragImagePage}
+              onSwipe={settleImagePage}
               {...sharedProps}
               activeListRef={activeListRef}
               renderItem={renderTabItem}
@@ -1166,7 +1160,6 @@ export function HistoryScreen() {
       handleItemLongPress,
       imageGridColumns,
       setImageGridColumns,
-      screenReaderEnabled,
       loadingDisplaySettings,
       filteredItemsByTab,
       tabRoutes,
@@ -1404,16 +1397,13 @@ export function HistoryScreen() {
       </View>
 
       {/* 分类 TabView */}
-      <TabView
+      <HistoryCategoryPager
         navigationState={{ index: tabIndex, routes: tabRoutes }}
         renderScene={renderScene}
-        swipeEnabled={
-          screenReaderEnabled || loadingDisplaySettings || tabRoutes[tabIndex]?.key !== 'Image'
-        }
+        nativeImageSwipe={screenReaderEnabled || loadingDisplaySettings}
         onIndexChange={setTabIndex}
-        initialLayout={{ width: layout.width }}
+        initialWidth={layout.width}
         renderTabBar={renderTabBar}
-        lazy
       />
 
       {/* 多选操作栏 */}

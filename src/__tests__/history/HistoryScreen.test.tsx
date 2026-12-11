@@ -65,7 +65,7 @@ jest.mock('@/utils/fileActions', () => ({}));
 jest.mock('@/utils/fileStorage', () => ({}));
 jest.mock('@/utils/clipboard/clipboardContentUtils', () => ({}));
 jest.mock('@/utils/clipboard/convert', () => ({}));
-jest.mock('react-native-tab-view', () => ({ TabView: 'TabView' }));
+jest.mock('@/components/HistoryCategoryPager', () => ({ HistoryCategoryPager: 'CategoryPager' }));
 jest.mock('@shopify/flash-list', () => ({}));
 jest.mock('@expo/vector-icons/Ionicons', () => 'Ionicons');
 jest.mock('expo-document-picker', () => ({}));
@@ -214,7 +214,7 @@ it('确认删除后继续预览剩余图片，删除最后一张才关闭', asyn
     await act(async () => {
       screen = TestRenderer.create(<HistoryScreen />);
     });
-    const tab = screen.root.findByType('TabView');
+    const tab = screen.root.findByType('CategoryPager');
     const scene = tab.props.renderScene({ route: tab.props.navigationState.routes[0] });
     await act(async () =>
       scene.props.children.props.renderItem({ item: e }).props.onPreviewImage(e)

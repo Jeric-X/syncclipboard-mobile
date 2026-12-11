@@ -44,6 +44,7 @@ import {
   gridLayerLayout,
   gridCellAtPoint,
 } from './HistoryGridLayer';
+import { useImagePageGesture } from './HistoryCategoryPager';
 import { useHistoryGridTouch } from './useHistoryGridTouch';
 
 const AnimatedRefreshControl = Animated.createAnimatedComponent(RefreshControl);
@@ -71,6 +72,7 @@ export interface HistoryGridScrollRef {
 }
 
 interface Props {
+  onSwipeDrag: (distance: number) => void;
   onSwipe: (direction: number) => void;
   initialColumns: number;
   onColumnsChange: (columns: number) => void;
@@ -93,6 +95,7 @@ type GridAnchor = ReturnType<typeof gridPinchAnchor> & {
 /** 双指移动时在 UI 线程计算每张图片的行、列与尺寸。只挂载视口及其前后的图片。 */
 export function HistoryImageGrid({
   initialColumns,
+  onSwipeDrag,
   onSwipe,
   onColumnsChange,
   onPressItem,
@@ -196,10 +199,6 @@ export function HistoryImageGrid({
     }
     return scrollY.value - displayOffset.value;
   });
-  const viewportLayerStyle = useAnimatedStyle(() => ({
-    height: Math.max(layout.value.height, viewport.value.height),
-    transform: [{ translateY: visualShift.value }],
-  }));
   const target = useDerivedValue(() => {
     if (!anchor.value || count === 0) {
       return null;
@@ -373,6 +372,7 @@ export function HistoryImageGrid({
   };
   const pressedColumns = useSharedValue(0);
   const { touch, native, innerScroll, owned, consumeHold } = useHistoryGridTouch({
+    onSwipeDrag,
     onSwipe,
     armRemainingHold: (x, y) => {
       'worklet';
@@ -538,86 +538,87 @@ export function HistoryImageGrid({
       scheduleOnRN(activateItem, true);
     });
 
+  useImagePageGesture(Gesture.Simultaneous(touch, Gesture.Exclusive(hold, tap)));
   return (
-    <GestureDetector gesture={Gesture.Simultaneous(touch, Gesture.Exclusive(hold, tap))}>
-      <View
-        style={styles.viewport}
-        onLayout={(event) => {
-          const { width, height } = event.nativeEvent.layout;
-          if (width > 0 && height > 0) {
-            viewport.value = { width, height };
+    <View
+      style={styles.viewport}
+      onLayout={(event) => {
+        const { width, height } = event.nativeEvent.layout;
+        if (width > 0 && height > 0) {
+          viewport.value = { width, height };
+        }
+      }}
+    >
+      {/* 图片在固定视口中绘制，原生滚动校准不会将整层位移重复到下一帧。 */}
+      {count > 0 && (
+        <View
+          pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={StyleSheet.absoluteFill}
+        >
+          {layers.map((columns) => (
+            <HistoryGridLayer
+              key={columns}
+              columns={columns}
+              composition={composition}
+              preloadEnabled={columns === active}
+              data={data}
+              renderItem={renderItem}
+              viewport={layerViewport}
+              viewWindow={viewWindow}
+              width={width}
+            />
+          ))}
+        </View>
+      )}
+      <GestureDetector gesture={native}>
+        <Animated.ScrollView
+          pinchGestureEnabled={false}
+          ref={attachScroll}
+          onScroll={onScroll}
+          onContentSizeChange={(_, height) => {
+            measuredHeight.value = height;
+          }}
+          scrollEventThrottle={16}
+          refreshControl={
+            onRefresh ? (
+              <GridRefreshControl
+                scrollGesture={innerScroll}
+                animatedProps={refreshProps}
+                refreshing={refreshing}
+                onRefresh={() => {
+                  if (!owned.value) {
+                    onRefresh();
+                  }
+                }}
+              />
+            ) : undefined
           }
-        }}
-      >
-        <GestureDetector gesture={native}>
-          <Animated.ScrollView
-            pinchGestureEnabled={false}
-            ref={attachScroll}
-            onScroll={onScroll}
-            onContentSizeChange={(_, height) => {
-              measuredHeight.value = height;
-            }}
-            scrollEventThrottle={16}
-            refreshControl={
-              onRefresh ? (
-                <GridRefreshControl
-                  scrollGesture={innerScroll}
-                  animatedProps={refreshProps}
-                  refreshing={refreshing}
-                  onRefresh={() => {
-                    if (!owned.value) {
-                      onRefresh();
-                    }
-                  }}
-                />
-              ) : undefined
-            }
-          >
-            {count === 0 ? (
-              <ListEmptyComponent />
-            ) : (
-              <Animated.View style={contentStyle}>
-                <Animated.View
-                  pointerEvents="none"
-                  accessibilityElementsHidden
-                  importantForAccessibility="no-hide-descendants"
-                  style={[styles.visualLayer, viewportLayerStyle]}
-                >
-                  {layers.map((columns) => (
-                    <HistoryGridLayer
-                      key={columns}
-                      columns={columns}
-                      composition={composition}
-                      preloadEnabled={columns === active}
-                      data={data}
-                      renderItem={renderItem}
-                      viewport={layerViewport}
-                      viewWindow={viewWindow}
-                      width={width}
-                    />
-                  ))}
-                </Animated.View>
-                <View style={StyleSheet.absoluteFill} pointerEvents="none">
-                  {data.slice(range.hitStart, range.hitEnd).map((item, offset) => (
-                    <GridCell
-                      key={item.profileHash}
-                      index={range.hitStart + offset}
-                      layout={hitLayout}
-                      item={item}
-                      renderItem={renderItem}
-                    />
-                  ))}
-                </View>
-              </Animated.View>
-            )}
-          </Animated.ScrollView>
-        </GestureDetector>
-      </View>
-    </GestureDetector>
+        >
+          {count === 0 ? (
+            <ListEmptyComponent />
+          ) : (
+            <Animated.View style={contentStyle}>
+              <View style={StyleSheet.absoluteFill} pointerEvents="none">
+                {data.slice(range.hitStart, range.hitEnd).map((item, offset) => (
+                  <GridCell
+                    key={item.profileHash}
+                    index={range.hitStart + offset}
+                    layout={hitLayout}
+                    item={item}
+                    renderItem={renderItem}
+                  />
+                ))}
+              </View>
+            </Animated.View>
+          )}
+        </Animated.ScrollView>
+      </GestureDetector>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   viewport: { flex: 1, overflow: 'hidden' },
-  visualLayer: { position: 'absolute', top: 0, left: 0, right: 0 },
 });

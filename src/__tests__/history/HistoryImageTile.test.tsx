@@ -1,9 +1,9 @@
 import React from 'react';
 // @ts-expect-error react-test-renderer 未提供类型声明
 import TestRenderer, { act } from 'react-test-renderer';
-import { Image, StyleSheet } from 'react-native';
+import { Animated, Image, StyleSheet } from 'react-native';
 import type { GestureTouchEvent } from 'react-native-gesture-handler';
-import { useAnimatedReaction, withTiming } from 'react-native-reanimated';
+import { scrollTo, useAnimatedReaction, withTiming } from 'react-native-reanimated';
 import { Image as ExpoImage } from 'expo-image';
 import {
   GridCell,
@@ -13,13 +13,16 @@ import {
   useGridCrossfade,
 } from '@/components/HistoryGridLayer';
 import { HistoryImage, HistoryThumbnailFrame } from '@/components/HistoryImageTile';
+import { HistoryCategoryPager } from '@/components/HistoryCategoryPager';
 import { gridTouchSample, useHistoryGridTouch } from '@/components/useHistoryGridTouch';
 import type { HistoryItem } from '@/types/clipboard';
 
 jest.mock('react-native-worklets', () => ({
+  scheduleOnUI: (callback: () => void) => callback(),
   scheduleOnRN: (callback: (...args: unknown[]) => void, ...args: unknown[]) => callback(...args),
 }));
 jest.mock('react-native-gesture-handler', () => ({
+  GestureDetector: 'GestureDetector',
   Gesture: jest.requireActual(
     'react-native-gesture-handler/lib/commonjs/handlers/gestures/gestureObjects'
   ).GestureObjects,
@@ -34,6 +37,9 @@ jest.mock('react-native-reanimated', () => ({
   useSharedValue: (initial: number) =>
     jest.requireActual('react').useRef({ value: initial }).current,
   ReduceMotion: { Never: 'never' },
+  useScrollOffset: () => ({ value: 320 }),
+  useAnimatedRef: () => jest.requireActual('react').useRef(jest.fn()).current,
+  scrollTo: jest.fn(),
   cancelAnimation: jest.fn(),
   withTiming: jest.fn((value: number) => value),
   withDelay: (_delay: number, value: number) => value,
@@ -72,7 +78,7 @@ test.each(['motion.GIF', 'image.png', undefined])(
       source: { uri: item.fileUri },
       autoplay: true,
       cachePolicy: 'memory',
-      transition: 160,
+      transition: 300,
       enforceEarlyResizing: true,
       contentFit: 'cover',
     });
@@ -138,6 +144,7 @@ test('首次横拖可以中途改为缩放，第三指抬起后仍屏蔽分类�
     beginPinch: jest.fn(),
     movePinch: jest.fn(),
     endPinch: jest.fn(),
+    onSwipeDrag: jest.fn(),
     onSwipe: jest.fn(),
     scrollBy: jest.fn(),
     remainingHold: jest.fn(),
@@ -173,7 +180,9 @@ test('首次横拖可以中途改为缩放，第三指抬起后仍屏蔽分类�
     c = point(2, 200);
   handlers.onTouchesDown!(event([point(0, 10)]), manager);
   handlers.onTouchesMove!(event([a]), manager);
+  expect(actions.onSwipeDrag).toHaveBeenLastCalledWith(85);
   handlers.onTouchesDown!(event([a, b]), manager);
+  expect(actions.onSwipeDrag).toHaveBeenLastCalledWith(0);
   handlers.onTouchesDown!(event([a, b, c]), manager);
   handlers.onTouchesUp!(event([a, b, c], [c]), manager);
   handlers.onTouchesMove!(event([a, point(1, 140)]), manager);
@@ -231,18 +240,21 @@ test('调整格宽和松手时保持原生图片的解码尺寸，只缩放整�
   });
   const plane = view.root.findAllByType('AnimatedThumbnail')[1];
   const cell = view.root.findAllByType('AnimatedThumbnail')[2];
+  viewWindow.value.offset = 140;
   viewport.value.size = 90;
   act(() => view.update(<HistoryGridLayer {...props} />));
   expect(view.root.findAllByType('AnimatedThumbnail')[2]).toBe(cell);
   expect(StyleSheet.flatten(cell.props.style)).toMatchObject({ width: 100, height: 100 });
+  const clip = view.root.findAllByType('AnimatedThumbnail')[0];
+  expect(StyleSheet.flatten(clip.props.style).transform).toEqual([{ translateY: -140 }]);
   expect(StyleSheet.flatten(plane.props.style).transform).toEqual([
-    { translateY: 75 },
+    { translateY: 0 },
     { scale: 0.9 },
   ]);
   act(() => view.unmount());
 });
 
-test('中途换目标保留底图；按合成后的可见比例决定命中，并在 400 毫秒内过渡', () => {
+test('中途换目标保留底图；按合成后的可见比例决定命中，并在 300 毫秒内过渡', () => {
   expect(gridBlendAt({ columns: [3, 4, 6], from: [1, 0.6, 0], to: [1, 0.6, 1] }, 0).dominant).toBe(
     4
   );
@@ -263,7 +275,7 @@ test('中途换目标保留底图；按合成后的可见比例决定命中，�
   expect(result.columns).toEqual([3, 4, 6]);
   const [read, apply] = jest.mocked(useAnimatedReaction).mock.lastCall!;
   act(() => apply(read(), null));
-  expect(withTiming).toHaveBeenLastCalledWith(1, { duration: 400 }, expect.any(Function));
+  expect(withTiming).toHaveBeenLastCalledWith(1, { duration: 300 }, expect.any(Function));
   act(() => view.unmount());
 });
 
@@ -276,4 +288,53 @@ test('次要图层露在右侧的图片仍能点中', () => {
   const scaled = { ...viewport, size: 135 };
   expect(gridCellAtPoint(scaled, layers, 2.1, 30, 20).index).toBe(-1);
   expect(gridCellAtPoint(viewport, layers, 30, 120, 20)).toEqual({ columns: 3, index: 3 });
+});
+
+test('图片分类拖动真实分页容器，第二指加入时回到图片，松手才提交分类', () => {
+  const routes = ['Text', 'Image', 'File'].map((key) => ({ key }));
+  const renderScene = jest.fn(
+    (_scene: Parameters<React.ComponentProps<typeof HistoryCategoryPager>['renderScene']>[0]) =>
+      null
+  );
+  const onIndexChange = jest.fn();
+  let view: ReturnType<typeof TestRenderer.create>;
+  act(() => {
+    view = TestRenderer.create(
+      <HistoryCategoryPager
+        navigationState={{ index: 1, routes }}
+        initialWidth={320}
+        nativeImageSwipe={false}
+        onIndexChange={onIndexChange}
+        renderTabBar={() => null}
+        renderScene={renderScene}
+      />
+    );
+  });
+  expect(renderScene.mock.calls.map(([scene]) => scene.route.key)).toEqual([
+    'Text',
+    'Image',
+    'File',
+  ]);
+  const [, [grid]] = renderScene.mock.calls;
+  grid.dragImagePage(-75);
+  expect(scrollTo).toHaveBeenLastCalledWith(expect.any(Function), 395, 0, false);
+  const pager = view.root.findByType(Animated.ScrollView);
+  grid.dragImagePage(-190);
+  pager.props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x: 510 } } });
+  expect(onIndexChange).not.toHaveBeenCalled();
+  grid.dragImagePage(50);
+  expect(scrollTo).toHaveBeenLastCalledWith(expect.any(Function), 270, 0, false);
+  grid.dragImagePage(0);
+  expect(scrollTo).toHaveBeenLastCalledWith(expect.any(Function), 320, 0, false);
+  act(() => grid.settleImagePage(0));
+  expect(onIndexChange).not.toHaveBeenCalled();
+  act(() => grid.settleImagePage(1));
+  expect(onIndexChange).toHaveBeenCalledWith(2);
+  onIndexChange.mockClear();
+  act(() => pager.props.onScrollBeginDrag());
+  pager.props.onScrollEndDrag({
+    nativeEvent: { contentOffset: { x: 0 }, targetContentOffset: { x: 0 } },
+  });
+  expect(onIndexChange).toHaveBeenCalledWith(0);
+  act(() => view.unmount());
 });
