@@ -1,4 +1,4 @@
-import { subscribeToAbort } from './async';
+import { abortError, subscribeToAbort } from './async';
 
 /**
  * 对异步操作进行去重：内容相同时继承前次调用，不同时取消前次调用。
@@ -39,6 +39,9 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
     externalSignal: AbortSignal | null | undefined,
     run: (signal: AbortSignal, notify: (info: TProgress) => void) => Promise<TResult>
   ): Promise<TResult> {
+    if (externalSignal?.aborted) {
+      throw abortError();
+    }
     const existing = this._content && this.isSame(content, this._content) ? this._promise : null;
     const controller = existing && this._controller ? this._controller : new AbortController();
     const signals = !existing || this.options.shareCancellation ? [externalSignal] : [];

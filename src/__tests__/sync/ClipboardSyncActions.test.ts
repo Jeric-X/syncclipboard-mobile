@@ -303,6 +303,22 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+describe('远端剪贴板拉取去重', () => {
+  it('已取消的调用不能继承正在进行的拉取结果', async () => {
+    mockGetClipboard.mockClear();
+    mockGetClipboard.mockResolvedValueOnce({ type: 'Text', text: 'B', hasData: false });
+    const active = remoteClipboardMonitor.fetchLatest();
+    const cancelled = new AbortController();
+    cancelled.abort();
+
+    const duplicate = remoteClipboardMonitor.fetchLatest(cancelled.signal);
+
+    await expect(duplicate).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(active).resolves.toMatchObject({ text: 'B' });
+    expect(mockGetClipboard).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('当前剪贴板下载被新内容取代', () => {
   const image: ClipboardContent = {
     type: 'Image',
