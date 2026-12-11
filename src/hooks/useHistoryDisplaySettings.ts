@@ -8,7 +8,17 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { STORAGE_KEYS } from '@/types/storage';
 
 export const MIN_GRID_COLUMNS = 1;
-export const MAX_GRID_COLUMNS = 6;
+export const MAX_GRID_COLUMNS = 5;
+
+function normalizedColumns(columns: number) {
+  // 旧版本允许六列，升级时保留最接近的密度。
+  if (columns === 6) {
+    return MAX_GRID_COLUMNS;
+  }
+  const valid =
+    Number.isInteger(columns) && columns >= MIN_GRID_COLUMNS && columns <= MAX_GRID_COLUMNS;
+  return valid ? columns : 3;
+}
 
 interface HistoryDisplaySettings {
   showFullImage: boolean;
@@ -64,19 +74,16 @@ export function useHistoryDisplaySettings() {
     [updateSettings]
   );
   const setImageGridColumns = useCallback(
-    (imageGridColumns: number) => updateSettings({ imageGridColumns }),
+    (imageGridColumns: number) =>
+      updateSettings({ imageGridColumns: normalizedColumns(imageGridColumns) }),
     [updateSettings]
   );
-  const columns = settings.imageGridColumns ?? 3;
-  const validColumns =
-    Number.isInteger(columns) && columns >= MIN_GRID_COLUMNS && columns <= MAX_GRID_COLUMNS;
-
   return {
     showFullImage: settings.showFullImage ?? false,
     setShowFullImage,
     showHistoryDebugInfo: settings.showHistoryDebugInfo ?? false,
     setShowHistoryDebugInfo,
-    imageGridColumns: validColumns ? columns : 3,
+    imageGridColumns: normalizedColumns(settings.imageGridColumns ?? 3),
     setImageGridColumns,
     isLoading,
   };

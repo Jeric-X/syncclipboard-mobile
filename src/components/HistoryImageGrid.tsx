@@ -55,7 +55,7 @@ import { useCategorySwipe, useImagePageGesture } from './HistoryCategoryPager';
 import { useHistoryGridTouch } from './useHistoryGridTouch';
 
 const AnimatedRefreshControl = Animated.createAnimatedComponent(RefreshControl);
-const PINCH_SENSITIVITY = 0.75;
+const PINCH_SENSITIVITY = 0.65;
 const SCALE_TOLERANCE = 0.015;
 
 export interface HistoryGridScrollRef {

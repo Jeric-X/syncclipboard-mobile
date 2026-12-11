@@ -27,7 +27,7 @@ import type { BottomTabNavigationOptions } from '@react-navigation/bottom-tabs';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
 import { pickClipboardImage } from '@/screens/pickClipboardImage';
-import { type TabView, TabBar, type Route } from 'react-native-tab-view';
+import { type Route } from 'react-native-tab-view';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
 import { useHistoryStore } from '@/stores/historyStore';
@@ -898,18 +898,20 @@ export function HistoryScreen() {
 
   const previewNodes = useRef(new Map<string, View>());
   const sceneViewport = useRef<View>(null);
-  const measurePreview = useCallback(
-    (hash: string): PreviewSource | null => {
-      const category = tabRoutes[tabIndex].key;
-      return measurePreviewSource(
-        previewNodes.current.get(category + ':' + hash),
-        sceneViewport.current,
-        category === 'Image' ? 4 : 8,
-        'cover'
-      );
-    },
-    [tabRoutes, tabIndex]
-  );
+  const activeCategory = tabRoutes[tabIndex].key;
+  const activeCategoryRef = useRef(activeCategory);
+  useLayoutEffect(() => {
+    activeCategoryRef.current = activeCategory;
+  }, [activeCategory]);
+  const measurePreview = useCallback((hash: string): PreviewSource | null => {
+    const category = activeCategoryRef.current;
+    return measurePreviewSource(
+      previewNodes.current.get(category + ':' + hash),
+      sceneViewport.current,
+      category === 'Image' ? 4 : 8,
+      'cover'
+    );
+  }, []);
   const gallerySession = useRef(0);
   const [gallery, setGallery] = useState<{
     session: number;
@@ -919,7 +921,7 @@ export function HistoryScreen() {
   } | null>(null);
   const openGallery = useCallback(
     (item: HistoryItem, animateFromTile = true) => {
-      const category = tabRoutes[tabIndex].key;
+      const category = activeCategoryRef.current;
       const ids = filteredItemsByTab[category]
         .filter((image) => image.type === 'Image')
         .map((image) => image.profileHash);
@@ -930,7 +932,7 @@ export function HistoryScreen() {
         source: animateFromTile ? measurePreview(item.profileHash) : null,
       });
     },
-    [filteredItemsByTab, tabIndex, tabRoutes, measurePreview]
+    [filteredItemsByTab, measurePreview]
   );
 
   const handlePreviewDelete = (item: HistoryItem) => {
@@ -1099,12 +1101,13 @@ export function HistoryScreen() {
   const renderScene = useCallback(
     ({
       route,
+      active,
     }: Parameters<React.ComponentProps<typeof HistoryCategoryPager>['renderScene']>[0]) => {
       if (route.key === 'Image' && loadingDisplaySettings) {
         return null;
       }
       const tabItems = filteredItemsByTab[route.key] || [];
-      const activeListRef = route.key === tabRoutes[tabIndex]?.key ? listRef : undefined;
+      const activeListRef = active ? listRef : undefined;
       const sharedProps = {
         data: tabItems,
         keyExtractor: (item: HistoryItem) => item.profileHash,
@@ -1158,8 +1161,6 @@ export function HistoryScreen() {
       setImageGridColumns,
       loadingDisplaySettings,
       filteredItemsByTab,
-      tabRoutes,
-      tabIndex,
       renderItem,
       handleEndReached,
       renderEmptyComponent,
@@ -1167,21 +1168,6 @@ export function HistoryScreen() {
       historySyncEnabled,
       handleIncrementalSync,
     ]
-  );
-
-  // 自定义 TabBar
-  const renderTabBar = useCallback(
-    (props: Parameters<NonNullable<React.ComponentProps<typeof TabView>['renderTabBar']>>[0]) => (
-      <TabBar
-        {...props}
-        style={[styles.tabBar, { backgroundColor: theme.colors.surface }]}
-        renderIndicator={() => null}
-        activeColor={theme.colors.primary}
-        inactiveColor={theme.colors.textSecondary}
-        pressColor={theme.colors.border}
-      />
-    ),
-    [theme]
   );
 
   // 菜单项配置
@@ -1399,7 +1385,6 @@ export function HistoryScreen() {
         nativePaging={screenReaderEnabled}
         onIndexChange={setTabIndex}
         initialWidth={layout.width}
-        renderTabBar={renderTabBar}
       />
 
       {/* 多选操作栏 */}
@@ -1605,10 +1590,6 @@ const styles = StyleSheet.create({
   clearSearchButtonText: {
     fontSize: 14,
     fontWeight: '500',
-  },
-  tabBar: {
-    elevation: 0,
-    shadowOpacity: 0,
   },
   tab: {
     width: 'auto',

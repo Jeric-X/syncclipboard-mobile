@@ -1,7 +1,7 @@
 import React from 'react';
 // @ts-expect-error react-test-renderer 未提供类型声明
 import TestRenderer, { act } from 'react-test-renderer';
-import { Animated, Image, Platform, RefreshControl, StyleSheet, View } from 'react-native';
+import { ScrollView, Image, Platform, RefreshControl, StyleSheet, View } from 'react-native';
 import type { GestureTouchEvent } from 'react-native-gesture-handler';
 import {
   scrollTo,
@@ -44,17 +44,18 @@ jest.mock('react-native-gesture-handler', () => ({
 }));
 jest.mock('@/hooks/useHistoryDisplaySettings', () => ({
   MIN_GRID_COLUMNS: 1,
-  MAX_GRID_COLUMNS: 6,
+  MAX_GRID_COLUMNS: 5,
 }));
 jest.mock('react-native-reanimated', () => ({
   __esModule: true,
   default: {
     View: 'AnimatedThumbnail',
+    Text: 'AnimatedCategoryLabel',
     ScrollView: 'NativeGridScroll',
     createAnimatedComponent: (component: unknown) => component,
   },
   useAnimatedScrollHandler: (handler: { onScroll: unknown }) => handler.onScroll,
-  Easing: { out: () => undefined, cubic: jest.fn() },
+  Easing: { out: (easing: unknown) => easing, cubic: jest.fn(), quad: jest.fn() },
   useAnimatedProps: (read: () => { contentOffset?: unknown }) => ({
     get contentOffset() {
       return read().contentOffset;
@@ -73,6 +74,7 @@ jest.mock('react-native-reanimated', () => ({
       return read();
     },
   }),
+  interpolateColor: jest.fn(() => 'gray'),
   useScrollOffset: () => ({ value: 0 }),
   useAnimatedStyle: jest.fn((read: () => unknown) => read()),
   useAnimatedReaction: jest.fn(),
@@ -399,7 +401,9 @@ test('双指移动和吸附期间不驱动原生滚动，吸附结束只对齐�
 test.each([
   [125, 3],
   [84, 3],
+  [132, 3],
   [145, 2],
+  [24, 5],
   [75, 4],
 ])('起始三列、双指间距从 100 变到 %i 时松手吸附到 %i 列', (distance, columns) => {
   let view: ReturnType<typeof TestRenderer.create>;
@@ -601,6 +605,14 @@ test('次要图层露在右侧的图片仍能点中', () => {
   expect(gridCellAtPoint(viewport, layers, 30, 120, 20)).toEqual({ columns: 3, index: 3 });
 });
 
+function animatedTranslate(node: { props: { style: unknown[] } }) {
+  const style = node.props.style[node.props.style.length - 1];
+  const hook = jest.mocked(useAnimatedStyle);
+  const call = hook.mock.results.findIndex((result) => result.value === style);
+  return () =>
+    (hook.mock.calls[call][0]() as { transform: { translateX: number }[] }).transform[0].translateX;
+}
+
 test('图片页横拖途中加入第二指时立即回正，短拖松手在 UI 线程回弹', () => {
   const routes = ['Text', 'Image', 'File'].map((key) => ({ key }));
   const selected = jest.fn();
@@ -617,7 +629,6 @@ test('图片页横拖途中加入第二指时立即回正，短拖松手在 UI �
         initialWidth={320}
         nativePaging={false}
         onIndexChange={selected}
-        renderTabBar={() => null}
         renderScene={({ route }) => (route.key === 'Image' ? <ImageScene /> : null)}
       />
     );
@@ -625,12 +636,15 @@ test('图片页横拖途中加入第二指时立即回正，短拖松手在 UI �
   const pan = view.root.findAllByType('GestureDetector')[0].props.gesture.handlers;
   const a = { id: 0, absoluteX: 150, absoluteY: 180 },
     b = { ...a, id: 1 };
+  const stripX = animatedTranslate(view.root.findAllByType('AnimatedThumbnail')[1]);
+  jest.mocked(scrollTo).mockClear();
   expect(canPressImage()).toBe(true);
   pan.onTouchesDown({ allTouches: [a] });
   pan.onUpdate({ absoluteX: 80, numberOfPointers: 1 });
   expect(canPressImage()).toBe(false);
   act(() => pan.onTouchesDown({ allTouches: [a, b] }));
-  expect(scrollTo).toHaveBeenLastCalledWith(expect.any(Function), 320, 0, false);
+  expect(scrollTo).not.toHaveBeenCalled();
+  expect(stripX()).toBe(-320);
   pan.onUpdate({ absoluteX: 45, numberOfPointers: 2 });
   pan.onTouchesUp({ allTouches: [a, b], changedTouches: [b] });
   pan.onUpdate({ absoluteX: 132, absoluteY: 180, numberOfPointers: 1 });
@@ -640,7 +654,11 @@ test('图片页横拖途中加入第二指时立即回正，短拖松手在 UI �
   } finally {
     busyJS.mockRestore();
   }
-  expect(withTiming).toHaveBeenLastCalledWith(320, { duration: 230 }, expect.any(Function));
+  expect(withTiming).toHaveBeenLastCalledWith(
+    320,
+    { duration: 230, easing: expect.any(Function) },
+    expect.any(Function)
+  );
   act(() => view.unmount());
 });
 
@@ -655,15 +673,13 @@ test('连续三次横滑从全部到文件，文件的两侧仍是图片和收�
         initialWidth={320}
         nativePaging={false}
         onIndexChange={selected}
-        renderTabBar={() => null}
         renderScene={() => null}
       />
     );
   });
-  const indicator = jest.mocked(useAnimatedStyle).mock.lastCall![0];
-  const marker = view.root.findByType('AnimatedThumbnail');
-  const indicatorX = () =>
-    (indicator() as { transform: { translateX: number }[] }).transform[0].translateX;
+  const [marker, strip] = view.root.findAllByType('AnimatedThumbnail');
+  const indicatorX = animatedTranslate(marker);
+  const stripX = animatedTranslate(strip);
   expect(indicatorX()).toBe(0);
   const swipe = (dx: number) => {
     const start = indicatorX();
@@ -674,13 +690,14 @@ test('连续三次横滑从全部到文件，文件的两侧仍是图片和收�
       pan.onTouchesDown({ allTouches: [point], changedTouches: [point] });
       pan.onUpdate({ absoluteX: end.absoluteX, numberOfPointers: 1 });
       expect(indicatorX()).toBeCloseTo(start - dx / routes.length);
+      expect(stripX()).toBeCloseTo(-indicatorX() * routes.length);
       pan.onEnd({ absoluteX: end.absoluteX }, true);
       pan.onFinalize();
     });
     return jest.mocked(withTiming).mock.lastCall!;
   };
   const first = swipe(-110);
-  const pages = () => view.root.findByType(Animated.ScrollView).props.children;
+  const pages = () => strip.props.children;
   expect(
     pages().every(
       (scene: React.ReactElement<{ pointerEvents?: string }>) =>
@@ -697,7 +714,7 @@ test('连续三次横滑从全部到文件，文件的两侧仍是图片和收�
   });
   expect(selected.mock.calls).toEqual([[3]]);
   expect(indicatorX()).toBe(192);
-  expect(view.root.findByType('AnimatedThumbnail')).toBe(marker);
+  expect(view.root.findAllByType('AnimatedThumbnail')[0]).toBe(marker);
   const favorite = swipe(-110);
   expect(favorite[0]).toBe(1280);
   act(() => favorite[2]!(true));
@@ -719,12 +736,11 @@ test('原生辅助滑动接管时忽略上次惯性的结束事件', () => {
         initialWidth={320}
         nativePaging
         onIndexChange={selected}
-        renderTabBar={() => null}
         renderScene={() => null}
       />
     );
   });
-  const scroll = view.root.findByType(Animated.ScrollView);
+  const scroll = view.root.findByType(ScrollView);
   expect(scroll.props.scrollEnabled).toBe(true);
   act(() => {
     scroll.props.onScrollBeginDrag();
