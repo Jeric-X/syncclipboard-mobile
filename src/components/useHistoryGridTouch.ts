@@ -176,6 +176,19 @@ export function useHistoryGridTouch({
         }
       }
     })
+    .onTouchesCancelled((_event, manager) => {
+      if (start.value.kind === 'idle') {
+        return;
+      }
+      const wasOwned = owned.value;
+      swiped.value = 0;
+      handle({ kind: 'idle' });
+      if (wasOwned) {
+        manager.end();
+      } else {
+        manager.fail();
+      }
+    })
     .onFinalize(() => {
       swiped.value = 0;
       handle({ kind: 'idle' });

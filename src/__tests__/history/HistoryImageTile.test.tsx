@@ -188,6 +188,15 @@ test('首次横拖可以中途改为缩放，第三指抬起后仍屏蔽分类�
   handlers.onTouchesUp!(event([a], [a]), manager);
   expect(actions.onSwipe).not.toHaveBeenCalled();
   expect(controller.owned.value).toBe(false);
+  handlers.onTouchesDown!(event([a]), manager);
+  handlers.onTouchesDown!(event([a, b]), manager);
+  handlers.onTouchesCancelled!(event([a, b], [a, b]), manager);
+  expect(controller.owned.value).toBe(false);
+  expect(actions.endPinch).toHaveBeenCalledTimes(2);
+  handlers.onTouchesDown!(event([a]), manager);
+  handlers.onTouchesMove!(event([point(0, 170)]), manager);
+  handlers.onTouchesCancelled!(event([point(0, 170)], [point(0, 170)]), manager);
+  expect(actions.onSwipe).not.toHaveBeenCalled();
   handlers.onTouchesDown!(event([point(0, 10)]), manager);
   handlers.onTouchesMove!(event([point(0, 48)]), manager);
   const release = point(0, 55);
