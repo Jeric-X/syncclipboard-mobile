@@ -55,6 +55,7 @@ import { useCategorySwipe, useImagePageGesture } from './HistoryCategoryPager';
 import { useHistoryGridTouch } from './useHistoryGridTouch';
 
 const AnimatedRefreshControl = Animated.createAnimatedComponent(RefreshControl);
+const PINCH_SENSITIVITY = 0.75;
 const SCALE_TOLERANCE = 0.015;
 
 export interface HistoryGridScrollRef {
@@ -420,7 +421,7 @@ export function HistoryImageGrid({
       }
       targetLogScale.value = trackOutsideBand(
         targetLogScale.value,
-        Math.log(distance / anchor.value.startScale),
+        PINCH_SENSITIVITY * Math.log(distance / anchor.value.startScale),
         SCALE_TOLERANCE
       );
     },

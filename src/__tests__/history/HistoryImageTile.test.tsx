@@ -3,7 +3,12 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { Animated, Image, Platform, RefreshControl, StyleSheet, View } from 'react-native';
 import type { GestureTouchEvent } from 'react-native-gesture-handler';
-import { scrollTo, useAnimatedReaction, withTiming } from 'react-native-reanimated';
+import {
+  scrollTo,
+  useAnimatedReaction,
+  useAnimatedStyle,
+  withTiming,
+} from 'react-native-reanimated';
 import { Image as ExpoImage } from 'expo-image';
 import * as worklets from 'react-native-worklets';
 import {
@@ -68,7 +73,8 @@ jest.mock('react-native-reanimated', () => ({
       return read();
     },
   }),
-  useAnimatedStyle: (read: () => unknown) => read(),
+  useScrollOffset: () => ({ value: 0 }),
+  useAnimatedStyle: jest.fn((read: () => unknown) => read()),
   useAnimatedReaction: jest.fn(),
 }));
 
@@ -390,6 +396,42 @@ test('双指移动和吸附期间不驱动原生滚动，吸附结束只对齐�
   }
 });
 
+test.each([
+  [125, 3],
+  [84, 3],
+  [145, 2],
+  [75, 4],
+])('起始三列、双指间距从 100 变到 %i 时松手吸附到 %i 列', (distance, columns) => {
+  let view: ReturnType<typeof TestRenderer.create>;
+  act(() => {
+    view = TestRenderer.create(
+      <HistoryImageGrid
+        data={[item]}
+        initialColumns={3}
+        refreshing={false}
+        renderItem={() => null}
+        ListEmptyComponent={() => null}
+        onColumnsChange={jest.fn()}
+        onPressItem={jest.fn()}
+        onLongPressItem={jest.fn()}
+      />
+    );
+  });
+  const actions = jest.mocked(useHistoryGridTouch).mock.lastCall![0];
+  const frame = jest.spyOn(global, 'requestAnimationFrame').mockImplementation(() => 1);
+  try {
+    act(() => {
+      actions.beginPinch(60, 180, 100);
+      actions.movePinch(distance);
+      actions.endPinch();
+    });
+    expect(jest.mocked(withTiming).mock.lastCall![0]).toBe(columns);
+  } finally {
+    frame.mockRestore();
+    act(() => view.unmount());
+  }
+});
+
 test('调整格宽和松手时保持原生图片的解码尺寸，只缩放整层', () => {
   const viewport = {
     value: { offset: 0, width: 300, size: 100, pivot: 0, pivotY: 0, corrections: [], remaining: 0 },
@@ -618,13 +660,20 @@ test('连续三次横滑从全部到文件，文件的两侧仍是图片和收�
       />
     );
   });
+  const indicator = jest.mocked(useAnimatedStyle).mock.lastCall![0];
+  const marker = view.root.findByType('AnimatedThumbnail');
+  const indicatorX = () =>
+    (indicator() as { transform: { translateX: number }[] }).transform[0].translateX;
+  expect(indicatorX()).toBe(0);
   const swipe = (dx: number) => {
+    const start = indicatorX();
     const pan = view.root.findAllByType('GestureDetector')[0].props.gesture.handlers;
     const point = { id: 0, absoluteX: 160, absoluteY: 160, x: 160, y: 160 };
     const end = { ...point, absoluteX: 160 + dx, x: 160 + dx };
     act(() => {
       pan.onTouchesDown({ allTouches: [point], changedTouches: [point] });
       pan.onUpdate({ absoluteX: end.absoluteX, numberOfPointers: 1 });
+      expect(indicatorX()).toBeCloseTo(start - dx / routes.length);
       pan.onEnd({ absoluteX: end.absoluteX }, true);
       pan.onFinalize();
     });
@@ -647,6 +696,8 @@ test('连续三次横滑从全部到文件，文件的两侧仍是图片和收�
     first[2]!(true);
   });
   expect(selected.mock.calls).toEqual([[3]]);
+  expect(indicatorX()).toBe(192);
+  expect(view.root.findByType('AnimatedThumbnail')).toBe(marker);
   const favorite = swipe(-110);
   expect(favorite[0]).toBe(1280);
   act(() => favorite[2]!(true));

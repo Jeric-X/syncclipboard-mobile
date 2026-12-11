@@ -15,16 +15,19 @@ import {
   type GestureType,
   type ComposedGesture,
 } from 'react-native-gesture-handler';
-import {
+import Reanimated, {
   cancelAnimation,
   scrollTo,
   useAnimatedReaction,
   useAnimatedRef,
+  useAnimatedStyle,
+  useScrollOffset,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 import type { Route, TabView } from 'react-native-tab-view';
+import { useTheme } from '@/hooks/useTheme';
 
 const dismissKeyboard = () => Keyboard.dismiss();
 
@@ -93,6 +96,7 @@ export function HistoryCategoryPager({
   renderTabBar,
   renderScene,
 }: Props) {
+  const { theme } = useTheme();
   const { routes, index } = navigationState;
   const rtl = I18nManager.isRTL;
   const last = routes.length - 1;
@@ -138,6 +142,17 @@ export function HistoryCategoryPager({
   // 所有触摸分类共用同一个目标页。即使 React 还在渲染上一页，连续滑动也从最新目标接续。
   const page = useSharedValue(physical);
   const animatedX = useSharedValue(-1);
+  const nativeOffset = useScrollOffset(nativePaging ? native : null);
+  const tabCount = routes.length;
+  // 横条与分页在同一 UI 帧上取位移，提交选中分类时不重建动画。
+  const indicatorStyle = useAnimatedStyle(() => {
+    const touchOffset = animatedX.value >= 0 ? animatedX.value : page.value * width;
+    const x = nativePaging ? nativeOffset.value : touchOffset;
+    const limit = last * width;
+    const boundedX = Math.max(0, Math.min(limit, x));
+    const translateX = (boundedX - (rtl ? limit : 0)) / tabCount;
+    return { width: width / tabCount, transform: [{ translateX }] };
+  });
   const generation = useSharedValue(0);
   const dragOrigin = useSharedValue<number | null>(null);
   const finger = useSharedValue<{ x: number; y: number } | null>(null);
@@ -287,19 +302,24 @@ export function HistoryCategoryPager({
   const orderedRoutes = rtl ? [...routes].reverse() : routes;
   return (
     <View style={styles.pager} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
-      {renderTabBar({
-        navigationState,
-        options: undefined,
-        position,
-        layout: { width, height: 0 },
-        jumpTo: (key) => {
-          const logical = routes.findIndex((route) => route.key === key);
-          if (logical >= 0) {
-            Keyboard.dismiss();
-            scheduleOnUI(settle, physicalIndex(logical), Math.abs(logical - index) <= 1);
-          }
-        },
-      })}
+      <View>
+        {renderTabBar({
+          navigationState,
+          options: undefined,
+          position,
+          layout: { width, height: 0 },
+          jumpTo: (key) => {
+            const logical = routes.findIndex((route) => route.key === key);
+            if (logical >= 0) {
+              Keyboard.dismiss();
+              scheduleOnUI(settle, physicalIndex(logical), Math.abs(logical - index) <= 1);
+            }
+          },
+        })}
+        <Reanimated.View pointerEvents="none" style={[styles.indicatorTab, indicatorStyle]}>
+          <View style={[styles.tabIndicator, { backgroundColor: theme.colors.primary }]} />
+        </Reanimated.View>
+      </View>
       <SwipeContext.Provider value={{ pan, block, canPressImage }}>
         <GestureDetector gesture={pan}>
           <View style={styles.pager} collapsable={false}>
@@ -378,6 +398,8 @@ export function HistoryCategoryPager({
 
 const styles = StyleSheet.create({
   pager: { flex: 1 },
+  indicatorTab: { position: 'absolute', zIndex: 2, start: 0, bottom: 0, alignItems: 'center' },
+  tabIndicator: { height: 3, borderRadius: 1.5, width: 24 },
   pages: { flex: 1, direction: 'ltr' },
   page: { height: '100%', overflow: 'hidden', direction: 'ltr' },
   rtlPage: { direction: 'rtl' },

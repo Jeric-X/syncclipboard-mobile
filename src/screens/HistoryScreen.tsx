@@ -1175,15 +1175,7 @@ export function HistoryScreen() {
       <TabBar
         {...props}
         style={[styles.tabBar, { backgroundColor: theme.colors.surface }]}
-        renderIndicator={({ position, layout, navigationState, direction }) => {
-          const width = layout.width / navigationState.routes.length;
-          const translateX = Animated.multiply(position, direction === 'rtl' ? -width : width);
-          return (
-            <Animated.View style={[styles.indicatorTab, { width, transform: [{ translateX }] }]}>
-              <View style={[styles.tabIndicator, { backgroundColor: theme.colors.primary }]} />
-            </Animated.View>
-          );
-        }}
+        renderIndicator={() => null}
         activeColor={theme.colors.primary}
         inactiveColor={theme.colors.textSecondary}
         pressColor={theme.colors.border}
@@ -1617,17 +1609,6 @@ const styles = StyleSheet.create({
   tabBar: {
     elevation: 0,
     shadowOpacity: 0,
-  },
-  indicatorTab: {
-    position: 'absolute',
-    start: 0,
-    bottom: 0,
-    alignItems: 'center',
-  },
-  tabIndicator: {
-    height: 3,
-    borderRadius: 1.5,
-    width: 24,
   },
   tab: {
     width: 'auto',
