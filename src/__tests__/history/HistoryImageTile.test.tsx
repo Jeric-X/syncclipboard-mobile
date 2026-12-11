@@ -16,11 +16,15 @@ import {
 } from '@/components/HistoryGridLayer';
 import { anchoredOffset, gridGeometry } from '@/components/historyGridMotion';
 import { HistoryImage, HistoryThumbnailFrame } from '@/components/HistoryImageTile';
-import { gridScrollCorrection, HistoryImageGrid } from '@/components/HistoryImageGrid';
+import { HistoryImageGrid } from '@/components/HistoryImageGrid';
 import { HistoryCategoryPager } from '@/components/HistoryCategoryPager';
 import { gridTouchSample, useHistoryGridTouch } from '@/components/useHistoryGridTouch';
 import type { HistoryItem } from '@/types/clipboard';
 
+jest.mock('@/components/useHistoryGridTouch', () => {
+  const actual = jest.requireActual('@/components/useHistoryGridTouch');
+  return { ...actual, useHistoryGridTouch: jest.fn(actual.useHistoryGridTouch) };
+});
 jest.mock('react-native-worklets', () => ({
   scheduleOnUI: (callback: () => void) => callback(),
   scheduleOnRN: (callback: (...args: unknown[]) => void, ...args: unknown[]) => callback(...args),
@@ -42,7 +46,8 @@ jest.mock('react-native-reanimated', () => ({
     ScrollView: 'NativeGridScroll',
     createAnimatedComponent: (component: unknown) => component,
   },
-  useAnimatedScrollHandler: jest.fn(),
+  useAnimatedScrollHandler: (handler: { onScroll: unknown }) => handler.onScroll,
+  Easing: { out: () => undefined, cubic: jest.fn() },
   useAnimatedProps: jest.fn(),
   useSharedValue: (initial: number) =>
     jest.requireActual('react').useRef({ value: initial }).current,
@@ -53,7 +58,11 @@ jest.mock('react-native-reanimated', () => ({
   cancelAnimation: jest.fn(),
   withTiming: jest.fn((value: number) => value),
   withDelay: (_delay: number, value: number) => value,
-  useDerivedValue: (read: () => unknown) => ({ value: read() }),
+  useDerivedValue: (read: () => unknown) => ({
+    get value() {
+      return read();
+    },
+  }),
   useAnimatedStyle: (read: () => unknown) => read(),
   useAnimatedReaction: jest.fn(),
 }));
@@ -256,18 +265,65 @@ test('视觉图层与点击区域同属原生滚动内容', () => {
   act(() => view.unmount());
 });
 
-test('底部放大等待内容增高时，缩略图与命中区域保留同一个锚点偏移', () => {
-  expect(gridScrollCorrection(700, 1160, 740, false)).toBe(-460);
-  expect(gridScrollCorrection(700, 1160, 1240, false)).toBe(0);
-  expect(gridScrollCorrection(720, 1180, 740, true)).toBe(-460);
-  expect(gridScrollCorrection(1180, 1180, 1240, false)).toBe(0);
+test('双指移动和吸附期间不驱动原生滚动，吸附结束只对齐一次', () => {
+  const records = Array.from({ length: 96 }, (_, index) => ({
+    ...item,
+    profileHash: String(index),
+  }));
+  jest.mocked(useAnimatedReaction).mockClear();
+  jest.mocked(scrollTo).mockClear();
+  let view: ReturnType<typeof TestRenderer.create>;
+  act(() => {
+    view = TestRenderer.create(
+      <HistoryImageGrid
+        data={records}
+        initialColumns={3}
+        refreshing={false}
+        renderItem={() => null}
+        ListEmptyComponent={() => null}
+        onColumnsChange={jest.fn()}
+        onPressItem={jest.fn()}
+        onLongPressItem={jest.fn()}
+        onSwipeDrag={jest.fn()}
+        onSwipe={jest.fn()}
+      />
+    );
+  });
+  const scroll = view.root.findByType('NativeGridScroll');
+  scroll.props.onContentSizeChange(750, 25000);
+  scroll.props.onScroll({ contentOffset: { y: 900 } });
+  const actions = jest.mocked(useHistoryGridTouch).mock.lastCall![0];
+  const reactions = [...jest.mocked(useAnimatedReaction).mock.calls];
+  const update = () => reactions.forEach(([read, apply]) => apply(read(), null));
+  const frame = jest.spyOn(global, 'requestAnimationFrame').mockImplementation(() => 1);
+  try {
+    act(() => {
+      actions.beginPinch(60, 180, 100);
+      actions.movePinch(100, 162);
+      const follow = frame.mock.lastCall![0];
+      follow(16);
+      update();
+    });
+    expect(scrollTo).not.toHaveBeenCalled();
+    act(() => actions.endPinch());
+    const finish = jest.mocked(withTiming).mock.lastCall![2]!;
+    act(update);
+    expect(scrollTo).not.toHaveBeenCalled();
+    act(() => finish(true));
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    act(update);
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+  } finally {
+    frame.mockRestore();
+    act(() => view.unmount());
+  }
 });
 
 test('调整格宽和松手时保持原生图片的解码尺寸，只缩放整层', () => {
   const viewport = {
     value: { offset: 0, width: 300, size: 100, pivot: 0, pivotY: 0, corrections: [], remaining: 0 },
   };
-  const viewWindow = { value: { offset: 0, height: 300, lead: 0 } };
+  const viewWindow = { value: { offset: 0, height: 300, lead: 0, correction: 0 } };
   const props = {
     columns: 3,
     composition: { value: { alpha: [0, 0, 1, 0.5], dominant: 3 } },
@@ -294,6 +350,10 @@ test('调整格宽和松手时保持原生图片的解码尺寸，只缩放整�
     { translateY: -225 },
     { scale: 0.9 },
   ]);
+  viewWindow.value.correction = -160;
+  act(() => view.update(<HistoryGridLayer {...props} />));
+  expect(StyleSheet.flatten(clip.props.style).transform).toEqual([{ translateY: 65 }]);
+  expect(StyleSheet.flatten(plane.props.style).transform[0]).toEqual({ translateY: -225 });
   act(() => view.unmount());
 });
 

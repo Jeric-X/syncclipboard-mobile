@@ -34,6 +34,7 @@ export interface GridLayerViewport {
   remaining: number;
 }
 interface GridViewWindow {
+  correction: number;
   offset: number;
   height: number;
   lead: number;
@@ -316,7 +317,7 @@ export function HistoryGridLayer({
   });
   const windowStyle = useAnimatedStyle(() => ({
     height: bounds.value.height,
-    transform: [{ translateY: bounds.value.top }],
+    transform: [{ translateY: bounds.value.top + viewWindow.value.correction }],
   }));
   const transform = useAnimatedStyle(() => ({
     transform: [
