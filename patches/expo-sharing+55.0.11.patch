@@ -1,0 +1,19 @@
+diff --git a/node_modules/expo-sharing/ios/SharingModule.swift b/node_modules/expo-sharing/ios/SharingModule.swift
+--- a/node_modules/expo-sharing/ios/SharingModule.swift
++++ b/node_modules/expo-sharing/ios/SharingModule.swift
+@@ -24,11 +24,7 @@
+-      activityController.completionWithItemsHandler = { type, completed, _, _ in
+-        // user shared an item
+-        if type != nil && completed {
+-          promise.resolve(nil)
+-        }
+-
+-        // dismissed without action
+-        if type == nil && !completed {
++      activityController.completionWithItemsHandler = { _, _, _, error in
++        if let error {
++          promise.reject(error)
++        } else {
+           promise.resolve(nil)
+         }
+       }
