@@ -102,12 +102,17 @@ export class LongRunningTaskCoordinator {
 
   private async reconcile(configChanged = false): Promise<void> {
     const policy = await this.getPolicy();
-    const foreground = policy.foreground && !this.backgroundPending;
+    const enteredBackground = this.backgroundPending;
+    const foreground = policy.foreground && !enteredBackground;
     this.backgroundPending = false;
     const pending: RegisteredTask[] = [];
     // 同步服务先更新订阅，监听器随后才能读取最新的后台运行条件。
     for (const entry of this.tasks.values()) {
       const { task, keepAlive } = entry;
+      // 配置刷新可能已恢复监听；每次真正退后台都要重新分发后台策略。
+      if (enteredBackground) {
+        entry.foreground = undefined;
+      }
       if (!keepAlive && !foreground && !policy.backgroundEnabled) {
         entry.foreground = undefined;
         await this.safely(task, () => task.stop());
