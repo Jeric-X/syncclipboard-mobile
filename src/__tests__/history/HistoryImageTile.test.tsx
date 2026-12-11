@@ -1,7 +1,7 @@
 import React from 'react';
 // @ts-expect-error react-test-renderer 未提供类型声明
 import TestRenderer, { act } from 'react-test-renderer';
-import { Animated, Image, StyleSheet } from 'react-native';
+import { Animated, Image, StyleSheet, View } from 'react-native';
 import type { GestureTouchEvent } from 'react-native-gesture-handler';
 import { scrollTo, useAnimatedReaction, withTiming } from 'react-native-reanimated';
 import { Image as ExpoImage } from 'expo-image';
@@ -16,6 +16,7 @@ import {
 } from '@/components/HistoryGridLayer';
 import { anchoredOffset, gridGeometry } from '@/components/historyGridMotion';
 import { HistoryImage, HistoryThumbnailFrame } from '@/components/HistoryImageTile';
+import { gridScrollCorrection, HistoryImageGrid } from '@/components/HistoryImageGrid';
 import { HistoryCategoryPager } from '@/components/HistoryCategoryPager';
 import { gridTouchSample, useHistoryGridTouch } from '@/components/useHistoryGridTouch';
 import type { HistoryItem } from '@/types/clipboard';
@@ -36,7 +37,13 @@ jest.mock('@/hooks/useHistoryDisplaySettings', () => ({
 }));
 jest.mock('react-native-reanimated', () => ({
   __esModule: true,
-  default: { View: 'AnimatedThumbnail' },
+  default: {
+    View: 'AnimatedThumbnail',
+    ScrollView: 'NativeGridScroll',
+    createAnimatedComponent: (component: unknown) => component,
+  },
+  useAnimatedScrollHandler: jest.fn(),
+  useAnimatedProps: jest.fn(),
   useSharedValue: (initial: number) =>
     jest.requireActual('react').useRef({ value: initial }).current,
   ReduceMotion: { Never: 'never' },
@@ -223,6 +230,39 @@ test('首次横拖可以中途改为缩放，第三指抬起后仍屏蔽分类�
   act(() => view.unmount());
 });
 
+test('视觉图层与点击区域同属原生滚动内容', () => {
+  let view: ReturnType<typeof TestRenderer.create>;
+  act(() => {
+    view = TestRenderer.create(
+      <HistoryImageGrid
+        data={[item]}
+        initialColumns={3}
+        refreshing={false}
+        renderItem={({ transitionOnly }) => (
+          <View testID={transitionOnly ? 'thumbnail' : 'hit-target'} />
+        )}
+        ListEmptyComponent={() => null}
+        onColumnsChange={jest.fn()}
+        onPressItem={jest.fn()}
+        onLongPressItem={jest.fn()}
+        onSwipeDrag={jest.fn()}
+        onSwipe={jest.fn()}
+      />
+    );
+  });
+  const content = view.root.findByType('NativeGridScroll');
+  expect(content.findAllByType(HistoryGridLayer)).toHaveLength(1);
+  expect(content.findByProps({ testID: 'hit-target' })).toBeDefined();
+  act(() => view.unmount());
+});
+
+test('底部放大等待内容增高时，缩略图与命中区域保留同一个锚点偏移', () => {
+  expect(gridScrollCorrection(700, 1160, 740, false)).toBe(-460);
+  expect(gridScrollCorrection(700, 1160, 1240, false)).toBe(0);
+  expect(gridScrollCorrection(720, 1180, 740, true)).toBe(-460);
+  expect(gridScrollCorrection(1180, 1180, 1240, false)).toBe(0);
+});
+
 test('调整格宽和松手时保持原生图片的解码尺寸，只缩放整层', () => {
   const viewport = {
     value: { offset: 0, width: 300, size: 100, pivot: 0, pivotY: 0, corrections: [], remaining: 0 },
@@ -243,15 +283,15 @@ test('调整格宽和松手时保持原生图片的解码尺寸，只缩放整�
   });
   const plane = view.root.findAllByType('AnimatedThumbnail')[1];
   const cell = view.root.findAllByType('AnimatedThumbnail')[2];
-  viewWindow.value.offset = 140;
+  viewWindow.value.offset = 300;
   viewport.value.size = 90;
   act(() => view.update(<HistoryGridLayer {...props} />));
   expect(view.root.findAllByType('AnimatedThumbnail')[2]).toBe(cell);
   expect(StyleSheet.flatten(cell.props.style)).toMatchObject({ width: 100, height: 100 });
   const clip = view.root.findAllByType('AnimatedThumbnail')[0];
-  expect(StyleSheet.flatten(clip.props.style).transform).toEqual([{ translateY: -140 }]);
+  expect(StyleSheet.flatten(clip.props.style).transform).toEqual([{ translateY: 225 }]);
   expect(StyleSheet.flatten(plane.props.style).transform).toEqual([
-    { translateY: 0 },
+    { translateY: -225 },
     { scale: 0.9 },
   ]);
   act(() => view.unmount());

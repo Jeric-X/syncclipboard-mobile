@@ -87,6 +87,17 @@ interface Props {
   onRefresh?: () => void;
 }
 
+/** 目标暂不可达时才在内容坐标内补足位移，原生容器承载其余滚动。 */
+export function gridScrollCorrection(
+  actual: number,
+  target: number,
+  available: number,
+  pending: boolean
+) {
+  'worklet';
+  return pending || target > available + 1 ? actual - target : 0;
+}
+
 type GridAnchor = ReturnType<typeof gridPinchAnchor> & {
   contentHeight: number;
   startDensity: number;
@@ -161,8 +172,8 @@ export function HistoryImageGrid({
   );
 
   const layout = useDerivedValue(() => gridGeometry(viewport.value.width, density.value, count));
-  // 由同一组缩略图绘制手势及普通滚动，原生滚动交接无需重新挂载图片。
-  const displayOffset = useDerivedValue(() =>
+  // 捏合时按焦点准备可见区域，滚动命令发出后也无需等待事件才挂载目标行。
+  const viewportOffset = useDerivedValue(() =>
     gridViewportOffset(
       layout.value,
       anchor.value,
@@ -173,6 +184,20 @@ export function HistoryImageGrid({
       handoff.value
     )
   );
+  const scrollCorrection = useDerivedValue(() => {
+    if (!anchor.value && !handoff.value) {
+      return 0;
+    }
+    return gridScrollCorrection(
+      scrollY.value,
+      viewportOffset.value,
+      Math.max(0, measuredHeight.value - viewport.value.height),
+      handoff.value !== null
+    );
+  });
+  const correctionStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: scrollCorrection.value }],
+  }));
   const layerViewport = useDerivedValue(() => {
     const grid = layout.value;
     const index = Math.max(0, Math.min(pivot.value, count - 1));
@@ -181,7 +206,7 @@ export function HistoryImageGrid({
       : gridPosition(grid, index);
     return {
       width,
-      offset: displayOffset.value,
+      offset: viewportOffset.value,
       pivot: index,
       pivotY: position.y,
       corrections: corrections.value,
@@ -190,36 +215,20 @@ export function HistoryImageGrid({
     };
   });
   const viewWindow = useDerivedValue(() => ({
-    offset: displayOffset.value,
+    offset: viewportOffset.value,
     height: viewport.value.height,
     lead: preloadLead.value,
   }));
-  // 单指滚动交给原生 ScrollView。只有捏合或交接时才补偿视觉层和滚动位置之差。
-  const visualShift = useDerivedValue(() => {
-    if (!anchor.value && !handoff.value) {
-      return 0;
-    }
-    return scrollY.value - displayOffset.value;
-  });
-  const target = useDerivedValue(() => {
-    if (!anchor.value || count === 0) {
-      return null;
-    }
-    if (snapPhase.value !== 'aligning') {
-      return null;
-    }
-    return displayOffset.value;
-  });
-  const hitLayout = useDerivedValue<GridHitLayout>(() => {
-    const cell = gridLayerLayout(layerViewport.value, composition.value.dominant);
-    return { ...cell, shiftY: cell.shiftY + visualShift.value };
-  });
+  const hitLayout = useDerivedValue<GridHitLayout>(() =>
+    gridLayerLayout(layerViewport.value, composition.value.dominant)
+  );
   const contentStyle = useAnimatedStyle(() => {
     if (anchor.value) {
       const targetGrid = gridGeometry(viewport.value.width, snapColumns.value, count);
-      return {
-        height: Math.max(anchor.value.contentHeight, targetGrid.height, viewport.value.height),
-      };
+      // 只在焦点需要更多滚动空间时按整屏扩容，避免每个缩放样本重排原生内容。
+      const page = Math.max(1, viewport.value.height);
+      const required = (Math.ceil(viewportOffset.value / page) + 1) * page;
+      return { height: Math.max(anchor.value.contentHeight, targetGrid.height, required) };
     }
     return { height: Math.max(layout.value.height, viewport.value.height) };
   });
@@ -231,7 +240,7 @@ export function HistoryImageGrid({
     const height = viewport.value.height;
     const offset = anchor.value
       ? anchoredOffset(grid, anchor.value, input.value.y, height, count)
-      : displayOffset.value;
+      : viewportOffset.value;
     const target = Math.max(0, Math.min(grid.height - height, offset + delta));
     snapPhase.value = 'idle';
     density.value = columns;
@@ -288,20 +297,28 @@ export function HistoryImageGrid({
     }
   );
   useAnimatedReaction(
-    () => ({
-      offset: target.value,
-      finished: snapPhase.value === 'aligning' && focusY.value === input.value.y,
-      measured: measuredHeight.value,
-      actual: scrollY.value,
-    }),
-    ({ offset, finished, actual }) => {
-      if (offset === null && !finished) {
+    () => {
+      if (!anchor.value) {
+        return null;
+      }
+      return {
+        offset: viewportOffset.value,
+        actual: scrollY.value,
+        available: Math.max(0, measuredHeight.value - viewport.value.height),
+        finished: snapPhase.value === 'aligning' && focusY.value === input.value.y,
+      };
+    },
+    (alignment) => {
+      if (!alignment) {
         return;
       }
-      const needsScroll = offset !== null && Math.abs(actual - offset) > 1;
-      if (needsScroll) {
-        // 内容高度发生变化时重试，直到原生滚动事件确认已到达目标位置。
-        scrollTo(scroll, 0, offset, false);
+      const { offset, actual, available, finished } = alignment;
+      // 内容增高前维持原生位置，测量完成后在 UI 线程接回锚点。
+      if (offset > available + 1) {
+        return;
+      }
+      if (Math.abs(actual - offset) > 1) {
+        scrollTo(scroll, 0, Math.min(offset, available), false);
       } else if (finished) {
         snapPhase.value = 'idle';
         anchor.value = null;
@@ -313,7 +330,7 @@ export function HistoryImageGrid({
     () => {
       const buffer = viewport.value.height;
       const hit = hitLayout.value;
-      const hitTop = scrollY.value - hit.shiftY;
+      const hitTop = viewportOffset.value - hit.shiftY;
       const firstHit = Math.max(0, Math.floor((hitTop - buffer) / hit.size) * hit.columns);
       const lastHit = Math.ceil((hitTop + 2 * buffer) / hit.size) * hit.columns;
       return {
@@ -368,7 +385,7 @@ export function HistoryImageGrid({
       layerViewport.value,
       composition.value,
       x,
-      y + displayOffset.value,
+      y + viewportOffset.value,
       count
     );
   };
@@ -545,29 +562,6 @@ export function HistoryImageGrid({
         }
       }}
     >
-      {/* 图片在固定视口中绘制，原生滚动校准不会将整层位移重复到下一帧。 */}
-      {count > 0 && (
-        <View
-          pointerEvents="none"
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          style={StyleSheet.absoluteFill}
-        >
-          {layers.map((columns) => (
-            <HistoryGridLayer
-              key={columns}
-              columns={columns}
-              composition={composition}
-              preloadEnabled={columns === active}
-              data={data}
-              renderItem={renderItem}
-              viewport={layerViewport}
-              viewWindow={viewWindow}
-              width={width}
-            />
-          ))}
-        </View>
-      )}
       <GestureDetector gesture={native}>
         <Animated.ScrollView
           pinchGestureEnabled={false}
@@ -596,7 +590,30 @@ export function HistoryImageGrid({
             <ListEmptyComponent />
           ) : (
             <Animated.View style={contentStyle}>
-              <View style={StyleSheet.absoluteFill} pointerEvents="none">
+              <Animated.View
+                pointerEvents="none"
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+                style={[StyleSheet.absoluteFill, correctionStyle]}
+              >
+                {layers.map((columns) => (
+                  <HistoryGridLayer
+                    key={columns}
+                    columns={columns}
+                    composition={composition}
+                    preloadEnabled={columns === active}
+                    data={data}
+                    renderItem={renderItem}
+                    viewport={layerViewport}
+                    viewWindow={viewWindow}
+                    width={width}
+                  />
+                ))}
+              </Animated.View>
+              <Animated.View
+                style={[StyleSheet.absoluteFill, correctionStyle]}
+                pointerEvents="none"
+              >
                 {data.slice(range.hitStart, range.hitEnd).map((item, offset) => (
                   <GridCell
                     key={item.profileHash}
@@ -606,7 +623,7 @@ export function HistoryImageGrid({
                     renderItem={renderItem}
                   />
                 ))}
-              </View>
+              </Animated.View>
             </Animated.View>
           )}
         </Animated.ScrollView>

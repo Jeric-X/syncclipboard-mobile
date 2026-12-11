@@ -316,7 +316,7 @@ export function HistoryGridLayer({
   });
   const windowStyle = useAnimatedStyle(() => ({
     height: bounds.value.height,
-    transform: [{ translateY: bounds.value.top - viewWindow.value.offset }],
+    transform: [{ translateY: bounds.value.top }],
   }));
   const transform = useAnimatedStyle(() => ({
     transform: [
