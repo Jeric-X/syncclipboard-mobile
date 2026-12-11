@@ -456,12 +456,13 @@ export function HistoryImageGrid({
       }
     }
   );
+  const canPressImage = categorySwipe?.canPressImage;
   const touchDown: NonNullable<ReturnType<typeof Gesture.Tap>['handlers']['onTouchesDown']> = (
     event,
     manager
   ) => {
     'worklet';
-    if (event.allTouches.length !== 1 || owned.value) {
+    if (event.allTouches.length !== 1 || owned.value || canPressImage?.() === false) {
       manager.fail();
       return;
     }
@@ -478,7 +479,7 @@ export function HistoryImageGrid({
     .maxDistance(10)
     .onTouchesDown(touchDown)
     .onEnd((_event, success) => {
-      if (success) {
+      if (success && canPressImage?.() !== false) {
         scheduleOnRN(activateItem, false, pressedColumns.value === composition.value.dominant);
       }
     });

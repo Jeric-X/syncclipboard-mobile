@@ -18,7 +18,7 @@ import {
 import { anchoredOffset, gridGeometry } from '@/components/historyGridMotion';
 import { HistoryImage, HistoryThumbnailFrame } from '@/components/HistoryImageTile';
 import { HistoryImageGrid } from '@/components/HistoryImageGrid';
-import { HistoryCategoryPager } from '@/components/HistoryCategoryPager';
+import { HistoryCategoryPager, useCategorySwipe } from '@/components/HistoryCategoryPager';
 import { gridTouchSample, useHistoryGridTouch } from '@/components/useHistoryGridTouch';
 import type { HistoryItem } from '@/types/clipboard';
 
@@ -562,6 +562,11 @@ test('次要图层露在右侧的图片仍能点中', () => {
 test('图片页横拖途中加入第二指时立即回正，短拖松手在 UI 线程回弹', () => {
   const routes = ['Text', 'Image', 'File'].map((key) => ({ key }));
   const selected = jest.fn();
+  let canPressImage!: () => boolean;
+  function ImageScene() {
+    canPressImage = useCategorySwipe()!.canPressImage;
+    return null;
+  }
   let view: ReturnType<typeof TestRenderer.create>;
   act(() => {
     view = TestRenderer.create(
@@ -571,15 +576,17 @@ test('图片页横拖途中加入第二指时立即回正，短拖松手在 UI �
         nativePaging={false}
         onIndexChange={selected}
         renderTabBar={() => null}
-        renderScene={() => null}
+        renderScene={({ route }) => (route.key === 'Image' ? <ImageScene /> : null)}
       />
     );
   });
   const pan = view.root.findAllByType('GestureDetector')[0].props.gesture.handlers;
   const a = { id: 0, absoluteX: 150, absoluteY: 180 },
     b = { ...a, id: 1 };
+  expect(canPressImage()).toBe(true);
   pan.onTouchesDown({ allTouches: [a] });
   pan.onUpdate({ absoluteX: 80, numberOfPointers: 1 });
+  expect(canPressImage()).toBe(false);
   act(() => pan.onTouchesDown({ allTouches: [a, b] }));
   expect(scrollTo).toHaveBeenLastCalledWith(expect.any(Function), 320, 0, false);
   pan.onUpdate({ absoluteX: 45, numberOfPointers: 2 });

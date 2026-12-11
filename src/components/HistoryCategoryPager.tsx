@@ -29,7 +29,12 @@ import type { Route, TabView } from 'react-native-tab-view';
 const dismissKeyboard = () => Keyboard.dismiss();
 
 type PagerPan = ReturnType<typeof Gesture.Pan>;
-const SwipeContext = createContext<{ pan: PagerPan; block: () => void } | null>(null);
+interface CategorySwipe {
+  pan: PagerPan;
+  block: () => void;
+  canPressImage: () => boolean;
+}
+const SwipeContext = createContext<CategorySwipe | null>(null);
 export const useCategorySwipe = () => useContext(SwipeContext);
 
 type PageGesture = GestureType | ComposedGesture;
@@ -264,6 +269,11 @@ export function HistoryCategoryPager({
       }
       finger.value = null;
     });
+  const imagePage = physicalIndex(routes.findIndex((route) => route.key === 'Image'));
+  const canPressImage = () => {
+    'worklet';
+    return page.value === imagePage && animatedX.value < 0 && dragOrigin.value === null;
+  };
   const contentWidth = useRef(0);
   const nativePhase = useRef<'idle' | 'dragging' | 'coasting'>('idle');
   const finishNativeDrag = (offset: number) => {
@@ -290,7 +300,7 @@ export function HistoryCategoryPager({
           }
         },
       })}
-      <SwipeContext.Provider value={{ pan, block }}>
+      <SwipeContext.Provider value={{ pan, block, canPressImage }}>
         <GestureDetector gesture={pan}>
           <View style={styles.pager} collapsable={false}>
             <PageViewport imageActive={!nativePaging && routes[index]?.key === 'Image' && !moving}>
