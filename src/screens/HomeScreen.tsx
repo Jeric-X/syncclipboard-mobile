@@ -148,7 +148,7 @@ export function HomeScreen() {
       console.error('[HomeScreen] Failed to pick file:', error);
       showMessage(t('home.pickFileFailed'), 'error');
     }
-  }, [showMessage]);
+  }, [clearError, showMessage, t]);
 
   // 处理上传图片
   const handleUploadImage = useCallback(async () => {
@@ -175,7 +175,7 @@ export function HomeScreen() {
       console.error('[HomeScreen] Failed to pick image:', error);
       showMessage(t('home.pickImageFailed'), 'error');
     }
-  }, [showMessage]);
+  }, [clearError, showMessage, t]);
 
   const fileUploadTask = useCallback(
     async (signal: AbortSignal) => {
@@ -214,7 +214,7 @@ export function HomeScreen() {
         disabled: !!fileUploadPayload,
       },
     ],
-    [handleUploadImage, handleUploadFile, fileUploadPayload]
+    [handleUploadImage, handleUploadFile, fileUploadPayload, t]
   );
 
   // 设置标题栏菜单按钮
