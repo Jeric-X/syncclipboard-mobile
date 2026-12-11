@@ -43,7 +43,7 @@ export class ClipboardMonitor {
   private isChecking: boolean = false;
   private recheckAfterReconnect = false;
   private checkGeneration: number = 0;
-  private notifiedWhileStopped?: WeakSet<ClipboardChangeCallback>;
+  private notifiedForLastContent = new WeakSet<ClipboardChangeCallback>();
 
   constructor(clipboardManager: LocalClipboard, options?: ClipboardMonitorOptions) {
     this.clipboardManager = clipboardManager;
@@ -308,12 +308,10 @@ export class ClipboardMonitor {
       // 检查内容是否发生变化
       if (this.hasContentChanged(content)) {
         logStartupPoint('local.firstContent', { type: content.type, hasData: content.hasData });
-        this.lastContent = content;
+        this.publishChange(content);
+      } else {
         this.notifyCallbacks(content);
-      } else if (this.notifiedWhileStopped) {
-        this.notifyCallbacks(content, this.notifiedWhileStopped);
       }
-      this.notifiedWhileStopped = undefined;
     } catch (error) {
       console.error('[ClipboardMonitor] Failed to check clipboard:', error);
     } finally {
@@ -355,16 +353,19 @@ export class ClipboardMonitor {
     return false;
   }
 
-  /**
-   * 通知所有回调（带防抖）
-   * 使用 native-timer 替代 JS setTimeout，确保 Android 后台也能可靠触发
-   */
-  private notifyCallbacks(
-    content: ClipboardContent,
-    alreadyNotified?: WeakSet<ClipboardChangeCallback>
-  ): void {
+  private publishChange(content: ClipboardContent): void {
+    this.lastContent = content;
+    this.notifiedForLastContent = new WeakSet();
+    this.notifyCallbacks(content);
+  }
+
+  /** 恢复订阅后仅补发本次读回且该订阅尚未收到的内容。 */
+  private notifyCallbacks(content: ClipboardContent): void {
     this.callbacks.forEach((callback) => {
-      if (alreadyNotified?.has(callback)) return;
+      if (this.notifiedForLastContent.has(callback)) {
+        return;
+      }
+      this.notifiedForLastContent.add(callback);
       try {
         callback(content);
       } catch (error) {
@@ -425,6 +426,7 @@ export class ClipboardMonitor {
   async setLastContent(content: ClipboardContent): Promise<void> {
     this.checkGeneration++; // 使正在进行的 checkClipboard 结果失效
     this.lastContent = content;
+    this.notifiedForLastContent = new WeakSet(this.callbacks);
   }
 
   /**
@@ -453,10 +455,8 @@ export class ClipboardMonitor {
     }
 
     if (written && this.hasContentChanged(written)) {
-      await this.setLastContent(written);
-      this.notifiedWhileStopped =
-        this.isMonitoring && !pausedInBackground ? undefined : new WeakSet(this.callbacks);
-      this.notifyCallbacks(written);
+      this.checkGeneration++;
+      this.publishChange(written);
     }
     if (!this.isMonitoring || this.readOncePerForeground) return;
     await this.startMonitoring();

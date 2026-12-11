@@ -17,13 +17,14 @@ import { configService } from '../ConfigService';
 import { DedupedOperation } from '../../utils/DedupedOperation';
 import { logStartupPoint, measureStartup } from '../StartupTiming';
 
-/** 远程剪贴板变化回调：仅在内容哈希变化时触发 */
+/** 远程剪贴板变化回调：每个订阅仅接收一次当前内容 */
 export type RemoteClipboardChangedCallback = (content: ClipboardContent) => void;
 
 class RemoteClipboardMonitor {
   private static _instance: RemoteClipboardMonitor | null = null;
 
   private callbacks = new Set<RemoteClipboardChangedCallback>();
+  private notifiedForLastContent = new WeakSet<RemoteClipboardChangedCallback>();
   private pollingTag: string | null = null;
   private _signalRConnected = false;
   private connectionVersion = 0;
@@ -87,10 +88,22 @@ class RemoteClipboardMonitor {
    */
   setLastContentHash(hash: string | null): void {
     this._lastContentHash = hash;
+    this.notifiedForLastContent = new WeakSet(this.callbacks);
   }
 
   private notifyCallbacks(content: ClipboardContent): void {
-    this.callbacks.forEach((cb) => cb(content));
+    const hash = content.profileHash || content.text;
+    if (hash !== this._lastContentHash) {
+      this._lastContentHash = hash;
+      this.notifiedForLastContent = new WeakSet();
+    }
+    this.callbacks.forEach((callback) => {
+      if (this.notifiedForLastContent.has(callback)) {
+        return;
+      }
+      this.notifiedForLastContent.add(callback);
+      callback(content);
+    });
   }
 
   /**
@@ -224,9 +237,6 @@ class RemoteClipboardMonitor {
         size: event.size,
       };
       const content: ClipboardContent = profileDtoToContent(profile);
-      const hash = content.profileHash || content.text;
-      if (hash === this._lastContentHash) return;
-      this._lastContentHash = hash;
       this.notifyCallbacks(content);
     } catch (e) {
       console.error('[RemoteClipboardMonitor] Failed to convert SignalR event:', e);
@@ -272,7 +282,7 @@ class RemoteClipboardMonitor {
 
   /**
    * 主动拉取最新远程剪贴板内容并返回。
-   * 仅在内容哈希变化时触发回调（与 refresh 行为一致），但无论是否变化都返回内容。
+   * 每个订阅仅接收一次当前内容回调（与 refresh 行为一致），但无论是否变化都返回内容。
    * @param signal 可选的取消信号
    * @returns 最新的远程剪贴板内容
    * @throws 无服务器连接或拉取失败时抛出异常
@@ -288,11 +298,7 @@ class RemoteClipboardMonitor {
       if (!profile) throw new Error('No clipboard data returned');
       const content: ClipboardContent = profileDtoToContent(profile);
       logStartupPoint('remote.firstContent', { type: content.type, hasData: content.hasData });
-      const hash = content.profileHash || content.text;
-      if (hash !== this._lastContentHash) {
-        this._lastContentHash = hash;
-        this.notifyCallbacks(content);
-      }
+      this.notifyCallbacks(content);
       clipboardSyncState.clearSyncError();
       return content;
     });

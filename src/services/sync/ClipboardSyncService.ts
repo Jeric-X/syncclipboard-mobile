@@ -102,24 +102,27 @@ class ClipboardSyncService {
     this._cleanups.push(() => remoteClipboardMonitor.removeBackgroundRunningChecker(checker));
   }
 
+  // 同一订阅跨启停保持身份，监听器才能区分已送达与空档内错过的内容。
+  private readonly onRemoteChange: RemoteClipboardChangedCallback = async (content) => {
+    try {
+      await getClipboardChangedHandler().processRemoteClipboardContent(content);
+    } catch (e) {
+      console.error('[ClipboardSyncService] Remote change callback error:', e);
+    }
+  };
+
+  private readonly onLocalChange: ClipboardChangeCallback = (content) => {
+    getClipboardChangedHandler().handleAutoUpload(content);
+  };
+
   private _subscribeToRemoteClipboard(): void {
-    const callback: RemoteClipboardChangedCallback = async (content) => {
-      try {
-        await getClipboardChangedHandler().processRemoteClipboardContent(content);
-      } catch (e) {
-        console.error('[ClipboardSyncService] Remote change callback error:', e);
-      }
-    };
-    remoteClipboardMonitor.addCallback(callback);
-    this._cleanups.push(() => remoteClipboardMonitor.removeCallback(callback));
+    remoteClipboardMonitor.addCallback(this.onRemoteChange);
+    this._cleanups.push(() => remoteClipboardMonitor.removeCallback(this.onRemoteChange));
   }
 
   private _subscribeToClipboardChanges(): void {
-    const callback: ClipboardChangeCallback = (content) => {
-      getClipboardChangedHandler().handleAutoUpload(content);
-    };
-    clipboardMonitor.addCallback(callback);
-    this._cleanups.push(() => clipboardMonitor.removeCallback(callback));
+    clipboardMonitor.addCallback(this.onLocalChange);
+    this._cleanups.push(() => clipboardMonitor.removeCallback(this.onLocalChange));
   }
 
   private _subscribeToHistoryChanges(): void {
