@@ -618,6 +618,9 @@ test('图片分类拖动真实分页容器，第二指加入时回到图片，�
   });
   act(() => grid.settleImagePage(1));
   expect(startOffset).toBe(510);
+  expect(onIndexChange).not.toHaveBeenCalled();
+  const finishPage = jest.mocked(withTiming).mock.lastCall![2]!;
+  act(() => finishPage(true));
   expect(onIndexChange).toHaveBeenCalledWith(2);
   onIndexChange.mockClear();
   act(() => pager.props.onScrollBeginDrag());

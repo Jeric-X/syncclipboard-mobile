@@ -138,10 +138,15 @@ export function HistoryCategoryPager({
   const navigationId = useRef(0);
   const [imageMoving, setImageMoving] = useState(false);
   const imageIndex = routes.findIndex((route) => route.key === 'Image');
-  const finishImageArrival = (id: number) => {
-    if (navigationId.current === id) {
-      setImageMoving(false);
+  const finishNavigation = (id: number, logical: number, target: number, leavingImage: boolean) => {
+    if (navigationId.current !== id) {
+      return;
     }
+    initialX.setValue(target);
+    if (leavingImage) {
+      onIndexChange(logical);
+    }
+    setImageMoving(false);
   };
   useAnimatedReaction(
     () => animatedX.value,
@@ -160,9 +165,10 @@ export function HistoryCategoryPager({
     const target = page * width;
     const adjacent = Math.abs(logical - index) <= 1;
     const imageArrival = logical === imageIndex;
+    const leavingImage = index === imageIndex && !imageArrival;
     const id = ++navigationId.current;
     nativeDrag.current = false;
-    setImageMoving(imageArrival);
+    setImageMoving(imageArrival || leavingImage);
     scheduleOnUI(() => {
       'worklet';
       cancelAnimation(animatedX);
@@ -171,9 +177,7 @@ export function HistoryCategoryPager({
       if (!adjacent || Math.abs(start - target) <= 1) {
         animatedX.value = -1;
         scrollTo(native, target, 0, false);
-        if (imageArrival) {
-          scheduleOnRN(finishImageArrival, id);
-        }
+        scheduleOnRN(finishNavigation, id, logical, target, leavingImage);
         return;
       }
       animatedX.value = start;
@@ -181,15 +185,15 @@ export function HistoryCategoryPager({
         if (finished) {
           scrollTo(native, target, 0, false);
           animatedX.value = -1;
-          if (imageArrival) {
-            scheduleOnRN(finishImageArrival, id);
-          }
+          scheduleOnRN(finishNavigation, id, logical, target, leavingImage);
         }
       });
     });
     if (logical !== index) {
       Keyboard.dismiss();
-      onIndexChange(logical);
+      if (!leavingImage) {
+        onIndexChange(logical);
+      }
     }
   };
   const finishPage = (offset: number) => {
