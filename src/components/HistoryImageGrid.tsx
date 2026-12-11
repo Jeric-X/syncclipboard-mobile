@@ -6,12 +6,18 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import {
+  Platform,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
   cancelAnimation,
-  scrollTo,
   setNativeProps,
   useAnimatedReaction,
   useAnimatedRef,
@@ -49,24 +55,7 @@ import { useImagePageGesture } from './HistoryCategoryPager';
 import { useHistoryGridTouch } from './useHistoryGridTouch';
 
 const AnimatedRefreshControl = Animated.createAnimatedComponent(RefreshControl);
-/** RN 将原生滚动视图作为刷新控件的子节点传入时，给它单独绑定手势。 */
-function GridRefreshControl({
-  scrollGesture,
-  children,
-  ...props
-}: Omit<React.ComponentProps<typeof AnimatedRefreshControl>, 'children'> & {
-  children?: React.ReactElement;
-  scrollGesture: ReturnType<typeof Gesture.Native>;
-}) {
-  return (
-    <AnimatedRefreshControl {...props}>
-      {children ? <GestureDetector gesture={scrollGesture}>{children}</GestureDetector> : undefined}
-    </AnimatedRefreshControl>
-  );
-}
-
 const SCALE_TOLERANCE = 0.015;
-const FOCUS_TOLERANCE = 2;
 
 export interface HistoryGridScrollRef {
   scrollToOffset: (options: { offset: number; animated?: boolean }) => void;
@@ -88,6 +77,7 @@ interface Props {
 }
 
 type GridAnchor = ReturnType<typeof gridPinchAnchor> & {
+  focusY: number;
   contentHeight: number;
   startDensity: number;
   startScale: number;
@@ -115,12 +105,15 @@ export function HistoryImageGrid({
   const pivot = useSharedValue(0);
   const corrections = useSharedValue<number[]>([]);
   const correctionWeight = useSharedValue(0);
-  const input = useSharedValue({ y: 0, logScale: 0 });
+  const targetLogScale = useSharedValue(0);
   const snapColumns = useSharedValue(initialColumns);
   const logScale = useSharedValue(0);
   const measuredHeight = useSharedValue(0);
   const handoff = useSharedValue<{ target: number; from: number } | null>(null);
   const scrollY = useSharedValue(0);
+  const alignedOffset = useSharedValue(0);
+  // 松手时与图片层的位置在同一次属性更新中提交。
+  const scrollProps = useAnimatedProps(() => ({ contentOffset: { x: 0, y: alignedOffset.value } }));
   const preloadLead = useSharedValue(height);
   const scrollComponent = useRef<ScrollView | null>(null);
   const scroll = useAnimatedRef<NonNullable<ReturnType<ScrollView['getNativeScrollRef']>>>();
@@ -136,8 +129,14 @@ export function HistoryImageGrid({
   );
   const count = data.length;
   const anchor = useSharedValue<GridAnchor | null>(null);
-  const focusY = useSharedValue(0);
-  const { columns: layers, active, composition, selectLayer } = useGridCrossfade(initialColumns);
+  const {
+    columns: layers,
+    active,
+    revision,
+    markReady,
+    composition,
+    selectLayer,
+  } = useGridCrossfade(initialColumns);
   const lastSavedColumns = useSharedValue(initialColumns);
   // 保持视口铺满，缩小时在刚露出下一列时开始计时过渡。
   useAnimatedReaction(
@@ -165,7 +164,7 @@ export function HistoryImageGrid({
     gridViewportOffset(
       layout.value,
       anchor.value,
-      focusY.value,
+      anchor.value?.focusY ?? 0,
       viewport.value.height,
       scrollY.value,
       count,
@@ -216,16 +215,15 @@ export function HistoryImageGrid({
     const grid = gridGeometry(viewport.value.width, columns, count);
     const height = viewport.value.height;
     const offset = anchor.value
-      ? anchoredOffset(grid, anchor.value, input.value.y, height, count)
+      ? anchoredOffset(grid, anchor.value, anchor.value.focusY, height, count)
       : viewportOffset.value;
     const target = Math.max(0, Math.min(grid.height - height, offset + delta));
     density.value = columns;
-    focusY.value = input.value.y;
     anchor.value = null;
     if (target <= Math.max(0, measuredHeight.value - height)) {
       handoff.value = null;
-      if (Math.abs(target - scrollY.value) > 1) {
-        scrollTo(scroll, 0, target, false);
+      if (target !== scrollY.value) {
+        alignedOffset.value = target;
         scrollY.value = target;
       }
     } else {
@@ -270,7 +268,7 @@ export function HistoryImageGrid({
       handoff.value = null;
       const offset = target + scrollY.value - pending.from;
       const destination = Math.max(0, Math.min(maxOffset, offset));
-      scrollTo(scroll, 0, destination, false);
+      alignedOffset.value = destination;
       scrollY.value = destination;
     }
   );
@@ -365,14 +363,14 @@ export function HistoryImageGrid({
       const hit = gridLayerPinchAnchor(previous, composition.value, x, focalY, count);
       handoff.value = null;
       cancelAnimation(density);
-      cancelAnimation(focusY);
       pivot.value = hit.index;
+      alignedOffset.value = scrollY.value;
       pinchActive.value = true;
-      focusY.value = focalY;
-      input.value = { y: focalY, logScale: 0 };
+      targetLogScale.value = 0;
       logScale.value = 0;
       const nextAnchor = {
         ...hit,
+        focusY: focalY,
         start: { ...hit.start, lower: layout.value.lower, progress: layout.value.progress },
         contentHeight: Math.max(measuredHeight.value, viewport.value.height),
         startDensity: density.value,
@@ -403,9 +401,12 @@ export function HistoryImageGrid({
         const now = performance.now();
         const elapsed = now - lastFrame;
         lastFrame = now;
-        const target = input.value;
-        focusY.value = smoothPinchSample(focusY.value, target.y, FOCUS_TOLERANCE, elapsed);
-        const next = smoothPinchSample(logScale.value, target.logScale, SCALE_TOLERANCE, elapsed);
+        const next = smoothPinchSample(
+          logScale.value,
+          targetLogScale.value,
+          SCALE_TOLERANCE,
+          elapsed
+        );
         logScale.value = next;
         density.value = Math.max(
           MIN_GRID_COLUMNS,
@@ -415,20 +416,16 @@ export function HistoryImageGrid({
       };
       requestAnimationFrame(followInput);
     },
-    movePinch: (focalY, distance) => {
+    movePinch: (distance) => {
       'worklet';
       if (!pinchActive.value || !anchor.value) {
         return;
       }
-      const previous = input.value;
-      input.value = {
-        y: trackOutsideBand(previous.y, focalY, FOCUS_TOLERANCE),
-        logScale: trackOutsideBand(
-          previous.logScale,
-          Math.log(distance / anchor.value.startScale),
-          SCALE_TOLERANCE
-        ),
-      };
+      targetLogScale.value = trackOutsideBand(
+        targetLogScale.value,
+        Math.log(distance / anchor.value.startScale),
+        SCALE_TOLERANCE
+      );
     },
     endPinch: () => {
       'worklet';
@@ -437,7 +434,7 @@ export function HistoryImageGrid({
       }
       pinchActive.value = false;
       const intended = anchor.value
-        ? anchor.value.startDensity / Math.exp(input.value.logScale)
+        ? anchor.value.startDensity / Math.exp(targetLogScale.value)
         : density.value;
       const columns = Math.max(MIN_GRID_COLUMNS, Math.min(MAX_GRID_COLUMNS, Math.round(intended)));
       snapColumns.value = columns;
@@ -446,7 +443,6 @@ export function HistoryImageGrid({
         scheduleOnRN(onColumnsChange, columns);
       }
       const timing = { duration: 200, easing: Easing.out(Easing.cubic) };
-      focusY.value = withTiming(input.value.y, timing);
       density.value = withTiming(columns, timing, (finished) => {
         if (finished) {
           settleAndScroll(0);
@@ -498,6 +494,71 @@ export function HistoryImageGrid({
     });
 
   useImagePageGesture(Gesture.Simultaneous(touch, Gesture.Exclusive(hold, tap)));
+  const refreshControl = onRefresh ? (
+    <AnimatedRefreshControl
+      animatedProps={refreshProps}
+      refreshing={refreshing}
+      onRefresh={() => {
+        if (!owned.value) {
+          onRefresh();
+        }
+      }}
+    />
+  ) : undefined;
+  // Android 的刷新控件包在外层，让位置属性和滚动事件都绑定到真正的 ScrollView。
+  const scrollView = (
+    <Animated.ScrollView
+      pinchGestureEnabled={false}
+      ref={attachScroll}
+      animatedProps={scrollProps}
+      onScroll={onScroll}
+      onContentSizeChange={(_, height) => {
+        measuredHeight.value = height;
+      }}
+      scrollEventThrottle={16}
+      refreshControl={Platform.OS === 'android' ? undefined : refreshControl}
+    >
+      {count === 0 ? (
+        <ListEmptyComponent />
+      ) : (
+        <Animated.View style={contentStyle}>
+          <View
+            pointerEvents="none"
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={StyleSheet.absoluteFill}
+          >
+            {layers.map((columns) => (
+              <HistoryGridLayer
+                key={columns}
+                columns={columns}
+                composition={composition}
+                revision={columns === active && layers.length > 1 ? revision : undefined}
+                markReady={markReady}
+                preloadEnabled={columns === active}
+                data={data}
+                renderItem={renderItem}
+                viewport={layerViewport}
+                viewWindow={viewWindow}
+                width={width}
+              />
+            ))}
+          </View>
+          <View style={StyleSheet.absoluteFill} pointerEvents="none">
+            {data.slice(range.hitStart, range.hitEnd).map((item, offset) => (
+              <GridCell
+                key={item.profileHash}
+                index={range.hitStart + offset}
+                layout={hitLayout}
+                item={item}
+                renderItem={renderItem}
+              />
+            ))}
+          </View>
+        </Animated.View>
+      )}
+    </Animated.ScrollView>
+  );
   return (
     <View
       style={styles.viewport}
@@ -509,72 +570,19 @@ export function HistoryImageGrid({
       }}
     >
       <GestureDetector gesture={native}>
-        <Animated.ScrollView
-          pinchGestureEnabled={false}
-          ref={attachScroll}
-          onScroll={onScroll}
-          onContentSizeChange={(_, height) => {
-            measuredHeight.value = height;
-          }}
-          scrollEventThrottle={16}
-          refreshControl={
-            onRefresh ? (
-              <GridRefreshControl
-                scrollGesture={innerScroll}
-                animatedProps={refreshProps}
-                refreshing={refreshing}
-                onRefresh={() => {
-                  if (!owned.value) {
-                    onRefresh();
-                  }
-                }}
-              />
-            ) : undefined
-          }
-        >
-          {count === 0 ? (
-            <ListEmptyComponent />
-          ) : (
-            <Animated.View style={contentStyle}>
-              <View
-                pointerEvents="none"
-                accessibilityElementsHidden
-                importantForAccessibility="no-hide-descendants"
-                style={StyleSheet.absoluteFill}
-              >
-                {layers.map((columns) => (
-                  <HistoryGridLayer
-                    key={columns}
-                    columns={columns}
-                    composition={composition}
-                    preloadEnabled={columns === active}
-                    data={data}
-                    renderItem={renderItem}
-                    viewport={layerViewport}
-                    viewWindow={viewWindow}
-                    width={width}
-                  />
-                ))}
-              </View>
-              <View style={StyleSheet.absoluteFill} pointerEvents="none">
-                {data.slice(range.hitStart, range.hitEnd).map((item, offset) => (
-                  <GridCell
-                    key={item.profileHash}
-                    index={range.hitStart + offset}
-                    layout={hitLayout}
-                    item={item}
-                    renderItem={renderItem}
-                  />
-                ))}
-              </View>
-            </Animated.View>
-          )}
-        </Animated.ScrollView>
+        {Platform.OS === 'android' && refreshControl
+          ? React.cloneElement(
+              refreshControl,
+              { style: styles.scroll },
+              <GestureDetector gesture={innerScroll}>{scrollView}</GestureDetector>
+            )
+          : scrollView}
       </GestureDetector>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  scroll: { flex: 1 },
   viewport: { flex: 1, overflow: 'hidden' },
 });

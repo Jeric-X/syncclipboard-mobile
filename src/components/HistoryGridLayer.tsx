@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useLayoutEffect, useState } from 'react';
+import React, { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet } from 'react-native';
 import Animated, {
   useSharedValue,
@@ -18,7 +18,7 @@ import {
   type GridHitLayout,
 } from './historyGridMotion';
 import { useTheme } from '@/hooks/useTheme';
-import { HistoryThumbnailFrame } from './HistoryImageTile';
+import { GridThumbnailDisplay, HistoryThumbnailFrame } from './HistoryImageTile';
 
 export type GridRenderer = (info: {
   item: HistoryItem;
@@ -172,7 +172,7 @@ export function gridLayerPinchAnchor(
   return gridPinchAnchor(grid, 0, origin, x, y, count);
 }
 
-/** 新目标立即从当前混合画面开始计时；完成后仅保留最终图层的原生图片。 */
+/** 目标视口的缩略图就绪后，从当前混合画面开始淡化；完成后仅保留最终图层的原生图片。 */
 export function useGridCrossfade(initial: number) {
   const [layers, setLayers] = useState<LayerStack>({
     columns: [initial],
@@ -199,9 +199,15 @@ export function useGridCrossfade(initial: number) {
       current.revision === revision ? { ...current, columns: [current.active] } : current
     );
   }, []);
+  const [readyRevision, setReadyRevision] = useState(0);
+  const markReady = useCallback((revision: number) => {
+    setReadyRevision((previous) => Math.max(previous, revision));
+  }, []);
   useLayoutEffect(() => {
-    request.value = layers;
-  }, [layers, request]);
+    if (layers.columns.length === 1 || readyRevision === layers.revision) {
+      request.value = layers;
+    }
+  }, [layers, readyRevision, request]);
   useAnimatedReaction(
     () => request.value,
     (next) => {
@@ -229,7 +235,7 @@ export function useGridCrossfade(initial: number) {
       });
     }
   );
-  return { columns: layers.columns, active: layers.active, composition, selectLayer };
+  return { ...layers, composition, selectLayer, markReady };
 }
 
 const renderInCell = (image: React.ReactNode) => image;
@@ -239,6 +245,8 @@ export function HistoryGridLayer({
   columns,
   composition,
   preloadEnabled,
+  revision,
+  markReady,
   data,
   renderItem,
   viewport,
@@ -248,6 +256,8 @@ export function HistoryGridLayer({
   columns: number;
   composition: DerivedValue<ReturnType<typeof gridBlendAt>>;
   preloadEnabled: boolean;
+  revision?: number;
+  markReady: (revision: number) => void;
   data: readonly HistoryItem[];
   renderItem: GridRenderer;
   viewport: DerivedValue<GridLayerViewport>;
@@ -273,6 +283,8 @@ export function HistoryGridLayer({
     return {
       start,
       end,
+      visibleStart: Math.max(0, Math.min(count, Math.floor(top / size) * columns)),
+      visibleEnd: Math.max(0, Math.min(count, Math.ceil((top + height) / size) * columns)),
       preload: { start: Math.min(start, preload.start), end: Math.max(end, preload.end) },
     };
   });
@@ -282,6 +294,8 @@ export function HistoryGridLayer({
     () => window.value,
     (next, previous) => {
       if (
+        next.visibleStart !== previous?.visibleStart ||
+        next.visibleEnd !== previous?.visibleEnd ||
         next.start !== previous?.start ||
         next.end !== previous?.end ||
         next.preload.start !== previous?.preload.start ||
@@ -291,6 +305,38 @@ export function HistoryGridLayer({
       }
     }
   );
+  const displayed = useRef(new Map<string, string>());
+  const checkReady = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    if (revision === undefined) {
+      return;
+    }
+    checkReady.current = () => {
+      const { visibleStart, visibleEnd } = window.value;
+      for (let i = visibleStart; i < visibleEnd; i++) {
+        const item = data[i];
+        if (item?.fileUri && displayed.current.get(item.profileHash) !== item.fileUri) {
+          return;
+        }
+      }
+      checkReady.current = null;
+      markReady(revision);
+    };
+    checkReady.current();
+    return () => {
+      checkReady.current = null;
+    };
+  }, [data, markReady, revision, requested, window]);
+  const report = useCallback((hash: string, uri: string, ready: boolean) => {
+    if (ready) {
+      displayed.current.set(hash, uri);
+      checkReady.current?.();
+    } else if (displayed.current.get(hash) === uri) {
+      displayed.current.delete(hash);
+    }
+  }, []);
+  const layerFade = revision !== undefined;
+  const display = useMemo(() => ({ report, layerFade }), [report, layerFade]);
   // 先挂载可见图片，按帧补齐屏外缓冲。来回缩放仍在缓冲内的图片保留原生视图。
   const start = Math.max(requested.preload.start, Math.min(requested.start, prepared.start));
   const end = Math.min(requested.preload.end, Math.max(requested.end, prepared.end));
@@ -335,18 +381,20 @@ export function HistoryGridLayer({
       <Animated.View
         style={[styles.imagePlane, { height: Math.ceil(count / columns) * cellSize }, transform]}
       >
-        <HistoryThumbnailFrame.Provider value={renderInCell}>
-          {data.slice(start, end).map((item, i) => (
-            <GridCell
-              key={item.profileHash}
-              layout={cellLayout}
-              index={start + i}
-              item={item}
-              renderItem={renderItem}
-              visual
-            />
-          ))}
-        </HistoryThumbnailFrame.Provider>
+        <GridThumbnailDisplay.Provider value={display}>
+          <HistoryThumbnailFrame.Provider value={renderInCell}>
+            {data.slice(start, end).map((item, i) => (
+              <GridCell
+                key={item.profileHash}
+                layout={cellLayout}
+                index={start + i}
+                item={item}
+                renderItem={renderItem}
+                visual
+              />
+            ))}
+          </HistoryThumbnailFrame.Provider>
+        </GridThumbnailDisplay.Provider>
       </Animated.View>
     </Animated.View>
   );

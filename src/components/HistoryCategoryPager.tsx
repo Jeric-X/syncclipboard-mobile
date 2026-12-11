@@ -134,6 +134,7 @@ export function HistoryCategoryPager({
   const nativeDrag = useRef(false);
   const actualX = useScrollOffset(native);
   const animatedX = useSharedValue(-1);
+  const imageDragX = useSharedValue<number | null>(null);
   const navigationId = useRef(0);
   const [imageMoving, setImageMoving] = useState(false);
   const imageIndex = routes.findIndex((route) => route.key === 'Image');
@@ -165,7 +166,8 @@ export function HistoryCategoryPager({
     scheduleOnUI(() => {
       'worklet';
       cancelAnimation(animatedX);
-      const start = actualX.value;
+      const start = imageDragX.value ?? actualX.value;
+      imageDragX.value = null;
       if (!adjacent || Math.abs(start - target) <= 1) {
         animatedX.value = -1;
         scrollTo(native, target, 0, false);
@@ -207,6 +209,7 @@ export function HistoryCategoryPager({
     if (manualImageSwipe) {
       const drag = Math.max(-width, Math.min(width, distance));
       const offset = Math.max(0, Math.min(width * last, imagePage * width - drag));
+      imageDragX.value = distance === 0 ? null : offset;
       scrollTo(native, offset, 0, false);
     }
   };
@@ -240,6 +243,7 @@ export function HistoryCategoryPager({
           onContentSizeChange={(nextWidth) => {
             if (nextWidth !== contentWidth.current) {
               contentWidth.current = nextWidth;
+              imageDragX.value = null;
               navigationId.current++;
               cancelAnimation(animatedX);
               animatedX.value = -1;

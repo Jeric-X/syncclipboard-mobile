@@ -36,7 +36,7 @@ export function gridTouchSample(all: Point[], lifted: Point[] = []): Sample {
 
 interface Actions {
   beginPinch: (x: number, y: number, distance: number) => void;
-  movePinch: (y: number, distance: number) => void;
+  movePinch: (distance: number) => void;
   endPinch: () => void;
   scrollBy: (dy: number) => void;
   onSwipeDrag: (distance: number) => void;
@@ -88,7 +88,7 @@ export function useHistoryGridTouch({
         start.value = next;
         beginPinch(next.x, next.y, next.distance);
       } else {
-        movePinch(next.y, next.distance);
+        movePinch(next.distance);
       }
       return;
     }
