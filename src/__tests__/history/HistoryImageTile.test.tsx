@@ -1,14 +1,29 @@
 import React from 'react';
 // @ts-expect-error react-test-renderer 未提供类型声明
 import TestRenderer, { act } from 'react-test-renderer';
-import { Image } from 'react-native';
+import { Image, StyleSheet } from 'react-native';
+import type { GestureTouchEvent } from 'react-native-gesture-handler';
+import { useAnimatedReaction, withTiming } from 'react-native-reanimated';
 import { Image as ExpoImage } from 'expo-image';
-import { GridCell, GridThumbnailFrame } from '@/components/HistoryImageGrid';
+import {
+  GridCell,
+  HistoryGridLayer,
+  gridBlendAt,
+  gridCellAtPoint,
+  useGridCrossfade,
+} from '@/components/HistoryGridLayer';
 import { HistoryImage, HistoryThumbnailFrame } from '@/components/HistoryImageTile';
+import { gridTouchSample, useHistoryGridTouch } from '@/components/useHistoryGridTouch';
 import type { HistoryItem } from '@/types/clipboard';
 
-jest.mock('react-native-worklets', () => ({}));
-jest.mock('react-native-gesture-handler', () => ({}));
+jest.mock('react-native-worklets', () => ({
+  scheduleOnRN: (callback: (...args: unknown[]) => void, ...args: unknown[]) => callback(...args),
+}));
+jest.mock('react-native-gesture-handler', () => ({
+  Gesture: jest.requireActual(
+    'react-native-gesture-handler/lib/commonjs/handlers/gestures/gestureObjects'
+  ).GestureObjects,
+}));
 jest.mock('@/hooks/useHistoryDisplaySettings', () => ({
   MIN_GRID_COLUMNS: 1,
   MAX_GRID_COLUMNS: 6,
@@ -18,8 +33,13 @@ jest.mock('react-native-reanimated', () => ({
   default: { View: 'AnimatedThumbnail' },
   useSharedValue: (initial: number) =>
     jest.requireActual('react').useRef({ value: initial }).current,
+  ReduceMotion: { Never: 'never' },
+  cancelAnimation: jest.fn(),
+  withTiming: jest.fn((value: number) => value),
+  withDelay: (_delay: number, value: number) => value,
+  useDerivedValue: (read: () => unknown) => ({ value: read() }),
   useAnimatedStyle: (read: () => unknown) => read(),
-  useAnimatedReaction: (read: () => number, apply: (value: number) => void) => apply(read()),
+  useAnimatedReaction: jest.fn(),
 }));
 
 jest.mock('expo-file-system', () => ({}));
@@ -27,7 +47,11 @@ jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Icon' }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } }) }));
 
-const item = { fileUri: 'file:///history/item', dataName: 'motion.GIF' } as HistoryItem;
+const item = {
+  profileHash: 'test-item',
+  fileUri: 'file:///history/item',
+  dataName: 'motion.GIF',
+} as HistoryItem;
 
 test.each(['motion.GIF', 'image.png', undefined])(
   '缩略图 %s 在网格中使用稳定的绘制区域，预览仍使用原图',
@@ -48,6 +72,7 @@ test.each(['motion.GIF', 'image.png', undefined])(
       source: { uri: item.fileUri },
       autoplay: true,
       cachePolicy: 'memory',
+      transition: 160,
       enforceEarlyResizing: true,
       contentFit: 'cover',
     });
@@ -59,50 +84,21 @@ test.each(['motion.GIF', 'image.png', undefined])(
   }
 );
 
-test('捏合期间保持原有图片的解码尺寸，新挂载的图片从当前格宽开始解码', () => {
-  const live = { value: 300 };
-  const settled = { value: 300 };
-  const frame = (key: string) => (
-    <GridThumbnailFrame key={key} liveSide={live} settledSide={settled}>
-      {null}
-    </GridThumbnailFrame>
-  );
-  let view: ReturnType<typeof TestRenderer.create>;
-  act(() => {
-    view = TestRenderer.create(frame('first'));
-  });
-  const style = () => view.root.findByType('AnimatedThumbnail').props.style;
-  expect(style()).toEqual({ width: 300, height: 300, transform: [{ scale: 1 }] });
-  settled.value = 0;
-  for (const size of [150, 60]) {
-    live.value = size;
-    act(() => view.update(frame('first')));
-    expect(style()).toEqual({ width: 300, height: 300, transform: [{ scale: size / 300 }] });
-  }
-  act(() => view.update(frame('next')));
-  expect(style()).toEqual({ width: 60, height: 60, transform: [{ scale: 1 }] });
-  live.value = settled.value = 80;
-  act(() => view.update(frame('next')));
-  expect(style()).toEqual({ width: 80, height: 80, transform: [{ scale: 1 }] });
-  act(() => view.unmount());
-});
-
 test('滚动窗口移动时只渲染新进入窗口的图片', () => {
   const records = ['first', 'second', 'third'].map((profileHash) => ({ ...item, profileHash }));
   const renderItem = jest.fn(() => null);
   const layout = {
     value: {
-      grid: { lower: 3, upper: 3, size: 100, progress: 0 },
-      origins: { lower: { x: 0, y: 0 }, upper: { x: 0, y: 0 } },
-      baseColumns: 3,
-      pivot: 0,
-      count: 3,
+      size: 100,
+      columns: 3,
+      shiftY: 0,
     },
   } as React.ComponentProps<typeof GridCell>['layout'];
   const window = (start: number) => (
     <>
       {records.slice(start, start + 2).map((record, i) => (
         <GridCell
+          visual
           key={record.profileHash}
           layout={layout}
           index={start + i}
@@ -120,4 +116,155 @@ test('滚动窗口移动时只渲染新进入窗口的图片', () => {
   act(() => view.update(window(1)));
   expect(renderItem.mock.calls).toEqual([[{ item: records[2], transitionOnly: true }]]);
   act(() => view.unmount());
+});
+
+test('第一指已经移动仍可加入第二指，第三指松开继续缩放，最后一指重新起算拖动', () => {
+  const first = { id: 2, x: 20, y: 30 };
+  const moved = { ...first, y: 80 };
+  const second = { id: 7, x: 100, y: 80 };
+  const third = { id: 9, x: 120, y: 80 };
+  expect(gridTouchSample([moved])).toMatchObject({ kind: 'single', x: 20, y: 80 });
+  expect(gridTouchSample([second, moved])).toMatchObject({ kind: 'pinch', distance: 80 });
+  expect(gridTouchSample([moved, second, third], [second])).toMatchObject({
+    kind: 'pinch',
+    distance: 100,
+  });
+  expect(gridTouchSample([moved, third], [moved])).toMatchObject({ kind: 'single', x: 120, y: 80 });
+  expect(gridTouchSample([third], [third])).toEqual({ kind: 'idle' });
+});
+
+test('首次横拖可以中途改为缩放，第三指抬起后仍屏蔽分类，剩余一指可继续纵拖', () => {
+  const actions = {
+    beginPinch: jest.fn(),
+    movePinch: jest.fn(),
+    endPinch: jest.fn(),
+    onSwipe: jest.fn(),
+    scrollBy: jest.fn(),
+    remainingHold: jest.fn(),
+    armRemainingHold: jest.fn(),
+  };
+  let controller!: ReturnType<typeof useHistoryGridTouch>;
+  function Harness() {
+    controller = useHistoryGridTouch(actions);
+    return null;
+  }
+  let view: ReturnType<typeof TestRenderer.create>;
+  act(() => {
+    view = TestRenderer.create(<Harness />);
+  });
+  const { handlers } = controller.touch;
+  const manager = {
+    activate: jest.fn(),
+    begin: jest.fn(),
+    end: jest.fn(),
+    fail: jest.fn(),
+    handlerTag: 1,
+  };
+  const point = (id: number, x: number, y = 80) => ({ id, x, y, absoluteX: x, absoluteY: y });
+  type Point = ReturnType<typeof point>;
+  const event = (allTouches: Point[], changedTouches: Point[] = []) =>
+    ({
+      allTouches,
+      changedTouches,
+      numberOfTouches: allTouches.length - changedTouches.length,
+    }) as GestureTouchEvent;
+  const a = point(0, 95),
+    b = point(1, 170),
+    c = point(2, 200);
+  handlers.onTouchesDown!(event([point(0, 10)]), manager);
+  handlers.onTouchesMove!(event([a]), manager);
+  handlers.onTouchesDown!(event([a, b]), manager);
+  handlers.onTouchesDown!(event([a, b, c]), manager);
+  handlers.onTouchesUp!(event([a, b, c], [c]), manager);
+  handlers.onTouchesMove!(event([a, point(1, 140)]), manager);
+  expect(manager.activate).toHaveBeenCalledTimes(1);
+  expect(actions.movePinch).toHaveBeenLastCalledWith(80, 45);
+  expect(actions.endPinch).not.toHaveBeenCalled();
+  expect(actions.scrollBy).not.toHaveBeenCalled();
+  handlers.onTouchesUp!(event([a, b], [b]), manager);
+  expect(actions.endPinch).toHaveBeenCalledTimes(1);
+  handlers.onTouchesMove!(event([point(0, 95, 48)]), manager);
+  expect(actions.scrollBy).toHaveBeenCalledWith(32);
+  handlers.onTouchesUp!(event([a], [a]), manager);
+  expect(actions.onSwipe).not.toHaveBeenCalled();
+  expect(controller.owned.value).toBe(false);
+  handlers.onTouchesDown!(event([point(0, 10)]), manager);
+  handlers.onTouchesMove!(event([point(0, 48)]), manager);
+  const release = point(0, 55);
+  handlers.onTouchesUp!(event([release], [release]), manager);
+  expect(actions.onSwipe).toHaveBeenCalledWith(-1);
+  actions.onSwipe.mockClear();
+  handlers.onTouchesDown!(event([a]), manager);
+  controller.consumeHold();
+  handlers.onTouchesMove!(event([point(0, 170)]), manager);
+  handlers.onTouchesUp!(event([point(0, 170)], [point(0, 170)]), manager);
+  expect(actions.onSwipe).not.toHaveBeenCalled();
+  act(() => view.unmount());
+});
+
+test('调整格宽和松手时保持原生图片的解码尺寸，只缩放整层', () => {
+  const viewport = {
+    value: { width: 300, size: 100, pivot: 0, pivotY: 0, corrections: [], remaining: 0 },
+  };
+  const viewWindow = { value: { offset: 0, height: 300, lead: 0 } };
+  const props = {
+    columns: 3,
+    composition: { value: { alpha: [0, 0, 1, 0.5], dominant: 3 } },
+    data: [item],
+    renderItem: () => null,
+    viewport,
+    viewWindow,
+    width: 300,
+  } as unknown as React.ComponentProps<typeof HistoryGridLayer>;
+  let view: ReturnType<typeof TestRenderer.create>;
+  act(() => {
+    view = TestRenderer.create(<HistoryGridLayer {...props} />);
+  });
+  const plane = view.root.findAllByType('AnimatedThumbnail')[1];
+  const cell = view.root.findAllByType('AnimatedThumbnail')[2];
+  viewport.value.size = 90;
+  act(() => view.update(<HistoryGridLayer {...props} />));
+  expect(view.root.findAllByType('AnimatedThumbnail')[2]).toBe(cell);
+  expect(StyleSheet.flatten(cell.props.style)).toMatchObject({ width: 100, height: 100 });
+  expect(StyleSheet.flatten(plane.props.style).transform).toEqual([
+    { translateY: 75 },
+    { scale: 0.9 },
+  ]);
+  act(() => view.unmount());
+});
+
+test('中途换目标保留底图；按合成后的可见比例决定命中，并在 400 毫秒内过渡', () => {
+  expect(gridBlendAt({ columns: [3, 4, 6], from: [1, 0.6, 0], to: [1, 0.6, 1] }, 0).dominant).toBe(
+    4
+  );
+  const halfway = gridBlendAt({ columns: [3, 4, 6], from: [1, 0.6, 0], to: [1, 0.6, 1] }, 0.5);
+  expect(halfway.alpha[3]).toBe(1);
+  expect(halfway.dominant).toBe(6);
+  let result!: ReturnType<typeof useGridCrossfade>;
+  function Harness() {
+    result = useGridCrossfade(3);
+    return null;
+  }
+  let view: ReturnType<typeof TestRenderer.create>;
+  act(() => {
+    view = TestRenderer.create(<Harness />);
+  });
+  act(() => result.selectLayer(4));
+  act(() => result.selectLayer(6));
+  expect(result.columns).toEqual([3, 4, 6]);
+  const [read, apply] = jest.mocked(useAnimatedReaction).mock.lastCall!;
+  act(() => apply(read(), null));
+  expect(withTiming).toHaveBeenLastCalledWith(1, { duration: 400 }, expect.any(Function));
+  act(() => view.unmount());
+});
+
+test('次要图层露在右侧的图片仍能点中', () => {
+  const viewport = { width: 360, size: 90, pivot: 0, pivotY: 0, corrections: [], remaining: 0 };
+  const layers = gridBlendAt({ columns: [3, 4], from: [1, 0], to: [1, 1] }, 0.2);
+  expect(gridCellAtPoint(viewport, layers, 300, 30, 20)).toEqual({ columns: 4, index: 3 });
+  const tied = gridBlendAt({ columns: [3, 4], from: [1, 0], to: [1, 1] }, 0.5);
+  expect(gridCellAtPoint(viewport, tied, 30, 120, 20)).toEqual({ columns: 4, index: 4 });
+  const scaled = { ...viewport, size: 135 };
+  expect(gridCellAtPoint(scaled, layers, 2.1, 30, 20).index).toBe(-1);
+  expect(gridCellAtPoint(viewport, layers, 30, 120, 20)).toEqual({ columns: 3, index: 3 });
 });

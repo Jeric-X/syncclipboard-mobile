@@ -55,6 +55,7 @@ export function HistoryImage({
           source={{ uri: item.fileUri }}
           contentFit="cover"
           cachePolicy="memory"
+          transition={160}
           enforceEarlyResizing
           autoplay
           onError={handleError}

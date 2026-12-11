@@ -16,6 +16,7 @@ import {
   Easing,
   ActivityIndicator,
   AccessibilityInfo,
+  I18nManager,
   Platform,
   useWindowDimensions,
   BackHandler,
@@ -109,6 +110,23 @@ export function HistoryScreen() {
 
   const [searchText, setSearchText] = useState('');
   const [tabIndex, setTabIndex] = useState(0);
+  const [screenReaderEnabled, setScreenReaderEnabled] = useState(false);
+  useEffect(() => {
+    let useInitial = true;
+    const subscription = AccessibilityInfo.addEventListener('screenReaderChanged', (enabled) => {
+      useInitial = false;
+      setScreenReaderEnabled(enabled);
+    });
+    void AccessibilityInfo.isScreenReaderEnabled().then((enabled) => {
+      if (useInitial) {
+        setScreenReaderEnabled(enabled);
+      }
+    });
+    return () => {
+      useInitial = false;
+      subscription.remove();
+    };
+  }, []);
   const [isMultiSelectMode, setIsMultiSelectMode] = useState(false);
   const [sortField, setSortField] = useState<'timestamp' | 'lastAccessed'>('timestamp');
   const { message, showMessage, clearMessage } = useMessageStore();
@@ -900,7 +918,7 @@ export function HistoryScreen() {
     source: PreviewSource | null;
   } | null>(null);
   const openGallery = useCallback(
-    (item: HistoryItem) => {
+    (item: HistoryItem, animateFromTile = true) => {
       const category = tabRoutes[tabIndex].key;
       const ids = filteredItemsByTab[category]
         .filter((image) => image.type === 'Image')
@@ -909,7 +927,7 @@ export function HistoryScreen() {
         session: ++gallerySession.current,
         ids,
         initialHash: item.profileHash,
-        source: measurePreview(item.profileHash),
+        source: animateFromTile ? measurePreview(item.profileHash) : null,
       });
     },
     [filteredItemsByTab, tabIndex, tabRoutes, measurePreview]
@@ -1108,6 +1126,18 @@ export function HistoryScreen() {
               onLongPressItem={handleItemLongPress}
               initialColumns={imageGridColumns}
               onColumnsChange={setImageGridColumns}
+              onSwipe={(direction) => {
+                if (screenReaderEnabled) {
+                  return;
+                }
+                const step = I18nManager.isRTL ? -direction : direction;
+                setTabIndex((index) => {
+                  if (tabRoutes[index]?.key !== 'Image') {
+                    return index;
+                  }
+                  return Math.max(0, Math.min(tabRoutes.length - 1, index + step));
+                });
+              }}
               {...sharedProps}
               activeListRef={activeListRef}
               renderItem={renderTabItem}
@@ -1136,6 +1166,7 @@ export function HistoryScreen() {
       handleItemLongPress,
       imageGridColumns,
       setImageGridColumns,
+      screenReaderEnabled,
       loadingDisplaySettings,
       filteredItemsByTab,
       tabRoutes,
@@ -1376,6 +1407,9 @@ export function HistoryScreen() {
       <TabView
         navigationState={{ index: tabIndex, routes: tabRoutes }}
         renderScene={renderScene}
+        swipeEnabled={
+          screenReaderEnabled || loadingDisplaySettings || tabRoutes[tabIndex]?.key !== 'Image'
+        }
         onIndexChange={setTabIndex}
         initialLayout={{ width: layout.width }}
         renderTabBar={renderTabBar}
