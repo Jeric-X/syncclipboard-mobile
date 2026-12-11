@@ -43,10 +43,7 @@ export class ClipboardMonitor {
   private isChecking: boolean = false;
   private recheckAfterReconnect = false;
   private checkGeneration: number = 0;
-  private contentVersion = 0;
-  private sessionSubscribers = new WeakSet<ClipboardChangeCallback>();
-  private readonly deliveredVersion = new WeakMap<ClipboardChangeCallback, number>();
-  private lastChangeWasStoppedWrite = false;
+  private notifiedWhileStopped?: WeakSet<ClipboardChangeCallback>;
 
   constructor(clipboardManager: LocalClipboard, options?: ClipboardMonitorOptions) {
     this.clipboardManager = clipboardManager;
@@ -84,8 +81,6 @@ export class ClipboardMonitor {
       return;
     }
 
-    // 完整启动重建订阅基线，已送达的主动写入仍按内容版本去重。
-    this.sessionSubscribers = new WeakSet(this.callbacks);
     this.isMonitoring = true;
     if (!this.readOncePerForeground) {
       await this.startMonitoring();
@@ -118,7 +113,6 @@ export class ClipboardMonitor {
     }
 
     this.isMonitoring = false;
-    this.sessionSubscribers = new WeakSet();
 
     // 停止轮询
     await this.stopMonitoring();
@@ -139,11 +133,6 @@ export class ClipboardMonitor {
    * 添加剪贴板变化回调
    */
   addCallback(callback: ClipboardChangeCallback): void {
-    // 首次订阅从已有基线开始；停监期间的主动写入仍需交给新订阅。
-    if (!this.sessionSubscribers.has(callback) && !this.lastChangeWasStoppedWrite) {
-      this.deliveredVersion.set(callback, this.contentVersion);
-    }
-    this.sessionSubscribers.add(callback);
     this.callbacks.add(callback);
   }
 
@@ -318,12 +307,13 @@ export class ClipboardMonitor {
 
       // 检查内容是否发生变化
       if (this.hasContentChanged(content)) {
-        this.lastChangeWasStoppedWrite = false;
         logStartupPoint('local.firstContent', { type: content.type, hasData: content.hasData });
-        this.publishChange(content);
-      } else {
+        this.lastContent = content;
         this.notifyCallbacks(content);
+      } else if (this.notifiedWhileStopped) {
+        this.notifyCallbacks(content, this.notifiedWhileStopped);
       }
+      this.notifiedWhileStopped = undefined;
     } catch (error) {
       console.error('[ClipboardMonitor] Failed to check clipboard:', error);
     } finally {
@@ -365,19 +355,16 @@ export class ClipboardMonitor {
     return false;
   }
 
-  private publishChange(content: ClipboardContent): void {
-    this.lastContent = content;
-    this.contentVersion++;
-    this.notifyCallbacks(content);
-  }
-
-  /** 恢复订阅后仅补发本次读回且该订阅尚未收到的内容。 */
-  private notifyCallbacks(content: ClipboardContent): void {
+  /**
+   * 通知所有回调（带防抖）
+   * 使用 native-timer 替代 JS setTimeout，确保 Android 后台也能可靠触发
+   */
+  private notifyCallbacks(
+    content: ClipboardContent,
+    alreadyNotified?: WeakSet<ClipboardChangeCallback>
+  ): void {
     this.callbacks.forEach((callback) => {
-      if (this.deliveredVersion.get(callback) === this.contentVersion) {
-        return;
-      }
-      this.deliveredVersion.set(callback, this.contentVersion);
+      if (alreadyNotified?.has(callback)) return;
       try {
         callback(content);
       } catch (error) {
@@ -438,9 +425,6 @@ export class ClipboardMonitor {
   async setLastContent(content: ClipboardContent): Promise<void> {
     this.checkGeneration++; // 使正在进行的 checkClipboard 结果失效
     this.lastContent = content;
-    this.lastChangeWasStoppedWrite = false;
-    this.contentVersion++;
-    this.callbacks.forEach((callback) => this.deliveredVersion.set(callback, this.contentVersion));
   }
 
   /**
@@ -469,9 +453,10 @@ export class ClipboardMonitor {
     }
 
     if (written && this.hasContentChanged(written)) {
-      this.checkGeneration++;
-      this.lastChangeWasStoppedWrite = !this.isMonitoring || pausedInBackground;
-      this.publishChange(written);
+      await this.setLastContent(written);
+      this.notifiedWhileStopped =
+        this.isMonitoring && !pausedInBackground ? undefined : new WeakSet(this.callbacks);
+      this.notifyCallbacks(written);
     }
     if (!this.isMonitoring || this.readOncePerForeground) return;
     await this.startMonitoring();
