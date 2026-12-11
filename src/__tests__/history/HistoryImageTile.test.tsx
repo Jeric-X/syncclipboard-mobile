@@ -5,6 +5,7 @@ import { Animated, Image, Platform, RefreshControl, StyleSheet, View } from 'rea
 import type { GestureTouchEvent } from 'react-native-gesture-handler';
 import { scrollTo, useAnimatedReaction, withTiming } from 'react-native-reanimated';
 import { Image as ExpoImage } from 'expo-image';
+import * as worklets from 'react-native-worklets';
 import {
   GridCell,
   HistoryGridLayer,
@@ -26,7 +27,7 @@ jest.mock('@/components/useHistoryGridTouch', () => {
   return { ...actual, useHistoryGridTouch: jest.fn(actual.useHistoryGridTouch) };
 });
 jest.mock('react-native-worklets', () => ({
-  scheduleOnUI: (callback: () => void) => callback(),
+  scheduleOnUI: (callback: (...args: unknown[]) => void, ...args: unknown[]) => callback(...args),
   scheduleOnRN: (callback: (...args: unknown[]) => void, ...args: unknown[]) => callback(...args),
 }));
 jest.mock('react-native-gesture-handler', () => ({
@@ -203,6 +204,12 @@ test('首次横拖可以中途改为缩放，第三指抬起后仍屏蔽分类�
     c = point(2, 200);
   handlers.onTouchesDown!(event([point(0, 10)]), manager);
   handlers.onTouchesMove!(event([a]), manager);
+  // 原生纵向惯性可以先持有手势。分类页必须等手动识别器真正激活才跟手。
+  expect(actions.onSwipeDrag).not.toHaveBeenCalled();
+  const activate = () =>
+    handlers.onStart!({} as Parameters<NonNullable<typeof handlers.onStart>>[0]);
+  activate();
+  manager.activate.mockImplementation(activate);
   expect(actions.onSwipeDrag).toHaveBeenLastCalledWith(85);
   handlers.onTouchesDown!(event([a, b]), manager);
   expect(actions.onSwipeDrag).toHaveBeenLastCalledWith(0);
@@ -616,17 +623,49 @@ test('图片分类拖动真实分页容器，第二指加入时回到图片，�
     startOffset = readPosition();
     return target;
   });
-  act(() => grid.settleImagePage(1));
+  // 模拟纵向快速滚动后 JS 仍在更新图片列表，松手吸附必须能立即启动。
+  const busyJS = jest.spyOn(worklets, 'scheduleOnRN').mockImplementation(() => {});
+  try {
+    act(() => grid.settleImagePage(1));
+  } finally {
+    busyJS.mockRestore();
+  }
   expect(startOffset).toBe(510);
   expect(onIndexChange).not.toHaveBeenCalled();
   const finishPage = jest.mocked(withTiming).mock.lastCall![2]!;
+  jest.mocked(scrollTo).mockClear();
+  // 松手后的迟到触点、以及上一轮原生滚动的回调，都不能再移动或取消分页。
+  act(() => {
+    grid.dragImagePage(75);
+    pager.props.onScrollBeginDrag();
+  });
+  expect(scrollTo).not.toHaveBeenCalled();
   act(() => finishPage(true));
   expect(onIndexChange).toHaveBeenCalledWith(2);
   onIndexChange.mockClear();
+  act(() =>
+    view.update(
+      <HistoryCategoryPager
+        navigationState={{ index: 2, routes }}
+        initialWidth={320}
+        nativeImageSwipe={false}
+        onIndexChange={onIndexChange}
+        renderTabBar={() => null}
+        renderScene={renderScene}
+      />
+    )
+  );
   act(() => pager.props.onScrollBeginDrag());
   pager.props.onScrollEndDrag({
     nativeEvent: { contentOffset: { x: 0 }, targetContentOffset: { x: 0 } },
   });
   expect(onIndexChange).toHaveBeenCalledWith(0);
+  onIndexChange.mockClear();
+  act(() => pager.props.onScrollBeginDrag());
+  act(() => pager.props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x: 410 } } }));
+  expect(withTiming).toHaveBeenLastCalledWith(320, { duration: 230 }, expect.any(Function));
+  act(() => jest.mocked(withTiming).mock.lastCall![2]!(true));
+  expect(scrollTo).toHaveBeenLastCalledWith(expect.any(Function), 320, 0, false);
+  expect(onIndexChange).toHaveBeenCalledWith(1);
   act(() => view.unmount());
 });

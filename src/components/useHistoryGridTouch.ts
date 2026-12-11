@@ -6,7 +6,6 @@ import {
   withDelay,
   withTiming,
 } from 'react-native-reanimated';
-import { scheduleOnRN } from 'react-native-worklets';
 
 type Point = { id: number; x: number; y: number };
 type Sample =
@@ -62,10 +61,13 @@ export function useHistoryGridTouch({
   const owned = useSharedValue(false);
   const holdDelay = useSharedValue(0);
   const drag = useSharedValue(0);
+  const active = useSharedValue(false);
   const cancelDrag = () => {
     'worklet';
     if (drag.value !== 0) {
-      onSwipeDrag(0);
+      if (active.value) {
+        onSwipeDrag(0);
+      }
       drag.value = 0;
     }
   };
@@ -98,9 +100,12 @@ export function useHistoryGridTouch({
     if (next.kind === 'idle') {
       if (drag.value !== 0) {
         const direction = Math.abs(drag.value) >= 40 ? -Math.sign(drag.value) : 0;
-        scheduleOnRN(onSwipe, direction);
+        if (active.value) {
+          onSwipe(direction);
+        }
         drag.value = 0;
       }
+      active.value = false;
       owned.value = false;
       start.value = next;
       return;
@@ -143,7 +148,9 @@ export function useHistoryGridTouch({
     }
     if (axis.value === 'horizontal' && !held.value) {
       drag.value = dx;
-      onSwipeDrag(dx);
+      if (active.value) {
+        onSwipeDrag(dx);
+      }
     } else if (owned.value && axis.value === 'vertical') {
       scrollBy(lastY.value - next.y);
     }
@@ -154,7 +161,17 @@ export function useHistoryGridTouch({
   const touch = Gesture.Manual()
     .shouldCancelWhenOutside(false)
     .simultaneousWithExternalGesture(native, innerScroll)
+    .onStart(() => {
+      active.value = true;
+      if (drag.value !== 0) {
+        onSwipeDrag(drag.value);
+      }
+    })
     .onTouchesDown((e, manager) => {
+      if (e.allTouches.length === 1 && start.value.kind !== 'idle') {
+        cancelDrag();
+        handle({ kind: 'idle' });
+      }
       const wasOwned = owned.value;
       handle(gridTouchSample(e.allTouches));
       if (!wasOwned && owned.value) {
@@ -162,6 +179,9 @@ export function useHistoryGridTouch({
       }
     })
     .onTouchesMove((e, manager) => {
+      if (start.value.kind === 'idle') {
+        return;
+      }
       const wasOwned = owned.value;
       handle(gridTouchSample(e.allTouches));
       if (!wasOwned && owned.value) {

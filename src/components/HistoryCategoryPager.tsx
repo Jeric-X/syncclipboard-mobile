@@ -134,16 +134,19 @@ export function HistoryCategoryPager({
   const nativeDrag = useRef(false);
   const actualX = useScrollOffset(native);
   const animatedX = useSharedValue(-1);
+  const imageSwipeLocked = useSharedValue(false);
   const imageDragX = useSharedValue<number | null>(null);
-  const navigationId = useRef(0);
+  const navigationId = useSharedValue(0);
   const [imageMoving, setImageMoving] = useState(false);
   const imageIndex = routes.findIndex((route) => route.key === 'Image');
   const finishNavigation = (id: number, logical: number, target: number, leavingImage: boolean) => {
-    if (navigationId.current !== id) {
+    if (navigationId.value !== id) {
       return;
     }
+    imageSwipeLocked.value = logical !== imageIndex;
     initialX.setValue(target);
     if (leavingImage) {
+      Keyboard.dismiss();
       onIndexChange(logical);
     }
     setImageMoving(false);
@@ -156,44 +159,47 @@ export function HistoryCategoryPager({
       }
     }
   );
+  // 横拖和松手吸附在同一 UI 线程上完成；JS 只在到站时同步分类。
+  const animatePage = (logical: number, releasedAt?: number) => {
+    'worklet';
+    const page = rtl ? last - logical : logical;
+    const target = page * width;
+    const adjacent = Math.abs(logical - index) <= 1;
+    const leavingImage = index === imageIndex && logical !== imageIndex;
+    const id = ++navigationId.value;
+    imageSwipeLocked.value = true;
+    cancelAnimation(animatedX);
+    const start = releasedAt ?? imageDragX.value ?? actualX.value;
+    imageDragX.value = null;
+    const finish = () => {
+      scrollTo(native, target, 0, false);
+      animatedX.value = -1;
+      scheduleOnRN(finishNavigation, id, logical, target, leavingImage);
+    };
+    if (!adjacent || Math.abs(start - target) <= 1) {
+      finish();
+      return;
+    }
+    animatedX.value = start;
+    animatedX.value = withTiming(target, { duration: 230 }, (finished) => {
+      if (finished && navigationId.value === id) {
+        finish();
+      }
+    });
+  };
   const contentWidth = useRef(0);
-  const jumpToIndex = (logical: number) => {
+  const jumpToIndex = (logical: number, releasedAt?: number) => {
     if (logical < 0 || logical > last) {
       return;
     }
-    const page = physicalIndex(logical);
-    const target = page * width;
-    const adjacent = Math.abs(logical - index) <= 1;
     const imageArrival = logical === imageIndex;
     const leavingImage = index === imageIndex && !imageArrival;
-    const id = ++navigationId.current;
     nativeDrag.current = false;
     setImageMoving(imageArrival || leavingImage);
-    scheduleOnUI(() => {
-      'worklet';
-      cancelAnimation(animatedX);
-      const start = imageDragX.value ?? actualX.value;
-      imageDragX.value = null;
-      if (!adjacent || Math.abs(start - target) <= 1) {
-        animatedX.value = -1;
-        scrollTo(native, target, 0, false);
-        scheduleOnRN(finishNavigation, id, logical, target, leavingImage);
-        return;
-      }
-      animatedX.value = start;
-      animatedX.value = withTiming(target, { duration: 230 }, (finished) => {
-        if (finished) {
-          scrollTo(native, target, 0, false);
-          animatedX.value = -1;
-          scheduleOnRN(finishNavigation, id, logical, target, leavingImage);
-        }
-      });
-    });
-    if (logical !== index) {
+    scheduleOnUI(animatePage, logical, releasedAt);
+    if (logical !== index && !leavingImage) {
       Keyboard.dismiss();
-      if (!leavingImage) {
-        onIndexChange(logical);
-      }
+      onIndexChange(logical);
     }
   };
   const finishPage = (offset: number) => {
@@ -201,16 +207,20 @@ export function HistoryCategoryPager({
       return;
     }
     const page = Math.max(0, Math.min(last, Math.round(offset / width)));
-    if (Math.abs(offset - page * width) <= 1) {
-      nativeDrag.current = false;
-      onIndexChange(physicalIndex(page));
+    nativeDrag.current = false;
+    const logical = physicalIndex(page);
+    if (Math.abs(offset - page * width) > 1) {
+      jumpToIndex(logical, offset);
+      return;
     }
+    imageSwipeLocked.value = logical !== imageIndex;
+    onIndexChange(logical);
   };
   const imagePage = physicalIndex(imageIndex);
   const manualImageSwipe = !nativeImageSwipe && index === imageIndex;
   const dragImagePage = (distance: number) => {
     'worklet';
-    if (manualImageSwipe) {
+    if (manualImageSwipe && !imageSwipeLocked.value) {
       const drag = Math.max(-width, Math.min(width, distance));
       const offset = Math.max(0, Math.min(width * last, imagePage * width - drag));
       imageDragX.value = distance === 0 ? null : offset;
@@ -218,10 +228,14 @@ export function HistoryCategoryPager({
     }
   };
   const settleImagePage = (direction: number) => {
-    if (manualImageSwipe) {
-      const next = imageIndex + (rtl ? -direction : direction);
-      jumpToIndex(Math.max(0, Math.min(last, next)));
+    'worklet';
+    if (!manualImageSwipe || imageSwipeLocked.value) {
+      return;
     }
+    // 松手后立即交出横向位移，迟到的移动事件不能覆盖吸附终点。
+    const next = imageIndex + (rtl ? -direction : direction);
+    scheduleOnRN(setImageMoving, true);
+    animatePage(Math.max(0, Math.min(last, next)));
   };
   const orderedRoutes = rtl ? [...routes].reverse() : routes;
   return (
@@ -241,14 +255,15 @@ export function HistoryCategoryPager({
           pagingEnabled
           directionalLockEnabled
           showsHorizontalScrollIndicator={false}
-          scrollEnabled={!manualImageSwipe}
+          scrollEnabled={!manualImageSwipe && !imageMoving}
           scrollEventThrottle={16}
           onScroll={trackScroll}
           onContentSizeChange={(nextWidth) => {
             if (nextWidth !== contentWidth.current) {
               contentWidth.current = nextWidth;
+              imageSwipeLocked.value = index !== imageIndex;
               imageDragX.value = null;
-              navigationId.current++;
+              navigationId.value++;
               cancelAnimation(animatedX);
               animatedX.value = -1;
               setImageMoving(false);
@@ -256,7 +271,10 @@ export function HistoryCategoryPager({
             }
           }}
           onScrollBeginDrag={() => {
-            navigationId.current++;
+            if (manualImageSwipe || imageMoving) {
+              return;
+            }
+            navigationId.value++;
             cancelAnimation(animatedX);
             animatedX.value = -1;
             nativeDrag.current = true;
