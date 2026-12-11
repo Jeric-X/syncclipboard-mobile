@@ -471,7 +471,7 @@ test('未启用同步或未选服务器时直接返回不可用', async () => {
 test('已绑定的历史服务直接入队，无需请求运行时', async () => {
   await historySyncTask.start();
   const task = { profileId: 'Image-abc' };
-  mockQueue.enqueue.mockReturnValueOnce(task);
+  mockQueue.enqueue.mockReturnValueOnce({ task, reused: false });
   const item = { type: 'Image', text: 'demo', profileHash: 'abc' } as const;
   await expect(
     getHistorySyncService().enqueueTransfer('download', item, new AbortController().signal)
