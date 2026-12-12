@@ -89,6 +89,16 @@ describe('ClientService.setRemoteClipboard', () => {
     expect(upload.mock.invocationCallOrder[0]).toBeLessThan(publish.mock.invocationCallOrder[0]);
   });
 
+  it('does not bypass WebDAV attachment checks when hasData is false on an image', async () => {
+    const storageClient = new WebDAVClient({ baseURL: 'https://dav.example.com' });
+    jest.mocked(getAPIClient).mockResolvedValue(storageClient);
+    const publish = jest.spyOn(storageClient, 'putClipboard').mockResolvedValue(undefined);
+    const missing = { ...content, hasData: false, fileUri: undefined };
+
+    await expect(getClientService().setRemoteClipboard(missing)).rejects.toThrow();
+    expect(publish).not.toHaveBeenCalled();
+  });
+
   it('does not publish a clipboard record when the attachment upload fails', async () => {
     const storageClient = new WebDAVClient({ baseURL: 'https://dav.example.com' });
     jest.mocked(getAPIClient).mockResolvedValue(storageClient);

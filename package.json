@@ -35,6 +35,7 @@
     "@react-navigation/native": "^7.1.28",
     "@react-navigation/stack": "^7.7.1",
     "@shopify/flash-list": "2.0.2",
+    "@xmldom/xmldom": "^0.9.12",
     "axios": "^1.13.5",
     "expo": "~55.0.0",
     "expo-application": "~55.0.8",

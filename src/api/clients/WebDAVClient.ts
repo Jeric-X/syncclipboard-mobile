@@ -3,6 +3,8 @@
  * Implements SyncClipboard API using WebDAV protocol
  */
 
+import { DOMParser, onErrorStopParsing, type Element } from '@xmldom/xmldom';
+import { File } from 'expo-file-system';
 import { contentToProfileDto } from '@/utils/clipboard/convert';
 import { nativeUploadFile, type ProgressInfo } from 'native-util';
 import { APIClient, ISyncClipboardAPI, PutContentOptions } from './APIClient';
@@ -19,6 +21,53 @@ export interface WebDAVConfig {
   username?: string;
   password?: string;
   timeout?: number;
+}
+
+function davChildren(parent: Element, name: string): Element[] {
+  return Array.from(parent.children).filter(
+    (child) => child.namespaceURI === 'DAV:' && child.localName === name
+  );
+}
+
+function directoryKey(url: URL): string {
+  const path = url.pathname
+    .replace(/\/+$/, '')
+    .split('/')
+    .map((segment) => encodeURIComponent(decodeURIComponent(segment)))
+    .join('/');
+  return url.origin + path;
+}
+
+/** 只接受目标资源成功返回的 DAV:resourcetype，忽略子目录及失败的属性。 */
+function isDirectoryResponse(xml: string, baseURL: string): boolean {
+  try {
+    const parser = new DOMParser({ onError: onErrorStopParsing });
+    const root = parser.parseFromString(xml, 'application/xml').documentElement;
+    if (root?.namespaceURI !== 'DAV:' || root.localName !== 'multistatus') {
+      return false;
+    }
+    const target = directoryKey(new URL(baseURL));
+    for (const response of davChildren(root, 'response')) {
+      const href = davChildren(response, 'href')[0]?.textContent?.trim();
+      if (!href || directoryKey(new URL(href, baseURL)) !== target) {
+        continue;
+      }
+      for (const propstat of davChildren(response, 'propstat')) {
+        const status = davChildren(propstat, 'status')[0]?.textContent?.trim() ?? '';
+        if (!/^HTTP\/\S+\s+2\d\d\b/i.test(status)) {
+          continue;
+        }
+        const prop = davChildren(propstat, 'prop')[0];
+        const type = prop && davChildren(prop, 'resourcetype')[0];
+        if (type && davChildren(type, 'collection').length > 0) {
+          return true;
+        }
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
 }
 
 /**
@@ -88,8 +137,10 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
       // 验证输入数据
       this.validateProfile(profile);
 
-      // 确保目录存在
-      await this.ensureDirectoryExists('/', signal);
+      // 附件上传时已创建工作目录。
+      if (!profile.hasData) {
+        await this.tryCreateDirectory('/', signal);
+      }
 
       // WebDAV PUT 请求上传文件
       await this.put(`/${WebDAVClient.PROFILE_FILENAME}`, profile, signal ? { signal } : undefined);
@@ -120,7 +171,12 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
 
     console.log(`[WebDAVClient] Uploading file: ${fileName}`);
 
-    await this.ensureDirectoryExists('/file', signal);
+    if (!new File(fileUri).exists) {
+      throw new ValidationError('Attachment file not found');
+    }
+
+    await this.tryCreateDirectory('/', signal);
+    await this.tryCreateDirectory('/file', signal);
 
     const url = `${this.baseURL}/file/${encodeURIComponent(fileName)}`;
 
@@ -200,28 +256,16 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
     }
   }
 
-  /**
-   * 确保目录存在（创建目录）
-   */
-  private async ensureDirectoryExists(path: string, signal?: AbortSignal): Promise<void> {
-    try {
-      // 使用 MKCOL 方法创建目录
-      // 如果目录已存在，会返回 405 Method Not Allowed，这是正常的
-      await this.client.request({
-        method: 'MKCOL',
-        signal,
-        url: path,
-      });
-    } catch (error: unknown) {
-      // 405 或 409 表示目录已存在，忽略这个错误
-      if (error instanceof ServerError && error.statusCode) {
-        const status = error.statusCode;
-        if (status === 405 || status === 409) {
-          return;
-        }
-      }
-      // 其他错误抛出
-      throw error;
+  /** 已有目录也可能拒绝 MKCOL，实际写入结果以 PUT 为准。取消和网络异常仍向上传递。 */
+  private async tryCreateDirectory(path: string, signal?: AbortSignal): Promise<void> {
+    const { status } = await this.client.request({
+      method: 'MKCOL',
+      signal,
+      url: path,
+      validateStatus: () => true,
+    });
+    if (status < 200 || status >= 300) {
+      console.warn(`[WebDAVClient] MKCOL ${path} returned HTTP ${status}`);
     }
   }
 
@@ -301,18 +345,20 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
    * 使用 PROPFIND 验证路径是否为合法文件夹
    */
   async testConnection(signal?: AbortSignal): Promise<void> {
-    try {
-      await this.client.request({
-        method: 'PROPFIND',
-        url: '/',
-        headers: {
-          Depth: '1',
-        },
-        signal,
-      });
-    } catch (error) {
-      console.error('[WebDAVClient] Connection test failed:', error);
-      throw error;
+    const { status, data, request } = await this.client.request<string>({
+      method: 'PROPFIND',
+      url: '/',
+      headers: {
+        Depth: '0',
+        'Content-Type': 'application/xml; charset=utf-8',
+      },
+      data: '<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>',
+      responseType: 'text',
+      signal,
+    });
+    const directoryURL = (request as XMLHttpRequest | undefined)?.responseURL || this.baseURL;
+    if (status !== 207 || !isDirectoryResponse(data, directoryURL)) {
+      throw new ValidationError('Expected a WebDAV directory');
     }
   }
 
@@ -321,40 +367,13 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
    * 先上传数据文件（如果有），再上传配置
    */
   async putContent(content: ClipboardContent, options?: PutContentOptions): Promise<void> {
-    try {
-      console.log('[WebDAVClient] Starting putContent:', {
-        type: content.type,
-        hasData: content.hasData,
-        fileName: content.fileName,
-      });
-
-      const profile = await contentToProfileDto(content, { signal: options?.signal });
-
-      if (profile.hasData && profile.dataName && content.fileUri) {
-        console.log(`[WebDAVClient] Uploading data file: ${profile.dataName}`);
-        try {
-          await this.putFile(
-            profile.dataName,
-            content.fileUri,
-            options?.signal,
-            options?.onProgress
-          );
-        } catch (fileError) {
-          throw this.buildError(fileError, '[WebDAVClient] File upload failed');
-        }
+    const profile = await contentToProfileDto(content, { signal: options?.signal });
+    if (content.hasData || profile.hasData) {
+      if (!profile.dataName || !content.fileUri) {
+        throw new ValidationError('Attachment name and file URI are required');
       }
-
-      console.log('[WebDAVClient] Uploading profile...');
-      try {
-        await this.putClipboard(profile, options?.signal);
-      } catch (configError) {
-        throw this.buildError(configError, '[WebDAVClient] Profile upload failed');
-      }
-
-      console.log('[WebDAVClient] putContent completed successfully');
-    } catch (error) {
-      console.error('[WebDAVClient] Failed to put content:', error);
-      throw error;
+      await this.putFile(profile.dataName, content.fileUri, options?.signal, options?.onProgress);
     }
+    await this.putClipboard(profile, options?.signal);
   }
 }
