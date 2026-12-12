@@ -318,3 +318,24 @@ test('keeps the inferred HEIC filename if moving the native temporary file fails
   });
   expect(calculateTextHash).toHaveBeenCalledWith(name + '|' + fileHash);
 });
+
+test.each([undefined, '', 'file:///deleted.png'])(
+  'rejects image copy without an accessible local file (%s) and resumes monitoring',
+  async (fileUri) => {
+    jest.mocked(File).mockImplementation(() => ({ exists: false }) as File);
+    const clipboard = new LocalClipboard();
+    const afterCopy = jest.fn();
+    const remoteCopied = jest.fn();
+    clipboard.registerCopyLifecycleCallbacks({ onBeforeCopy: jest.fn(), onAfterCopy: afterCopy });
+    clipboard.registerRemoteCopiedCallback(remoteCopied);
+
+    await expect(clipboard.setClipboardContent({ ...content, fileUri }, true)).rejects.toThrow(
+      'Local file not found'
+    );
+    expect(calculateFileHash).not.toHaveBeenCalled();
+    expect(nativeSetClipboardImageFromFile).not.toHaveBeenCalled();
+    expect(historyStorage.updateItem).not.toHaveBeenCalled();
+    expect(afterCopy).toHaveBeenCalledWith(undefined);
+    expect(remoteCopied).not.toHaveBeenCalled();
+  }
+);
