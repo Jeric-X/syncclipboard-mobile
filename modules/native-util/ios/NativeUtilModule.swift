@@ -57,10 +57,10 @@ public final class NativeUtilModule: Module {
     Function("startCalculateFileMD5Base64", startFileMD5)
     Function("startCalculateFileHash", startFileSHA256)
     Function("startZipFiles") { (files: [URL], destination: URL) -> String in
-      self.startZipJob { report in try NativeZip.write(files, to: destination, progress: report) }
+      self.startZipJob("Zip") { report in try NativeZip.write(files, to: destination, progress: report) }
     }
     Function("startZipLogFiles") { (files: [URL], destination: URL) -> String in
-      self.startZipJob { report in
+      self.startZipJob("ZipLogs") { report in
         // NativeZip verifies input lengths. Clone the logs so writers can keep appending.
         let snapshots = destination.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: snapshots, withIntermediateDirectories: false)
@@ -74,7 +74,7 @@ public final class NativeUtilModule: Module {
       }
     }
     Function("startUnzipFile") { (file: URL, directory: URL) -> String in
-      self.startZipJob { report in try await NativeUnzip.extract(file, to: directory, progress: report) }
+      self.startZipJob("Unzip") { report in try await NativeUnzip.extract(file, to: directory, progress: report) }
     }
 
     Function("startUploadFile") { (url: URL, headers: [String: String], file: URL) -> String in
@@ -116,7 +116,7 @@ public final class NativeUtilModule: Module {
     }
 
     Function("startCopyFileToDirectory") { (file: URL, directory: URL, name: String, overwrite: Bool) -> String in
-      self.startFileJob { jobId in
+      self.startFileJob("CopyToDirectory") { jobId in
         try await NativeFile.copyToDirectory(file, directory: directory, name: name, overwrite: overwrite) { bytes, total in
           self.sendEvent("onCopyProgress", [
             "jobId": jobId, "progress": total > 0 ? Double(bytes) / Double(total) : 1,
@@ -127,10 +127,16 @@ public final class NativeUtilModule: Module {
       }
     }
     AsyncFunction("copyFile") { (file: URL, destination: URL) in
-      try NativeFile.copy(file, to: destination)
+      do {
+        try NativeFile.copy(file, to: destination)
+        NativeLogger.log(.debug, tag: "CopyFile", message: "Completed")
+      } catch {
+        NativeLogger.failure(error, tag: "CopyFile")
+        throw error
+      }
     }
     Function("startCopyFile") { (file: URL, destination: URL) -> String in
-      self.startFileJob { _ in
+      self.startFileJob("CopyFile") { _ in
         try NativeFile.copy(file, to: destination, cancellable: true)
         return "success"
       }
@@ -139,16 +145,24 @@ public final class NativeUtilModule: Module {
     Function("flushNativeLogs") { NativeLogger.queue.sync {} }
     AsyncFunction("shareLogArchive") { (file: URL, promise: Promise) in
       guard file.isFileURL, FileManager.default.isReadableFile(atPath: file.path) else {
+        NativeLogger.log(.error, tag: "ShareLogs", message: "Archive is unreadable")
         throw CocoaError(.fileReadNoSuchFile)
       }
       guard let presenter = self.appContext?.utilities?.currentViewController(),
             presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
             !presenter.isBeingDismissed else {
+        NativeLogger.log(.warning, tag: "ShareLogs", message: "No available presenter")
         throw Exception(name: "MissingViewController", description: "No active view to share the log archive.")
       }
       let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
-      sheet.completionWithItemsHandler = { _, _, _, error in
-        if let error { promise.reject(error) } else { promise.resolve(nil) }
+      sheet.completionWithItemsHandler = { _, completed, _, error in
+        if let error {
+          NativeLogger.failure(error, tag: "ShareLogs")
+          promise.reject(error)
+        } else {
+          NativeLogger.log(.info, tag: "ShareLogs", message: completed ? "Shared" : "Dismissed")
+          promise.resolve(nil)
+        }
       }
       if let popover = sheet.popoverPresentationController {
         popover.sourceView = presenter.view
@@ -164,11 +178,15 @@ public final class NativeUtilModule: Module {
       self.previewRequest = Task { @MainActor in
         do {
           let supported = try await self.replaceFilePreview(with: file)
+          NativeLogger.log(supported ? .debug : .warning, tag: "FilePreview",
+                           message: supported ? "Presented" : "Unsupported format")
           promise.resolve(supported)
         } catch is CancellationError {
           // A later Open superseded this request; there is no error to display.
+          NativeLogger.log(.debug, tag: "FilePreview", message: "Replaced by newer request")
           promise.resolve(true)
         } catch {
+          NativeLogger.failure(error, tag: "FilePreview")
           promise.reject(error)
         }
       }
@@ -177,24 +195,49 @@ public final class NativeUtilModule: Module {
       guard file.isFileURL, let source = CGImageSourceCreateWithURL(file as CFURL, nil),
             let identifier = CGImageSourceGetType(source) as String?, let type = UTType(identifier),
             type.conforms(to: .image), type != .svg, CGImageSourceGetCount(source) > 0 else {
+        NativeLogger.log(.error, tag: "PhotoLibrary", message: "Invalid image")
         throw CocoaError(.fileReadCorruptFile)
       }
       let access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
       guard access == .authorized || access == .limited else {
+        NativeLogger.log(.warning, tag: "PhotoLibrary", message: "Add permission unavailable")
         throw CocoaError(.fileWriteNoPermission)
       }
-      try await PHPhotoLibrary.shared().performChanges {
-        PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: file, options: nil)
+      do {
+        try await PHPhotoLibrary.shared().performChanges {
+          PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: file, options: nil)
+        }
+        NativeLogger.log(.debug, tag: "PhotoLibrary", message: "Saved image")
+      } catch {
+        NativeLogger.failure(error, tag: "PhotoLibrary")
+        throw error
       }
     }
     AsyncFunction("hasClipboardImage") { () async -> Bool in
       await NativeClipboardImage.hasImage()
     }
     AsyncFunction("saveClipboardImageToFile") { (directory: URL) async throws -> [String: Any]? in
-      try await NativeClipboardImage.save(to: directory)
+      do {
+        let image = try await NativeClipboardImage.save(to: directory)
+        if image != nil {
+          NativeLogger.log(.debug, tag: "ClipboardImage", message: "Saved representation")
+        }
+        return image
+      } catch {
+        NativeLogger.failure(error, tag: "ClipboardImage")
+        throw error
+      }
     }
     AsyncFunction("setClipboardImageFromFile") { (file: URL) async throws -> Bool in
-      try await NativeClipboardImage.copy(from: file)
+      do {
+        let copied = try await NativeClipboardImage.copy(from: file)
+        NativeLogger.log(copied ? .debug : .warning, tag: "ClipboardImage",
+                         message: copied ? "Copied image" : "Unsupported representation")
+        return copied
+      } catch {
+        NativeLogger.failure(error, tag: "ClipboardImage")
+        throw error
+      }
     }
   }
 
@@ -233,8 +276,8 @@ public final class NativeUtilModule: Module {
     return true
   }
 
-  private func startZipJob(_ work: @escaping ((Int64, Int64) -> Void) async throws -> Void) -> String {
-    startFileJob { jobId in
+  private func startZipJob(_ operation: String, _ work: @escaping ((Int64, Int64) -> Void) async throws -> Void) -> String {
+    startFileJob(operation) { jobId in
       try await work { bytes, total in
         self.sendEvent("onZipProgress", [
           "jobId": jobId, "progress": total > 0 ? Double(bytes) / Double(total) : -1,
@@ -245,14 +288,18 @@ public final class NativeUtilModule: Module {
     }
   }
 
-  func startFileJob(_ work: @escaping (String) async throws -> String) -> String {
-    startJob { jobId, finish in
+  func startFileJob(_ operation: String, _ work: @escaping (String) async throws -> String) -> String {
+    startJob(operation) { jobId, finish in
       let task = Task.detached(priority: .utility) {
         do {
-          finish(.success(try await work(jobId)))
+          let result = try await work(jobId)
+          NativeLogger.log(.debug, tag: operation, message: "Completed job=\(jobId)")
+          finish(.success(result))
         } catch is CancellationError {
+          NativeLogger.log(.info, tag: operation, message: "Cancelled job=\(jobId)")
           finish(.failure(Exception(name: "Cancelled", description: "Operation was cancelled", code: "CANCELLED")))
         } catch {
+          NativeLogger.failure(error, tag: operation, jobId: jobId)
           finish(.failure(UnexpectedException(error)))
         }
       }
@@ -260,15 +307,17 @@ public final class NativeUtilModule: Module {
     }
   }
 
-  func startJob(_ start: @escaping (String, @escaping JobCompletion) throws -> () -> Void) -> String {
+  func startJob(_ operation: String, _ start: @escaping (String, @escaping JobCompletion) throws -> () -> Void) -> String {
     let jobId = UUID().uuidString
     jobQueue.async {
+      NativeLogger.log(.debug, tag: operation, message: "Started job=\(jobId)")
       do {
         let cancel = try start(jobId) { [weak self] result in
           self?.finishJob(jobId, with: result)
         }
         self.jobs[jobId] = .running(cancel: cancel, waiter: nil)
       } catch {
+        NativeLogger.failure(error, tag: operation, jobId: jobId)
         self.jobs[jobId] = .finished(.failure(UnexpectedException(error)))
       }
     }
@@ -328,6 +377,15 @@ public final class NativeUtilModule: Module {
 
   fileprivate static func cleanAbandonedExports() {
     queue.async { _ = cleanPreviousProcessExports }
+  }
+
+  // 错误描述、userInfo 和自定义 domain 都可能携带路径、URL 或响应正文。
+  static func failure(_ error: Error, tag: String, jobId: String? = nil) {
+    let native = error as NSError
+    let knownDomains = [NSCocoaErrorDomain, NSURLErrorDomain, NSPOSIXErrorDomain, PHPhotosErrorDomain]
+    let domain = knownDomains.contains(native.domain) ? native.domain : "Native"
+    let job = jobId.map { " job=\($0)" } ?? ""
+    log(.error, tag: tag, message: "Failed\(job) domain=\(domain) code=\(native.code)")
   }
 
   @objc public static func log(_ level: NativeLogLevel, tag: String, message: String) {

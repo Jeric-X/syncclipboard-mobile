@@ -43,7 +43,7 @@ final class FileDownloadDelegate: FileTransferDelegate, URLSessionDataDelegate, 
       }
       completionHandler(.allow)
     } catch {
-      localFailure = UnexpectedException(error)
+      localFailure = error
       completionHandler(.cancel)
     }
   }
@@ -68,7 +68,7 @@ final class FileDownloadDelegate: FileTransferDelegate, URLSessionDataDelegate, 
         nextProgressUpdate = now + 0.25
       }
     } catch {
-      localFailure = UnexpectedException(error)
+      localFailure = error
       dataTask.cancel()
     }
   }

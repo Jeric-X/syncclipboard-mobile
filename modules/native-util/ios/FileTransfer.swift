@@ -16,9 +16,10 @@ extension NativeUtilModule {
   }
 
   func startTransfer(_ transfer: Transfer, url: URL, headers: [String: String]) -> String {
-    startJob { jobId, finish in
+    startJob("Transfer" + transfer.method) { jobId, finish in
       let (task, session) = try self.makeTransfer(jobId, transfer: transfer, url: url,
                                                   headers: headers, finish: finish)
+      task.taskDescription = jobId
       task.resume()
       session.finishTasksAndInvalidate()
       return task.cancel
