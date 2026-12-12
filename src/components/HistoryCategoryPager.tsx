@@ -359,6 +359,19 @@ export function HistoryCategoryPager({
   const { pan, settle } = controls;
   const contentWidth = useRef(0);
   const nativePhase = useRef<'idle' | 'dragging' | 'coasting'>('idle');
+  const previousNativePaging = useRef(nativePaging);
+  useLayoutEffect(() => {
+    const leavingNativePaging = previousNativePaging.current && !nativePaging;
+    previousNativePaging.current = nativePaging;
+    if (leavingNativePaging) {
+      nativePhase.current = 'idle';
+      scheduleOnUI(() => {
+        'worklet';
+        scrollTo(native, 0, 0, false);
+        settle(page.value, false);
+      });
+    }
+  }, [native, nativePaging, page, settle]);
   const finishNativeDrag = (offset: number) => {
     if (!nativePaging || nativePhase.current !== 'coasting' || width <= 0) {
       return;

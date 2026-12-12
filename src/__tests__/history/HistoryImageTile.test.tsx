@@ -42,10 +42,9 @@ jest.mock('react-native-gesture-handler', () => ({
     'react-native-gesture-handler/lib/commonjs/handlers/gestures/gestureObjects'
   ).GestureObjects,
 }));
-jest.mock('@/hooks/useHistoryDisplaySettings', () => ({
-  MIN_GRID_COLUMNS: 1,
-  MAX_GRID_COLUMNS: 5,
-}));
+jest.mock('@react-native-async-storage/async-storage', () =>
+  jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock')
+);
 jest.mock('react-native-reanimated', () => ({
   __esModule: true,
   default: {
@@ -758,5 +757,29 @@ test('原生辅助滑动接管时忽略上次惯性的结束事件', () => {
     scroll.props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x: 640 } } });
   });
   expect(selected).toHaveBeenCalledWith(2);
+  act(() => view.unmount());
+});
+
+test('在图片分类关闭读屏时原生偏移归零，页面保留图片分类', () => {
+  const routes = ['All', 'Text', 'Image', 'File'].map((key) => ({ key }));
+  const selected = jest.fn();
+  const pager = (nativePaging: boolean) => (
+    <HistoryCategoryPager
+      navigationState={{ index: 2, routes }}
+      initialWidth={320}
+      nativePaging={nativePaging}
+      onIndexChange={selected}
+      renderScene={() => null}
+    />
+  );
+  let view: ReturnType<typeof TestRenderer.create>;
+  act(() => {
+    view = TestRenderer.create(pager(true));
+  });
+  jest.mocked(scrollTo).mockClear();
+  act(() => view.update(pager(false)));
+  expect(scrollTo).toHaveBeenCalledWith(expect.anything(), 0, 0, false);
+  expect(animatedTranslate(view.root.findAllByType('AnimatedThumbnail')[1])()).toBe(-640);
+  expect(selected).toHaveBeenLastCalledWith(2);
   act(() => view.unmount());
 });
