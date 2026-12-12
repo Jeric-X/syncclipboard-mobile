@@ -182,3 +182,70 @@ test('a different system image is not mistaken for the last copied record', asyn
     localClipboardHash: 'B'.repeat(64),
   });
 });
+
+test.each([
+  ['image/webp', undefined, 'webp', 'File'],
+  ['image/heic', 'heic', 'heic', 'File'],
+  ['image/tiff', 'tiff', 'tiff', 'File'],
+  ['image/png', undefined, 'png', 'Image'],
+  ['image/jpeg', undefined, 'jpg', 'Image'],
+  ['image/gif', undefined, 'gif', 'Image'],
+  ['image/bmp', 'bmp', 'bmp', 'Image'],
+] as const)(
+  'classifies clipboard %s using the file import rule',
+  async (mimeType, fileExtension, ext, type) => {
+    jest.mocked(historyStorage.getItemByLocalHash).mockResolvedValue(null);
+    jest.mocked(clipboardProxy.saveImageToFileAsync).mockResolvedValue({
+      filePath: 'file:///temp/source.' + ext,
+      mimeType,
+      fileExtension,
+    });
+    const fileName = fileHash.slice(0, 16) + '.' + ext;
+    const shared = await createContentFromFile('file:///picked/' + fileName, fileName, mimeType);
+    expect(shared.type).toBe(type);
+    await expect(new LocalClipboard().getClipboardContent()).resolves.toMatchObject({
+      type: shared.type,
+      fileName,
+      localClipboardHash: fileHash,
+    });
+  }
+);
+
+test.each(['Image', 'File'] as const)(
+  'reads a cached %s WebP as a file and preserves its name',
+  async (type) => {
+    const name = 'original.WebP';
+    const cached = clipboardContentToItem({
+      ...content,
+      type,
+      fileName: name,
+      fileUri: 'file:///history/' + name,
+      localClipboardHash: fileHash,
+    });
+    jest.mocked(historyStorage.getItemByLocalHash).mockResolvedValue(cached);
+    jest.mocked(clipboardProxy.saveImageToFileAsync).mockResolvedValue({
+      filePath: 'file:///temp/source.webp',
+      mimeType: 'image/webp',
+    });
+    await expect(new LocalClipboard().getClipboardContent()).resolves.toMatchObject({
+      type: 'File',
+      fileName: name,
+      fileUri: cached.fileUri,
+      profileHash: cached.profileHash,
+      localClipboardHash: fileHash,
+    });
+  }
+);
+
+test('a cached PNG name cannot change the classification of a WebP read', async () => {
+  const cached = clipboardContentToItem({ ...content, localClipboardHash: fileHash });
+  jest.mocked(historyStorage.getItemByLocalHash).mockResolvedValue(cached);
+  jest.mocked(clipboardProxy.saveImageToFileAsync).mockResolvedValue({
+    filePath: 'file:///temp/source.webp',
+    mimeType: 'image/webp',
+  });
+  await expect(new LocalClipboard().getClipboardContent()).resolves.toMatchObject({
+    type: 'File',
+    fileName: fileHash.slice(0, 16) + '.webp',
+  });
+});

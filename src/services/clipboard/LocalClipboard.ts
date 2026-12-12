@@ -13,6 +13,7 @@ import { abortError } from '@/utils/async';
 import { isTextInvalid } from '@/utils/index';
 import { historyStorage } from '../../storage/HistoryStorage';
 import { prepareTempFilePath, CLIPBOARD_TEMP_DIR } from '@/utils/fileStorage';
+import { getSingleFileProfileType } from '@/utils/clipboard/convert';
 import { getExistingFile } from '@/utils/fileActions';
 import { nativeSetClipboardImageFromFile } from 'native-util';
 import i18n from '@/i18n';
@@ -228,6 +229,7 @@ export class LocalClipboard {
 
       // 将随机命名的临时文件重命名为基于 hash 的确定性名称（便于去重）
       const hashTempFileName = `${localClipboardHash.substring(0, 16)}.${imageExt}`;
+      const profileType = getSingleFileProfileType(hashTempFileName);
       let tempFilePath = prepareTempFilePath(hashTempFileName);
       const hashTempFile = new File(tempFilePath);
       if (hashTempFile.exists) {
@@ -256,11 +258,12 @@ export class LocalClipboard {
         historyItem = await historyStorage.getItemByLocalHash(localClipboardHash);
       }
 
-      if (historyItem?.type === 'Image' && historyItem.hasData && historyItem.dataName) {
+      const isSingleFile = historyItem?.type === 'Image' || historyItem?.type === 'File';
+      if (isSingleFile && historyItem?.hasData && historyItem.dataName) {
         const historyFile = getExistingFile(historyItem.fileUri);
-        if (historyFile) {
+        if (historyFile && getSingleFileProfileType(historyItem.dataName) === profileType) {
           return {
-            type: 'Image',
+            type: profileType,
             text: historyItem.dataName,
             fileUri: historyFile.uri,
             fileName: historyItem.dataName,
@@ -283,7 +286,7 @@ export class LocalClipboard {
       const profileHash = await calculateTextHash(combinedString);
 
       return {
-        type: 'Image',
+        type: profileType,
         text: tempFile.name,
         fileUri,
         fileName: tempFile.name,

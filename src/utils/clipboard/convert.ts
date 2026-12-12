@@ -109,6 +109,11 @@ export function profileDtoToContent(profile: ProfileDto): ClipboardContent {
 
 // ─── MIME / 文件扩展名工具 ────────────────────────────────────────────────────
 
+/** 与桌面端 ImageTool.FileIsImage 的单文件记录规则保持一致。 */
+export function getSingleFileProfileType(fileName: string): 'Image' | 'File' {
+  return /\.(jpg|jpeg|gif|bmp|png)$/i.test(fileName) ? 'Image' : 'File';
+}
+
 export function getExtensionFromMimeType(mimeType: string): string {
   const mimeToExt: Record<string, string> = {
     'image/jpeg': 'jpg',
