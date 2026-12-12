@@ -166,14 +166,17 @@ it('历史页打开时切服会请求新服务器，离开后切服只在返回�
     mockFocused = true;
     await act(async () => screen.update(page()));
     expect(mockSync.syncIncremental).toHaveBeenCalledTimes(3);
-    const onChange = appEvents.mock.calls.find(([event]) => event === 'change')![1];
-    await act(async () => {
-      AppState.currentState = 'background';
-      onChange('background');
-    });
+    expect(appEvents.mock.calls.some(([event]) => event === 'change')).toBe(false);
+    AppState.currentState = 'background';
     mockSettings.config = { ...mockSettings.config, activeServerIndex: 1 };
     await act(async () => screen.update(page()));
     expect(mockSync.syncIncremental).toHaveBeenCalledTimes(3);
+    AppState.currentState = 'active';
+    await act(async () => screen.update(page()));
+    expect(mockSync.syncIncremental).toHaveBeenCalledTimes(3);
+
+    mockFocused = false;
+    await act(async () => screen.update(page()));
     let selected!: () => void;
     mockEnsureCurrentServer.mockImplementationOnce(
       () =>
@@ -181,10 +184,8 @@ it('历史页打开时切服会请求新服务器，离开后切服只在返回�
           selected = resolve;
         })
     );
-    await act(async () => {
-      AppState.currentState = 'active';
-      onChange('active');
-    });
+    mockFocused = true;
+    await act(async () => screen.update(page()));
     expect(mockSync.syncIncremental).toHaveBeenCalledTimes(3);
     await act(async () => selected());
     expect(mockSync.syncIncremental).toHaveBeenCalledTimes(4);

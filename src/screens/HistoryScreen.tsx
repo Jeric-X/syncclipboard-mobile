@@ -6,7 +6,6 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef, useLayoutEffect } from 'react';
 import {
   AppState,
-  type AppStateStatus,
   View,
   Text,
   StyleSheet,
@@ -555,17 +554,6 @@ export function HistoryScreen() {
   const [manualSyncing, setManualSyncing] = useState(false);
   const [focusSyncing, setFocusSyncing] = useState(false);
   const isSyncing = manualSyncing || focusSyncing;
-  const [foreground, setForeground] = useState(AppState.currentState === 'active');
-  useEffect(() => {
-    const updateForeground = (state: AppStateStatus) => {
-      if (state !== 'inactive') {
-        setForeground(state === 'active');
-      }
-    };
-    const subscription = AppState.addEventListener('change', updateForeground);
-    updateForeground(AppState.currentState);
-    return () => subscription.remove();
-  }, []);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // 同步动画
@@ -704,19 +692,21 @@ export function HistoryScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      if (!foreground || covered) {
+      if (covered || AppState.currentState === 'background') {
         return;
       }
       let active = true;
+      // 页面焦点和切服触发同步。AppState 只用于跳过已退到后台的请求。
+      const canContinue = () => active && AppState.currentState !== 'background';
       const onScreenFocus = async () => {
         if (reorganizationDone.current) {
           await reorganizationDone.current;
-          if (!active) {
+          if (!canContinue()) {
             return;
           }
         }
         await networkAutoSwitchService.ensureCurrentServer();
-        if (!active) {
+        if (!canContinue()) {
           return;
         }
         const currentConfig = useSettingsStore.getState().config;
@@ -732,12 +722,12 @@ export function HistoryScreen() {
           }
         }
 
-        if (!active || !historyServer) {
+        if (!canContinue() || !historyServer) {
           return;
         }
         const syncService = getHistorySyncService();
         const ready = await syncService.waitUntilReady();
-        if (!active || !ready) {
+        if (!canContinue() || !ready) {
           return;
         }
         setFocusSyncing(true);
@@ -751,7 +741,7 @@ export function HistoryScreen() {
       };
 
       void onScreenFocus().catch((error) => {
-        if (!active) {
+        if (!canContinue()) {
           return;
         }
         console.error('[HistoryScreen] History sync failed:', error);
@@ -764,7 +754,7 @@ export function HistoryScreen() {
         active = false;
         setFocusSyncing(false);
       };
-    }, [foreground, covered, historyServer, setError, t, reorganizeHistory])
+    }, [covered, historyServer, setError, t, reorganizeHistory])
   );
 
   const generateRandomDebugText = useCallback(() => {
