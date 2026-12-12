@@ -52,6 +52,10 @@ export class HistoryService {
     return historyStorage.addItem(item);
   }
 
+  withCachedAttachment<T>(item: HistoryItem, use: () => Promise<T>): Promise<T> {
+    return historyStorage.withPendingAttachment(item, use, item.fileUri);
+  }
+
   addRemoteContent(content: ClipboardContent): Promise<HistoryItem> {
     const historyItem = clipboardContentToItem(content, {
       syncStatus: HistorySyncStatus.Synced,

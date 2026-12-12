@@ -86,7 +86,7 @@ export class HistoryStorage {
   private static instance: HistoryStorage | null = null;
   private history: HistoryItem[] = [];
   private initialized = false;
-  private readonly pendingAttachments = new Set<HistoryItem>();
+  private readonly pendingAttachments = new Set<{ directory: string; cachedDirectory?: string }>();
   // 可取消的准备阶段改过内存，提交前退出时需重新加载。
   private hasPendingEdits = false;
   private readonly access = new AsyncSemaphore(1);
@@ -417,10 +417,27 @@ export class HistoryStorage {
     prepare: () => Promise<string>
   ): Promise<HistoryItem> {
     const pending = { ...item };
+    return this.withPendingAttachment(pending, async () => {
+      pending.fileUri = await prepare();
+      return this.addItem(pending);
+    });
+  }
+
+  /** 从准备或复用已有附件到提交记录，保护本次操作使用的目录。 */
+  public async withPendingAttachment<T>(
+    item: Pick<HistoryItem, 'type' | 'profileHash'>,
+    use: () => Promise<T>,
+    cachedUri?: string
+  ): Promise<T> {
+    const pending = {
+      directory: getProfileId(item.type, item.profileHash).toLowerCase(),
+      cachedDirectory: cachedUri
+        ? referencedAttachmentDirectory(cachedUri, historyCleanupRoot())?.toLowerCase()
+        : undefined,
+    };
     this.pendingAttachments.add(pending);
     try {
-      pending.fileUri = await prepare();
-      return await this.addItem(pending);
+      return await use();
     } finally {
       this.pendingAttachments.delete(pending);
     }
@@ -1644,8 +1661,8 @@ export class HistoryStorage {
   }
 
   private hasPendingAttachment(directory: string): boolean {
-    for (const item of this.pendingAttachments) {
-      if (getProfileId(item.type, item.profileHash).toLowerCase() === directory) {
+    for (const pending of this.pendingAttachments) {
+      if (pending.directory === directory || pending.cachedDirectory === directory) {
         return true;
       }
     }

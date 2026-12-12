@@ -23,33 +23,40 @@ async function downloadAndAddToHistory(
     return content;
   }
 
-  let fileUri: string | undefined;
-
   // 仅在 profileHash 不为空时查询历史记录缓存
   if (content.profileHash) {
     const historyItem = await historyService.getItem(content.profileHash);
     if (historyItem?.fileUri) {
-      const cachedFile = new File(historyItem.fileUri);
+      const cachedUri = historyItem.fileUri;
+      const cachedFile = new File(cachedUri);
       if (cachedFile.exists) {
-        fileUri = historyItem.fileUri;
+        return historyService.withCachedAttachment(historyItem, () =>
+          addDownloadedFileToHistory(content, cachedUri, hasData, signal)
+        );
       }
     }
   }
 
   // 缓存未命中，流式下载到临时目录，避免加载进内存
-  if (!fileUri) {
-    const fileName = content.fileName || 'data';
-    const destUri = prepareTempFilePath(fileName);
-    fileUri = await apiClient.downloadFile(fileName, destUri, signal, onProgress);
-  }
+  const fileName = content.fileName || 'data';
+  const destUri = prepareTempFilePath(fileName);
+  const fileUri = await apiClient.downloadFile(fileName, destUri, signal, onProgress);
+  return addDownloadedFileToHistory(content, fileUri, hasData, signal);
+}
 
+async function addDownloadedFileToHistory(
+  content: ClipboardContent,
+  fileUri: string,
+  hasData: boolean,
+  signal?: AbortSignal
+): Promise<ClipboardContent> {
   // 如果 profileHash 为空，下载完成后重新计算
   let profileHash = content.profileHash;
   if (!profileHash) {
     profileHash = await calculateFileProfileHash(fileUri, content.fileName || 'data');
   }
 
-  let updatedContent: ClipboardContent = {
+  const updatedContent: ClipboardContent = {
     ...content,
     fileUri,
     profileHash,
@@ -66,14 +73,9 @@ async function downloadAndAddToHistory(
       profileHash: profileHash || '',
       syncStatus: HistorySyncStatus.Synced,
     });
-    await historyService.addItem(item);
-
-    // addItem 内部会将文件移动到历史目录，重新读取以获取最新的 fileUri
-    if (profileHash) {
-      const storedItem = await historyService.getItem(profileHash);
-      if (storedItem?.fileUri) {
-        updatedContent = { ...updatedContent, fileUri: storedItem.fileUri };
-      }
+    const storedItem = await historyService.addItem(item);
+    if (storedItem?.fileUri) {
+      return { ...updatedContent, fileUri: storedItem.fileUri };
     }
   } catch (error) {
     console.error('[StorageClient] Failed to add to history:', error);
