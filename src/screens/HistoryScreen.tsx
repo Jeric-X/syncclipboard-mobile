@@ -165,6 +165,7 @@ export function HistoryScreen() {
   const historySyncEnabled = useMemo(() => isHistorySyncEnabled(config), [config]);
 
   const covered = React.useContext(NavigationCoveredContext);
+  const enableHistorySync = config?.enableHistorySync;
   const historyServer = historySyncEnabled ? config?.servers[config.activeServerIndex] : undefined;
 
   // 加载排序设置并同步到 store
@@ -592,7 +593,7 @@ export function HistoryScreen() {
     showMessage(t('history.syncStarted'), 'info');
 
     try {
-      await networkAutoSwitchService.ensureCurrentServer();
+      await networkAutoSwitchService.selectServerForCurrentNetworkOnce();
       const result = await getHistorySyncService().syncAll((progress) => {
         if (progress.message) {
           console.log(`[HistoryScreen] Sync progress: ${progress.message}`);
@@ -632,7 +633,7 @@ export function HistoryScreen() {
       }
 
       try {
-        await networkAutoSwitchService.ensureCurrentServer();
+        await networkAutoSwitchService.selectServerForCurrentNetworkOnce();
         await getHistorySyncService().syncIncremental();
       } catch (error) {
         if (error instanceof Error && error.name === 'AbortError') {
@@ -705,7 +706,9 @@ export function HistoryScreen() {
             return;
           }
         }
-        await networkAutoSwitchService.ensureCurrentServer();
+        if (enableHistorySync) {
+          await networkAutoSwitchService.selectServerForCurrentNetworkOnce();
+        }
         if (!canContinue()) {
           return;
         }
@@ -754,7 +757,7 @@ export function HistoryScreen() {
         active = false;
         setFocusSyncing(false);
       };
-    }, [covered, historyServer, setError, t, reorganizeHistory])
+    }, [covered, enableHistorySync, historyServer, setError, t, reorganizeHistory])
   );
 
   const generateRandomDebugText = useCallback(() => {

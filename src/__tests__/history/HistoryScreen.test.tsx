@@ -11,7 +11,7 @@ import type { HistoryChangeCallback } from '@/storage/HistoryStorage';
 const mockNavigation = { addListener: jest.fn(), setOptions: jest.fn(), isFocused: () => true };
 const mockEnsureCurrentServer = jest.fn(async () => {});
 jest.mock('@/services/NetworkAutoSwitchService', () => ({
-  networkAutoSwitchService: { ensureCurrentServer: () => mockEnsureCurrentServer() },
+  networkAutoSwitchService: { selectServerForCurrentNetworkOnce: () => mockEnsureCurrentServer() },
 }));
 const mockTranslate = (key: string) => key;
 const mockSubscribeQueue = () => () => {};
@@ -203,6 +203,38 @@ it('历史页打开时切服会请求新服务器，离开后切服只在返回�
   }
 });
 
+it('原服务器不支持历史同步时，等待当前网络选服后再判断是否整理', async () => {
+  const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previous = env.IS_REACT_ACT_ENVIRONMENT;
+  env.IS_REACT_ACT_ENVIRONMENT = true;
+  mockSettings.config = {
+    servers: [
+      { type: 'webdav', url: 'https://a' },
+      { type: 'syncclipboard', url: 'https://b' },
+    ],
+    activeServerIndex: 0,
+    enableHistorySync: true,
+    needsHistoryReorganize: true,
+  };
+  mockEnsureCurrentServer.mockImplementationOnce(async () => {
+    mockSettings.config = { ...mockSettings.config, activeServerIndex: 1 };
+  });
+  let screen: ReturnType<typeof TestRenderer.create>;
+  try {
+    await act(async () => {
+      screen = TestRenderer.create(<HistoryScreen />);
+    });
+    expect(mockEnsureCurrentServer).toHaveBeenCalledTimes(1);
+    expect(mockConvert).not.toHaveBeenCalled();
+    expect(mockSettings.updateModule).toHaveBeenCalledWith('history', {
+      needsHistoryReorganize: false,
+    });
+  } finally {
+    await act(async () => screen?.unmount());
+    env.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
 it.each(['success', 'failure', 'cancel', 'unmount'])(
   '整理期间只有页面暂停订阅，并按 %s 结果恢复或清理列表',
   async (outcome) => {
@@ -231,6 +263,7 @@ it.each(['success', 'failure', 'cancel', 'unmount'])(
               node.props.children === 'history.reorganizing'
           )
       ).toBe(true);
+      expect(mockEnsureCurrentServer).not.toHaveBeenCalled();
       mockNotify([], 'delete');
       expect(listener).toHaveBeenCalledWith([], 'delete');
       expect(mockHistory.handleStorageChange).not.toHaveBeenCalled();

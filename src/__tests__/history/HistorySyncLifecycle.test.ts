@@ -264,6 +264,26 @@ test('冷启动绑定不会查询历史，历史页先全量，失败保留标�
   expect(mockAPI.queryRecords.mock.lastCall?.[0]).toHaveProperty('modifiedAfter');
 });
 
+test('增量查询进行中，手动全量请求等待后重新查询全部历史', async () => {
+  mockStorage.getLastSyncTime.mockResolvedValue(100);
+  await historySyncTask.start();
+  const service = getHistorySyncService();
+  const network = deferred<[]>();
+  mockAPI.queryRecords.mockReturnValueOnce(network.promise);
+  const incremental = service.syncIncremental();
+  await flush();
+  expect(mockAPI.queryRecords.mock.calls[0][0]).toHaveProperty('modifiedAfter');
+  const full = service.syncAll();
+  await flush();
+  expect(mockAPI.queryRecords).toHaveBeenCalledTimes(1);
+  network.resolve([]);
+  await incremental;
+  await expect(full).resolves.toBe('completed');
+  expect(mockAPI.queryRecords).toHaveBeenCalledTimes(2);
+  expect(mockAPI.queryRecords.mock.calls[1][0]).not.toHaveProperty('modifiedAfter');
+  expect(mockStorage.getAllItemsIncludingDeleted).toHaveBeenCalledTimes(1);
+});
+
 test('rapid server changes cancel the old request and sync only the latest server after it exits', async () => {
   await historySyncTask.start();
   const network = deferred<[]>();

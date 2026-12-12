@@ -79,6 +79,7 @@ export class HistorySyncService {
   private pendingBind: Promise<boolean> | null = null;
   private lastSyncTime: number | null = null;
   private isSyncing = false;
+  private syncOperationMode: 'pending' | 'full' | 'incremental' = 'pending';
   private syncOperationBinding: AbortController | null = null;
   private syncOperation: Promise<boolean> | null = null;
   private syncVersion = 0;
@@ -237,7 +238,12 @@ export class HistorySyncService {
     }
     if (this.syncOperation) {
       if (this.syncOperationBinding === binding) {
-        return this.syncOperation;
+        if (isFullSync && this.syncOperationMode === 'pending') {
+          this.syncOperationMode = 'full';
+        }
+        if (!isFullSync || this.syncOperationMode === 'full') {
+          return this.syncOperation;
+        }
       }
       const version = this.syncVersion;
       return this.syncOperation
@@ -249,8 +255,9 @@ export class HistorySyncService {
           return false;
         });
     }
+    this.syncOperationMode = isFullSync ? 'full' : 'pending';
     this.syncOperationBinding = binding;
-    const operation = this.executeSync(isFullSync, progressCallback).finally(() => {
+    const operation = this.executeSync(progressCallback).finally(() => {
       if (this.syncOperation === operation) {
         this.syncOperation = null;
         this.syncOperationBinding = null;
@@ -260,10 +267,7 @@ export class HistorySyncService {
     return operation;
   }
 
-  private async executeSync(
-    requestedFullSync: boolean,
-    progressCallback?: SyncProgressCallback
-  ): Promise<boolean> {
+  private async executeSync(progressCallback?: SyncProgressCallback): Promise<boolean> {
     if (this.isSyncing) {
       console.log('[HistorySyncService] Sync already in progress');
       return false;
@@ -287,7 +291,8 @@ export class HistorySyncService {
       }
       const { needsHistoryFullSync } = await configService.getConfig();
       this.throwIfSyncAborted(controller.signal);
-      const isFullSync = requestedFullSync || needsHistoryFullSync;
+      const isFullSync = this.syncOperationMode === 'full' || needsHistoryFullSync;
+      this.syncOperationMode = isFullSync ? 'full' : 'incremental';
       // 等待迁移和所有历史写入，再读取对应游标。
       await this.loadLastSyncTime(controller.signal);
       this.throwIfSyncAborted(controller.signal);
