@@ -632,13 +632,13 @@ class NativeUtilModule : Module() {
                             val entryName = entry!!.name
                             val isDirectory = entry!!.isDirectory
                             if (BuildConfig.DEBUG) {
-                                android.util.Log.d("NativeUnzip", "Processing entry: $entryName, isDir: $isDirectory")
+                                android.util.Log.d("NativeUnzip", "Processing ZIP entry, directory=$isDirectory")
                             }
 
                             // Zip Slip 防护：拒绝包含 ..、反斜杠、或以 / 开头的条目名，
                             // 防止恶意 zip 文件将内容写入目标目录之外的位置。
                             if (!isSafeZipEntry(entryName)) {
-                                android.util.Log.w("NativeUnzip", "Skipping unsafe zip entry: $entryName")
+                                android.util.Log.w("NativeUnzip", "Skipping unsafe zip entry")
                                 zipIn.closeEntry()
                                 continue
                             }
@@ -662,7 +662,7 @@ class NativeUtilModule : Module() {
                                     subDir = current.createDirectory(dirName, overwrite = true)
                                     if (subDir == null) {
                                         if (BuildConfig.DEBUG) {
-                                            android.util.Log.e("NativeUnzip", "Failed to create dir: $dirName")
+                                            android.util.Log.e("NativeUnzip", "Failed to create archive directory")
                                         }
                                         cancelFlags.remove(jobId)
                                         future.complete(ZipErrorException("Failed to create directory: $dirName"))
@@ -691,7 +691,7 @@ class NativeUtilModule : Module() {
                                 // 文件条目
                                 val fileName = pathParts.last()
                                 if (BuildConfig.DEBUG) {
-                                    android.util.Log.d("NativeUnzip", "Creating file: $fileName")
+                                    android.util.Log.d("NativeUnzip", "Creating archive file")
                                 }
 
                                 // createFile 内部已通过 URI 构造 + getType 判断存在性，跳过 findFile 遍历
@@ -1176,9 +1176,9 @@ class NativeUtilModule : Module() {
                     }
                     val srcPath = resolveFilePath(fileUri)
                     val srcFile = File(srcPath)
-                    NativeLogger.d("NativeUtilModule", "setClipboardImageFromFile: srcPath=$srcPath exists=${srcFile.exists()} size=${srcFile.length()}")
+                    NativeLogger.d("NativeUtilModule", "setClipboardImageFromFile: source exists=${srcFile.exists()} size=${srcFile.length()}")
                     if (!srcFile.exists()) {
-                        NativeLogger.e("NativeUtilModule", "setClipboardImageFromFile: src file not found: $srcPath")
+                        NativeLogger.e("NativeUtilModule", "setClipboardImageFromFile: source file not found")
                         promise.resolve(false)
                         return@submit
                     }
@@ -1199,12 +1199,11 @@ class NativeUtilModule : Module() {
                     cacheDir.listFiles()?.forEach { it.delete() }
                     val destFile = File(cacheDir, srcFile.name)
                     srcFile.copyTo(destFile, overwrite = true)
-                    NativeLogger.d("NativeUtilModule", "setClipboardImageFromFile: copied to ${destFile.absolutePath} size=${destFile.length()}")
+                    NativeLogger.d("NativeUtilModule", "setClipboardImageFromFile: copied file size=${destFile.length()}")
                     // 通过 NativeUtilFileProvider 获取 content:// URI
                     val authority = context.applicationInfo.packageName + ".NativeUtilFileProvider"
-                    NativeLogger.d("NativeUtilModule", "setClipboardImageFromFile: authority=$authority")
                     val contentUri = FileProvider.getUriForFile(context, authority, destFile)
-                    NativeLogger.d("NativeUtilModule", "setClipboardImageFromFile: contentUri=$contentUri")
+                    NativeLogger.d("NativeUtilModule", "setClipboardImageFromFile: created content URI")
                     val clip = ClipData.newUri(context.contentResolver, "image", contentUri)
                     clip.description.extras = android.os.PersistableBundle().apply {
                         putStringArray("android.content.extra.MIME_TYPES", arrayOf(mimeType))

@@ -1,3 +1,4 @@
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import { Alert, Linking, PermissionsAndroid, Platform } from 'react-native';
 import i18n from '@/i18n';
 
@@ -53,7 +54,7 @@ export async function requestNotificationPermission(
     if (await hasNotificationPermission(dependencies)) return true;
     if (await dependencies.requestPermission()) return true;
   } catch (error) {
-    console.warn('[NotificationPermission] Failed to request permission:', error);
+    console.warn('[NotificationPermission] Failed to request permission:', logErrorDetails(error));
   }
 
   if (options.showFailureAlert !== false) {

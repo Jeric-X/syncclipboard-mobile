@@ -82,7 +82,7 @@ class SignalRConnection(
 
         connection.onClosed { error ->
             whenCurrent(connection) {
-                NativeLogger.d(TAG, "SignalR connection closed: ${error?.message}")
+                NativeLogger.d(TAG, "SignalR connection closed, errorType=${error?.javaClass?.simpleName}")
                 scheduleReconnect()
             }
         }

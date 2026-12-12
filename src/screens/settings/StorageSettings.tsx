@@ -1,3 +1,4 @@
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import { SettingAction, SettingItem, SettingsSection } from '@/components/settings';
 import { useTheme } from '@/hooks/useTheme';
 import { calculateLogSize, clearLogs, formatFileSize } from '@/utils';
@@ -37,12 +38,10 @@ export const StorageSettings = ({ showMessage }: SettingsModuleProps) => {
   // 调试日志
   useEffect(() => {
     try {
-      console.log('Cache directory:', cacheDir.uri);
-      console.log('History directory:', historyDir.uri);
       console.log('Cache directory exists:', cacheDir.exists);
       console.log('History directory exists:', historyDir.exists);
     } catch (error) {
-      console.error('Error checking directories:', error);
+      console.error('Error checking directories:', logErrorDetails(error));
     }
   }, []);
 
@@ -59,7 +58,7 @@ export const StorageSettings = ({ showMessage }: SettingsModuleProps) => {
       setHistorySize(historySizeValue);
       setLogSize(logSizeValue);
     } catch (error) {
-      console.error('Failed to calculate storage sizes:', error);
+      console.error('Failed to calculate storage sizes:', logErrorDetails(error));
     } finally {
       setIsCalculating(false);
     }

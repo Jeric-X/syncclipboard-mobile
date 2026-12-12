@@ -6,6 +6,7 @@
  * - 活动连接配置提交后替换客户端，同步通知订阅者，再释放旧实例。
  */
 
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import { SyncClipboardClient } from '../api/clients/SyncClipboardClient';
 import { WebDAVClient } from '../api/clients/WebDAVClient';
 import { S3Client } from '../api/clients/S3Client';
@@ -82,7 +83,7 @@ async function disposeClient(client: ISyncClipboardAPI): Promise<void> {
   try {
     await client.dispose?.();
   } catch (error) {
-    console.error('[ClientFactory] Failed to dispose previous client:', error);
+    console.error('[ClientFactory] Failed to dispose previous client:', logErrorDetails(error));
   }
 }
 
@@ -121,7 +122,7 @@ configService.subscribe((config, previous) => {
     try {
       listener(activeClient);
     } catch (error) {
-      console.error('[ClientFactory] Active client listener failed:', error);
+      console.error('[ClientFactory] Active client listener failed:', logErrorDetails(error));
     }
   }
   if (oldClient) {

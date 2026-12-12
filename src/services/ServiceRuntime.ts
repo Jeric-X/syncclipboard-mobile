@@ -2,6 +2,8 @@
  * 与 React 组件无关的服务运行时入口。
  * Android Activity 只请求 Headless 会话，由 Headless 统一初始化任务。
  */
+
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import { AppState, Platform } from 'react-native';
 import { create } from 'zustand';
 import { headlessRuntimeInitialization } from './headless/headlessRuntimeInitialization';
@@ -126,7 +128,7 @@ export function startServiceRuntime(): Promise<void> {
     try {
       initLogger();
     } catch (error) {
-      console.error('[ServiceRuntime] Logger initialization failed:', error);
+      console.error('[ServiceRuntime] Logger initialization failed:', logErrorDetails(error));
     }
     logStartupPoint('runtime.entry', {
       entryUptimeMs: Math.round(entryUptimeMs),
@@ -171,7 +173,7 @@ function observeForegroundStartup(request: Promise<void>): Promise<void> {
     if (foregroundStartup === startup) {
       foregroundStartup = undefined;
     }
-    console.error('[ServiceRuntime] Startup failed:', error);
+    console.error('[ServiceRuntime] Startup failed:', logErrorDetails(error));
   });
   return startup;
 }

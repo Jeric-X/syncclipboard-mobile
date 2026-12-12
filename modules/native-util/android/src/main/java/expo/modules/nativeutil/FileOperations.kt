@@ -208,7 +208,7 @@ internal class SafTreeStrategy(
             return try {
                 context.contentResolver.openOutputStream(childUri, "wt")
             } catch (e: Exception) {
-                NativeLogger.e("FileOperations", "Failed to open existing file for overwrite: '$name' at '$relativePath'", e)
+                NativeLogger.e("FileOperations", "Failed to open existing file", e)
                 throw e
             }
         }
@@ -219,10 +219,10 @@ internal class SafTreeStrategy(
                 if (stream != null) return stream
             }
         } catch (_: Exception) {
-            NativeLogger.w("FileOperations", "SAF createFile failed for '$name' at '$relativePath'")
+            NativeLogger.w("FileOperations", "SAF createFile failed")
         }
         if (underDownloadRoot && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            NativeLogger.d("FileOperations", "Falling back to MediaStore for '$name' at '$relativePath'")
+            NativeLogger.d("FileOperations", "Falling back to MediaStore")
             return createFileViaMediaStore(context, name, mimeType, relativePath, overwrite)
         }
         return null

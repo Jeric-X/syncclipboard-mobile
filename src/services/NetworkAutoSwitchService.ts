@@ -1,3 +1,4 @@
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import { Platform, ToastAndroid } from 'react-native';
 import { showNotification } from 'native-util';
 import { clearTimer, setTimer } from 'native-timer';
@@ -143,7 +144,7 @@ export class NetworkAutoSwitchService {
     try {
       this.lastConfig = await this.deps.getConfig();
     } catch (error) {
-      console.warn('[NetworkAutoSwitch] Keeping last configuration:', error);
+      console.warn('[NetworkAutoSwitch] Keeping last configuration:', logErrorDetails(error));
     }
     return this.lastConfig;
   }
@@ -152,7 +153,7 @@ export class NetworkAutoSwitchService {
     try {
       return await this.deps.getSnapshot();
     } catch (error) {
-      console.warn('[NetworkAutoSwitch] Using no-match action:', error);
+      console.warn('[NetworkAutoSwitch] Using no-match action:', logErrorDetails(error));
       return null;
     }
   }
@@ -170,7 +171,7 @@ export class NetworkAutoSwitchService {
       try {
         listener();
       } catch (error) {
-        console.warn('[NetworkAutoSwitch] State listener failed:', error);
+        console.warn('[NetworkAutoSwitch] State listener failed:', logErrorDetails(error));
       }
     }
   }
@@ -284,7 +285,7 @@ export class NetworkAutoSwitchService {
       await this.ensureSelection();
     } catch (error) {
       // 系统监听等外围依赖意外失败时，入口仍按最后一次可读配置继续。
-      console.warn('[NetworkAutoSwitch] Using no-match action:', error);
+      console.warn('[NetworkAutoSwitch] Using no-match action:', logErrorDetails(error));
       const config = this.lastConfig;
       try {
         const evaluation = evaluateNetworkAutoSwitch(
@@ -294,7 +295,10 @@ export class NetworkAutoSwitchService {
         );
         await this.applySelection(config, evaluation);
       } catch (fallbackError) {
-        console.warn('[NetworkAutoSwitch] Keeping current configuration:', fallbackError);
+        console.warn(
+          '[NetworkAutoSwitch] Keeping current configuration:',
+          logErrorDetails(fallbackError)
+        );
       }
     }
   }
@@ -400,9 +404,7 @@ export class NetworkAutoSwitchService {
     }
 
     console.log(
-      `[NetworkAutoSwitch] trigger=one-shot result=${evaluation.reason} target=${
-        evaluation.targetServerId ?? 'none-or-keep'
-      }`
+      `[NetworkAutoSwitch] trigger=one-shot result=${evaluation.reason} targetSelected=${evaluation.targetServerId != null}`
     );
   }
 
@@ -443,7 +445,10 @@ export class NetworkAutoSwitchService {
       try {
         this.networkUnsubscribe = this.deps.subscribeNetwork(() => this.handleNetworkChanged());
       } catch (error) {
-        console.warn('[NetworkAutoSwitch] Network subscription unavailable:', error);
+        console.warn(
+          '[NetworkAutoSwitch] Network subscription unavailable:',
+          logErrorDetails(error)
+        );
       }
     } else if (!enabled && this.networkUnsubscribe) {
       this.networkUnsubscribe();
@@ -511,7 +516,7 @@ export class NetworkAutoSwitchService {
 
       evaluation = evaluateNetworkAutoSwitch(config.networkAutoSwitch, config.servers, snapshot);
     } catch (error) {
-      console.warn('[NetworkAutoSwitch] Using no-match action:', error);
+      console.warn('[NetworkAutoSwitch] Using no-match action:', logErrorDetails(error));
       evaluation = evaluateNetworkAutoSwitch(config.networkAutoSwitch, config.servers, null);
     }
     const { config: resultingConfig, writeError } = await this.applySelection(config, evaluation);
@@ -526,9 +531,7 @@ export class NetworkAutoSwitchService {
       this.manualOverrideFingerprint = null;
     }
     console.log(
-      `[NetworkAutoSwitch] trigger=${trigger} result=${evaluation.reason} target=${
-        evaluation.targetServerId ?? 'none-or-keep'
-      }`
+      `[NetworkAutoSwitch] trigger=${trigger} result=${evaluation.reason} targetSelected=${evaluation.targetServerId != null}`
     );
     this.updateState({
       phase: writeError !== null ? 'error' : resultPhase(evaluation),
@@ -557,7 +560,10 @@ export class NetworkAutoSwitchService {
       this.lastConfig = updated;
       return { config: updated, writeError: null };
     } catch (error) {
-      console.warn('[NetworkAutoSwitch] Keeping active server after write failure:', error);
+      console.warn(
+        '[NetworkAutoSwitch] Keeping active server after write failure:',
+        logErrorDetails(error)
+      );
       const message = error instanceof Error ? error.message : String(error);
       return { config, writeError: message || i18n.t('common.unknownError') };
     }
@@ -569,7 +575,7 @@ export class NetworkAutoSwitchService {
       try {
         this.deps.notify(this.notificationMessage(evaluation, config), mode);
       } catch (error) {
-        console.warn('[NetworkAutoSwitch] Notification failed:', error);
+        console.warn('[NetworkAutoSwitch] Notification failed:', logErrorDetails(error));
       }
     }
   }

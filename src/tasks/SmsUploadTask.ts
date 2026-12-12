@@ -4,6 +4,7 @@
  * 由 SmsHeadlessTaskService (Native) 启动，不依赖 React Native 主界面线程。
  */
 
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
 import { Platform } from 'react-native';
@@ -30,7 +31,10 @@ export function extractVerificationCode(body: string): string | null {
   try {
     return nativeExtractVerificationCode(body);
   } catch (error) {
-    console.error('[SmsUploadTask] Native verification code extraction failed:', error);
+    console.error(
+      '[SmsUploadTask] Native verification code extraction failed:',
+      logErrorDetails(error)
+    );
     return null;
   }
 }
@@ -83,7 +87,10 @@ export default async function SmsUploadTask(taskData?: SmsCodeUploadRequest): Pr
     initLogger();
   } catch (error) {
     // 文件日志初始化失败时保留 Logcat 线索，但不阻止验证码上传。
-    console.error('[SmsUploadTask] stage=logging logger initialization failed', error);
+    console.error(
+      '[SmsUploadTask] stage=logging logger initialization failed',
+      logErrorDetails(error)
+    );
   }
   await prepareAppFoundation();
   await smsCodeUploader.upload(taskData);

@@ -1,3 +1,4 @@
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import { Platform } from 'react-native';
 import {
   requestPinDownloadShortcut,
@@ -14,7 +15,7 @@ export const shortcut = {
       return Promise.reject(new Error('ShortcutModule is not available'));
     }
     return requestPinDownloadShortcut().catch((error) => {
-      console.error('ShortcutModule addDownloadShortcut error:', error);
+      console.error('ShortcutModule addDownloadShortcut error:', logErrorDetails(error));
       throw error;
     });
   },
@@ -27,7 +28,7 @@ export const shortcut = {
       return Promise.reject(new Error('ShortcutModule is not available'));
     }
     return requestPinUploadShortcut().catch((error) => {
-      console.error('ShortcutModule addUploadShortcut error:', error);
+      console.error('ShortcutModule addUploadShortcut error:', logErrorDetails(error));
       throw error;
     });
   },

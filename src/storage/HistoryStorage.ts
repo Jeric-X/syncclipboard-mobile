@@ -3,6 +3,7 @@
  * 历史记录存储服务 - 管理剪贴板历史记录
  */
 
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import { nativeSleep } from 'native-timer';
 import { abortError, AsyncSemaphore } from '../utils/async';
 import { HistoryItem, HistorySyncStatus, isLocalFileReady } from '../types/clipboard';
@@ -298,7 +299,7 @@ export class HistoryStorage {
     try {
       this.onChangeCallback(copied, action);
     } catch (error) {
-      console.error('[HistoryStorage] Error in change callback:', error);
+      console.error('[HistoryStorage] Error in change callback:', logErrorDetails(error));
     }
   }
 
@@ -327,7 +328,7 @@ export class HistoryStorage {
         try {
           this.onChangeCallback(items, action);
         } catch (error) {
-          console.error('[HistoryStorage] Error in change callback:', error);
+          console.error('[HistoryStorage] Error in change callback:', logErrorDetails(error));
         }
       }
     }
@@ -378,11 +379,14 @@ export class HistoryStorage {
       this.sortHistory(signal);
       this.initialized = true;
       this.cleanupOrphanedData().catch((error) => {
-        console.error('[HistoryStorage] Failed to cleanup orphaned data on startup:', error);
+        console.error(
+          '[HistoryStorage] Failed to cleanup orphaned data on startup:',
+          logErrorDetails(error)
+        );
       });
     } catch (error) {
       // 读取/迁移失败绝不能标记为空库，否则后续写入和清理会破坏原数据。
-      console.error('[HistoryStorage] Failed to initialize:', error);
+      console.error('[HistoryStorage] Failed to initialize:', logErrorDetails(error));
       throw error;
     }
   }
@@ -405,7 +409,7 @@ export class HistoryStorage {
       await this.database.save(this.history, lastSyncTime);
       this.hasPendingEdits = false;
     } catch (error) {
-      console.error('[HistoryStorage] Failed to save history:', error);
+      console.error('[HistoryStorage] Failed to save history:', logErrorDetails(error));
       this.initialized = false;
       throw error;
     }
@@ -486,11 +490,14 @@ export class HistoryStorage {
 
               // 更新 fileUri 为新的路径
               processedItem.fileUri = targetFile.uri;
-              console.log('[HistoryStorage] File moved to history directory:', targetFile.uri);
+              console.log('[HistoryStorage] File moved to history directory');
             }
           }
         } catch (error) {
-          console.error('[HistoryStorage] Failed to move file to history directory:', error);
+          console.error(
+            '[HistoryStorage] Failed to move file to history directory:',
+            logErrorDetails(error)
+          );
           // 继续执行，不阻止历史记录添加
         }
       }
@@ -1022,10 +1029,14 @@ export class HistoryStorage {
 
     try {
       await deleteHistoryFileDir(type, profileHash);
-      console.log('[HistoryStorage] History file deleted:', type, profileHash);
+      console.log('[HistoryStorage] History file deleted:', type);
       return true;
     } catch (error) {
-      console.error('[HistoryStorage] Failed to delete history file:', type, profileHash, error);
+      console.error(
+        '[HistoryStorage] Failed to delete history file:',
+        type,
+        logErrorDetails(error)
+      );
       return false;
     }
   }
@@ -1484,13 +1495,16 @@ export class HistoryStorage {
             try {
               entry.delete();
             } catch (error) {
-              console.error('[HistoryStorage] Failed to delete history entry:', error);
+              console.error(
+                '[HistoryStorage] Failed to delete history entry:',
+                logErrorDetails(error)
+              );
             }
           }
           console.log('[HistoryStorage] History files cleared');
         }
       } catch (error) {
-        console.error('[HistoryStorage] Failed to clear history files:', error);
+        console.error('[HistoryStorage] Failed to clear history files:', logErrorDetails(error));
       }
     }, signal);
   }
@@ -1732,8 +1746,7 @@ export class HistoryStorage {
             } catch (error) {
               console.error(
                 '[HistoryStorage] Failed to delete orphaned directory:',
-                entry.uri,
-                error
+                logErrorDetails(error)
               );
             }
           },
@@ -1745,7 +1758,7 @@ export class HistoryStorage {
         }
       } catch (error) {
         throwIfAborted(signal);
-        console.error('[HistoryStorage] Failed to cleanup orphaned data:', error);
+        console.error('[HistoryStorage] Failed to cleanup orphaned data:', logErrorDetails(error));
       }
 
       return cleanedCount;

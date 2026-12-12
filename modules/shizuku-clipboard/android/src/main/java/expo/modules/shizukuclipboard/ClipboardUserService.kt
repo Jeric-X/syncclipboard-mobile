@@ -40,7 +40,7 @@ class ClipboardUserService : IClipboardUserService.Stub() {
                     android.system.Os.setuid(2000)
                     android.util.Log.i(TAG, "Switched UID/GID from root(0) to shell(2000) for clipboard access")
                 } catch (e: Exception) {
-                    android.util.Log.e(TAG, "Failed to switch UID from root to shell", e)
+                    android.util.Log.e(TAG, "Failed to switch UID from root to shell: ${e.javaClass.simpleName}")
                 }
             }
         }
@@ -75,7 +75,7 @@ class ClipboardUserService : IClipboardUserService.Stub() {
                 android.util.Log.d(TAG, "Got clipboard service: ${clipboardService?.javaClass?.name}")
                 clipboardService
             } catch (e: Exception) {
-                android.util.Log.e(TAG, "Failed to get clipboard service", e)
+                android.util.Log.e(TAG, "Failed to get clipboard service: ${e.javaClass.simpleName}")
                 null
             }
         }
@@ -104,12 +104,12 @@ class ClipboardUserService : IClipboardUserService.Stub() {
                     }
                 }
                 return try {
-                    android.util.Log.d(TAG, "Calling ${method.name}(${params.joinToString { it.simpleName }}) with args=${args.joinToString()}")
+                    android.util.Log.d(TAG, "Calling ${method.name}(${params.joinToString { it.simpleName }})")
                     method.invoke(clipboard, *args)
                 } catch (e: Exception) {
-                    android.util.Log.e(TAG, "Failed to invoke $methodName with ${params.size} params", e)
+                    android.util.Log.e(TAG, "Failed to invoke $methodName with ${params.size} params: ${e.javaClass.simpleName}")
                     if (e is java.lang.reflect.InvocationTargetException) {
-                        android.util.Log.e(TAG, "  cause: ${e.cause}", e.cause)
+                        android.util.Log.e(TAG, "  cause type: ${e.cause?.javaClass?.simpleName}")
                     }
                     if (throwOnFailure) throw IllegalStateException("Failed to invoke $methodName", e)
                     null
@@ -165,7 +165,7 @@ class ClipboardUserService : IClipboardUserService.Stub() {
                         try {
                             callback.onPrimaryClipChanged()
                         } catch (e: Exception) {
-                            android.util.Log.w(TAG, "Failed to forward clipboard change", e)
+                            android.util.Log.w(TAG, "Failed to forward clipboard change: ${e.javaClass.simpleName}")
                             removeFailedClient(token, callback)
                         }
                     }
@@ -189,7 +189,7 @@ class ClipboardUserService : IClipboardUserService.Stub() {
                 ""
             }
         } catch (e: Exception) {
-            android.util.Log.e(TAG, "getPrimaryClipText failed", e)
+            android.util.Log.e(TAG, "getPrimaryClipText failed: ${e.javaClass.simpleName}")
             ""
         }
     }
@@ -204,7 +204,7 @@ class ClipboardUserService : IClipboardUserService.Stub() {
             ) as? ClipDescription
             desc?.hasMimeType("text/*") ?: false
         } catch (e: Exception) {
-            android.util.Log.e(TAG, "hasPrimaryClipText failed", e)
+            android.util.Log.e(TAG, "hasPrimaryClipText failed: ${e.javaClass.simpleName}")
             throw IllegalStateException("Cannot check clipboard text", e)
         }
     }
@@ -215,7 +215,7 @@ class ClipboardUserService : IClipboardUserService.Stub() {
             val desc = findAndInvokeMethod(clipboard, "getPrimaryClipDescription") as? ClipDescription
             desc?.let { it.hasMimeType("image/*") || it.hasMimeType("application/octet-stream") } ?: false
         } catch (e: Exception) {
-            android.util.Log.e(TAG, "hasPrimaryClipImage failed", e)
+            android.util.Log.e(TAG, "hasPrimaryClipImage failed: ${e.javaClass.simpleName}")
             false
         }
     }
@@ -230,7 +230,7 @@ class ClipboardUserService : IClipboardUserService.Stub() {
                 ""
             }
         } catch (e: Exception) {
-            android.util.Log.e(TAG, "getPrimaryClipImageUri failed", e)
+            android.util.Log.e(TAG, "getPrimaryClipImageUri failed: ${e.javaClass.simpleName}")
             ""
         }
     }
@@ -257,7 +257,7 @@ class ClipboardUserService : IClipboardUserService.Stub() {
                 android.util.Log.i(TAG, "Registered clipboard client; clients=${clients.size}")
             }
         } catch (e: Exception) {
-            android.util.Log.e(TAG, "Failed to link to caller token death", e)
+            android.util.Log.e(TAG, "Failed to link to caller token death: ${e.javaClass.simpleName}")
             null
         }
     }
@@ -294,7 +294,7 @@ class ClipboardUserService : IClipboardUserService.Stub() {
                     }
             } catch (e: Exception) {
                 removeClientLocked(client, unlinkDeathRecipient = true)
-                android.util.Log.e(TAG, "Failed to register primary clip listener", e)
+                android.util.Log.e(TAG, "Failed to register primary clip listener: ${e.javaClass.simpleName}")
                 false
             }
         }
@@ -339,7 +339,7 @@ class ClipboardUserService : IClipboardUserService.Stub() {
             client.token.unlinkToDeath(client.deathRecipient, 0)
         } catch (e: Exception) {
             // token 可能已死且 death recipient 已被 Binder 移除。
-            android.util.Log.d(TAG, "Client death recipient was already unlinked: ${e.message}")
+            android.util.Log.d(TAG, "Client death recipient was already unlinked: ${e.javaClass.simpleName}")
         }
     }
 
@@ -350,7 +350,7 @@ class ClipboardUserService : IClipboardUserService.Stub() {
             val asInterface = stubClass.getMethod("asInterface", IBinder::class.java)
             asInterface.invoke(null, systemListenerBinder).also { systemListener = it }
         } catch (e: Exception) {
-            android.util.Log.e(TAG, "Failed to create IOnPrimaryClipChangedListener", e)
+            android.util.Log.e(TAG, "Failed to create IOnPrimaryClipChangedListener: ${e.javaClass.simpleName}")
             null
         }
     }
@@ -364,7 +364,7 @@ class ClipboardUserService : IClipboardUserService.Stub() {
                 invokeListenerRegistration(clipboard, "removePrimaryClipChangedListener", listener)
             }
         } catch (e: Exception) {
-            android.util.Log.w(TAG, "Failed to unregister primary clip listener", e)
+            android.util.Log.w(TAG, "Failed to unregister primary clip listener: ${e.javaClass.simpleName}")
         } finally {
             registeredClipboardBinder = null
         }
@@ -383,7 +383,7 @@ class ClipboardUserService : IClipboardUserService.Stub() {
                 method.invoke(clipboard, *args)
                 return true
             } catch (e: Exception) {
-                android.util.Log.w(TAG, "Failed to invoke $methodName with ${method.parameterCount} params", e)
+                android.util.Log.w(TAG, "Failed to invoke $methodName with ${method.parameterCount} params: ${e.javaClass.simpleName}")
             }
         }
         android.util.Log.e(TAG, "No suitable listener method found: $methodName")
@@ -431,7 +431,7 @@ class ClipboardUserService : IClipboardUserService.Stub() {
         return try {
             binder.isBinderAlive && binder.pingBinder()
         } catch (e: Exception) {
-            android.util.Log.w(TAG, "Clipboard service health check failed", e)
+            android.util.Log.w(TAG, "Clipboard service health check failed: ${e.javaClass.simpleName}")
             false
         }
     }

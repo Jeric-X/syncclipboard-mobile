@@ -88,7 +88,7 @@ class SyncForegroundService : Service() {
                     action = ACTION_UPDATE_POLICY
                 })
             } catch (error: Exception) {
-                NativeLogger.w(TAG, "Cannot refresh restart policy: ${error.message}")
+                NativeLogger.w(TAG, "Cannot refresh restart policy: ${error.javaClass.simpleName}")
             }
         }
 
@@ -126,7 +126,7 @@ class SyncForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        NativeLogger.d(TAG, "onStartCommand action=${intent?.action}, session=$sessionId")
+        NativeLogger.d(TAG, "onStartCommand session=$sessionId")
         when (intent?.action) {
             ACTION_STOP -> {
                 forwardControl("stop")

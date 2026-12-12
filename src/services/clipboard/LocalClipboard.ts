@@ -3,6 +3,7 @@
  * 剪贴板管理器 - 处理剪贴板读写操作
  */
 
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import * as Clipboard from 'expo-clipboard';
 import * as ClipboardProxy from '@/utils/clipboardProxy';
 import * as FileSystem from 'expo-file-system';
@@ -77,7 +78,7 @@ export class LocalClipboard {
       // 没有内容
       return null;
     } catch (error) {
-      console.error('[ClipboardManager] Failed to get clipboard content:', error);
+      console.error('[ClipboardManager] Failed to get clipboard content:', logErrorDetails(error));
       return null;
     }
   }
@@ -159,12 +160,10 @@ export class LocalClipboard {
         if (!tempFile.exists) {
           // 文件不存在，保存完整文本到文件
           tempFile.write(new TextEncoder().encode(text));
-          console.log(`[ClipboardManager] Text saved to file: ${fileName}, length: ${text.length}`);
+          console.log(`[ClipboardManager] Text saved to file, length: ${text.length}`);
         } else {
           // 文件已存在，直接使用
-          console.debug(
-            `[ClipboardManager] Text file already exists: ${fileName}, length: ${text.length}`
-          );
+          console.debug(`[ClipboardManager] Text file already exists, length: ${text.length}`);
         }
 
         // 生成预览文本
@@ -185,7 +184,7 @@ export class LocalClipboard {
           timestamp,
         };
       } catch (error) {
-        console.error('[ClipboardManager] Failed to save text to file:', error);
+        console.error('[ClipboardManager] Failed to save text to file:', logErrorDetails(error));
         // 出错时降级为普通文本处理
       }
     }
@@ -311,7 +310,7 @@ export class LocalClipboard {
         timestamp,
       };
     } catch (error) {
-      console.error('[ClipboardManager] Failed to get image:', error);
+      console.error('[ClipboardManager] Failed to get image:', logErrorDetails(error));
       throw new Error('Failed to get image from clipboard');
     }
   }
@@ -324,7 +323,10 @@ export class LocalClipboard {
       const file = new FileSystem.File(fileUri);
       return await file.text();
     } catch (fileSystemError) {
-      console.warn('[ClipboardManager] Failed to read text via File API:', fileSystemError);
+      console.warn(
+        '[ClipboardManager] Failed to read text via File API:',
+        logErrorDetails(fileSystemError)
+      );
 
       const response = await fetch(fileUri);
       return await response.text();
@@ -346,11 +348,9 @@ export class LocalClipboard {
       try {
         text = await this.readTextFromFileUri(content.fileUri);
         readFullText = true;
-        console.log(
-          `[ClipboardManager] Read complete text from file for profileHash: ${content.profileHash}, length: ${text.length}`
-        );
+        console.log(`[ClipboardManager] Read complete text from file, length: ${text.length}`);
       } catch (error) {
-        console.error('[ClipboardManager] Failed to read text file:', error);
+        console.error('[ClipboardManager] Failed to read text file:', logErrorDetails(error));
         if (isTextInvalid(content.text)) {
           throw new Error(i18n.t('error.cannotReadFullText'));
         }
@@ -369,7 +369,7 @@ export class LocalClipboard {
       if (content.profileHash && (!content.hasData || readFullText)) return content;
       return { type: 'Text', text, hasData: false };
     } catch (error) {
-      console.error('[ClipboardManager] Failed to set text content:', error);
+      console.error('[ClipboardManager] Failed to set text content:', logErrorDetails(error));
 
       // 保留原始错误信息，特别是 TransactionTooLargeException
       if (error instanceof Error) {
@@ -390,7 +390,7 @@ export class LocalClipboard {
         throw new Error('Native setClipboardImageFromFile returned false');
       }
     } catch (error) {
-      console.error('[ClipboardManager] Failed to set image content:', error);
+      console.error('[ClipboardManager] Failed to set image content:', logErrorDetails(error));
       throw new Error('Failed to set image to clipboard');
     }
   }
@@ -408,7 +408,10 @@ export class LocalClipboard {
       try {
         content = await this.getTextContentFromString(content.text);
       } catch (error) {
-        console.warn('[LocalClipboard] Failed to load copied text metadata:', error);
+        console.warn(
+          '[LocalClipboard] Failed to load copied text metadata:',
+          logErrorDetails(error)
+        );
         return;
       }
       if (version !== this.copyVersion) return;
@@ -472,7 +475,7 @@ export class LocalClipboard {
     try {
       await Clipboard.setStringAsync('');
     } catch (error) {
-      console.error('[ClipboardManager] Failed to clear clipboard:', error);
+      console.error('[ClipboardManager] Failed to clear clipboard:', logErrorDetails(error));
       throw new Error('Failed to clear clipboard');
     }
   }

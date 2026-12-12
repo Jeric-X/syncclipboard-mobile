@@ -1,6 +1,6 @@
-import { ConfigStorage } from '../storage/ConfigStorage';
-import { AppConfig, DEFAULT_APP_CONFIG, STORAGE_KEYS } from '../types/storage';
-import { ServerConfig } from '../types/api';
+import { ConfigStorage } from '../../storage/ConfigStorage';
+import { AppConfig, DEFAULT_APP_CONFIG, STORAGE_KEYS } from '../../types/storage';
+import { ServerConfig } from '../../types/api';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   getItem: jest.fn(),
@@ -163,7 +163,7 @@ describe('ConfigStorage', () => {
       expect(loaded.servers[0].id).toMatch(/^server_/);
       expect(consoleWarn).toHaveBeenCalledWith(
         '[ConfigStorage] Failed to persist migrated config:',
-        storageError
+        'unknown error'
       );
       consoleError.mockRestore();
       consoleWarn.mockRestore();

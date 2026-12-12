@@ -157,8 +157,8 @@ class NativeSignalRClient {
       }
       try {
         callback(value);
-      } catch (error) {
-        console.error('[NativeSignalRClient] Error in event callback:', error);
+      } catch {
+        console.error('[NativeSignalRClient] Error in event callback');
       }
     }
   }

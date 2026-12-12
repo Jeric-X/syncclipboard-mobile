@@ -1,3 +1,4 @@
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import React, {
   useState,
   useContext,
@@ -252,7 +253,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
         }),
       };
 
-      console.log('[ServerEditorScreen] Testing connection:', testConfig.url);
+      console.log('[ServerEditorScreen] Testing connection');
       const client = createClientFromConfig(testConfig);
       await client.testConnection(controller.signal);
       if (controller.signal.aborted) {
@@ -267,7 +268,8 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
         return;
       }
       const message = getConnectionTestErrorMessage(error) || t('server.connectionFailed');
-      console.error('[ServerEditorScreen] Test failed:', message);
+      const diagnostic = Platform.OS === 'ios' ? message : logErrorDetails(error);
+      console.error('[ServerEditorScreen] Test failed:', diagnostic);
       Alert.alert(t('server.connectionFailedTitle'), message);
     } finally {
       if (testAbortControllerRef.current === controller) {

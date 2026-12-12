@@ -1,3 +1,4 @@
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import { randomUUID } from 'expo-crypto';
 import { Directory, File } from 'expo-file-system';
 import { nativeCopyFile } from 'native-util';
@@ -38,7 +39,7 @@ export class SharedUploadFile {
       }
       this.file = undefined;
     } catch (error) {
-      console.warn('[SharedUploadFile] Failed to remove cached copy:', error);
+      console.warn('[SharedUploadFile] Failed to remove cached copy:', logErrorDetails(error));
     } finally {
       this.lock.release();
     }

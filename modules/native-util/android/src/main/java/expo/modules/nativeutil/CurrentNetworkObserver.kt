@@ -65,7 +65,7 @@ internal class CurrentNetworkObserver(
         } catch (_: IllegalArgumentException) {
             // The callback may already have been removed with the React context.
         } catch (error: SecurityException) {
-            NativeLogger.w(TAG, "Unable to unregister default network callback: ${error.message}")
+            NativeLogger.w(TAG, "Unable to unregister default network callback: ${error.javaClass.simpleName}")
         } finally {
             connectivityManager = null
         }

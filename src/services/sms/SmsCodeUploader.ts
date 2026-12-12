@@ -1,3 +1,4 @@
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import type { ISyncClipboardAPI } from '@/api/clients/APIClient';
 import type { ProfileDto } from '@/types/api';
 import type { AppConfig } from '@/types/storage';
@@ -34,7 +35,7 @@ type SmsLogLevel = 'info' | 'warn' | 'error';
 export interface SmsCodeUploaderDependencies {
   now(): number;
   sleep(delayMs: number): Promise<void>;
-  log(level: SmsLogLevel, message: string, error?: unknown): void;
+  log(level: SmsLogLevel, message: string): void;
   extractVerificationCode(body: string): string | null;
   copyToClipboard(code: string): Promise<void>;
   loadConfig(): Promise<AppConfig | null>;
@@ -71,15 +72,7 @@ function serverSummary(config: AppConfig): string {
   const server = config.servers[config.activeServerIndex];
   if (!server) return 'none';
 
-  let endpoint = 'invalid-url';
-  try {
-    const parsed = new URL(server.url);
-    endpoint = `${parsed.protocol}//${parsed.host}`;
-  } catch {
-    // 不把可能含有凭据或路径的无效 URL 写入日志。
-  }
-
-  return `index=${config.activeServerIndex} id=${server.id ?? 'missing'} type=${server.type} endpoint=${endpoint}`;
+  return `index=${config.activeServerIndex}`;
 }
 
 function retryDelayMs(attempt: number): number {
@@ -96,21 +89,20 @@ async function executeSmsCodeUpload(
   let stage: SmsCodeUploadStage = 'validation';
   const startedAt = deps.now();
   const taskId = startedAt.toString(36);
-  const log = (level: SmsLogLevel, message: string, error?: unknown): void => {
+  const log = (level: SmsLogLevel, message: string): void => {
     deps.log(
       level,
       `[SmsUploadTask] task=${taskId} stage=${stage} elapsedMs=${Math.max(
         0,
         deps.now() - startedAt
-      )} ${message}`,
-      error
+      )} ${message}`
     );
   };
   const updateNotification = (text: string): void => {
     try {
       deps.updateNotification(text);
     } catch (error) {
-      log('warn', `notification update failed error=${formatError(error)}`, error);
+      log('warn', `notification update failed error=${logErrorDetails(error)}`);
     }
   };
 
@@ -137,7 +129,7 @@ async function executeSmsCodeUpload(
       await deps.copyToClipboard(code);
       log('info', 'clipboard copy completed');
     } catch (error) {
-      log('warn', `clipboard copy failed error=${formatError(error)}`, error);
+      log('warn', `clipboard copy failed error=${logErrorDetails(error)}`);
     }
 
     stage = 'config-load';
@@ -208,8 +200,7 @@ async function executeSmsCodeUpload(
         const canRetry = elapsedMs + delay <= RETRY_WINDOW_MS;
         log(
           canRetry ? 'warn' : 'error',
-          `attempt=${attemptNumber} failed attemptMs=${attemptMs} error=${errorText}`,
-          error
+          `attempt=${attemptNumber} failed attemptMs=${attemptMs} error=${logErrorDetails(error)}`
         );
         if (!canRetry) {
           updateNotification(`验证码上传失败: ${code}\n已尝试${attemptNumber}次`);
@@ -237,7 +228,7 @@ async function executeSmsCodeUpload(
       try {
         deps.notifyUploadSucceeded(code);
       } catch (error) {
-        log('warn', `success notification failed error=${formatError(error)}`, error);
+        log('warn', `success notification failed error=${logErrorDetails(error)}`);
       }
       log('info', `completed result=uploaded attempts=${attemptNumber}`);
       return { status: 'uploaded', attempts: attemptNumber };
@@ -246,7 +237,7 @@ async function executeSmsCodeUpload(
     return { status: 'failed', stage, error: 'Retry loop exited unexpectedly' };
   } catch (error) {
     const errorText = formatError(error);
-    log('error', `failed error=${errorText}`, error);
+    log('error', `failed error=${logErrorDetails(error)}`);
     return { status: 'failed', stage, error: errorText };
   }
 }

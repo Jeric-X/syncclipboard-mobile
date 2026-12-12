@@ -3,6 +3,7 @@
  * 负责检测设备 ABI、下载 APK（含进度回调）、校验 SHA-256 哈希、安装 APK
  */
 
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import { Paths, Directory, File } from 'expo-file-system';
 import type { ReleaseAssetInfo } from './update';
 import { parseVersion, compareVersions } from './update';
@@ -62,12 +63,12 @@ export function cleanOldApkCache(currentVersion: string): void {
           (item as Directory).delete();
           console.log(`[ApkCache] deleted old cache: ${name}`);
         } catch (e) {
-          console.warn(`[ApkCache] failed to delete ${name}:`, e);
+          console.warn(`[ApkCache] failed to delete ${name}:`, logErrorDetails(e));
         }
       }
     }
   } catch (e) {
-    console.warn('[ApkCache] cleanOldApkCache error:', e);
+    console.warn('[ApkCache] cleanOldApkCache error:', logErrorDetails(e));
   }
 }
 
@@ -160,7 +161,7 @@ export async function downloadApk(options: ApkDownloadOptions): Promise<string> 
   console.log('[ApkDownload] cacheDir ready');
 
   const destFile = getApkCachePath(version, asset.name);
-  console.log(`[ApkDownload] destFile=${destFile.uri} exists=${destFile.exists}`);
+  console.log(`[ApkDownload] destination exists=${destFile.exists}`);
   // 删除已有的不完整文件
   if (destFile.exists) {
     destFile.delete();
@@ -185,7 +186,7 @@ export async function downloadApk(options: ApkDownloadOptions): Promise<string> 
         : undefined
     );
   } catch (e) {
-    console.error('[ApkDownload] nativeDownloadFile failed:', e);
+    console.error('[ApkDownload] nativeDownloadFile failed:', logErrorDetails(e));
     throw e;
   }
   console.log('[ApkDownload] download completed, file exists:', destFile.exists);

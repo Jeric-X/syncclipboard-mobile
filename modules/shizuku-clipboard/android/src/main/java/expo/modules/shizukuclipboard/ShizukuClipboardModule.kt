@@ -300,7 +300,7 @@ class ShizukuClipboardModule : Module() {
         return try {
             service.isClipboardServiceHealthy()
         } catch (e: Exception) {
-            NativeLogger.w(TAG, "UserService health check failed: ${e.message}")
+            NativeLogger.w(TAG, "UserService health check failed: ${e.javaClass.simpleName}")
             false
         }
     }
@@ -335,7 +335,7 @@ class ShizukuClipboardModule : Module() {
                     Shizuku.unbindUserService(userServiceArgs, connection, false)
                 }
             } catch (e: Exception) {
-                NativeLogger.w(TAG, "Failed to reset UserService connection: ${e.message}")
+                NativeLogger.w(TAG, "Failed to reset UserService connection: ${e.javaClass.simpleName}")
             }
             return true
         }
@@ -358,7 +358,7 @@ class ShizukuClipboardModule : Module() {
             } catch (e: Exception) {
                 NativeLogger.w(
                     TAG,
-                    "Failed to clear UserService listener while disconnecting: ${e.message}"
+                    "Failed to clear UserService listener while disconnecting: ${e.javaClass.simpleName}"
                 )
             }
             try {
@@ -376,7 +376,7 @@ class ShizukuClipboardModule : Module() {
         val registered = try {
             service.setClipboardChangedCallback(callerToken, clipboardChangedCallback)
         } catch (e: Exception) {
-            NativeLogger.w(TAG, "Failed to register primary clip listener: ${e.message}")
+            NativeLogger.w(TAG, "Failed to register primary clip listener: ${e.javaClass.simpleName}")
             false
         }
         if (!registered) return false
@@ -390,7 +390,7 @@ class ShizukuClipboardModule : Module() {
             try {
                 service.clearClipboardChangedCallback(callerToken)
             } catch (e: Exception) {
-                NativeLogger.w(TAG, "Failed to clear stale listener registration: ${e.message}")
+                NativeLogger.w(TAG, "Failed to clear stale listener registration: ${e.javaClass.simpleName}")
             }
             return false
         }
@@ -488,7 +488,7 @@ class ShizukuClipboardModule : Module() {
             } catch (e: Exception) {
                 NativeLogger.w(
                     TAG,
-                    "$operation failed on UserService (attempt ${attempt + 1}): ${e.message}"
+                    "$operation failed on UserService (attempt ${attempt + 1}): ${e.javaClass.simpleName}"
                 )
                 if (attempt == 0) {
                     resetUserServiceConnection("$operation remote call failed")
@@ -533,7 +533,7 @@ class ShizukuClipboardModule : Module() {
                 try {
                     clipboardService?.clearRecoveryWatch(recoveryToken)
                 } catch (error: Exception) {
-                    NativeLogger.w(TAG, "Cannot detach recovery watch: ${error.message}")
+                    NativeLogger.w(TAG, "Cannot detach recovery watch: ${error.javaClass.simpleName}")
                 }
                 return
             }
@@ -550,7 +550,7 @@ class ShizukuClipboardModule : Module() {
             try {
                 clipboardService?.reportRecoveryStartupFailed(recoveryToken)
             } catch (error: Exception) {
-                NativeLogger.w(TAG, "Cannot report failed Headless startup: ${error.message}")
+                NativeLogger.w(TAG, "Cannot report failed Headless startup: ${error.javaClass.simpleName}")
             }
         }
     }
@@ -561,7 +561,7 @@ class ShizukuClipboardModule : Module() {
             try {
                 clipboardService?.acknowledgeRecoveryReady(recoveryToken)
             } catch (error: Exception) {
-                NativeLogger.w(TAG, "Cannot acknowledge recovery: ${error.message}")
+                NativeLogger.w(TAG, "Cannot acknowledge recovery: ${error.javaClass.simpleName}")
             }
         }
     }

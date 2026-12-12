@@ -9,6 +9,7 @@
  * 若持续 10 秒无后台剪贴板调用，释放剪贴板占用；保活仍需要时保留共享窗口。
  */
 
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import * as Clipboard from 'expo-clipboard';
 import * as overlayModule from 'clipboard-overlay';
 import * as shizukuModule from 'shizuku-clipboard';
@@ -56,7 +57,10 @@ export async function getStringAsync(options?: Clipboard.GetStringOptions): Prom
       if (result && result.length > 0) return result;
       console.warn('[ClipboardProxy] Shizuku getStringAsync returned empty, falling back');
     } catch (e) {
-      console.warn('[ClipboardProxy] Shizuku getStringAsync failed, falling back:', e);
+      console.warn(
+        '[ClipboardProxy] Shizuku getStringAsync failed, falling back:',
+        logErrorDetails(e)
+      );
     }
   }
   const releaseOverlay = await acquireClipboardOverlay();
@@ -66,7 +70,10 @@ export async function getStringAsync(options?: Clipboard.GetStringOptions): Prom
       if (result && result.length > 0) return result;
       console.warn('[ClipboardProxy] Overlay getStringAsync returned empty, falling back');
     } catch (e) {
-      console.warn('[ClipboardProxy] Overlay getStringAsync failed, falling back:', e);
+      console.warn(
+        '[ClipboardProxy] Overlay getStringAsync failed, falling back:',
+        logErrorDetails(e)
+      );
     } finally {
       await releaseOverlay();
     }
@@ -92,7 +99,10 @@ export async function hasStringAsync(): Promise<boolean> {
     try {
       return await shizukuModule!.hasStringViaShizuku();
     } catch (e) {
-      console.warn('[ClipboardProxy] Shizuku hasStringAsync failed, falling back:', e);
+      console.warn(
+        '[ClipboardProxy] Shizuku hasStringAsync failed, falling back:',
+        logErrorDetails(e)
+      );
     }
   }
   const releaseOverlay = await acquireClipboardOverlay();
@@ -100,7 +110,10 @@ export async function hasStringAsync(): Promise<boolean> {
     try {
       return await overlayModule!.hasStringViaOverlay();
     } catch (e) {
-      console.warn('[ClipboardProxy] Overlay hasStringAsync failed, falling back:', e);
+      console.warn(
+        '[ClipboardProxy] Overlay hasStringAsync failed, falling back:',
+        logErrorDetails(e)
+      );
     } finally {
       await releaseOverlay();
     }
@@ -116,7 +129,10 @@ export async function hasImageAsync(): Promise<boolean> {
     try {
       return await shizukuModule!.hasImageViaShizuku();
     } catch (e) {
-      console.warn('[ClipboardProxy] Shizuku hasImageAsync failed, falling back:', e);
+      console.warn(
+        '[ClipboardProxy] Shizuku hasImageAsync failed, falling back:',
+        logErrorDetails(e)
+      );
     }
   }
   const releaseOverlay = await acquireClipboardOverlay();
@@ -124,7 +140,10 @@ export async function hasImageAsync(): Promise<boolean> {
     try {
       return await overlayModule!.hasImageViaOverlay();
     } catch (e) {
-      console.warn('[ClipboardProxy] Overlay hasImageAsync failed, falling back:', e);
+      console.warn(
+        '[ClipboardProxy] Overlay hasImageAsync failed, falling back:',
+        logErrorDetails(e)
+      );
     } finally {
       await releaseOverlay();
     }
@@ -150,7 +169,10 @@ export async function getImageAsync(
       }
       return null;
     } catch (e) {
-      console.warn('[ClipboardProxy] Overlay getImageAsync failed, falling back:', e);
+      console.warn(
+        '[ClipboardProxy] Overlay getImageAsync failed, falling back:',
+        logErrorDetails(e)
+      );
     } finally {
       await releaseOverlay();
     }
@@ -173,7 +195,10 @@ export async function saveImageToFileAsync(
       if (result) return { filePath: result.filePath, mimeType: result.mimeType };
       // fallback if overlay failed
     } catch (e) {
-      console.warn('[ClipboardProxy] Overlay saveImageToFileAsync failed, falling back:', e);
+      console.warn(
+        '[ClipboardProxy] Overlay saveImageToFileAsync failed, falling back:',
+        logErrorDetails(e)
+      );
     } finally {
       await releaseOverlay();
     }

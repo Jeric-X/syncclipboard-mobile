@@ -1,3 +1,4 @@
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import { setTimer, clearTimer } from 'native-timer';
 import { configService } from '../ConfigService';
 import { useStatisticsStore } from '../../stores/statisticsStore';
@@ -6,7 +7,7 @@ import { useStatisticsStore } from '../../stores/statisticsStore';
 let queue = Promise.resolve();
 let stopCurrent: (() => Promise<void>) | undefined;
 const onError = (error: unknown): void => {
-  console.error('[HeadlessLifetimeTracking] Failed to record lifetime:', error);
+  console.error('[HeadlessLifetimeTracking] Failed to record lifetime:', logErrorDetails(error));
 };
 const enqueue = (operation: () => Promise<void>): Promise<void> => {
   queue = queue.then(operation).catch(onError);

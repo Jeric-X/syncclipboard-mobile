@@ -1,3 +1,4 @@
+import { logErrorDetails } from '@/utils/logErrorDetails';
 /**
  * Current Clipboard Card Component
  * 当前剪贴板内容卡片
@@ -79,12 +80,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   // 监控 clipboard 变化并强制更新
   useEffect(() => {
     if (clipboard?.localClipboardHash) {
-      console.log('[CurrentClipboardCard] ✓ Received clipboard update:', {
-        type: clipboard.type,
-        contentHash: clipboard.localClipboardHash.substring(0, 8),
-        imageUri: clipboard.fileUri?.substring(clipboard.fileUri.lastIndexOf('/') + 1),
-        timestamp: clipboard.timestamp,
-      });
+      console.log('[CurrentClipboardCard] Received clipboard update:', clipboard.type);
       setUpdateTrigger((prev) => prev + 1);
     }
   }, [clipboard?.localClipboardHash, clipboard?.fileUri]);
@@ -116,7 +112,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
         await shareFile(clipboard.fileUri, clipboard.fileName);
       }
     } catch (error) {
-      console.error('[CurrentClipboardCard] Failed to share:', error);
+      console.error('[CurrentClipboardCard] Failed to share:', logErrorDetails(error));
     }
   };
 
@@ -233,7 +229,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
     try {
       await openFile(clipboard.fileUri);
     } catch (error) {
-      console.error('[CurrentClipboardCard] Failed to open file:', error);
+      console.error('[CurrentClipboardCard] Failed to open file:', logErrorDetails(error));
     }
   };
 
@@ -312,7 +308,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
         showMessage(t('clipboard.galleryPermissionRequired'), 'error');
         return;
       }
-      console.error('[CurrentClipboardCard] Failed to save file:', error);
+      console.error('[CurrentClipboardCard] Failed to save file:', logErrorDetails(error));
       showMessage(t('clipboard.saveFailed'), 'error');
     } finally {
       setIsSaving(false);
@@ -395,21 +391,11 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
                   }}
                   style={styles.imagePreview}
                   resizeMode="contain"
-                  onError={(error) => {
-                    console.error('[CurrentClipboardCard] Image load error:', error.nativeEvent);
-                    console.error('[CurrentClipboardCard] File URI:', clipboard.fileUri);
-                    console.error(
-                      '[CurrentClipboardCard] Content Hash:',
-                      clipboard.localClipboardHash?.substring(0, 8)
-                    );
+                  onError={() => {
+                    console.error('[CurrentClipboardCard] Image load failed');
                   }}
                   onLoad={() => {
-                    console.log(
-                      '[CurrentClipboardCard] Image loaded successfully:',
-                      clipboard.fileUri,
-                      'contentHash:',
-                      clipboard.localClipboardHash?.substring(0, 8)
-                    );
+                    console.log('[CurrentClipboardCard] Image loaded');
                   }}
                 />
               </Pressable>

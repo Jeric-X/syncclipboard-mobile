@@ -7,10 +7,7 @@ import type { HistoryChangeAction } from '../../storage/HistoryStorage';
 function resetRemoteFileUriIfMatch(deletedHashes: Set<string>): void {
   const remote = clipboardSyncState.getState().remoteContent;
   if (remote?.profileHash && deletedHashes.has(remote.profileHash.toLowerCase())) {
-    console.log(
-      '[HistoryChangedHandler] Resetting remote content fileUri, profileHash:',
-      remote.profileHash
-    );
+    console.log('[HistoryChangedHandler] Resetting remote content fileUri');
     clipboardSyncState.updateRemoteContentFileUri(undefined);
   }
 }

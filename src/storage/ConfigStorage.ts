@@ -3,6 +3,7 @@
  * 配置存储服务 - 管理应用配置和服务器配置
  */
 
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppConfig, DEFAULT_APP_CONFIG, STORAGE_KEYS } from '../types/storage';
 import { ServerConfig } from '../types/api';
@@ -49,7 +50,7 @@ export class ConfigStorage {
       // UI、服务和冷启动 Toast 共用一次读取/迁移，避免并发生成不同的稳定 ID。
       this.initializing = this.loadConfig()
         .catch((error) => {
-          console.error('[ConfigStorage] Failed to initialize:', error);
+          console.error('[ConfigStorage] Failed to initialize:', logErrorDetails(error));
           this.config = createDefaultConfig();
         })
         .then(() => {
@@ -76,7 +77,7 @@ export class ConfigStorage {
         await this.saveConfig();
       } catch (error) {
         // 已成功读取的配置仍可在本次会话中使用，持久化失败不应回退为默认配置。
-        console.warn('[ConfigStorage] Failed to persist migrated config:', error);
+        console.warn('[ConfigStorage] Failed to persist migrated config:', logErrorDetails(error));
       }
     } else {
       this.config = createDefaultConfig();
@@ -95,7 +96,7 @@ export class ConfigStorage {
     try {
       await AsyncStorage.setItem(STORAGE_KEYS.CONFIG, JSON.stringify(config));
     } catch (error) {
-      console.error('[ConfigStorage] Failed to save config:', error);
+      console.error('[ConfigStorage] Failed to save config:', logErrorDetails(error));
       throw error;
     }
   }
@@ -354,7 +355,7 @@ export class ConfigStorage {
       // 合并默认配置（确保所有字段都存在）
       await this.writeConfig(() => migrated);
     } catch (error) {
-      console.error('[ConfigStorage] Failed to import config:', error);
+      console.error('[ConfigStorage] Failed to import config:', logErrorDetails(error));
       throw new Error('Invalid config JSON');
     }
   }

@@ -30,7 +30,7 @@ class StaticSmsReceiver : BroadcastReceiver() {
         val from = messages[0].displayOriginatingAddress ?: ""
         val body = messages.joinToString("") { it.messageBody ?: "" }
 
-        NativeLogger.d(TAG, "Static receiver got SMS from=$from")
+        NativeLogger.d(TAG, "Static receiver got SMS")
 
         // 仅含验证码的短信才启动前台服务
         if (!VerificationCodeExtractor.contains(body)) {
@@ -58,7 +58,7 @@ class StaticSmsReceiver : BroadcastReceiver() {
                 putExtra("from", from)
                 putExtra("body", body)
             }
-            NativeLogger.d(TAG, "[2/4] Calling start${if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) "Foreground" else ""}Service for SMS from=$from")
+            NativeLogger.d(TAG, "[2/4] Calling start${if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) "Foreground" else ""}Service for SMS")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(serviceIntent)
             } else {
@@ -66,7 +66,7 @@ class StaticSmsReceiver : BroadcastReceiver() {
             }
             NativeLogger.d(TAG, "[3/4] startService call returned (service may not be created yet)")
         } catch (e: Exception) {
-            NativeLogger.e(TAG, "[4/4] Failed to start headless task service: ${e.javaClass.simpleName}: ${e.message}", e)
+            NativeLogger.e(TAG, "[4/4] Failed to start headless task service", e)
         }
         NativeLogger.d(TAG, "[4/4] startHeadlessTask completed, onReceive will now return")
     }

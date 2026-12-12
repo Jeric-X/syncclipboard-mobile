@@ -21,13 +21,13 @@ function createConfig(): AppConfig {
 function createHarness(overrides: Partial<SmsCodeUploaderDependencies> = {}) {
   let now = 1_000;
   const putClipboard = jest.fn(async () => undefined);
-  const logs: Array<{ level: string; message: string; error?: unknown }> = [];
+  const logs: Array<{ level: string; message: string }> = [];
   const deps: SmsCodeUploaderDependencies = {
     now: jest.fn(() => now++),
     sleep: jest.fn(async (delayMs) => {
       now += delayMs;
     }),
-    log: jest.fn((level, message, error) => logs.push({ level, message, error })),
+    log: jest.fn((level, message) => logs.push({ level, message })),
     extractVerificationCode: jest.fn(() => '123456'),
     copyToClipboard: jest.fn(async () => undefined),
     loadConfig: jest.fn(async () => createConfig()),
@@ -80,6 +80,28 @@ describe('SmsCodeUploader', () => {
     expect(messages).not.toContain('123456');
   });
 
+  it('上传失败时记录 HTTP 状态与阶段，日志中不包含短信、服务端身份或错误原文', async () => {
+    const secret = 'private-diagnostic-marker';
+    const error = Object.assign(new Error(secret), {
+      name: secret,
+      code: secret,
+      response: { status: 403, data: secret },
+    });
+    const config = createConfig();
+    config.servers[0].id = secret;
+    config.servers[0].url = `https://${secret}.example`;
+    const h = createHarness({
+      loadConfig: async () => config,
+      getAPIClient: async () => {
+        throw error;
+      },
+    });
+
+    await h.uploader.upload({ from: secret, body: secret });
+    expect(JSON.stringify(h.logs)).toContain('status=403');
+    expect(JSON.stringify(h.logs)).not.toContain(secret);
+  });
+
   it('自动选服失败时按上传重试计划重新选服', async () => {
     const error = new Error('native network unavailable');
     const selectServerForCurrentNetworkOnce = jest
@@ -102,7 +124,6 @@ describe('SmsCodeUploader', () => {
         expect.objectContaining({
           level: 'warn',
           message: expect.stringContaining('stage=network-preflight'),
-          error,
         }),
       ])
     );

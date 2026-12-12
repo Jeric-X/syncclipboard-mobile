@@ -4,6 +4,7 @@
  * 同时承担发布订阅职责：管理所有变更回调，HistoryStorage 不再直接维护订阅者列表。
  */
 
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import type { HistoryItem, ClipboardContent } from '@/types/clipboard';
 import type { HistoryFilter, HistorySort } from '@/types/storage';
 import type { HistoryChangeCallback } from '@/storage/HistoryStorage';
@@ -30,7 +31,7 @@ export class HistoryService {
         try {
           cb(items, action);
         } catch (error) {
-          console.error('[HistoryService] Error in change callback:', error);
+          console.error('[HistoryService] Error in change callback:', logErrorDetails(error));
         }
       }
     });
@@ -136,7 +137,7 @@ export class HistoryService {
         try {
           cb([], 'clear');
         } catch (error) {
-          console.error('[HistoryService] Error in clear callback:', error);
+          console.error('[HistoryService] Error in clear callback:', logErrorDetails(error));
         }
       }
     });

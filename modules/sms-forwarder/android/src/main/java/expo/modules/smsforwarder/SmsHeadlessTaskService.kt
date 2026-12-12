@@ -64,7 +64,7 @@ class SmsHeadlessTaskService : HeadlessJsTaskService() {
         }
 
         fun startCountdown(code: String) {
-            NativeLogger.d(TAG, "startCountdown called with code=$code")
+            NativeLogger.d(TAG, "Starting SMS success countdown")
             pendingSuccessCode = code
             instance?.let { service ->
                 if (!service.isSuccessPosted) {
@@ -136,7 +136,7 @@ class SmsHeadlessTaskService : HeadlessJsTaskService() {
             super.onCreate()
             NativeLogger.d(TAG, "[B] super.onCreate() returned successfully")
         } catch (e: Exception) {
-            NativeLogger.e(TAG, "[B] super.onCreate() threw ${e.javaClass.simpleName}: ${e.message}", e)
+            NativeLogger.e(TAG, "[B] super.onCreate() failed", e)
             throw e
         }
         instance = this
@@ -151,13 +151,13 @@ class SmsHeadlessTaskService : HeadlessJsTaskService() {
             }
             NativeLogger.d(TAG, "[D] startForeground() completed")
         } catch (e: Exception) {
-            NativeLogger.e(TAG, "[D] startForeground() threw ${e.javaClass.simpleName}: ${e.message}", e)
+            NativeLogger.e(TAG, "[D] startForeground() failed", e)
             throw e
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        NativeLogger.d(TAG, "[E] onStartCommand entered, action=${intent?.action}, startId=$startId")
+        NativeLogger.d(TAG, "[E] onStartCommand entered, startId=$startId")
         // "取消"按钮触发
         if (intent?.action == ACTION_DISMISS) {
             NativeLogger.d(TAG, "Dismiss action received, stopping service")
@@ -173,8 +173,7 @@ class SmsHeadlessTaskService : HeadlessJsTaskService() {
         return try {
             super.onStartCommand(intent, flags, startId)
         } catch (e: Exception) {
-            NativeLogger.e(TAG, "HeadlessJsTaskService failed to start React context: " +
-                    "${e.javaClass.simpleName}: ${e.message}", e)
+            NativeLogger.e(TAG, "HeadlessJsTaskService failed to start React context", e)
             updateNotificationText(this,
                 getAppStringFormatted(this, "sms_upload_failed", "JS runtime not ready: ${e.javaClass.simpleName}: ${e.message}"))
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
@@ -187,14 +186,13 @@ class SmsHeadlessTaskService : HeadlessJsTaskService() {
 
     override fun getTaskConfig(intent: Intent?): HeadlessJsTaskConfig? {
         val extras: Bundle = intent?.extras ?: return null
-        val from = extras.getString("from", "")
         val body = extras.getString("body", "")
         if (body.isNullOrEmpty()) {
-            NativeLogger.w(TAG, "getTaskConfig: body is null or empty, skipping task (from=$from)")
+            NativeLogger.w(TAG, "getTaskConfig: body is null or empty, skipping task")
             return null
         }
 
-        NativeLogger.d(TAG, "Creating headless task config for SMS from=$from")
+        NativeLogger.d(TAG, "Creating headless task config for SMS")
 
         return HeadlessJsTaskConfig(
             TASK_NAME,
@@ -223,7 +221,7 @@ class SmsHeadlessTaskService : HeadlessJsTaskService() {
     }
 
     private fun postSuccessNotification(code: String) {
-        NativeLogger.d(TAG, "Posting success notification for code=$code, stopping service")
+        NativeLogger.d(TAG, "Posting SMS success notification, stopping service")
         isSuccessPosted = true
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         ensureNotificationChannel(this, nm)

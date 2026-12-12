@@ -49,7 +49,6 @@ class ShareActivity : ReactActivity() {
                     
                     // Parse share intent and pass directly to JS
                     val shareData = parseShareIntent(intent)
-                    logIntentDetails(intent, shareData)
                     
                     return Bundle().apply {
                         putBoolean("shareMode", true)
@@ -71,8 +70,6 @@ class ShareActivity : ReactActivity() {
         val type = intent.type
         val action = intent.action
         
-        NativeLogger.d(TAG, "Parsing intent: action=$action, type=$type")
-        
         return when (action) {
             Intent.ACTION_SEND -> parseSendAction(intent, type)
             Intent.ACTION_SEND_MULTIPLE -> parseSendMultipleAction(intent, type)
@@ -86,7 +83,7 @@ class ShareActivity : ReactActivity() {
         // Check if it's a text share
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)
         if (text != null) {
-            NativeLogger.d(TAG, "Text share: $text")
+            NativeLogger.d(TAG, "Received shared text")
             bundle.putString("type", "text")
             bundle.putString("text", text)
             bundle.putString("mimeType", type ?: "text/plain")
@@ -96,19 +93,18 @@ class ShareActivity : ReactActivity() {
         // Check if it's a file share
         val uri = intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
         if (uri != null) {
-            NativeLogger.d(TAG, "File share URI: $uri")
+            NativeLogger.d(TAG, "Received shared file")
             
             // Copy file to cache directory
             val copiedFile = copyUriToCache(uri, type)
             if (copiedFile != null) {
-                NativeLogger.d(TAG, "File copied to: ${copiedFile.absolutePath}")
                 bundle.putString("type", "file")
                 bundle.putString("uri", "file://${copiedFile.absolutePath}")
                 bundle.putString("mimeType", type ?: "application/octet-stream")
                 bundle.putString("fileName", copiedFile.name)
                 return bundle
             } else {
-                NativeLogger.e(TAG, "Failed to copy file from URI: $uri")
+                NativeLogger.e(TAG, "Could not prepare shared file")
                 return bundle
             }
         }
@@ -178,7 +174,7 @@ class ShareActivity : ReactActivity() {
             // Open input stream from content provider
             val inputStream: InputStream? = contentResolver.openInputStream(uri)
             if (inputStream == null) {
-                NativeLogger.e(TAG, "Cannot open input stream for URI: $uri")
+                NativeLogger.e(TAG, "Cannot open shared file stream")
                 return null
             }
             
@@ -200,10 +196,10 @@ class ShareActivity : ReactActivity() {
                 }
             }
             
-            NativeLogger.d(TAG, "File copied successfully: ${outputFile.absolutePath} (${outputFile.length()} bytes)")
+            NativeLogger.d(TAG, "Shared file copied (${outputFile.length()} bytes)")
             outputFile
         } catch (e: Exception) {
-            NativeLogger.e(TAG, "Error copying file from URI: $uri", e)
+            NativeLogger.e(TAG, "Error copying shared file", e)
             null
         }
     }
@@ -267,31 +263,5 @@ class ShareActivity : ReactActivity() {
                 if (parts.size == 2) ".${parts[1]}" else ""
             }
         }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun logIntentDetails(intent: Intent?, shareData: Bundle) {
-        if (intent == null) return
-        
-        NativeLogger.d(TAG, "=== Share Intent Details ===")
-        NativeLogger.d(TAG, "Action: ${intent.action}")
-        NativeLogger.d(TAG, "Type: ${intent.type}")
-        NativeLogger.d(TAG, "Flags: ${intent.flags}")
-        
-        // Log extras
-        val extras = intent.extras
-        if (extras != null) {
-            NativeLogger.d(TAG, "Extras count: ${extras.size()}")
-            for (key in extras.keySet()) {
-                val value = extras.get(key)
-                NativeLogger.d(TAG, "Extra[$key]: $value (type: ${value?.javaClass?.simpleName})")
-            }
-        } else {
-            NativeLogger.d(TAG, "No extras")
-        }
-        
-        // Log parsed data
-        NativeLogger.d(TAG, "Parsed share data: $shareData")
-        NativeLogger.d(TAG, "===========================")
     }
 }

@@ -287,7 +287,7 @@ it.each([
     root = TestRenderer.create(element);
   });
   expect(startHeadlessRuntime).toHaveBeenCalledTimes(1);
-  expect(console.error).toHaveBeenCalledWith('[ServiceRuntime] Startup failed:', failure);
+  expect(console.error).toHaveBeenCalledWith('[ServiceRuntime] Startup failed:', 'unknown error');
   if (element.type === App) {
     expect(root.root.findAllByType(AppNavigator)).toHaveLength(1);
   }

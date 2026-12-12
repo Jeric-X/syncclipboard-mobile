@@ -242,7 +242,7 @@ test('a switch notification starts sync and reports background failures', async 
   mockAPI.queryRecords.mockRejectedValueOnce(error);
   selectServer('https://second.test');
   await flush();
-  expect(console.error).toHaveBeenCalledWith('[HistorySyncService] Sync failed:', error);
+  expect(console.error).toHaveBeenCalledWith('[HistorySyncService] Sync failed:', 'unknown error');
 });
 
 test('rapid server changes cancel the old request and sync only the latest server after it exits', async () => {

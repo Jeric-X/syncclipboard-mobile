@@ -53,7 +53,7 @@ export const ShareReceiveScreen: React.FC<ShareReceiveScreenProps> = ({
   // 挂载时同步读取原始 payload，避免 hook 异步初始化导致误判"没有内容"
   const [hasShareContent] = useState(() => {
     const payloads = getSharedPayloads();
-    log('Initial getSharedPayloads():', payloads);
+    log('Initial share count:', payloads.length);
     return payloads.length > 0;
   });
   const [loadingText, setLoadingText] = useState(() => t('shareReceive.processingFile'));
@@ -63,9 +63,9 @@ export const ShareReceiveScreen: React.FC<ShareReceiveScreenProps> = ({
 
   // Debug: Log resolved payloads
   useEffect(() => {
-    log('resolvedSharedPayloads:', resolvedSharedPayloads);
+    log('Resolved share count:', resolvedSharedPayloads.length);
     log('isResolving:', isResolving);
-    log('resolveError:', resolveError);
+    log('Resolve failed:', !!resolveError);
   }, [resolvedSharedPayloads, isResolving, resolveError]);
 
   // 挂载时若根本没有分享内容，直接返回

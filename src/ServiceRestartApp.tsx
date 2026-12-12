@@ -5,6 +5,7 @@
  * 注册为 "serviceRestart"（独立于 "main" 入口）。
  */
 
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, View, Text, BackHandler, StatusBar, Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -42,7 +43,7 @@ function ServiceRestartContent({ systemTheme }: ServiceRestartAppProps) {
     requestServiceRuntime(true)
       .then(() => setResult('restored'))
       .catch((error) => {
-        console.error('[ServiceRestartApp] Runtime initialization failed:', error);
+        console.error('[ServiceRestartApp] Runtime initialization failed:', logErrorDetails(error));
         setResult('failed');
       });
   }, [isLoaded]);

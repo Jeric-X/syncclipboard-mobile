@@ -131,13 +131,16 @@ object NativeLogger {
     }
 
     fun e(tag: String, msg: String, throwable: Throwable? = null) {
-        if (throwable != null) {
-            Log.e(tag, msg, throwable)
-            writeToFile("ERROR", tag, "$msg\n${Log.getStackTraceString(throwable)}")
-        } else {
-            Log.e(tag, msg)
-            writeToFile("ERROR", tag, msg)
+        // 异常消息和 cause 可能含 URI、响应正文或凭据。保留异常类型与调用位置。
+        val entry = if (throwable == null) msg else buildString {
+            append(msg).append(": ").append(throwable.javaClass.name)
+            for (frame in throwable.stackTrace) {
+                append("\n\tat ").append(frame.className).append('.').append(frame.methodName)
+                append(':').append(frame.lineNumber)
+            }
         }
+        entry.lineSequence().forEach { line -> Log.e(tag, line) }
+        writeToFile("ERROR", tag, entry)
     }
 
     private fun writeToFile(level: String, tag: String, msg: String) {
@@ -151,7 +154,7 @@ object NativeLogger {
                 val line = "$timestamp $level [$tag]: $msg\n"
                 FileWriter(file, true).use { it.write(line) }
             } catch (e: Exception) {
-                Log.e("NativeLogger", "Failed to write log file", e)
+                Log.e("NativeLogger", "Failed to write log file: ${e.javaClass.simpleName}")
             }
         }
     }

@@ -1,3 +1,4 @@
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import type { ClipboardContent } from '@/types/clipboard';
 import { getAPIClient } from '../ClientFactory';
 import type { ProgressInfo } from 'native-util';
@@ -78,7 +79,7 @@ async function addDownloadedFileToHistory(
       return { ...updatedContent, fileUri: storedItem.fileUri };
     }
   } catch (error) {
-    console.error('[StorageClient] Failed to add to history:', error);
+    console.error('[StorageClient] Failed to add to history:', logErrorDetails(error));
   }
 
   return updatedContent;

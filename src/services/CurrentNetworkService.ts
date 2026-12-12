@@ -1,3 +1,4 @@
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import NetInfo, { NetInfoStateType, type NetInfoState } from '@react-native-community/netinfo';
 import {
   Linking,
@@ -119,7 +120,10 @@ export class CurrentNetworkService {
           };
         }
       } catch (error) {
-        console.warn('[CurrentNetworkService] Native snapshot failed, using NetInfo:', error);
+        console.warn(
+          '[CurrentNetworkService] Native snapshot failed, using NetInfo:',
+          logErrorDetails(error)
+        );
       }
     }
     const state =

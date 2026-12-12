@@ -1,3 +1,4 @@
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ToastAndroid, Linking, Platform } from 'react-native';
 import { Copy, ExternalLink, Download, Share } from 'react-native-feather';
@@ -135,7 +136,7 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
       if (Platform.OS === 'android') ToastAndroid.show(t('quickTile.copied'), ToastAndroid.SHORT);
       onLoadingComplete();
     } catch (error) {
-      console.error('[QuickTileLoadingScreen] Failed to copy content:', error);
+      console.error('[QuickTileLoadingScreen] Failed to copy content:', logErrorDetails(error));
       setActionFeedback({ type: 'error', text: t('clipboard.copyFailed') });
     } finally {
       activeActionRef.current = null;
@@ -187,7 +188,7 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
         // 用户取消，不显示错误
         return;
       }
-      console.error('[QuickTileLoadingScreen] Failed to save file:', error);
+      console.error('[QuickTileLoadingScreen] Failed to save file:', logErrorDetails(error));
       const errorMessage = error instanceof Error ? error.message : String(error);
       setActionFeedback({ type: 'error', text: `${t('quickTile.saveFailed')}: ${errorMessage}` });
     } finally {

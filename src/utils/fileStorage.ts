@@ -4,6 +4,7 @@
  * 使用 Expo File System 新 API (File 和 Directory 类)
  */
 
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import { Paths, File, Directory } from 'expo-file-system';
 
 /**
@@ -48,7 +49,7 @@ export async function initFileStorage(): Promise<void> {
     //   history: HISTORY_BASE_DIR.uri,
     // });
   } catch (error) {
-    console.error('[FileStorage] Failed to initialize directories:', error);
+    console.error('[FileStorage] Failed to initialize directories:', logErrorDetails(error));
     throw error;
   }
 }
@@ -94,7 +95,7 @@ export async function saveHistoryFile(
 
     // 检查文件是否已存在
     if (file.exists) {
-      console.log('[FileStorage] History file already exists:', file.uri);
+      console.log('[FileStorage] History file already exists');
       return file.uri;
     }
 
@@ -104,10 +105,10 @@ export async function saveHistoryFile(
     // 写入文件
     file.write(uint8Array);
 
-    console.log('[FileStorage] History file saved:', file.uri);
+    console.log('[FileStorage] History file saved');
     return file.uri;
   } catch (error) {
-    console.error('[FileStorage] Failed to save history file:', error);
+    console.error('[FileStorage] Failed to save history file:', logErrorDetails(error));
     throw error;
   }
 }
@@ -133,7 +134,7 @@ export async function getHistoryFileUri(
 
     return file.exists ? file.uri : null;
   } catch (error) {
-    console.error('[FileStorage] Failed to get history file URI:', error);
+    console.error('[FileStorage] Failed to get history file URI:', logErrorDetails(error));
     return null;
   }
 }
@@ -185,10 +186,10 @@ export async function deleteHistoryFileDir(type: string, profileHash: string): P
 
     if (historyDir.exists) {
       historyDir.delete();
-      console.log('[FileStorage] History file directory deleted:', historyDir.uri);
+      console.log('[FileStorage] History file directory deleted');
     }
   } catch (error) {
-    console.error('[FileStorage] Failed to delete history file directory:', error);
+    console.error('[FileStorage] Failed to delete history file directory:', logErrorDetails(error));
     throw error;
   }
 }
@@ -222,7 +223,7 @@ export async function saveFile(
 
     // 检查文件是否已存在
     if (file.exists) {
-      console.log('[FileStorage] File already exists:', file.uri);
+      console.log('[FileStorage] File already exists');
       return file.uri;
     }
 
@@ -232,10 +233,10 @@ export async function saveFile(
     // 写入文件
     file.write(uint8Array);
 
-    console.log('[FileStorage] File saved:', file.uri);
+    console.log('[FileStorage] File saved');
     return file.uri;
   } catch (error) {
-    console.error('[FileStorage] Failed to save file:', error);
+    console.error('[FileStorage] Failed to save file:', logErrorDetails(error));
     throw error;
   }
 }
@@ -261,7 +262,7 @@ export async function getFileUri(
 
     return file.exists ? file.uri : null;
   } catch (error) {
-    console.error('[FileStorage] Failed to get file URI:', error);
+    console.error('[FileStorage] Failed to get file URI:', logErrorDetails(error));
     return null;
   }
 }
@@ -286,10 +287,10 @@ export async function deleteFile(
 
     if (file.exists) {
       file.delete();
-      console.log('[FileStorage] File deleted:', file.uri);
+      console.log('[FileStorage] File deleted');
     }
   } catch (error) {
-    console.error('[FileStorage] Failed to delete file:', error);
+    console.error('[FileStorage] Failed to delete file:', logErrorDetails(error));
     throw error;
   }
 }
@@ -305,7 +306,7 @@ export async function clearAllFiles(): Promise<void> {
       console.log('[FileStorage] All files cleared');
     }
   } catch (error) {
-    console.error('[FileStorage] Failed to clear files:', error);
+    console.error('[FileStorage] Failed to clear files:', logErrorDetails(error));
     throw error;
   }
 }
@@ -373,7 +374,7 @@ export async function getStorageStats(): Promise<{
       totalSize,
     };
   } catch (error) {
-    console.error('[FileStorage] Failed to get storage stats:', error);
+    console.error('[FileStorage] Failed to get storage stats:', logErrorDetails(error));
     return {
       imageCount: 0,
       fileCount: 0,
@@ -412,20 +413,20 @@ export async function downloadAndSaveFile(
     const file = new File(dir, fileName);
 
     if (file.exists) {
-      console.log('[FileStorage] File already exists:', file.uri);
+      console.log('[FileStorage] File already exists');
       return file.uri;
     }
 
     // 直接下载到文件系统（不占用内存）
-    console.log('[FileStorage] Downloading file to:', file.uri);
+    console.log('[FileStorage] Downloading file to');
     await File.downloadFileAsync(downloadUrl, file, {
       headers: headers || {},
     });
 
-    console.log('[FileStorage] File downloaded successfully:', file.uri);
+    console.log('[FileStorage] File downloaded successfully');
     return file.uri;
   } catch (error) {
-    console.error('[FileStorage] Failed to download and save file:', error);
+    console.error('[FileStorage] Failed to download and save file:', logErrorDetails(error));
     throw error;
   }
 }
@@ -468,7 +469,7 @@ export function calculateDirectorySize(directory: Directory): number {
 
     return totalSize;
   } catch (error) {
-    console.error('[FileStorage] Failed to calculate directory size:', error);
+    console.error('[FileStorage] Failed to calculate directory size:', logErrorDetails(error));
     return 0;
   }
 }
@@ -496,7 +497,7 @@ export function clearDirectory(directory: Directory): void {
       }
     }
   } catch (error) {
-    console.error('[FileStorage] Failed to clear directory:', error);
+    console.error('[FileStorage] Failed to clear directory:', logErrorDetails(error));
     throw error;
   }
 }

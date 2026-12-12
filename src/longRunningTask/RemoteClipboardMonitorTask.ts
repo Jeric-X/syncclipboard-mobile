@@ -11,6 +11,7 @@
  * 生命周期由 LongRunningTaskManager 统一管理。
  */
 
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import { LongRunningTask } from './LongRunningTask';
 import { subscribeActiveClientChange } from '../services/ClientFactory';
 import { remoteClipboardMonitor } from '../services/sync/RemoteClipboardMonitor';
@@ -87,7 +88,10 @@ export class RemoteClipboardMonitorTask extends LongRunningTask {
 
   private runInBackground(operation: () => Promise<void>): void {
     void operation().catch((error) => {
-      console.error('[RemoteClipboardMonitorTask] Remote operation failed:', error);
+      console.error(
+        '[RemoteClipboardMonitorTask] Remote operation failed:',
+        logErrorDetails(error)
+      );
       clipboardSyncState.setSyncError({ title: '服务器连接断开' });
     });
   }

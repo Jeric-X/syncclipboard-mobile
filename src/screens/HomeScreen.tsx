@@ -1,3 +1,4 @@
+import { logErrorDetails } from '@/utils/logErrorDetails';
 /**
  * Home Screen
  * 首页 - 显示当前剪贴板和同步状态
@@ -106,7 +107,7 @@ export function HomeScreen() {
       })
       .catch((error) => {
         if (!(error instanceof Error && error.name === 'AbortError')) {
-          console.warn('[HomeScreen] Auto update check failed:', error);
+          console.warn('[HomeScreen] Auto update check failed:', logErrorDetails(error));
         }
       });
   }, [isLoaded, showUpdateDialog]);
@@ -144,7 +145,7 @@ export function HomeScreen() {
         mimeType: asset.mimeType,
       });
     } catch (error) {
-      console.error('[HomeScreen] Failed to pick file:', error);
+      console.error('[HomeScreen] Failed to pick file:', logErrorDetails(error));
       showMessage(t('home.pickFileFailed'), 'error');
     }
   }, [clearError, showMessage, t]);
@@ -170,7 +171,7 @@ export function HomeScreen() {
         mimeType: asset.mimeType,
       });
     } catch (error) {
-      console.error('[HomeScreen] Failed to pick image:', error);
+      console.error('[HomeScreen] Failed to pick image:', logErrorDetails(error));
       showMessage(t('home.pickImageFailed'), 'error');
     }
   }, [clearError, showMessage, t]);
@@ -254,7 +255,7 @@ export function HomeScreen() {
       console.log('[HomeScreen] Starting upload...');
       await uploadLocalClipboard();
     } catch (error: unknown) {
-      console.error('[HomeScreen] Upload exception:', error);
+      console.error('[HomeScreen] Upload exception:', logErrorDetails(error));
       const errorMessage = error instanceof Error ? error.message : t('home.cantUploadToServer');
       const normalizedMessage = errorMessage.toLowerCase();
       const isCanceled =
@@ -272,7 +273,6 @@ export function HomeScreen() {
         error instanceof Error && errorObj.response
           ? JSON.stringify((errorObj.response as Record<string, unknown>).data, null, 2)
           : errorMessage;
-      console.log('[HomeScreen] Setting error details:', errorDetails);
       setError({
         title: t('home.uploadFailed'),
         message: errorDetails,
@@ -310,7 +310,7 @@ export function HomeScreen() {
     try {
       await downloadRemoteClipboard();
     } catch (error) {
-      console.error('[HomeScreen] Failed to download remote file:', error);
+      console.error('[HomeScreen] Failed to download remote file:', logErrorDetails(error));
       showMessage(t('home.fileDownloadFailed'), 'error');
     }
   };

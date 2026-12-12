@@ -3,6 +3,7 @@
  * 历史记录同步服务 - 核心同步逻辑
  */
 
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import type { IHistoryAPI } from '@/api/history';
 import { HistoryRecordDto, HistoryRecordUpdateDto, ProfileTypeFilter } from '@/types/history';
 import {
@@ -129,7 +130,7 @@ export class HistorySyncService {
     if (this.started && this.enabled) {
       this.initializing = null;
       void this.ensureInitialized().catch((error) => {
-        console.error('[HistorySyncService] Failed to bind active client:', error);
+        console.error('[HistorySyncService] Failed to bind active client:', logErrorDetails(error));
       });
     }
   }
@@ -194,7 +195,10 @@ export class HistorySyncService {
       const onRemote = (event: HistoryChangedEvent) => {
         return this.handleNativeHistoryChanged(event, signal).catch((error) => {
           if (!signal.aborted) {
-            console.error('[HistorySyncService] Remote history change failed:', error);
+            console.error(
+              '[HistorySyncService] Remote history change failed:',
+              logErrorDetails(error)
+            );
           }
         });
       };
@@ -216,7 +220,10 @@ export class HistorySyncService {
       if (fullSync) {
         this.needsFullSync = false;
         void this.runSync(true).catch((error) => {
-          console.error('[HistorySyncService] Background server sync failed:', error);
+          console.error(
+            '[HistorySyncService] Background server sync failed:',
+            logErrorDetails(error)
+          );
         });
       }
       return true;
@@ -358,7 +365,7 @@ export class HistorySyncService {
         await this.notifyProgress({ phase: 'error', message: '同步已取消' });
         return false;
       } else {
-        console.error('[HistorySyncService] Sync failed:', error);
+        console.error('[HistorySyncService] Sync failed:', logErrorDetails(error));
         await this.notifyProgress({
           phase: 'error',
           message: '同步失败',
@@ -474,7 +481,7 @@ export class HistorySyncService {
         }
       }
     } catch (error) {
-      console.warn('[HistorySyncService] Failed to validate server time:', error);
+      console.warn('[HistorySyncService] Failed to validate server time:', logErrorDetails(error));
       // 不阻止同步
     }
   }
@@ -585,9 +592,7 @@ export class HistorySyncService {
         if (isServerOnly) {
           // 本地无数据，直接物理删除
           await this.historyStorage.physicalDeleteItem(localItem.profileHash, signal);
-          console.log(
-            `[HistorySyncService] Orphan record deleted (no local data): ${localItem.profileHash}`
-          );
+          console.log(`[HistorySyncService] Orphan record deleted (no local data)`);
         } else if (isLocalFileReady(localItem)) {
           // 本地有数据，标记为 LocalOnly
           await this.historyStorage.updateSyncStatus(
@@ -599,7 +604,7 @@ export class HistorySyncService {
         } else {
           // 本地无数据，直接物理删除
           await this.historyStorage.physicalDeleteItem(localItem.profileHash, signal);
-          console.log(`[HistorySyncService] Orphan record deleted: ${localItem.profileHash}`);
+          console.log(`[HistorySyncService] Orphan record deleted`);
         }
       }
     }
@@ -639,7 +644,7 @@ export class HistorySyncService {
         if (error instanceof Error && error.name === 'AbortError') {
           throw error;
         }
-        console.error(`[HistorySyncService] Failed to push record ${item.profileHash}:`, error);
+        console.error(`[HistorySyncService] Failed to push record:`, logErrorDetails(error));
         throw error;
       }
     }
@@ -695,9 +700,7 @@ export class HistorySyncService {
       signal
     );
     if (applied) {
-      console.log(
-        `[HistorySyncService] Conflict resolved for ${local.profileHash}, using server version`
-      );
+      console.log(`[HistorySyncService] Conflict resolved using server version`);
     }
   }
 
@@ -734,10 +737,7 @@ export class HistorySyncService {
         }
       } catch (error) {
         if (!signal.aborted) {
-          console.error(
-            `[HistorySyncService] Failed to sync record ${changed.profileHash}:`,
-            error
-          );
+          console.error(`[HistorySyncService] Failed to sync record:`, logErrorDetails(error));
         }
       }
     }
@@ -863,7 +863,7 @@ export class HistorySyncService {
       try {
         callback(progress);
       } catch (error) {
-        console.error('[HistorySyncService] Progress callback error:', error);
+        console.error('[HistorySyncService] Progress callback error:', logErrorDetails(error));
       }
     }
   }
@@ -1021,7 +1021,10 @@ export class HistorySyncService {
         const item = clipboardContentToItem(content, { syncStatus: HistorySyncStatus.NeedSync });
         await historyService.addItem(item);
       } catch (error) {
-        console.error('[HistorySyncService] Failed to add history item before download:', error);
+        console.error(
+          '[HistorySyncService] Failed to add history item before download:',
+          logErrorDetails(error)
+        );
       }
     }
     const transfer = await this.whenReady(() => {
@@ -1112,7 +1115,7 @@ export class HistorySyncService {
 
   private stopIdleQueue(): void {
     void this.stopTransferQueue().catch((error) => {
-      console.error('[HistorySyncService] Failed to stop transfer queue:', error);
+      console.error('[HistorySyncService] Failed to stop transfer queue:', logErrorDetails(error));
     });
   }
 

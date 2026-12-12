@@ -1,3 +1,4 @@
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import type { ClipboardContent } from '@/types/clipboard';
 import type { ProgressInfo } from '@/types/progress';
 import { configService } from '../ConfigService';
@@ -33,14 +34,14 @@ export async function saveSyncFileToUserPath(
   try {
     const sourceFile = new File(content.fileUri);
     if (!sourceFile.exists) {
-      console.warn('[saveSyncFileToUserPath] Source file does not exist:', content.fileUri);
+      console.warn('[saveSyncFileToUserPath] Source file does not exist');
       return;
     }
 
     await saveContentDataToDirectory(content, config.syncFileSavePath, signal, onProgress);
-    console.log('[saveSyncFileToUserPath] File saved to:', config.syncFileSavePath);
+    console.log('[saveSyncFileToUserPath] File saved to');
   } catch (error) {
-    console.error('[saveSyncFileToUserPath] Failed to save file:', error);
+    console.error('[saveSyncFileToUserPath] Failed to save file:', logErrorDetails(error));
     const errorMessage = error instanceof Error ? error.message : String(error);
     if (Platform.OS === 'android') {
       ToastAndroid.show(`${i18n.t('history.saveFailed')}: ${errorMessage}`, ToastAndroid.LONG);

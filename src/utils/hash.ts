@@ -1,3 +1,4 @@
+import { logErrorDetails } from '@/utils/logErrorDetails';
 /**
  * Hash Utilities
  * 提供 SHA256 等哈希计算功能
@@ -47,7 +48,7 @@ export async function calculateTextHash(text: string, signal?: AbortSignal): Pro
     if (error instanceof Error && error.name === 'AbortError') {
       throw error;
     }
-    console.error('[HashUtils] Failed to calculate text hash:', error);
+    console.error('[HashUtils] Failed to calculate text hash:', logErrorDetails(error));
     throw new Error('Failed to calculate text hash');
   }
 }
@@ -78,7 +79,7 @@ export async function calculateBase64Hash(
     if (error instanceof Error && error.name === 'AbortError') {
       throw error;
     }
-    console.error('[HashUtils] Failed to calculate base64 hash:', error);
+    console.error('[HashUtils] Failed to calculate base64 hash:', logErrorDetails(error));
     throw new Error('Failed to calculate base64 hash');
   }
 }
@@ -118,7 +119,7 @@ export async function calculateBase64ContentHash(
     if (error instanceof Error && error.name === 'AbortError') {
       throw error;
     }
-    console.error('[HashUtils] Failed to calculate base64 content hash:', error);
+    console.error('[HashUtils] Failed to calculate base64 content hash:', logErrorDetails(error));
     throw new Error('Failed to calculate base64 content hash');
   }
 }
@@ -149,7 +150,7 @@ export async function calculateFileHash(
     if (error instanceof Error && error.name === 'AbortError') {
       throw error;
     }
-    console.error('[HashUtils] Failed to calculate file hash:', error);
+    console.error('[HashUtils] Failed to calculate file hash:', logErrorDetails(error));
     throw new Error('Failed to calculate file hash');
   }
 }
@@ -310,7 +311,7 @@ export async function calculateBlobHash(blob: Blob): Promise<string> {
 
     return hash.toUpperCase();
   } catch (error) {
-    console.error('[HashUtils] Failed to calculate blob hash:', error);
+    console.error('[HashUtils] Failed to calculate blob hash:', logErrorDetails(error));
     throw new Error('Failed to calculate blob hash');
   }
 }

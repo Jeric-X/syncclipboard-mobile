@@ -40,8 +40,8 @@ function ensureNativeListener(): void {
     if (cb) {
       try {
         cb();
-      } catch (e) {
-        console.error(`[NativeTimer] Error in callback for tag "${event.tag}":`, e);
+      } catch {
+        console.error('[NativeTimer] Timer callback failed');
       }
     }
   });
@@ -81,8 +81,8 @@ export function setTimer(callback: TimerCallback, intervalMs: number, tag?: stri
     const id = globalThis.setInterval(() => {
       try {
         callback();
-      } catch (e) {
-        console.error(`[NativeTimer] Error in callback for tag "${timerTag}":`, e);
+      } catch {
+        console.error('[NativeTimer] Timer callback failed');
       }
     }, intervalMs);
     jsTimers.set(timerTag, id);

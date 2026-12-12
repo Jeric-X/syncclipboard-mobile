@@ -1,3 +1,4 @@
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import { AppState, Platform } from 'react-native';
 import * as overlayModule from 'clipboard-overlay';
 import { setTimer, clearTimer } from 'native-timer';
@@ -17,7 +18,8 @@ const lifecycle = new OverlayLifecycle({
     setTimer(callback, 10_000, IDLE_TIMER_TAG);
   },
   cancelIdle: () => clearTimer(IDLE_TIMER_TAG),
-  onError: (error) => console.warn('[OverlayManager] Failed to update overlay:', error),
+  onError: (error) =>
+    console.warn('[OverlayManager] Failed to update overlay:', logErrorDetails(error)),
 });
 
 let configRevision = 0;
@@ -56,7 +58,7 @@ export function acquireKeepAliveOverlay(): () => Promise<void> {
   if (Platform.OS !== 'android') return async () => {};
   const release = lifecycle.acquireKeepAlive();
   void initialize().catch((error) => {
-    console.warn('[OverlayManager] Failed to load overlay settings:', error);
+    console.warn('[OverlayManager] Failed to load overlay settings:', logErrorDetails(error));
   });
   return release;
 }
@@ -68,7 +70,7 @@ export async function acquireClipboardOverlay(): Promise<(() => Promise<void>) |
     await initialize();
     return await lifecycle.acquireClipboard();
   } catch (error) {
-    console.warn('[OverlayManager] Failed to acquire clipboard overlay:', error);
+    console.warn('[OverlayManager] Failed to acquire clipboard overlay:', logErrorDetails(error));
     return null;
   }
 }

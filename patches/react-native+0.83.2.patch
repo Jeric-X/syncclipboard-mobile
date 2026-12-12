@@ -1,0 +1,29 @@
+diff --git a/node_modules/react-native/Libraries/ReactNative/AppRegistryImpl.js b/node_modules/react-native/Libraries/ReactNative/AppRegistryImpl.js
+--- a/node_modules/react-native/Libraries/ReactNative/AppRegistryImpl.js
++++ b/node_modules/react-native/Libraries/ReactNative/AppRegistryImpl.js
+@@ -161,7 +161,9 @@
+   displayMode?: number,
+ ): void {
+   if (appKey !== 'LogBox') {
+-    const logParams = __DEV__ ? ` with ${JSON.stringify(appParameters)}` : '';
++    // Android share and text-selection props contain the original user content.
++    const logParams =
++      __DEV__ && appKey !== 'quickAction' ? ` with ${JSON.stringify(appParameters)}` : '';
+     const msg = `Running "${appKey}"${logParams}`;
+     console.log(msg);
+   }
+@@ -186,11 +188,9 @@
+   displayMode?: number,
+ ): void {
+   if (appKey !== 'LogBox') {
+-    const msg =
+-      'Updating props for Surface "' +
+-      appKey +
+-      '" with ' +
+-      JSON.stringify(appParameters);
++    const logParams =
++      appKey === 'quickAction' ? '' : ` with ${JSON.stringify(appParameters)}`;
++    const msg = `Updating props for Surface "${appKey}"${logParams}`;
+     console.log(msg);
+   }
+   invariant(

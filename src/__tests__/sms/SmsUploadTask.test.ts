@@ -1,19 +1,19 @@
-jest.mock('../utils/Logger', () => ({
+jest.mock('../../utils/Logger', () => ({
   initLogger: jest.fn(),
 }));
-jest.mock('../services/AppFoundation', () => ({ prepareAppFoundation: jest.fn() }));
+jest.mock('../../services/AppFoundation', () => ({ prepareAppFoundation: jest.fn() }));
 
-jest.mock('../services/sms/SmsCodeUploader', () => ({
+jest.mock('../../services/sms/SmsCodeUploader', () => ({
   SmsCodeUploader: jest.fn().mockImplementation(() => ({
     upload: jest.fn(async () => ({ status: 'uploaded', attempts: 1 })),
   })),
 }));
 
-jest.mock('../services/ClientFactory', () => ({
+jest.mock('../../services/ClientFactory', () => ({
   getAPIClient: jest.fn(),
 }));
 
-jest.mock('../services/NetworkAutoSwitchService', () => ({
+jest.mock('../../services/NetworkAutoSwitchService', () => ({
   networkAutoSwitchService: { selectServerForCurrentNetworkOnce: jest.fn() },
 }));
 
@@ -28,10 +28,10 @@ jest.mock(
 );
 
 import { Platform } from 'react-native';
-import { SmsCodeUploader } from '../services/sms/SmsCodeUploader';
-import SmsUploadTask from '../tasks/SmsUploadTask';
-import { initLogger } from '../utils/Logger';
-import { prepareAppFoundation } from '../services/AppFoundation';
+import { SmsCodeUploader } from '../../services/sms/SmsCodeUploader';
+import SmsUploadTask from '../../tasks/SmsUploadTask';
+import { initLogger } from '../../utils/Logger';
+import { prepareAppFoundation } from '../../services/AppFoundation';
 
 const mockInitLogger = initLogger as jest.Mock;
 const mockUploader = (SmsCodeUploader as jest.Mock).mock.results[0].value as {
@@ -82,7 +82,7 @@ describe('SmsUploadTask', () => {
 
     expect(consoleError).toHaveBeenCalledWith(
       '[SmsUploadTask] stage=logging logger initialization failed',
-      error
+      'unknown error'
     );
     expect(mockUpload).toHaveBeenCalledTimes(1);
     consoleError.mockRestore();

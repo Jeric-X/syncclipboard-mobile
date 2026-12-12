@@ -38,10 +38,10 @@ internal class RecoveryWatch {
             } catch (error: PendingIntent.CanceledException) {
                 // 用户撤销或系统强制停止后不可继续重试。
                 guard.clear(token)
-                Log.i("ShizukuRecovery", "Recovery permission was revoked", error)
+                Log.i("ShizukuRecovery", "Recovery permission was revoked: ${error.javaClass.simpleName}")
             } catch (error: Exception) {
                 // 暂时失败保留凭证，由守护状态机按剩余预算重试。
-                Log.w("ShizukuRecovery", "Recovery request failed", error)
+                Log.w("ShizukuRecovery", "Recovery request failed: ${error.javaClass.simpleName}")
             }
         }
     }

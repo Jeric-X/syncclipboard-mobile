@@ -3,6 +3,7 @@
  * Implements SyncClipboard server API operations
  */
 
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import { contentToProfileDto } from '@/utils/clipboard/convert';
 import {
   nativeDownloadFile,
@@ -115,7 +116,7 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
 
       return profile;
     } catch (error) {
-      console.error('[SyncClipboardClient] Failed to get clipboard:', error);
+      console.error('[SyncClipboardClient] Failed to get clipboard:', logErrorDetails(error));
       throw error;
     }
   }
@@ -127,10 +128,7 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
     try {
       this.validateProfile(profile);
 
-      console.log(
-        '[SyncClipboardClient] putClipboard - Profile to upload:',
-        JSON.stringify(profile, null, 2)
-      );
+      console.log('[SyncClipboardClient] Starting profile upload');
 
       await this.put(
         SyncClipboardClient.PROFILE_ENDPOINT,
@@ -140,20 +138,7 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
 
       console.log('[SyncClipboardClient] putClipboard - Upload successful');
     } catch (error) {
-      console.error('[SyncClipboardClient] Failed to put clipboard:', error);
-      if (error instanceof Error) {
-        console.error('[SyncClipboardClient] Error details:', {
-          message: error.message,
-          name: error.name,
-        });
-      }
-      if (error && typeof error === 'object' && 'response' in error) {
-        const errorObj = error as Record<string, unknown>;
-        console.error(
-          '[SyncClipboardClient] Server response:',
-          JSON.stringify(errorObj.response, null, 2)
-        );
-      }
+      console.error('[SyncClipboardClient] Failed to put clipboard:', logErrorDetails(error));
       throw error;
     }
   }
@@ -175,7 +160,7 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
       throw new ValidationError('File URI is required');
     }
 
-    console.log(`[SyncClipboardClient] Uploading file: ${fileName}`);
+    console.log(`[SyncClipboardClient] Uploading file`);
 
     const url = `${this.baseURL}/file/${encodeURIComponent(fileName)}`;
 
@@ -184,9 +169,9 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
 
     try {
       await nativeUploadFile(url, headers, fileUri, signal, onProgress);
-      console.log(`[SyncClipboardClient] File uploaded successfully: ${fileName}`);
+      console.log(`[SyncClipboardClient] File uploaded successfully`);
     } catch (error) {
-      console.error(`[SyncClipboardClient] Failed to put file ${fileName}:`, error);
+      console.error(`[SyncClipboardClient] Failed to put file:`, logErrorDetails(error));
       throw error;
     }
   }
@@ -204,7 +189,6 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
     console.log('[SyncClipboardClient] putContent - Starting:', {
       type: content.type,
       hasData: content.hasData,
-      fileName: content.fileName,
     });
 
     const profile = await contentToProfileDto(content, { signal });
@@ -287,7 +271,7 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
       const version = await this.get<string>('/version').catch(() => 'Unknown');
       return version;
     } catch (error) {
-      console.error('[SyncClipboardClient] Failed to get version:', error);
+      console.error('[SyncClipboardClient] Failed to get version:', logErrorDetails(error));
       return 'Unknown';
     }
   }
@@ -305,7 +289,7 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
         online: true,
       };
     } catch (error) {
-      console.error('[SyncClipboardClient] Failed to get server info:', error);
+      console.error('[SyncClipboardClient] Failed to get server info:', logErrorDetails(error));
       return {
         version: 'Unknown',
         serverTime: new Date(),
@@ -364,10 +348,7 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
       formData.append('sortByLastAccessed', params.sortByLastAccessed.toString());
     }
 
-    console.log(
-      '[SyncClipboardClient] queryRecords params:',
-      Object.fromEntries(formData as unknown as Iterable<[string, string]>)
-    );
+    console.log('[SyncClipboardClient] Querying history records');
 
     try {
       const response = await this.client.post<HistoryRecordDto[]>(
@@ -386,7 +367,7 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
       );
       return response.data || [];
     } catch (error) {
-      console.error('[SyncClipboardClient] Failed to query records:', error);
+      console.error('[SyncClipboardClient] Failed to query records:', logErrorDetails(error));
       throw error;
     }
   }
@@ -409,7 +390,7 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
       if (error instanceof ServerError && error.statusCode === 404) {
         throw new RecordNotFoundError(profileId);
       }
-      console.error('[SyncClipboardClient] Failed to get record:', error);
+      console.error('[SyncClipboardClient] Failed to get record:', logErrorDetails(error));
       throw error;
     }
   }
@@ -447,7 +428,7 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
           throw new RecordNotFoundError(profileId);
         }
       }
-      console.error('[SyncClipboardClient] Failed to update record:', error);
+      console.error('[SyncClipboardClient] Failed to update record:', logErrorDetails(error));
       throw error;
     }
   }
@@ -475,14 +456,14 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
     try {
       const headers = await this.getHeaders();
 
-      console.log(`[SyncClipboardClient] Downloading data: ${profileId}`);
+      console.log(`[SyncClipboardClient] Downloading data`);
 
       await nativeDownloadFile(url, headers, destinationUri, signal, onProgress);
 
-      console.log(`[SyncClipboardClient] Data downloaded successfully: ${profileId}`);
+      console.log(`[SyncClipboardClient] Data downloaded successfully`);
       return destinationUri;
     } catch (error) {
-      console.error(`[SyncClipboardClient] Failed to download data:`, error);
+      console.error(`[SyncClipboardClient] Failed to download data:`, logErrorDetails(error));
       throw error;
     }
   }
@@ -543,7 +524,6 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
     }
 
     console.log('[SyncClipboardClient] Uploading history record:', {
-      hash: record.hash,
       type: record.type,
       hasFile: !!fileUri,
     });
@@ -571,7 +551,10 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
           throw new SyncConflictError('History record already exists', serverRecord);
         }
       }
-      console.error('[SyncClipboardClient] Failed to upload history record:', error);
+      console.error(
+        '[SyncClipboardClient] Failed to upload history record:',
+        logErrorDetails(error)
+      );
       throw error;
     }
   }
@@ -587,7 +570,7 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
       );
       return stats;
     } catch (error) {
-      console.error('[SyncClipboardClient] Failed to get statistics:', error);
+      console.error('[SyncClipboardClient] Failed to get statistics:', logErrorDetails(error));
       throw error;
     }
   }

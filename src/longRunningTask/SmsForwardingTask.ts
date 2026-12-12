@@ -10,6 +10,7 @@
  * 生命周期由 LongRunningTaskManager 统一管理。
  */
 
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import { Platform } from 'react-native';
 import { setStaticReceiverEnabled } from 'sms-forwarder';
 import { LongRunningTask } from './LongRunningTask';
@@ -51,7 +52,7 @@ class SmsForwardingTask extends LongRunningTask {
       const config = await configService.getConfig();
       setStaticReceiverEnabled(!!config?.enableSmsForwarding);
     } catch (e) {
-      console.error('[SmsForwardingTask] Failed to toggle SMS receiver:', e);
+      console.error('[SmsForwardingTask] Failed to toggle SMS receiver:', logErrorDetails(e));
     }
   }
 }

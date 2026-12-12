@@ -3,6 +3,7 @@
  * Implements SyncClipboard API using WebDAV protocol
  */
 
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import { contentToProfileDto } from '@/utils/clipboard/convert';
 import { nativeUploadFile, type ProgressInfo } from 'native-util';
 import { APIClient, ISyncClipboardAPI, PutContentOptions } from './APIClient';
@@ -75,7 +76,7 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
       if (error instanceof ServerError && error.statusCode === 404) {
         return { type: 'Text', text: '', hasData: false } as ProfileDto;
       }
-      console.error('[WebDAVClient] Failed to get clipboard:', error);
+      console.error('[WebDAVClient] Failed to get clipboard:', logErrorDetails(error));
       throw error;
     }
   }
@@ -94,7 +95,7 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
       // WebDAV PUT 请求上传文件
       await this.put(`/${WebDAVClient.PROFILE_FILENAME}`, profile, signal ? { signal } : undefined);
     } catch (error) {
-      console.error('[WebDAVClient] Failed to put clipboard:', error);
+      console.error('[WebDAVClient] Failed to put clipboard:', logErrorDetails(error));
       throw error;
     }
   }
@@ -118,7 +119,7 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
       throw new ValidationError('File URI is required');
     }
 
-    console.log(`[WebDAVClient] Uploading file: ${fileName}`);
+    console.log(`[WebDAVClient] Uploading file`);
 
     await this.ensureDirectoryExists('/file', signal);
 
@@ -129,9 +130,9 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
 
     try {
       await nativeUploadFile(url, headers, fileUri, signal, onProgress);
-      console.log(`[WebDAVClient] File uploaded successfully: ${fileName}`);
+      console.log(`[WebDAVClient] File uploaded successfully`);
     } catch (error) {
-      console.error(`[WebDAVClient] Failed to put file ${fileName}:`, error);
+      console.error(`[WebDAVClient] Failed to put file:`, logErrorDetails(error));
       throw error;
     }
   }
@@ -158,7 +159,7 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
 
       return new Date();
     } catch (error) {
-      console.error('[WebDAVClient] Failed to get server time:', error);
+      console.error('[WebDAVClient] Failed to get server time:', logErrorDetails(error));
       return new Date();
     }
   }
@@ -173,7 +174,7 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
       const serverHeader = response.headers['server'];
       return serverHeader || 'Unknown WebDAV Server';
     } catch (error) {
-      console.error('[WebDAVClient] Failed to get version:', error);
+      console.error('[WebDAVClient] Failed to get version:', logErrorDetails(error));
       return 'Unknown WebDAV Server';
     }
   }
@@ -191,7 +192,7 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
         online: true,
       };
     } catch (error) {
-      console.error('[WebDAVClient] Failed to get server info:', error);
+      console.error('[WebDAVClient] Failed to get server info:', logErrorDetails(error));
       return {
         version: 'Unknown',
         serverTime: new Date(),
@@ -244,7 +245,7 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
       // TODO: 实现 XML 解析逻辑
       return files;
     } catch (error) {
-      console.error(`[WebDAVClient] Failed to list directory ${path}:`, error);
+      console.error(`[WebDAVClient] Failed to list directory:`, logErrorDetails(error));
       throw error;
     }
   }
@@ -261,7 +262,7 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
       const url = `/file/${encodeURIComponent(fileName)}`;
       await this.delete(url);
     } catch (error) {
-      console.error(`[WebDAVClient] Failed to delete file ${fileName}:`, error);
+      console.error(`[WebDAVClient] Failed to delete file:`, logErrorDetails(error));
       throw error;
     }
   }
@@ -311,7 +312,7 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
         signal,
       });
     } catch (error) {
-      console.error('[WebDAVClient] Connection test failed:', error);
+      console.error('[WebDAVClient] Connection test failed:', logErrorDetails(error));
       throw error;
     }
   }
@@ -325,13 +326,12 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
       console.log('[WebDAVClient] Starting putContent:', {
         type: content.type,
         hasData: content.hasData,
-        fileName: content.fileName,
       });
 
       const profile = await contentToProfileDto(content, { signal: options?.signal });
 
       if (profile.hasData && profile.dataName && content.fileUri) {
-        console.log(`[WebDAVClient] Uploading data file: ${profile.dataName}`);
+        console.log(`[WebDAVClient] Uploading data file`);
         try {
           await this.putFile(
             profile.dataName,
@@ -353,7 +353,7 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
 
       console.log('[WebDAVClient] putContent completed successfully');
     } catch (error) {
-      console.error('[WebDAVClient] Failed to put content:', error);
+      console.error('[WebDAVClient] Failed to put content:', logErrorDetails(error));
       throw error;
     }
   }

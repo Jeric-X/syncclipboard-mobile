@@ -126,8 +126,8 @@ export async function subscribeToPrimaryClipChanges(
       if (ready) onAvailable?.();
       else onUnavailable?.();
     }
-  } catch (error) {
-    console.warn('[ShizukuClipboard] Listener unavailable; waiting for reconnection:', error);
+  } catch {
+    console.warn('[ShizukuClipboard] Listener unavailable; waiting for reconnection');
     if (!receivedStateEvent) onUnavailable?.();
   }
 

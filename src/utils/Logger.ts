@@ -1,3 +1,4 @@
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import { logger, consoleTransport } from 'react-native-logs';
 import { Paths, Directory, File } from 'expo-file-system';
 import { writeAsStringAsync } from 'expo-file-system/legacy';
@@ -82,10 +83,10 @@ const customFileTransport = (props: {
     const logLine = `${timestamp} ${level}${extension}: ${message}\n`;
 
     writeAsStringAsync(logFile.uri, logLine, { append: true }).catch((error) => {
-      console.error('Failed to write log file:', error);
+      console.error('Failed to write log file:', logErrorDetails(error));
     });
   } catch (error) {
-    console.error('Failed to write log file:', error);
+    console.error('Failed to write log file:', logErrorDetails(error));
   }
 };
 
@@ -102,7 +103,7 @@ function loadConfiguredLogLevel(): void {
       logSystemInfoOnce();
     })
     .catch((error) => {
-      console.error('Failed to load configured log level:', error);
+      console.error('Failed to load configured log level:', logErrorDetails(error));
       logSystemInfoOnce();
     });
 }

@@ -8,6 +8,7 @@
  * - 变更方法返回最新 AppConfig，避免调用方二次读取
  */
 
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import { configStorage } from '../storage/ConfigStorage';
 import type { AppConfig } from '../types/storage';
 import type { ServerConfig } from '../types/api';
@@ -79,7 +80,7 @@ class ConfigServiceClass {
           try {
             listener();
           } catch (error) {
-            console.error('[ConfigService] Active server listener failed:', error);
+            console.error('[ConfigService] Active server listener failed:', logErrorDetails(error));
           }
         }
       }

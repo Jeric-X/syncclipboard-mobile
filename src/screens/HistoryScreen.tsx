@@ -1,3 +1,4 @@
+import { logErrorDetails } from '@/utils/logErrorDetails';
 /**
  * History Screen
  * 历史记录页面 - 显示剪贴板历史记录
@@ -172,7 +173,7 @@ export function HistoryScreen() {
           setSort({ field: savedSort, order: 'desc' });
         }
       } catch (error) {
-        console.warn('[HistoryScreen] Failed to load sort setting:', error);
+        console.warn('[HistoryScreen] Failed to load sort setting:', logErrorDetails(error));
       }
     };
     loadSortSetting();
@@ -191,7 +192,7 @@ export function HistoryScreen() {
         const AsyncStorage = require('@react-native-async-storage/async-storage').default;
         await AsyncStorage.setItem('@syncclipboard:history:sort_field', field);
       } catch (error) {
-        console.warn('[HistoryScreen] Failed to save sort setting:', error);
+        console.warn('[HistoryScreen] Failed to save sort setting:', logErrorDetails(error));
       }
       loadItems();
     },
@@ -296,7 +297,7 @@ export function HistoryScreen() {
           showMessage(t('history.shareNotSupported'), 'info');
         }
       } catch (error) {
-        console.error('[HistoryScreen] Failed to share:', error);
+        console.error('[HistoryScreen] Failed to share:', logErrorDetails(error));
         showMessage(t('history.shareFailed'), 'error');
       }
     },
@@ -349,7 +350,7 @@ export function HistoryScreen() {
           showMessage(t('clipboard.galleryPermissionRequired'), 'error');
           return;
         }
-        console.error('[HistoryScreen] Failed to save file:', error);
+        console.error('[HistoryScreen] Failed to save file:', logErrorDetails(error));
         showMessage(t('history.saveFailed'), 'error');
       } finally {
         setActiveSave(null);
@@ -365,7 +366,7 @@ export function HistoryScreen() {
       try {
         await openFile(item.fileUri);
       } catch (error) {
-        console.error('[HistoryScreen] Failed to open file:', error);
+        console.error('[HistoryScreen] Failed to open file:', logErrorDetails(error));
         showMessage(t('history.openFailed'), 'error');
       }
     },
@@ -379,7 +380,7 @@ export function HistoryScreen() {
         await toggleStar(item.profileHash);
         // 同步由 HistorySyncService.handleLocalHistoryChanged 自动处理
       } catch (error) {
-        console.error('[HistoryScreen] Failed to toggle star:', error);
+        console.error('[HistoryScreen] Failed to toggle star:', logErrorDetails(error));
         showMessage(t('common.operationFailed'), 'error');
       }
     },
@@ -455,7 +456,7 @@ export function HistoryScreen() {
             await syncService.resetSyncCursor();
             showMessage(t('history.clearSuccess'), 'success');
           } catch (error) {
-            console.error('[HistoryScreen] Failed to clear:', error);
+            console.error('[HistoryScreen] Failed to clear:', logErrorDetails(error));
             showMessage(t('history.clearFailed'), 'error');
           }
         },
@@ -496,7 +497,7 @@ export function HistoryScreen() {
       showMessage(t('history.fileAdded', { fileName }), 'success');
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : t('history.addFileFailed');
-      console.error('[HistoryScreen] Failed to import file:', error);
+      console.error('[HistoryScreen] Failed to import file:', logErrorDetails(error));
       showMessage(errorMessage, 'error');
     } finally {
       setImportingFile(false);
@@ -537,7 +538,7 @@ export function HistoryScreen() {
       showMessage(t('history.imageAdded', { fileName }), 'success');
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : t('history.addImageFailed');
-      console.error('[HistoryScreen] Failed to import image:', error);
+      console.error('[HistoryScreen] Failed to import image:', logErrorDetails(error));
       showMessage(errorMessage, 'error');
     } finally {
       setImportingFile(false);
@@ -586,7 +587,7 @@ export function HistoryScreen() {
     try {
       const result = await getHistorySyncService().syncAll((progress) => {
         if (progress.message) {
-          console.log(`[HistoryScreen] Sync progress: ${progress.message}`);
+          console.log(`[HistoryScreen] Sync progress: ${progress.phase}`);
         }
       });
       if (result === 'unavailable') {
@@ -601,7 +602,7 @@ export function HistoryScreen() {
       if (error instanceof Error && error.name === 'AbortError') {
         return;
       }
-      console.error('[HistoryScreen] Failed to resync history:', error);
+      console.error('[HistoryScreen] Failed to resync history:', logErrorDetails(error));
       const errorMessage = error instanceof Error ? error.message : t('common.unknownError');
       setError({
         title: t('history.syncFailedTitle'),
@@ -628,7 +629,7 @@ export function HistoryScreen() {
         if (error instanceof Error && error.name === 'AbortError') {
           return;
         }
-        console.error('[HistoryScreen] Failed to incremental sync:', error);
+        console.error('[HistoryScreen] Failed to incremental sync:', logErrorDetails(error));
         const errorMessage = error instanceof Error ? error.message : t('common.unknownError');
         setError({
           title: t('history.incrementalSyncFailedTitle'),
@@ -665,7 +666,7 @@ export function HistoryScreen() {
       if (abortController.signal.aborted) {
         console.log('[HistoryScreen] History reorganization cancelled');
       } else {
-        console.error('[HistoryScreen] History reorganization failed:', error);
+        console.error('[HistoryScreen] History reorganization failed:', logErrorDetails(error));
       }
     } finally {
       if (syncService.getReorganizeAbortController() === abortController) {
@@ -724,7 +725,10 @@ export function HistoryScreen() {
               try {
                 await syncService.syncIncremental();
               } catch (error) {
-                console.error('[HistoryScreen] Failed to incremental sync:', error);
+                console.error(
+                  '[HistoryScreen] Failed to incremental sync:',
+                  logErrorDetails(error)
+                );
                 const errorMessage =
                   error instanceof Error ? error.message : t('common.unknownError');
                 setError({
@@ -741,7 +745,7 @@ export function HistoryScreen() {
 
       void onScreenFocus().catch((error) => {
         if (!active) return;
-        console.error('[HistoryScreen] Failed to prepare history sync:', error);
+        console.error('[HistoryScreen] Failed to prepare history sync:', logErrorDetails(error));
         setError({
           title: t('history.incrementalSyncFailedTitle'),
           message: error instanceof Error ? error.message : t('common.unknownError'),
@@ -811,7 +815,7 @@ export function HistoryScreen() {
 
       showMessage(t('history.addedRandomRecords'), 'success');
     } catch (error) {
-      console.error('[HistoryScreen] Failed to add random records:', error);
+      console.error('[HistoryScreen] Failed to add random records:', logErrorDetails(error));
       showMessage(t('history.addRandomFailed'), 'error');
     }
   }, [addItems, showMessage, generateRandomDebugText]);

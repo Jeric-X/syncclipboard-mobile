@@ -4,6 +4,7 @@
  * Uses AWS Signature V4 for authentication
  */
 
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import { contentToProfileDto } from '@/utils/clipboard/convert';
 import axios, { AxiosInstance } from 'axios';
 import { sha256 } from 'js-sha256';
@@ -119,7 +120,7 @@ export class S3Client implements ISyncClipboardAPI {
       if (axios.isAxiosError(error) && error.response?.status === 404) {
         return { type: 'Text', text: '', hasData: false } as ProfileDto;
       }
-      console.error('[S3Client] Failed to get clipboard:', error);
+      console.error('[S3Client] Failed to get clipboard:', logErrorDetails(error));
       throw this.wrapError(error);
     }
   }
@@ -143,7 +144,7 @@ export class S3Client implements ISyncClipboardAPI {
       const headers = this.signRequest('PUT', path, extraHeaders, body, signal);
       await this.client.put(`/${key}`, body, { headers, signal });
     } catch (error) {
-      console.error('[S3Client] Failed to put clipboard:', error);
+      console.error('[S3Client] Failed to put clipboard:', logErrorDetails(error));
       throw this.wrapError(error);
     }
   }
@@ -166,12 +167,12 @@ export class S3Client implements ISyncClipboardAPI {
 
     try {
       const headers = this.signRequest('GET', path, {}, '', signal);
-      console.log(`[S3Client] Downloading file ${fileName} to ${destinationUri}`);
+      console.log(`[S3Client] Downloading file`);
       await nativeDownloadFile(url, headers, destinationUri, signal, onProgress);
-      console.log(`[S3Client] File downloaded successfully: ${fileName}`);
+      console.log(`[S3Client] File downloaded successfully`);
       return destinationUri;
     } catch (error) {
-      console.error(`[S3Client] Failed to download file ${fileName}:`, error);
+      console.error(`[S3Client] Failed to download file:`, logErrorDetails(error));
       throw this.wrapError(error);
     }
   }
@@ -199,11 +200,11 @@ export class S3Client implements ISyncClipboardAPI {
         'Content-MD5': contentMD5,
       };
       const headers = this.signRequest('PUT', path, extraHeaders, '', signal);
-      console.log(`[S3Client] Uploading file: ${fileName}`);
+      console.log(`[S3Client] Uploading file`);
       await nativeUploadFile(url, headers, fileUri, signal, onProgress);
-      console.log(`[S3Client] File uploaded successfully: ${fileName}`);
+      console.log(`[S3Client] File uploaded successfully`);
     } catch (error) {
-      console.error(`[S3Client] Failed to put file ${fileName}:`, error);
+      console.error(`[S3Client] Failed to put file:`, logErrorDetails(error));
       throw this.wrapError(error);
     }
   }
@@ -216,7 +217,6 @@ export class S3Client implements ISyncClipboardAPI {
       console.log('[S3Client] Starting putContent:', {
         type: content.type,
         hasData: content.hasData,
-        fileName: content.fileName,
       });
 
       const profile = await contentToProfileDto(content, { signal: options?.signal });
@@ -225,7 +225,7 @@ export class S3Client implements ISyncClipboardAPI {
       await this.ensureFileFolderExists(options?.signal);
 
       if (profile.hasData && profile.dataName && content.fileUri) {
-        console.log(`[S3Client] Uploading data file: ${profile.dataName}`);
+        console.log(`[S3Client] Uploading data file`);
         await this.putFile(profile.dataName, content.fileUri, options?.signal, options?.onProgress);
       }
 
@@ -233,7 +233,7 @@ export class S3Client implements ISyncClipboardAPI {
       await this.putClipboard(profile, options?.signal);
       console.log('[S3Client] putContent completed successfully');
     } catch (error) {
-      console.error('[S3Client] Failed to put content:', error);
+      console.error('[S3Client] Failed to put content:', logErrorDetails(error));
       throw error;
     }
   }
@@ -316,15 +316,7 @@ export class S3Client implements ISyncClipboardAPI {
       await this.client.get(`/?${queryString}`, { headers, signal });
       console.log('[S3Client] Connection test succeeded');
     } catch (error) {
-      if (axios.isAxiosError(error) && error.response) {
-        console.error(
-          '[S3Client] Connection test failed:',
-          error.response.status,
-          error.response.data
-        );
-      } else {
-        console.error('[S3Client] Connection test failed:', error);
-      }
+      console.error('[S3Client] Connection test failed:', logErrorDetails(error));
       throw this.wrapError(error);
     }
   }
@@ -353,7 +345,7 @@ export class S3Client implements ISyncClipboardAPI {
         const headers = this.signRequest('PUT', path, extraHeaders, '', signal);
         await this.client.put(`/${markerKey}`, '', { headers, signal });
       } catch (putError) {
-        console.warn('[S3Client] Failed to create file folder marker:', putError);
+        console.warn('[S3Client] Failed to create file folder marker:', logErrorDetails(putError));
       }
     }
   }
@@ -451,17 +443,7 @@ export class S3Client implements ISyncClipboardAPI {
       payloadHash,
     ].join('\n');
 
-    console.debug(
-      '[S3Client] Canonical Request:',
-      JSON.stringify({
-        method: method.toUpperCase(),
-        canonicalUri,
-        canonicalQueryString,
-        signedHeaders,
-        host: headers.host,
-        region: this.region,
-      })
-    );
+    console.debug('[S3Client] Signing request', method.toUpperCase());
 
     // 2. 构建 String to Sign
     const credentialScope = `${dateStamp}/${this.region}/s3/aws4_request`;

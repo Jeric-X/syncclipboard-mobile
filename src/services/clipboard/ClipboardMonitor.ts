@@ -3,6 +3,7 @@
  * 剪贴板监听器 - 监听剪贴板内容变化
  */
 
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import { AppState, Platform } from 'react-native';
 import { LocalClipboard } from './LocalClipboard';
 import { ClipboardContent, ClipboardChangeCallback, ClipboardMonitorOptions } from '@/types';
@@ -235,7 +236,10 @@ export class ClipboardMonitor {
       this.nativeClipboardListenerCleanup = cleanup;
       return this.nativeClipboardListenerReady;
     } catch (e) {
-      console.warn('[ClipboardMonitor] Failed to start Shizuku event listener:', e);
+      console.warn(
+        '[ClipboardMonitor] Failed to start Shizuku event listener:',
+        logErrorDetails(e)
+      );
       return false;
     }
   }
@@ -250,7 +254,10 @@ export class ClipboardMonitor {
       try {
         await cleanup();
       } catch (e) {
-        console.warn('[ClipboardMonitor] Failed to stop Shizuku event listener:', e);
+        console.warn(
+          '[ClipboardMonitor] Failed to stop Shizuku event listener:',
+          logErrorDetails(e)
+        );
       }
     });
   }
@@ -315,7 +322,7 @@ export class ClipboardMonitor {
       }
       this.notifiedWhileStopped = undefined;
     } catch (error) {
-      console.error('[ClipboardMonitor] Failed to check clipboard:', error);
+      console.error('[ClipboardMonitor] Failed to check clipboard:', logErrorDetails(error));
     } finally {
       this.isChecking = false;
       if (this.recheckAfterReconnect) {
@@ -368,7 +375,7 @@ export class ClipboardMonitor {
       try {
         callback(content);
       } catch (error) {
-        console.error('[ClipboardMonitor] Callback error:', error);
+        console.error('[ClipboardMonitor] Callback error:', logErrorDetails(error));
       }
     });
   }

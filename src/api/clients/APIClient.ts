@@ -3,6 +3,7 @@
  * Handles HTTP requests with authentication and error handling
  */
 
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import axios, { AxiosInstance, AxiosRequestConfig, AxiosError } from 'axios';
 import { AuthService } from '../AuthService';
 import { APP_NAME, APP_VERSION } from '@/constants';
@@ -145,12 +146,12 @@ export abstract class APIClient {
           try {
             config.headers.Authorization = this.authService.getAuthHeader();
           } catch (error) {
-            console.warn('Failed to add auth header:', error);
+            console.warn('Failed to add auth header:', logErrorDetails(error));
           }
         }
 
         // 日志：请求信息
-        console.log(`[API] ${config.method?.toUpperCase()} ${config.url}`);
+        console.log(`[API] ${config.method?.toUpperCase()} request`);
 
         return config;
       },
@@ -163,7 +164,7 @@ export abstract class APIClient {
     this.client.interceptors.response.use(
       (response) => {
         // 日志：响应信息
-        console.log(`[API] Response ${response.status} ${response.config.url}`);
+        console.log(`[API] Response ${response.status}`);
 
         return response;
       },
@@ -203,9 +204,8 @@ export abstract class APIClient {
       // HTTP 错误
       const { status, data } = axiosError.response;
 
-      // 记录响应详情
+      // 仅记录响应状态
       console.error('[APIClient] HTTP Error - Status:', status);
-      console.error('[APIClient] Response data:', JSON.stringify(data, null, 2));
 
       // 401 未授权
       if (status === 401) {
@@ -214,7 +214,7 @@ export abstract class APIClient {
 
       // 403 禁止访问
       if (status === 403) {
-        return new AuthenticationError('Access forbidden');
+        return new AuthenticationError('Access forbidden', status);
       }
 
       // 404 未找到
@@ -320,7 +320,7 @@ export abstract class APIClient {
       try {
         headers.Authorization = this.authService.getAuthHeader();
       } catch (error) {
-        console.warn('Failed to add auth header:', error);
+        console.warn('Failed to add auth header:', logErrorDetails(error));
       }
     }
 
@@ -410,14 +410,14 @@ export abstract class APIClient {
       const url = `${this.baseURL}${APIClient.FILE_ENDPOINT}${encodeURIComponent(fileName)}`;
       const headers = await this.getHeaders();
 
-      console.log(`[${this.constructor.name}] Downloading file ${fileName} to ${destinationUri}`);
+      console.log(`[${this.constructor.name}] Downloading file`);
 
       await nativeDownloadFile(url, headers, destinationUri, signal, onProgress);
 
-      console.log(`[${this.constructor.name}] File downloaded successfully: ${fileName}`);
+      console.log(`[${this.constructor.name}] File downloaded successfully`);
       return destinationUri;
     } catch (error) {
-      console.error(`[${this.constructor.name}] Failed to download file ${fileName}:`, error);
+      console.error(`[${this.constructor.name}] Failed to download file:`, logErrorDetails(error));
       throw error;
     }
   }
@@ -446,7 +446,7 @@ export abstract class APIClient {
    * 构建详细的错误信息，包含HTTP状态码和服务器响应体
    */
   protected buildError(error: unknown, context: string): Error {
-    console.error(context, ':', error);
+    console.error(context, logErrorDetails(error));
 
     let errorMessage = error instanceof Error ? error.message : 'Unknown error';
     let isNetworkError = false;
@@ -458,11 +458,9 @@ export abstract class APIClient {
     if (hasStatusCode) {
       const errorObj = error as Record<string, unknown>;
       const statusCode = errorObj.statusCode;
-      console.error(`${context} - Status code:`, statusCode);
 
       if (hasResponse) {
         const response = errorObj.response;
-        console.error(`${context} - Server response:`, JSON.stringify(response, null, 2));
 
         // 构建包含状态码和响应体的完整错误信息
         const responseText =
@@ -476,7 +474,6 @@ export abstract class APIClient {
       // 有response但没有statusCode（可能是Axios原始错误）
       const errorObj = error as Record<string, unknown>;
       const response = errorObj.response as Record<string, unknown> | undefined;
-      console.error(`${context} - Server response:`, JSON.stringify(response, null, 2));
 
       if (response?.data) {
         const responseText =

@@ -3,6 +3,7 @@
  * Handles Basic Authentication for API requests
  */
 
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ConfigurationError } from '@/errors';
 
@@ -84,7 +85,7 @@ export class AuthService {
     try {
       await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(this.credentials));
     } catch (error) {
-      console.error('Failed to save credentials:', error);
+      console.error('Failed to save credentials:', logErrorDetails(error));
       throw new Error('Failed to save credentials to storage');
     }
   }
@@ -101,7 +102,7 @@ export class AuthService {
       }
       return false;
     } catch (error) {
-      console.error('Failed to load credentials:', error);
+      console.error('Failed to load credentials:', logErrorDetails(error));
       return false;
     }
   }
@@ -114,7 +115,7 @@ export class AuthService {
       await AsyncStorage.removeItem(STORAGE_KEY);
       this.credentials = null;
     } catch (error) {
-      console.error('Failed to delete credentials:', error);
+      console.error('Failed to delete credentials:', logErrorDetails(error));
       throw new Error('Failed to delete credentials from storage');
     }
   }

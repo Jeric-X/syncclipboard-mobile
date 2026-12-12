@@ -3,6 +3,7 @@
  * 历史记录传输队列 - 管理数据上传/下载任务
  */
 
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import { abortError } from '@/utils/async';
 import type { IHistoryAPI } from '@/api/history';
 import { HistoryAPINotInitializedError, RecordNotFoundError } from '@/errors';
@@ -345,7 +346,7 @@ export class HistoryTransferQueue {
       this.activeTasks.set(key, task);
 
       this.runTask(task).catch((error) => {
-        console.error('[HistoryTransferQueue] Task execution error:', error);
+        console.error('[HistoryTransferQueue] Task execution error:', logErrorDetails(error));
       });
     }
   }
@@ -361,7 +362,7 @@ export class HistoryTransferQueue {
    */
   private async executeTask(task: TransferTask): Promise<ClipboardContent> {
     if (task.userCancelled || task.status === 'cancelled') {
-      console.log(`[HistoryTransferQueue] Task was cancelled, skipping: ${task.profileId}`);
+      console.log(`[HistoryTransferQueue] Task was cancelled, skipping`);
       throw new Error('Task was cancelled');
     }
 
@@ -399,17 +400,14 @@ export class HistoryTransferQueue {
         task.status = 'cancelled';
       } else if (task.userCancelled) {
         task.status = 'cancelled';
-        console.log(`[HistoryTransferQueue] Task was cancelled by user: ${task.profileId}`);
+        console.log(`[HistoryTransferQueue] Task was cancelled by user`);
       } else {
         task.status = 'failed';
         task.errorMessage = error instanceof Error ? error.message : 'Unknown error';
         task.failureCount++;
         this.consecutiveFailures++;
 
-        console.error(
-          `[HistoryTransferQueue] Task failed: ${task.profileId} (${task.type})`,
-          error
-        );
+        console.error(`[HistoryTransferQueue] Task failed (${task.type})`, logErrorDetails(error));
 
         if (
           task.failureCount < this.config.maxConsecutiveFailures &&
@@ -450,13 +448,11 @@ export class HistoryTransferQueue {
     }
 
     console.log(`[HistoryTransferQueue] ========== Execute Download Task ==========`);
-    console.log(`[HistoryTransferQueue] ProfileId: ${task.profileId}`);
     console.log(`[HistoryTransferQueue] Task created: ${new Date(task.createdTime).toISOString()}`);
 
     const { hash, item, signal } = await this.loadTransferItem(task);
 
     console.log(`[HistoryTransferQueue] Item type: ${item.type}`);
-    console.log(`[HistoryTransferQueue] Item text (fileName): ${item.text}`);
     console.log(`[HistoryTransferQueue] Item isLocalFileReady: ${isLocalFileReady(item)}`);
 
     const historyDir = getHistoryFileDir(item.type, hash);
@@ -467,9 +463,6 @@ export class HistoryTransferQueue {
     const fileName = item.dataName || 'data';
     const destinationFile = new File(historyDir, fileName);
     const destinationUri = destinationFile.uri;
-
-    console.log(`[HistoryTransferQueue] Destination directory: ${historyDir.uri}`);
-    console.log(`[HistoryTransferQueue] Destination file: ${destinationUri}`);
 
     await api.downloadData(task.profileId, destinationUri, signal, (info) => {
       task.bytesTransferred = info.bytesTransferred;
@@ -507,7 +500,7 @@ export class HistoryTransferQueue {
       signal
     );
 
-    console.log(`[HistoryTransferQueue] Download task completed: ${task.profileId}`);
+    console.log(`[HistoryTransferQueue] Download task completed`);
 
     return {
       ...historyItemToContent(item),
@@ -536,9 +529,7 @@ export class HistoryTransferQueue {
       const existingRecord = await api.getRecord(task.profileId, signal);
       // 如果服务器记录已删除，视为不存在，继续上传
       if (existingRecord.isDeleted) {
-        console.log(
-          `[HistoryTransferQueue] Record is deleted on server, will upload: ${task.profileId}`
-        );
+        console.log(`[HistoryTransferQueue] Record is deleted on server, will upload`);
       } else {
         // 服务器已存在且未删除，直接标记为成功
         await this.historyStorage.updateItem(
@@ -552,17 +543,13 @@ export class HistoryTransferQueue {
           },
           signal
         );
-        console.log(
-          `[HistoryTransferQueue] Record already exists on server: ${task.profileId}, marked as synced`
-        );
+        console.log(`[HistoryTransferQueue] Record already exists on server, marked as synced`);
         return historyItemToContent(item);
       }
     } catch (error) {
       // 如果是 404 错误，继续执行上传
       if (error instanceof RecordNotFoundError) {
-        console.log(
-          `[HistoryTransferQueue] Record not found on server, will upload: ${task.profileId}`
-        );
+        console.log(`[HistoryTransferQueue] Record not found on server, will upload`);
       } else {
         throw error;
       }
@@ -654,7 +641,7 @@ export class HistoryTransferQueue {
       try {
         callback(task);
       } catch (error) {
-        console.error('[HistoryTransferQueue] Callback error:', error);
+        console.error('[HistoryTransferQueue] Callback error:', logErrorDetails(error));
       }
     }
   }

@@ -3,6 +3,7 @@
  * 处理远程和本地剪贴板变化的业务逻辑
  */
 
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import { AppState, Platform, ToastAndroid } from 'react-native';
 import { ClipboardContent } from '../../types/clipboard';
 import type { AppConfig } from '../../types';
@@ -173,7 +174,7 @@ export class ClipboardChangedHandler {
     } catch (error) {
       const err = error as Error;
       if (err?.name !== 'AbortError') {
-        console.error('[ClipboardChangedHandler] Auto-download failed:', error);
+        console.error('[ClipboardChangedHandler] Auto-download failed:', logErrorDetails(error));
       }
       return null;
     }
@@ -220,7 +221,7 @@ export class ClipboardChangedHandler {
       }
     } catch (error) {
       if ((error as Error)?.name !== 'AbortError') {
-        console.error('[ClipboardChangedHandler] Auto-copy failed:', error);
+        console.error('[ClipboardChangedHandler] Auto-copy failed:', logErrorDetails(error));
       }
     }
   }
@@ -256,10 +257,7 @@ export class ClipboardChangedHandler {
 
     // 如果匹配刚设置到本地剪贴板的 hash，跳过自动上传
     if (currentHash && currentHash === getJustSetLocalHash()) {
-      console.log(
-        '[ClipboardChangedHandler] Ignoring local content just set from remote:',
-        currentHash
-      );
+      console.log('[ClipboardChangedHandler] Ignoring local content just set from remote');
       // 清除刚设置 hash（只忽略一次）
       clearJustSetLocalHash();
       // 更新 lastLocalProfileHash，防止后续重复处理
@@ -284,7 +282,7 @@ export class ClipboardChangedHandler {
       }
     } catch (e: unknown) {
       if ((e as { name?: string } | null)?.name !== 'AbortError') {
-        console.error('[ClipboardChangedHandler] Auto-upload failed:', e);
+        console.error('[ClipboardChangedHandler] Auto-upload failed:', logErrorDetails(e));
       }
     }
   }

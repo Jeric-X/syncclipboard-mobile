@@ -4,6 +4,7 @@
  * 通过发布订阅将变化事件通知给上层（ClipboardSyncService）。
  */
 
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import { AppState } from 'react-native';
 import type { ClipboardContent } from '../../types/clipboard';
 import type { ClipboardContentType, ProfileDto } from '../../types/api';
@@ -207,7 +208,10 @@ class RemoteClipboardMonitor {
     } else if (state === 'CONNECTED') {
       clipboardSyncState.clearSyncError();
       this.refresh().catch((e) => {
-        console.error('[RemoteClipboardMonitor] Post-reconnect refresh failed:', e);
+        console.error(
+          '[RemoteClipboardMonitor] Post-reconnect refresh failed:',
+          logErrorDetails(e)
+        );
       });
     }
   };
@@ -229,7 +233,10 @@ class RemoteClipboardMonitor {
       this._lastContentHash = hash;
       this.notifyCallbacks(content);
     } catch (e) {
-      console.error('[RemoteClipboardMonitor] Failed to convert SignalR event:', e);
+      console.error(
+        '[RemoteClipboardMonitor] Failed to convert SignalR event:',
+        logErrorDetails(e)
+      );
     }
   };
 
@@ -250,7 +257,7 @@ class RemoteClipboardMonitor {
       );
       console.log('[RemoteClipboardMonitor] Polling started, interval:', pollingInterval);
     } catch (e) {
-      console.error('[RemoteClipboardMonitor] Failed to start polling:', e);
+      console.error('[RemoteClipboardMonitor] Failed to start polling:', logErrorDetails(e));
     }
   }
 
@@ -265,7 +272,7 @@ class RemoteClipboardMonitor {
     } catch (e) {
       if (version !== this.connectionVersion) return;
       if (e instanceof Error && e.name === 'AbortError') return;
-      console.error('[RemoteClipboardMonitor] Failed to fetch latest:', e);
+      console.error('[RemoteClipboardMonitor] Failed to fetch latest:', logErrorDetails(e));
       clipboardSyncState.setSyncError({ title: '服务器连接断开' });
     }
   }
@@ -332,7 +339,7 @@ class RemoteClipboardMonitor {
       });
     } catch (e) {
       if (version !== this.connectionVersion) return;
-      console.error('[RemoteClipboardMonitor] Failed to connect SignalR:', e);
+      console.error('[RemoteClipboardMonitor] Failed to connect SignalR:', logErrorDetails(e));
       clipboardSyncState.setSyncError({ title: '服务器连接断开' });
     }
   }

@@ -3,6 +3,7 @@
  * 监听本地剪贴板变化并写入历史记录，无需服务器配置。
  */
 
+import { logErrorDetails } from '@/utils/logErrorDetails';
 import type { ClipboardContent } from '@/types/clipboard';
 import { clipboardMonitor } from '../clipboard/ClipboardMonitor';
 import { loadLastTrackedHash, saveLastTrackedHash } from './lastTrackedHashStorage';
@@ -40,7 +41,10 @@ export class HistoryTracker {
       try {
         await historyService.addLocalContent(content);
       } catch (e) {
-        console.error('[HistoryTracker] Failed to add clipboard change to history:', e);
+        console.error(
+          '[HistoryTracker] Failed to add clipboard change to history:',
+          logErrorDetails(e)
+        );
       }
     };
 
