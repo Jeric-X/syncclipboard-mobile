@@ -178,13 +178,7 @@ class ShareActivity : ReactActivity() {
             val isSingleName = fileName.isNotBlank() && fileName != "." && fileName != ".."
             require(isSingleName && File(fileName).name == fileName) { "Invalid shared file name" }
 
-            // 与 fileStorage.ts 一致，保留旧版本可能直接写到缓存根目录的同名文件。
-            var directory = File(cacheDir, "shared_files")
-            var suffix = 0
-            while (directory.isFile) {
-                suffix++
-                directory = File(cacheDir, "shared_files_$suffix")
-            }
+            val directory = File(cacheDir, "shared_files")
             if (!directory.isDirectory) {
                 directory.mkdirs()
                 check(directory.isDirectory) { "Cannot create share cache directory" }

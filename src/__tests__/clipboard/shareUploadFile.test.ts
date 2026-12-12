@@ -42,7 +42,7 @@ jest.mock('expo-crypto', () => ({ randomUUID: jest.requireActual('node:crypto').
 jest.mock('expo-file-system', () => {
   const { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } =
     jest.requireActual<typeof import('node:fs')>('node:fs');
-  const { join, dirname, basename } = jest.requireActual<typeof import('node:path')>('node:path');
+  const { join, dirname } = jest.requireActual<typeof import('node:path')>('node:path');
   const { tmpdir } = jest.requireActual<typeof import('node:os')>('node:os');
   class Entry {
     uri: string;
@@ -72,9 +72,6 @@ jest.mock('expo-file-system', () => {
     }
   }
   class Directory extends Entry {
-    get name() {
-      return basename(this.uri);
-    }
     get exists() {
       return super.exists && statSync(this.uri).isDirectory();
     }
@@ -204,9 +201,11 @@ it('counts and clears only the three managed cache directories', () => {
   const root = dirname(CLIPBOARD_TEMP_DIR.uri);
   const shared = join(root, 'shared_files');
   mkdirSync(shared, { recursive: true });
-  const other = join(root, 'long_text_backup');
-  mkdirSync(other, { recursive: true });
-  writeFileSync(join(other, 'keep'), 'unrelated');
+  const unrelated = ['long_text_1', 'shared_files_2', 'long_text_backup'];
+  for (const name of unrelated) {
+    mkdirSync(join(root, name));
+    writeFileSync(join(root, name, 'keep'), 'unrelated');
+  }
   const name = 'hash.txt';
   const ordinary = prepareTempFilePath(name);
   const textDir = getLongTextCacheDirectory().uri;
@@ -222,23 +221,7 @@ it('counts and clears only the three managed cache directories', () => {
     expect(readdirSync(dir)).toEqual([]);
   }
   expect(readFileSync(source, 'utf8')).toBe('unmanaged');
-  expect(readFileSync(join(other, 'keep'), 'utf8')).toBe('unrelated');
-});
-
-it('preserves a file staged by the previous Android version under the directory name', () => {
-  const root = dirname(CLIPBOARD_TEMP_DIR.uri);
-  const legacy = join(root, 'long_text');
-  if (readdirSync(root).includes('long_text')) {
-    rmSync(legacy, { recursive: true });
+  for (const name of unrelated) {
+    expect(readFileSync(join(root, name, 'keep'), 'utf8')).toBe('unrelated');
   }
-  writeFileSync(legacy, 'keep');
-  const directory = getLongTextCacheDirectory();
-  writeFileSync(join(directory.uri, 'hash.txt'), 'abc');
-  expect(readFileSync(legacy, 'utf8')).toBe('keep');
-  expect(calculateClipboardCacheSize()).toBe(3);
-  // 系统可能单独回收旧文件。设置页仍应能清理已建立的备用目录。
-  rmSync(legacy);
-  expect(calculateClipboardCacheSize()).toBe(3);
-  clearClipboardCache();
-  expect(readdirSync(directory.uri)).toEqual([]);
 });

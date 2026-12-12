@@ -22,41 +22,27 @@ export const HISTORY_BASE_DIR = new Directory(BASE_DIR, 'history');
 // 临时剪贴板文件存储目录（供 ClipboardManager 和 SyncManager 共用）
 export const CLIPBOARD_TEMP_DIR = new Directory(Paths.cache, 'temp_files');
 
-/** 获取长文本专用目录。保留旧版 Android 分享可能在缓存根目录留下的同名文件。 */
-export function getLongTextCacheDirectory(): Directory {
-  const root = Paths.cache;
-  let name = 'long_text';
-  let suffix = 0;
-  while (new File(root, name).exists) {
-    suffix++;
-    name = 'long_text_' + suffix;
-  }
-  const directory = new Directory(root, name);
-  if (!directory.exists) {
-    directory.create({ idempotent: true });
-  }
-  return directory;
-}
+const LONG_TEXT_DIR = new Directory(Paths.cache, 'long_text');
+// shared_files 与 Android ShareActivity 的接收目录一致。
+const SHARED_FILES_DIR = new Directory(Paths.cache, 'shared_files');
+const CLIPBOARD_CACHE_DIRS = [CLIPBOARD_TEMP_DIR, LONG_TEXT_DIR, SHARED_FILES_DIR];
 
-/** 仅管理主应用的临时附件。shared_files 与 Android ShareActivity 的目录名一致。 */
-function clipboardCacheDirectories(): Directory[] {
-  // 旧文件可能被系统单独回收，因此也要包含已创建的带编号目录。
-  const managedName = /^(?:temp_files|(?:long_text|shared_files)(?:_[1-9]\d*)?)$/;
-  return Paths.cache
-    .list()
-    .filter(
-      (entry): entry is Directory => entry instanceof Directory && managedName.test(entry.name)
-    );
+/** 按需创建长文本专用目录。 */
+export function getLongTextCacheDirectory(): Directory {
+  if (!LONG_TEXT_DIR.exists) {
+    LONG_TEXT_DIR.create({ idempotent: true });
+  }
+  return LONG_TEXT_DIR;
 }
 
 /** 统计三类附件缓存的总字节数。 */
 export function calculateClipboardCacheSize(): number {
-  return clipboardCacheDirectories().reduce((sum, dir) => sum + calculateDirectorySize(dir), 0);
+  return CLIPBOARD_CACHE_DIRS.reduce((sum, dir) => sum + calculateDirectorySize(dir), 0);
 }
 
 /** 清空主应用的附件缓存，保留历史记录及其他缓存。 */
 export function clearClipboardCache(): void {
-  clipboardCacheDirectories().forEach(clearDirectory);
+  CLIPBOARD_CACHE_DIRS.forEach(clearDirectory);
 }
 
 /**
