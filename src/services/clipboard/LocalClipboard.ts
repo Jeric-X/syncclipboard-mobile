@@ -11,8 +11,9 @@ import { isLocalFileReady } from '@/types/clipboard';
 import { calculateTextHash, calculateFileHash } from '@/utils/hash';
 import { abortError } from '@/utils/async';
 import { isTextInvalid } from '@/utils/index';
-import { historyStorage } from '../../storage/HistoryStorage';
+import { historyStorage, recordedAttachmentUri } from '../../storage/HistoryStorage';
 import { prepareTempFilePath, CLIPBOARD_TEMP_DIR } from '@/utils/fileStorage';
+import { getExtensionFromMimeType, getSingleFileProfileType } from '@/utils/clipboard/convert';
 import { getExistingFile } from '@/utils/fileActions';
 import { nativeSetClipboardImageFromFile } from 'native-util';
 import i18n from '@/i18n';
@@ -213,21 +214,14 @@ export class LocalClipboard {
         throw new Error('No image data in clipboard');
       }
       const randomTempFilePath = saved.filePath;
-      const imageExt = saved.mimeType.includes('png')
-        ? 'png'
-        : saved.mimeType.includes('jpeg') || saved.mimeType.includes('jpg')
-          ? 'jpg'
-          : saved.mimeType.includes('gif')
-            ? 'gif'
-            : saved.mimeType.includes('webp')
-              ? 'webp'
-              : (saved.fileExtension ?? 'png');
+      const imageExt = saved.fileExtension ?? getExtensionFromMimeType(saved.mimeType);
 
       // ========== 阶段2: 从文件计算 localClipboardHash ==========
       const localClipboardHash = await calculateFileHash(randomTempFilePath);
 
       // 将随机命名的临时文件重命名为基于 hash 的确定性名称（便于去重）
       const hashTempFileName = `${localClipboardHash.substring(0, 16)}.${imageExt}`;
+      const profileType = getSingleFileProfileType(hashTempFileName);
       let tempFilePath = prepareTempFilePath(hashTempFileName);
       const hashTempFile = new File(tempFilePath);
       if (hashTempFile.exists) {
@@ -252,15 +246,24 @@ export class LocalClipboard {
         this.lastCopiedImage?.localClipboardHash === localClipboardHash
           ? await historyStorage.getItem(this.lastCopiedImage.profileHash)
           : null;
-      if (!historyItem || historyItem.localClipboardHash !== localClipboardHash) {
-        historyItem = await historyStorage.getItemByLocalHash(localClipboardHash);
+      const selectedFile = recordedAttachmentUri(historyItem, profileType);
+      if (
+        !selectedFile ||
+        historyItem?.isDeleted ||
+        historyItem?.localClipboardHash !== localClipboardHash
+      ) {
+        historyItem = await historyStorage.getItemByLocalHash(
+          localClipboardHash,
+          undefined,
+          profileType
+        );
       }
 
-      if (historyItem?.type === 'Image' && historyItem.hasData && historyItem.dataName) {
+      if (historyItem?.type === profileType && historyItem.dataName) {
         const historyFile = getExistingFile(historyItem.fileUri);
         if (historyFile) {
           return {
-            type: 'Image',
+            type: profileType,
             text: historyItem.dataName,
             fileUri: historyFile.uri,
             fileName: historyItem.dataName,
@@ -279,14 +282,14 @@ export class LocalClipboard {
       const fileSize = tempFile.size;
 
       // 根据服务器规则计算 profileHash
-      const combinedString = `${tempFile.name}|${localClipboardHash.toUpperCase()}`;
+      const combinedString = `${hashTempFileName}|${localClipboardHash.toUpperCase()}`;
       const profileHash = await calculateTextHash(combinedString);
 
       return {
-        type: 'Image',
-        text: tempFile.name,
+        type: profileType,
+        text: hashTempFileName,
         fileUri,
-        fileName: tempFile.name,
+        fileName: hashTempFileName,
         fileSize,
         profileHash,
         localClipboardHash,

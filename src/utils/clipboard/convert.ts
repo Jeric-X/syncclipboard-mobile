@@ -109,15 +109,28 @@ export function profileDtoToContent(profile: ProfileDto): ClipboardContent {
 
 // ─── MIME / 文件扩展名工具 ────────────────────────────────────────────────────
 
+/** 与桌面端 ImageTool.FileIsImage 的单文件记录规则保持一致。 */
+export function getSingleFileProfileType(fileName: string): 'Image' | 'File' {
+  return /\.(jpg|jpeg|gif|bmp|png)$/i.test(fileName) ? 'Image' : 'File';
+}
+
 export function getExtensionFromMimeType(mimeType: string): string {
   const mimeToExt: Record<string, string> = {
     'image/jpeg': 'jpg',
     'image/jpg': 'jpg',
     'image/png': 'png',
+    'image/apng': 'png',
+    'image/vnd.mozilla.apng': 'png',
+    'image/pjpeg': 'jpg',
+    'image/ms-bmp': 'bmp',
     'image/gif': 'gif',
     'image/webp': 'webp',
     'image/svg+xml': 'svg',
     'image/bmp': 'bmp',
+    'image/heic': 'heic',
+    'image/heif': 'heif',
+    'image/tiff': 'tiff',
+    'image/avif': 'avif',
     'text/plain': 'txt',
     'text/html': 'html',
     'application/pdf': 'pdf',
@@ -125,7 +138,12 @@ export function getExtensionFromMimeType(mimeType: string): string {
     'application/json': 'json',
     'application/xml': 'xml',
   };
-  return mimeToExt[mimeType.toLowerCase()] || 'bin';
+  const mime = mimeType
+    .split(';')[0]
+    .trim()
+    .toLowerCase()
+    .replace(/^image\/x-/, 'image/');
+  return mimeToExt[mime] || 'bin';
 }
 
 export function getExtensionFromFileName(fileName: string): string {

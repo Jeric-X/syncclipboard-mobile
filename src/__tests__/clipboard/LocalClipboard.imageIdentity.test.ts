@@ -1,7 +1,8 @@
 import { File } from 'expo-file-system';
 import { nativeSetClipboardImageFromFile } from 'native-util';
 import { LocalClipboard } from '@/services/clipboard/LocalClipboard';
-import { historyStorage } from '@/storage/HistoryStorage';
+import { HistoryDatabase } from '@/storage/HistoryDatabase';
+import { HistoryStorage, historyStorage } from '@/storage/HistoryStorage';
 import { calculateFileHash, calculateFileHashes, calculateTextHash } from '@/utils/hash';
 import { getHistoryFileUri } from '@/utils/fileStorage';
 import * as clipboardProxy from '@/utils/clipboardProxy';
@@ -16,7 +17,9 @@ jest.mock('@/utils/clipboardProxy', () => ({
   saveImageToFileAsync: jest.fn(),
 }));
 jest.mock('@/utils/index', () => ({ isTextInvalid: (text?: string) => !text }));
+jest.mock('@/storage/ConfigStorage', () => ({ configStorage: { getConfig: async () => ({}) } }));
 jest.mock('@/storage/HistoryStorage', () => ({
+  ...jest.requireActual('@/storage/HistoryStorage'),
   historyStorage: { getItem: jest.fn(), updateItem: jest.fn(), getItemByLocalHash: jest.fn() },
 }));
 jest.mock('@/utils/hash', () => ({
@@ -181,4 +184,137 @@ test('a different system image is not mistaken for the last copied record', asyn
     profileHash: 'new-profile',
     localClipboardHash: 'B'.repeat(64),
   });
+});
+
+test.each([
+  ['image/webp', undefined, 'webp', 'File'],
+  ['image/heic', undefined, 'heic', 'File'],
+  ['image/heif', undefined, 'heif', 'File'],
+  ['image/tiff', undefined, 'tiff', 'File'],
+  ['image/avif', undefined, 'avif', 'File'],
+  ['image/tiff', 'tiff', 'tiff', 'File'],
+  ['image/png', undefined, 'png', 'Image'],
+  ['image/apng', undefined, 'png', 'Image'],
+  ['image/X-PNG', undefined, 'png', 'Image'],
+  ['image/x-jpg', undefined, 'jpg', 'Image'],
+  ['image/pjpeg', undefined, 'jpg', 'Image'],
+  ['image/jpeg', undefined, 'jpg', 'Image'],
+  ['image/gif', undefined, 'gif', 'Image'],
+  ['image/bmp', 'bmp', 'bmp', 'Image'],
+  ['image/vnd.wap.wbmp', undefined, 'bin', 'File'],
+  ['image/x-ms-bmp', undefined, 'bmp', 'Image'],
+] as const)(
+  'classifies clipboard %s using the file import rule',
+  async (mimeType, fileExtension, ext, type) => {
+    jest.mocked(historyStorage.getItemByLocalHash).mockResolvedValue(null);
+    jest.mocked(clipboardProxy.saveImageToFileAsync).mockResolvedValue({
+      filePath: 'file:///temp/source.' + ext,
+      mimeType,
+      fileExtension,
+    });
+    const fileName = fileHash.slice(0, 16) + '.' + ext;
+    const shared = await createContentFromFile('file:///picked/' + fileName, fileName, mimeType);
+    expect(shared.type).toBe(type);
+    await expect(new LocalClipboard().getClipboardContent()).resolves.toMatchObject({
+      type: shared.type,
+      fileName,
+      localClipboardHash: fileHash,
+    });
+  }
+);
+
+test('finds the local SVG among text and unavailable files with matching bytes', async () => {
+  const text = clipboardContentToItem({
+    type: 'Text',
+    text: '<svg/>',
+    profileHash: fileHash,
+    localClipboardHash: fileHash,
+    hasData: false,
+    timestamp: 3,
+  });
+  const svg = clipboardContentToItem({
+    type: 'File',
+    text: 'icon.svg',
+    fileName: 'icon.svg',
+    fileUri: 'file:///history/icon.svg',
+    profileHash: 'svg-profile',
+    localClipboardHash: fileHash,
+    hasData: true,
+    timestamp: 1,
+  });
+  const missing = {
+    ...svg,
+    dataName: 'other.svg',
+    profileHash: 'missing-profile',
+    fileUri: undefined,
+    timestamp: 2,
+  };
+  const database = new HistoryDatabase();
+  jest.spyOn(database, 'load').mockResolvedValue([text, missing, svg]);
+  const storage = new HistoryStorage(database);
+  jest.spyOn(storage, 'cleanupOrphanedData').mockResolvedValue(0);
+  jest
+    .mocked(historyStorage.getItemByLocalHash)
+    .mockImplementation(storage.getItemByLocalHash.bind(storage));
+  expect(await storage.getItemByLocalHash(fileHash)).toMatchObject({
+    type: 'File',
+  });
+  jest.mocked(clipboardProxy.saveImageToFileAsync).mockResolvedValue({
+    filePath: 'file:///temp/source.svg',
+    mimeType: 'image/svg+xml',
+  });
+  await expect(new LocalClipboard().getClipboardContent()).resolves.toMatchObject({
+    type: 'File',
+    fileName: 'icon.svg',
+    profileHash: svg.profileHash,
+  });
+});
+
+test('a WebP file import can be found when its bytes are later read from the clipboard', async () => {
+  const imported = await createContentFromFile(
+    'file:///picked/original.webp',
+    'original.webp',
+    'image/webp'
+  );
+  const cached = clipboardContentToItem(imported);
+  jest
+    .mocked(historyStorage.getItemByLocalHash)
+    .mockImplementation(async (hash) => (hash === cached.localClipboardHash ? cached : null));
+  jest.mocked(clipboardProxy.saveImageToFileAsync).mockResolvedValue({
+    filePath: 'file:///temp/source.webp',
+    mimeType: 'image/webp',
+  });
+  await expect(new LocalClipboard().getClipboardContent()).resolves.toMatchObject({
+    type: 'File',
+    fileName: 'original.webp',
+    profileHash: imported.profileHash,
+  });
+});
+
+test('keeps the inferred HEIC filename if moving the native temporary file fails', async () => {
+  const source = 'file:///temp/native.png';
+  const name = fileHash.slice(0, 16) + '.heic';
+  jest.mocked(File).mockImplementation(
+    (uri) =>
+      ({
+        uri,
+        exists: uri === source,
+        name: String(uri).split('/').pop(),
+        size: 12,
+        move: () => {
+          throw new Error('move failed');
+        },
+      }) as unknown as File
+  );
+  jest.mocked(historyStorage.getItemByLocalHash).mockResolvedValue(null);
+  jest
+    .mocked(clipboardProxy.saveImageToFileAsync)
+    .mockResolvedValue({ filePath: source, mimeType: 'image/heic' });
+  await expect(new LocalClipboard().getClipboardContent()).resolves.toMatchObject({
+    type: 'File',
+    fileName: name,
+    text: name,
+    fileUri: source,
+  });
+  expect(calculateTextHash).toHaveBeenCalledWith(name + '|' + fileHash);
 });

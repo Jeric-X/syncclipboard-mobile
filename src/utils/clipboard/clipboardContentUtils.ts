@@ -6,13 +6,9 @@ import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { prepareTempFilePath } from '@/utils/fileStorage';
 import { copyFileToDirectory } from '@/utils/fileActions';
 import type { ClipboardContent } from '@/types/clipboard';
-import type { ClipboardContentType } from '@/types/api';
+import { classifyFileName } from '@/utils/fileCategory';
+import { getSingleFileProfileType } from './convert';
 import type { FileProgressInfo, ProgressInfo } from '@/types/progress';
-
-/** 与桌面端 ImageTool.FileIsImage 的单文件记录规则保持一致。 */
-function getSingleFileProfileType(fileName: string): ClipboardContentType {
-  return /\.(jpg|jpeg|gif|bmp|png)$/i.test(fileName) ? 'Image' : 'File';
-}
 
 export async function createContentFromText(
   text: string,
@@ -64,7 +60,7 @@ export async function contentFromCopiedFile(
     fileName,
     fileSize: resolvedSize,
     profileHash,
-    localClipboardHash: contentType === 'Image' ? fileHash : profileHash,
+    localClipboardHash: classifyFileName(fileName) === 'ImageFile' ? fileHash : profileHash,
     hasData: true,
     timestamp: Date.now(),
   };

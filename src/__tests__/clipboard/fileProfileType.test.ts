@@ -15,22 +15,22 @@ beforeEach(() => {
 });
 
 it.each([
-  ['photo.JPG', undefined, 'Image'],
-  ['photo.jPeG', 'application/octet-stream', 'Image'],
-  ['photo.gif', undefined, 'Image'],
-  ['photo.BmP', undefined, 'Image'],
-  ['photo.png', undefined, 'Image'],
-  ['diagram.SVG', 'image/svg+xml', 'File'],
-  ['photo.heif', 'image/heif', 'File'],
-  ['photo.HEIC', 'image/heic', 'File'],
-  ['photo.webp', 'image/webp', 'File'],
-  ['photo.avif', 'image/avif', 'File'],
-  ['photo.tiff', 'image/tiff', 'File'],
-  ['no-extension', 'image/png', 'File'],
-  ['photo.png.zip', 'image/png', 'File'],
+  ['photo.JPG', undefined, 'Image', 'bytes'],
+  ['photo.jPeG', 'application/octet-stream', 'Image', 'bytes'],
+  ['photo.gif', undefined, 'Image', 'bytes'],
+  ['photo.BmP', undefined, 'Image', 'bytes'],
+  ['photo.png', undefined, 'Image', 'bytes'],
+  ['diagram.SVG', 'image/svg+xml', 'File', 'bytes'],
+  ['photo.heif', 'image/heif', 'File', 'bytes'],
+  ['photo.HEIC', 'image/heic', 'File', 'bytes'],
+  ['photo.webp', 'image/webp', 'File', 'bytes'],
+  ['photo.avif', 'image/avif', 'File', 'bytes'],
+  ['photo.tiff', 'image/tiff', 'File', 'bytes'],
+  ['no-extension', 'image/png', 'File', 'profile'],
+  ['photo.png.zip', 'image/png', 'File', 'profile'],
 ] as const)(
   'creates the desktop %s profile regardless of source MIME',
-  async (name, mime, type) => {
+  async (name, mime, type, hashKind) => {
     const profile = await createContentFromFile('file:///picked/' + name, name, mime, 12);
     expect(profile.type).toBe(type);
     const profileHash = createHash('sha256')
@@ -38,7 +38,7 @@ it.each([
       .digest('hex')
       .toUpperCase();
     expect(profile.profileHash).toBe(profileHash);
-    expect(profile.localClipboardHash).toBe(type === 'Image' ? bytesHash : profileHash);
+    expect(profile.localClipboardHash).toBe(hashKind === 'bytes' ? bytesHash : profileHash);
     expect(nativeCalculateFileHash).toHaveBeenCalledTimes(1);
   }
 );

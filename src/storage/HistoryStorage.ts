@@ -628,17 +628,27 @@ export class HistoryStorage {
   }
 
   /**
-   * 根据 localClipboardHash 获取历史记录
+   * 按文件字节哈希查找图片或文件。指定附件类型时，只返回本地仍有原件的记录。
    */
   public async getItemByLocalHash(
     localClipboardHash: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    attachmentType?: 'Image' | 'File'
   ): Promise<HistoryItem | null> {
     return this.withHistoryLock(() => {
       return (
         this.history.find((item) => {
           throwIfAborted(signal);
-          return item.localClipboardHash === localClipboardHash;
+          if (item.isDeleted || item.localClipboardHash !== localClipboardHash) {
+            return false;
+          }
+          if (!attachmentType) {
+            return item.type === 'Image' || item.type === 'File';
+          }
+          if (item.type !== attachmentType || !item.dataName) {
+            return false;
+          }
+          return !!getExistingFile(item.fileUri);
         }) || null
       );
     }, signal);
