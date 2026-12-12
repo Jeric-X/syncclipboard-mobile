@@ -56,7 +56,7 @@ enum NativeFile {
                                 appropriateFor: destination, create: true)
     defer { try? files.removeItem(at: staging) }
     let temporary = staging.appendingPathComponent("contents")
-    let total = try stage(source, at: temporary, progress: progress)
+    let copied = try stage(source, at: temporary, progress: progress)
 
     // Coordinate only the final rename so a cancelled or failed copy leaves the old file intact.
     nonisolated(unsafe) let coordinator = NSFileCoordinator()
@@ -84,14 +84,15 @@ enum NativeFile {
       guard let result else { throw CocoaError(.fileWriteUnknown) }
       try result.get()
     } onCancel: { coordinator.cancel() }
-    progress(total, total)
+    progress(copied, copied)
   }
 
   private static func stage(_ source: URL, at temporary: URL, progress: (Int64, Int64) -> Void) throws -> Int64 {
     let sourceFile = source.resolvingSymlinksInPath()
     let info = try sourceFile.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-    guard info.isRegularFile == true, let size = info.fileSize else { throw POSIXError(.EINVAL) }
-    let total = Int64(size)
+    guard info.isRegularFile == true else { throw POSIXError(.EINVAL) }
+    // The source can grow or shrink during the copy. Its initial size only estimates progress.
+    let estimatedSize = Int64(info.fileSize ?? 0)
     let reader = try FileHandle(forReadingFrom: sourceFile)
     defer { try? reader.close() }
     try Data().write(to: temporary, options: .withoutOverwriting)
@@ -104,20 +105,24 @@ enum NativeFile {
       try Task.checkCancellation()
       let count: Int = try autoreleasepool {
         guard let chunk = try reader.read(upToCount: 256 * 1024) else { return 0 }
-        guard Int64(chunk.count) <= total - copied else { throw CocoaError(.fileReadCorruptFile) }
         try writer.write(contentsOf: chunk)
         return chunk.count
       }
       guard count > 0 else { break }
       copied += Int64(count)
       let now = ProcessInfo.processInfo.systemUptime
-      if now >= nextReport && copied < total {
-        progress(copied, total)
+      if now >= nextReport && copied < estimatedSize {
+        progress(copied, estimatedSize)
         nextReport = now + 0.5
       }
     }
-    guard copied == total else { throw CocoaError(.fileReadCorruptFile) }
+    // A truncation behind the read offset can invalidate bytes already staged.
+    let end = try reader.seekToEnd()
+    if end < UInt64(copied) {
+      try writer.truncate(atOffset: end)
+      copied = Int64(end)
+    }
     try writer.close()
-    return total
+    return copied
   }
 }
