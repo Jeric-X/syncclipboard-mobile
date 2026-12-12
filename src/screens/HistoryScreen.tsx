@@ -22,7 +22,7 @@ import {
 } from 'react-native';
 import { Check, RefreshCw, List } from 'react-native-feather';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { FlashList } from '@shopify/flash-list';
+import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flash-list';
 import type { BottomTabNavigationOptions } from '@react-navigation/bottom-tabs';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
@@ -63,6 +63,38 @@ import { getHistorySyncService } from '@/services/history/HistorySyncService';
 import type { TransferType } from '@/services/history/HistoryTransferQueue';
 import { File } from 'expo-file-system';
 
+type HistoryListRow = HistoryItem | null;
+type HistoryRecordListProps = Pick<
+  FlashListProps<HistoryListRow>,
+  'onEndReached' | 'onEndReachedThreshold' | 'ListEmptyComponent' | 'refreshing' | 'onRefresh'
+> & {
+  data: HistoryItem[];
+  renderItem: (info: { item: HistoryItem }) => React.ReactElement;
+  ref?: React.Ref<FlashListRef<HistoryListRow>>;
+};
+
+/** 将原有的顶部留白作为固定首项，新增记录时 FlashList 可以继续锚定留白或正在浏览的记录。 */
+function HistoryRecordList({ data, renderItem, ...props }: HistoryRecordListProps) {
+  const rows = useMemo(() => (data.length ? [null, ...data] : data), [data]);
+  return (
+    <FlashList
+      {...props}
+      data={rows}
+      keyExtractor={(item) => item?.profileHash ?? '$history-list-start'}
+      getItemType={(item) => (item === null ? 'padding' : 'record')}
+      maintainVisibleContentPosition={{ autoscrollToTopThreshold: 0 }}
+      contentContainerStyle={data.length ? styles.listContent : styles.emptyListContent}
+      renderItem={({ item }) =>
+        item === null ? (
+          <View accessible={false} style={styles.listTopPadding} />
+        ) : (
+          renderItem({ item })
+        )
+      }
+    />
+  );
+}
+
 export function HistoryScreen() {
   const navigation = useNavigation();
   const { theme } = useTheme();
@@ -87,7 +119,6 @@ export function HistoryScreen() {
     addItems,
     clearHistory,
     toggleStar,
-    lastAddedTimestamp,
     handleStorageChange,
     setSort,
     selectedIds,
@@ -226,21 +257,6 @@ export function HistoryScreen() {
 
     return () => clearTimeout(timer);
   }, [searchText, searchItems, isReorganizing]);
-
-  // 监听新项目添加，滚动到顶部
-  useEffect(() => {
-    if (lastAddedTimestamp > 0) {
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
-              listRef.current?.scrollToOffset({ offset: 0, animated: true });
-            });
-          });
-        });
-      });
-    }
-  }, [lastAddedTimestamp]);
 
   const pageReorganization = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -1112,7 +1128,6 @@ export function HistoryScreen() {
       const activeListRef = active ? listRef : undefined;
       const sharedProps = {
         data: tabItems,
-        keyExtractor: (item: HistoryItem) => item.profileHash,
         onEndReached: active ? handleEndReached : undefined,
         onEndReachedThreshold: 0.5,
         ListEmptyComponent: renderEmptyComponent,
@@ -1138,7 +1153,7 @@ export function HistoryScreen() {
               renderItem={renderTabItem}
             />
           ) : (
-            <FlashList
+            <HistoryRecordList
               {...sharedProps}
               ref={
                 activeListRef
@@ -1148,7 +1163,6 @@ export function HistoryScreen() {
                   : undefined
               }
               renderItem={renderTabItem}
-              contentContainerStyle={styles.listContent}
             />
           )}
         </View>
@@ -1602,7 +1616,9 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     textTransform: 'none',
   },
-  listContent: {
+  listContent: { paddingBottom: 8 },
+  listTopPadding: { height: 8 },
+  emptyListContent: {
     paddingVertical: 8,
   },
   emptyContainer: {
