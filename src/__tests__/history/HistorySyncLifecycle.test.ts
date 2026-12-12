@@ -537,6 +537,24 @@ test('切服写入排队时旧同步不能清除标记，重命名不会触发�
   await configService.completeHistoryFullSync(new AbortController().signal);
   await configService.updateServer(0, { name: 'renamed' });
   expect((await configService.getConfig()).needsHistoryFullSync).toBeFalsy();
+});
+
+test('同账号改密后沿用已保存的历史游标', async () => {
+  await configService.updateServer(0, { username: 'alice', password: 'old' });
+  await configService.completeHistoryFullSync(new AbortController().signal);
+  await configService.updateServer(0, { password: 'changed' });
+  mockStorage.getLastSyncTime.mockResolvedValue(100);
+  await historySyncTask.start();
+  await getHistorySyncService().syncIncremental();
+  expect(mockAPI.queryRecords.mock.calls[0][0]).toHaveProperty(
+    'modifiedAfter',
+    new Date(100).toISOString()
+  );
+});
+
+test('切换账号触发全量同步，随后改密保留待全量标记', async () => {
+  await configService.updateServer(0, { username: 'bob' });
+  expect((await configService.getConfig()).needsHistoryFullSync).toBe(true);
   await configService.updateServer(0, { password: 'changed' });
   expect((await configService.getConfig()).needsHistoryFullSync).toBe(true);
 });
