@@ -419,23 +419,26 @@ export class LocalClipboard {
           written = await this.setTextContent(content, textReadSignal);
           break;
 
-        case 'Image':
-          if (content.fileUri) {
-            // 旧记录可能没有文件字节哈希；恢复监听前补齐，使读回图片能沿用原记录身份。
-            const localClipboardHash = await calculateFileHash(content.fileUri);
-            if (content.profileHash) {
-              const item = await historyStorage.getItem(content.profileHash);
-              if (item && item.localClipboardHash !== localClipboardHash) {
-                await historyStorage.updateItem(content.profileHash, { localClipboardHash });
-              }
-            }
-            await this.setImageContent(content.fileUri);
-            this.lastCopiedImage = content.profileHash
-              ? { profileHash: content.profileHash, localClipboardHash }
-              : null;
-            written = { ...content, localClipboardHash };
+        case 'Image': {
+          const file = getExistingFile(content.fileUri);
+          if (!file) {
+            throw new Error(i18n.t('history.localFileNotFound'));
           }
+          // 旧记录可能没有文件字节哈希；恢复监听前补齐，使读回图片能沿用原记录身份。
+          const localClipboardHash = await calculateFileHash(file.uri);
+          if (content.profileHash) {
+            const item = await historyStorage.getItem(content.profileHash);
+            if (item && item.localClipboardHash !== localClipboardHash) {
+              await historyStorage.updateItem(content.profileHash, { localClipboardHash });
+            }
+          }
+          await this.setImageContent(file.uri);
+          this.lastCopiedImage = content.profileHash
+            ? { profileHash: content.profileHash, localClipboardHash }
+            : null;
+          written = { ...content, localClipboardHash };
           break;
+        }
 
         case 'File':
         case 'Group':
