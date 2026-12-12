@@ -22,7 +22,7 @@ import {
 } from 'react-native';
 import { Check, RefreshCw, List } from 'react-native-feather';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flash-list';
+import { HistoryRecordList } from '@/components/HistoryRecordList';
 import type { BottomTabNavigationOptions } from '@react-navigation/bottom-tabs';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
@@ -62,38 +62,6 @@ import { historyService } from '@/services/history/HistoryService';
 import { getHistorySyncService } from '@/services/history/HistorySyncService';
 import type { TransferType } from '@/services/history/HistoryTransferQueue';
 import { File } from 'expo-file-system';
-
-type HistoryListRow = HistoryItem | null;
-type HistoryRecordListProps = Pick<
-  FlashListProps<HistoryListRow>,
-  'onEndReached' | 'onEndReachedThreshold' | 'ListEmptyComponent' | 'refreshing' | 'onRefresh'
-> & {
-  data: HistoryItem[];
-  renderItem: (info: { item: HistoryItem }) => React.ReactElement;
-  ref?: React.Ref<FlashListRef<HistoryListRow>>;
-};
-
-/** 将原有的顶部留白作为固定首项，新增记录时 FlashList 可以继续锚定留白或正在浏览的记录。 */
-function HistoryRecordList({ data, renderItem, ...props }: HistoryRecordListProps) {
-  const rows = useMemo(() => (data.length ? [null, ...data] : data), [data]);
-  return (
-    <FlashList
-      {...props}
-      data={rows}
-      keyExtractor={(item) => item?.profileHash ?? '$history-list-start'}
-      getItemType={(item) => (item === null ? 'padding' : 'record')}
-      maintainVisibleContentPosition={{ autoscrollToTopThreshold: 0 }}
-      contentContainerStyle={data.length ? styles.listContent : styles.emptyListContent}
-      renderItem={({ item }) =>
-        item === null ? (
-          <View accessible={false} style={styles.listTopPadding} />
-        ) : (
-          renderItem({ item })
-        )
-      }
-    />
-  );
-}
 
 export function HistoryScreen() {
   const navigation = useNavigation();
@@ -1615,11 +1583,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '500',
     textTransform: 'none',
-  },
-  listContent: { paddingBottom: 8 },
-  listTopPadding: { height: 8 },
-  emptyListContent: {
-    paddingVertical: 8,
   },
   emptyContainer: {
     flex: 1,
