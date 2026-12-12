@@ -26,6 +26,9 @@ import type { PreviewSource } from './historyImagePreviewSource';
 import type { HistoryItem } from '@/types/clipboard';
 
 const DISMISS_DISTANCE = 64;
+const PAGE_TURN_WIDTH_FRACTION = 3 / 16;
+const PAGE_FLICK_MIN_DISTANCE = 9;
+const PAGE_FLICK_MIN_VELOCITY = 450;
 
 interface ImagePageProps {
   item: HistoryItem;
@@ -54,7 +57,18 @@ export function HistoryImagePage({
   source,
   onClose,
   pageIndex,
-  gestures: { pageKeys, pager, scrollX, scrollPager, pagingOwner, isSettledPage },
+  gestures: {
+    pageKeys,
+    displayedLayout,
+    pager,
+    scrollX,
+    pageDrag,
+    visibleKey,
+    snapTarget,
+    scrollPager,
+    pagingOwner,
+    isSettledPage,
+  },
   onError,
   onToggleControls,
 }: ImagePageProps) {
@@ -85,8 +99,6 @@ export function HistoryImagePage({
   const dragTarget = useSharedValue<ReturnType<typeof getImageDragTarget> | null>(null);
   const dismissStart = useSharedValue(0);
   const coasting = useSharedValue(false);
-  const dragStartX = useSharedValue(0);
-  const pageDrag = useSharedValue(0);
   // 图片视图的布局大小在旋转期间保持固定，只更新变换矩阵。
   const longSide = Math.max(width, height);
   // 一个原图像素对应一个屏幕像素。限制底层视图的长边，避免为大图创建超大视图。
@@ -160,7 +172,7 @@ export function HistoryImagePage({
         return;
       }
       // 手指落在翻页途中露出的图片上时，这次捏合不能接管翻页。
-      if (event.numberOfTouches === 2 && !isSettledPage(pageKey, pageFromLeft * width)) {
+      if (event.numberOfTouches === 2 && !isSettledPage(pageKey)) {
         manager.fail();
       }
     })
@@ -187,12 +199,34 @@ export function HistoryImagePage({
       scale.value = next;
     });
 
-  function movePager(distance: number, animated: boolean) {
+  // 手指从当前画面续拖，但每次有效滑动都从上次已选的目标图推进一页。
+  function dragOffset(originX: number, travel: number) {
     'worklet';
-    const target = pageFromLeft * width - distance;
-    const page = Math.round(target / width);
-    const index = pageCoordinate(page, pageCount, rtl);
-    scrollPager(target, scrollX.value ?? pageFromLeft * width, animated ? pageKeys[index] : null);
+    const layout = displayedLayout.value;
+    const lastOffset = (layout.keys.length - 1) * layout.width;
+    return clamp(originX - clamp(travel, -layout.width, layout.width), 0, lastOffset);
+  }
+
+  function finishPageDrag(step: number, animated: boolean) {
+    'worklet';
+    const drag = pageDrag.value;
+    if (!drag || pagingOwner.value !== pageKey) {
+      return;
+    }
+    const { keys, width: pageWidth } = displayedLayout.value;
+    const count = keys.length;
+    const index = keys.indexOf(drag.baseKey);
+    const from = scrollX.value ?? dragOffset(drag.originX, drag.travel);
+    const destination =
+      index < 0 ? Math.round(from / pageWidth) : pageCoordinate(index, count, rtl) + step;
+    const page = clamp(destination, 0, count - 1);
+    const hash = keys[pageCoordinate(page, count, rtl)];
+    const settled =
+      from === page * pageWidth && snapTarget.value === null && visibleKey.value === hash;
+    if (!settled) {
+      scrollPager(page * pageWidth, from, animated ? hash : null);
+    }
+    pageDrag.value = null;
   }
 
   function updateDrag(translationX: number, translationY: number) {
@@ -201,9 +235,17 @@ export function HistoryImagePage({
     if (dragTarget.value === 'pending') {
       dragTarget.value = getImageDragTarget(origin, limit, translationX, translationY);
       if (dragTarget.value === 'previous' || dragTarget.value === 'next') {
+        if (!displayedLayout.value.keys.length) {
+          dragTarget.value = null;
+          return;
+        }
         pagingOwner.value = pageKey;
-        const pageX = pageFromLeft * width;
-        dragStartX.value = pageX - (scrollX.value ?? pageX);
+        pageDrag.value = {
+          baseKey: snapTarget.value?.hash ?? visibleKey.value,
+          originX: scrollX.value ?? pageFromLeft * width,
+          travel: 0,
+          turnOrigin: 0,
+        };
       }
       if (dragTarget.value === 'dismissUp' || dragTarget.value === 'dismissDown') {
         cancelAnimation(dismissY);
@@ -217,14 +259,14 @@ export function HistoryImagePage({
       case 'previous':
       case 'next': {
         const travel = getPageDragTravel(dragTarget.value, translationX, limit.x);
-        const distance = clamp(
-          dragStartX.value + travel,
-          pageFromLeft < pageCount - 1 ? -width : 0,
-          pageFromLeft > 0 ? width : 0
-        );
-        if (distance !== pageDrag.value) {
-          pageDrag.value = distance;
-          movePager(distance, false);
+        const drag = pageDrag.value;
+        if (drag && travel !== drag.travel && pagingOwner.value === pageKey) {
+          const previous = dragOffset(drag.originX, drag.travel);
+          const offset = dragOffset(drag.originX, travel);
+          pageDrag.value = { ...drag, travel };
+          if (offset !== previous || snapTarget.value !== null) {
+            scrollPager(offset, scrollX.value ?? previous, null);
+          }
         }
         break;
       }
@@ -250,10 +292,10 @@ export function HistoryImagePage({
       if (event.numberOfTouches > 1) {
         // 双指接管后，即使先抬起一指，也不再恢复本次触摸的翻页或退出。
         dragTarget.value = null;
-        if (pageDrag.value !== 0) {
-          movePager(0, false);
-          pageDrag.value = 0;
+        if (pageDrag.value && isSettledPage(pageKey)) {
+          pageDrag.value = { ...pageDrag.value, baseKey: pageKey };
         }
+        finishPageDrag(0, false);
         dismissY.value = 0;
         return;
       }
@@ -284,7 +326,6 @@ export function HistoryImagePage({
         updateDrag(event.translationX, event.translationY);
       }
       const target = dragTarget.value;
-      releaseImagePagingOwner(pagingOwner, pageKey);
       dragTarget.value = null;
       if (success && target === 'image') {
         coasting.value = true;
@@ -293,12 +334,14 @@ export function HistoryImagePage({
         offsetY.value = withDecay({ velocity: event.velocityY, clamp: [-limit.y, limit.y] });
         return;
       }
-      if (pageDrag.value !== 0) {
-        const distance = pageDrag.value;
-        const flick = Math.abs(distance) > 12 && Math.sign(distance) * event.velocityX > 600;
-        const turn = success && (Math.abs(distance) >= width / 4 || flick);
-        movePager(turn ? Math.sign(distance) * width : 0, true);
-        pageDrag.value = 0;
+      const drag = pageDrag.value;
+      if (drag && pagingOwner.value === pageKey) {
+        const distance = drag.travel - drag.turnOrigin;
+        const flick =
+          Math.abs(distance) > PAGE_FLICK_MIN_DISTANCE &&
+          Math.sign(distance) * event.velocityX > PAGE_FLICK_MIN_VELOCITY;
+        const turn = success && (Math.abs(distance) >= width * PAGE_TURN_WIDTH_FRACTION || flick);
+        finishPageDrag(turn ? -Math.sign(distance) : 0, true);
       } else if (target === 'dismissUp' || target === 'dismissDown') {
         if (success && Math.abs(dismissY.value) >= DISMISS_DISTANCE) {
           scheduleOnRN(onClose);
@@ -306,6 +349,7 @@ export function HistoryImagePage({
           dismissY.value = withTiming(0, { duration: 180 });
         }
       }
+      releaseImagePagingOwner(pagingOwner, pageKey);
     });
   const doubleTap = Gesture.Tap()
     .enabled(!!uri)
@@ -395,15 +439,8 @@ export function HistoryImagePage({
                 item={item}
                 fullSize
                 onError={onError}
-                onLoad={
-                  uri && !pixels
-                    ? (event) => {
-                        const { width, height } = event.nativeEvent.source;
-                        if (width > 0 && height > 0) {
-                          setMeasurement({ uri, size: { width, height } });
-                        }
-                      }
-                    : undefined
+                measureBeforeDisplay={
+                  uri && !pixels ? (size) => setMeasurement({ uri, size }) : undefined
                 }
               />
             )}

@@ -116,3 +116,55 @@ export function isPageSettled(offset: number, page: number, destination: number 
   'worklet';
   return destination === null && Math.abs(offset - page) < 0.5;
 }
+
+/** 手指位移、画面起点及本次翻页的逻辑起点。 */
+export interface PreviewDrag {
+  baseKey: string;
+  originX: number;
+  travel: number;
+  turnOrigin: number;
+}
+
+/** 布局变更后，只有仍指向同一张邻图的位移才计入松手翻页。 */
+export function reconcilePreviewDrag(
+  drag: PreviewDrag,
+  before: string[],
+  after: string[],
+  next: { hash: string; offset: number },
+  previousOffset: number,
+  width: number,
+  rtl: boolean
+): PreviewDrag {
+  'worklet';
+  const oldIndex = before.indexOf(drag.baseKey);
+  const newIndex = after.indexOf(drag.baseKey);
+  const direction = Math.sign(drag.travel - drag.turnOrigin) * (rtl ? 1 : -1);
+  const oldNeighbor = before[oldIndex + direction];
+  const sameNeighbor =
+    oldIndex >= 0 && newIndex >= 0 && oldNeighbor === after[newIndex + direction];
+  const mappedOffset = survivingPageOffset(before, after, previousOffset, width, rtl);
+  const page = Math.round(previousOffset / width);
+  const reachedOldNeighbor =
+    Math.abs(previousOffset - page * width) < 0.5 &&
+    before[pageCoordinate(page, before.length, rtl)] === oldNeighbor;
+  const keepBase = newIndex >= 0 && mappedOffset === next.offset;
+  const travel = Math.max(-width, Math.min(width, drag.travel));
+  const shiftedOrigin = drag.originX + (next.offset - previousOffset);
+  const lastOffset = (after.length - 1) * width;
+  const shiftedOffset = Math.max(0, Math.min(lastOffset, shiftedOrigin - travel));
+  // 边界未移动时保留被截住的位移。边界放开时从屏幕实际位置继续。
+  const keepTurn = keepBase && sameNeighbor;
+  const keepOrigin = keepTurn && Math.abs(shiftedOffset - next.offset) < 0.5;
+  // 两图之间插入新图时，已完整滑入的旧邻图就是本次手势的选择。
+  const alignedNeighbor = keepBase && !sameNeighbor && reachedOldNeighbor;
+  let baseKey = keepBase ? drag.baseKey : next.hash;
+  if (alignedNeighbor) {
+    baseKey = oldNeighbor;
+  }
+  return {
+    baseKey,
+    originX: keepOrigin ? shiftedOrigin : next.offset + travel,
+    travel: drag.travel,
+    turnOrigin: keepTurn ? drag.turnOrigin : drag.travel,
+  };
+}

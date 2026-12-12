@@ -15,7 +15,9 @@ import {
   getScrolledPreviewHash,
   isPageSettled,
   pageCoordinate,
+  reconcilePreviewDrag,
   resolvePreviewPosition,
+  type PreviewDrag,
 } from './historyImagePagination';
 import type { HistoryItem } from '@/types/clipboard';
 
@@ -23,6 +25,7 @@ import type { HistoryItem } from '@/types/clipboard';
 export function useHistoryImagePager(images: HistoryItem[], initialHash: string, width: number) {
   const list = useAnimatedRef<FlatList<HistoryItem>>();
   const scrollX = useSharedValue<number | null>(null);
+  const pageDrag = useSharedValue<PreviewDrag | null>(null);
   const pagingOwner = useSharedValue<string | null>(null);
   const keys = useMemo(() => images.map((image) => image.profileHash), [images]);
   const displayedLayout = useSharedValue<{ keys: string[]; width: number }>({ keys: [], width: 0 });
@@ -52,9 +55,6 @@ export function useHistoryImagePager(images: HistoryItem[], initialHash: string,
       'worklet';
       const shouldAnimate = hash !== null && Math.abs(target - from) >= 0.5;
       snapTarget.value = shouldAnimate ? { hash, offset: target } : null;
-      if (hash !== null && !shouldAnimate) {
-        visibleKey.value = hash;
-      }
       if (Platform.OS === 'android') {
         // 原生 smoothScrollTo 的动画无法通过即时定位中止。由 UI 线程持有翻页动画。
         cancelAnimation(androidSnapFrame);
@@ -65,9 +65,18 @@ export function useHistoryImagePager(images: HistoryItem[], initialHash: string,
         }
         androidSnapFrame.value = null;
       }
+      if (!shouldAnimate) {
+        scrollX.value = target;
+        const layout = displayedLayout.value;
+        const index = pageCoordinate(Math.round(target / layout.width), layout.keys.length, rtl);
+        const visible = hash ?? layout.keys[index];
+        if (visible !== undefined) {
+          visibleKey.value = visible;
+        }
+      }
       scrollTo(list, target, 0, shouldAnimate);
     },
-    [androidSnapFrame, list, snapTarget, visibleKey]
+    [androidSnapFrame, displayedLayout, list, rtl, scrollX, snapTarget, visibleKey]
   );
   const nativeDragging = useSharedValue(false);
   const readPageScroll = (event: NativeScrollEvent) => {
@@ -161,11 +170,23 @@ export function useHistoryImagePager(images: HistoryItem[], initialHash: string,
         const sameLayoutSize = !resized && before.length === keys.length;
         const alreadyPositioned =
           next.offset === scrollX.value && next.destination === (target?.offset ?? null);
+        if (resized || pagingOwner.value === null) {
+          pageDrag.value = null;
+        } else if (pageDrag.value !== null) {
+          pageDrag.value = reconcilePreviewDrag(
+            pageDrag.value,
+            before,
+            keys,
+            next,
+            offset,
+            width,
+            rtl
+          );
+        }
         if (sameLayoutSize && alreadyPositioned) {
           return;
         }
         scrollPager(next.offset, offset, null);
-        scrollX.value = next.offset;
         if (next.destination !== null) {
           scrollPager(next.destination, next.offset, target?.hash ?? null);
         }
@@ -173,6 +194,7 @@ export function useHistoryImagePager(images: HistoryItem[], initialHash: string,
     },
     [
       displayedLayout,
+      pageDrag,
       keys,
       nativeDragging,
       pagingOwner,
@@ -202,9 +224,18 @@ export function useHistoryImagePager(images: HistoryItem[], initialHash: string,
     }
   }
 
-  function isSettledPage(hash: string, page: number) {
+  function isSettledPage(hash: string, expectedPage?: number) {
     'worklet';
     if (hash !== visibleKey.value || nativeDragging.value) {
+      return false;
+    }
+    const layout = displayedLayout.value;
+    const index = layout.keys.indexOf(hash);
+    if (index < 0) {
+      return false;
+    }
+    const page = pageCoordinate(index, layout.keys.length, rtl) * layout.width;
+    if (expectedPage !== undefined && expectedPage !== page) {
       return false;
     }
     return isPageSettled(scrollX.value ?? page, page, snapTarget.value?.offset ?? null);
@@ -220,7 +251,18 @@ export function useHistoryImagePager(images: HistoryItem[], initialHash: string,
       pagingOwner.value === null &&
       !!item &&
       isSettledPage(item.profileHash, pageCoordinate(activeIndex, keys.length, rtl) * width),
-    pageGestures: { pager, pageKeys: keys, scrollX, scrollPager, pagingOwner, isSettledPage },
+    pageGestures: {
+      pager,
+      pageKeys: keys,
+      displayedLayout,
+      pageDrag,
+      visibleKey,
+      scrollX,
+      snapTarget,
+      scrollPager,
+      pagingOwner,
+      isSettledPage,
+    },
   };
 }
 

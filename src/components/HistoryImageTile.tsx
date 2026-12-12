@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useLayoutEffect, useState } from 'react';
-import { Image, Pressable, StyleSheet, View, type ImageProps } from 'react-native';
+import { Image, Pressable, StyleSheet, View } from 'react-native';
 import { File } from 'expo-file-system';
 import { Image as ExpoImage } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -31,12 +31,12 @@ export function hasImageAttachment(item: HistoryItem): boolean {
 export function HistoryImage({
   item,
   fullSize = false,
-  onLoad,
+  measureBeforeDisplay,
   onError,
 }: {
   item: HistoryItem;
   fullSize?: boolean;
-  onLoad?: ImageProps['onLoad'];
+  measureBeforeDisplay?: (size: { width: number; height: number }) => void;
   onError?: (item: HistoryItem) => void;
 }) {
   const renderFrame = useContext(HistoryThumbnailFrame);
@@ -84,11 +84,16 @@ export function HistoryImage({
     }
     return (
       <Image
+        key={fileUri}
         accessible={fullSize}
         accessibilityLabel={label}
-        style={StyleSheet.absoluteFill}
+        style={[StyleSheet.absoluteFill, measureBeforeDisplay && styles.measuring]}
         source={{ uri: item.fileUri }}
-        onLoad={onLoad}
+        onLoad={
+          measureBeforeDisplay &&
+          (({ nativeEvent: { source } }) =>
+            measureBeforeDisplay({ width: source.width, height: source.height }))
+        }
         resizeMethod={fullSize ? 'resize' : 'auto'}
         resizeMode={fullSize ? 'contain' : 'cover'}
         onError={handleError}
@@ -161,6 +166,7 @@ export function HistoryImageHitTarget({
 }
 
 const styles = StyleSheet.create({
+  measuring: { opacity: 0 },
   cell: { width: '100%', aspectRatio: 1, padding: HISTORY_TILE_PADDING },
   tile: {
     flex: 1,
