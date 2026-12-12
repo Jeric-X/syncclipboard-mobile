@@ -23,7 +23,7 @@ let readySessionId: string | null = null;
 
 /** 仅在已打开的 UI 回前台且需要重建运行时时显示启动画面。 */
 export const useForegroundRecovery = create<Promise<void> | null>(() => null);
-let stopping: Promise<void> | null = null;
+let savingPermanentStop: Promise<void> | null = null;
 
 let requesting: Promise<void> | null = null;
 let resuming: Promise<void> | null = null;
@@ -94,20 +94,14 @@ async function waitForHeadlessSession(sessionId: string | null): Promise<void> {
   }
 }
 
-/** 等待上次停止结束；只有显式前台恢复才重新应用暂停策略。 */
+/** 显式回前台时恢复暂停策略，并与同时到达的 UI 请求共用结果。 */
 async function prepareRuntimeRequest(
   foregroundEntry: boolean,
   waitForInitialization: () => Promise<void> | null
 ): Promise<void> {
-  if (stopping) {
-    await stopping.catch(() => {});
-  }
   if (foregroundEntry && !resuming) {
     resuming = (async () => {
       await waitForInitialization();
-      if (stopping) {
-        await stopping.catch(() => {});
-      }
       await configService.getConfig();
       await applyStopPolicy(true);
     })().finally(() => {
@@ -149,19 +143,31 @@ export function startServiceRuntime(): Promise<void> {
   return initializing;
 }
 
-/** 前台恢复先处理停止偏好，不直接初始化或重复启动后台任务。 */
-async function applyStopPolicy(foregroundEntry: boolean): Promise<string | null> {
+/** 通知命令和前台恢复共用后台任务策略；配置和暂停标记的订阅者负责调整任务。 */
+export async function applyStopPolicy(foregroundEntry = false): Promise<string | null> {
   const stopReason = ForegroundService.getStopReason();
   if (stopReason === 'stop') {
-    await configService.updateModule('background', { enableBackgroundTasks: false });
-  }
-  if (foregroundEntry && ForegroundService.getStopReason() === stopReason) {
-    ForegroundService.clearStopReason();
-  }
-  if (ForegroundService.getStopReason()) {
     backgroundRuntimeState.setTempDisabled(true);
+    // 保留原生命令直到配置保存成功，快速回前台时与通知处理共用本次写入。
+    savingPermanentStop ??= configService
+      .updateModule('background', { enableBackgroundTasks: false })
+      .then(() => {
+        if (ForegroundService.getStopReason() === 'stop') {
+          ForegroundService.clearStopReason();
+          backgroundRuntimeState.setTempDisabled(false);
+        }
+      })
+      .finally(() => {
+        savingPermanentStop = null;
+      });
+    await savingPermanentStop;
   } else if (foregroundEntry) {
-    backgroundRuntimeState.setTempDisabled(false);
+    if (stopReason === 'temporary') {
+      ForegroundService.clearStopReason();
+    }
+    backgroundRuntimeState.setTempDisabled(Boolean(ForegroundService.getStopReason()));
+  } else if (stopReason === 'temporary') {
+    backgroundRuntimeState.setTempDisabled(true);
   }
   return stopReason;
 }
@@ -177,7 +183,7 @@ function observeForegroundStartup(request: Promise<void>): Promise<void> {
 }
 
 function isForegroundRuntimeReady(): boolean {
-  if (stopping || initializing) {
+  if (initializing) {
     return false;
   }
   if (Platform.OS === 'android') {
@@ -239,37 +245,4 @@ export async function stopServiceRuntimeIfIdle(): Promise<void> {
   readySessionId = null;
   await longRunningTaskManager.stopAll();
   await dismissOverlay();
-}
-
-/** 仅由 Headless 接收用户控制后调用；前台服务生命周期本身不能结束任务。 */
-export function stopServiceRuntime(sessionId: string, reason: string): Promise<void> {
-  if (ForegroundService.getSessionId() !== sessionId) return Promise.resolve();
-  if (stopping) return stopping;
-  readySessionId = null;
-  foregroundStartup = undefined;
-  // 立即取消前台服务的等待与重试，不排在任务管理器的初始化后面。
-  backgroundRuntimeState.setTempDisabled(true);
-  stopping = (async () => {
-    await initializing?.catch(() => {});
-    if (ForegroundService.getSessionId() !== sessionId) return;
-    try {
-      // 配置写入失败也必须停止；保留原生命令供下次进入时补偿。
-      if (reason === 'stop' || ForegroundService.getStopReason() === 'stop') {
-        await configService.updateModule('background', { enableBackgroundTasks: false });
-      }
-    } finally {
-      try {
-        await longRunningTaskManager.stopAll();
-        // 清理期间可能又收到永久停止，不能被先到的临时停止吞掉。
-        if (reason !== 'stop' && ForegroundService.getStopReason() === 'stop') {
-          await configService.updateModule('background', { enableBackgroundTasks: false });
-        }
-      } finally {
-        await ForegroundService.finishHeadlessRuntime(sessionId);
-      }
-    }
-  })().finally(() => {
-    stopping = null;
-  });
-  return stopping;
 }

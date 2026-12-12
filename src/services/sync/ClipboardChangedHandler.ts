@@ -7,6 +7,7 @@ import { AppState, Platform, ToastAndroid } from 'react-native';
 import { ClipboardContent } from '../../types/clipboard';
 import type { AppConfig } from '../../types';
 import { clipboardSyncState } from './SyncState';
+import { backgroundRuntimeState } from '../BackgroundRuntimeState';
 import { configService } from '../ConfigService';
 import { remoteClipboardMonitor } from './RemoteClipboardMonitor';
 import {
@@ -29,6 +30,10 @@ import i18n from '@/i18n';
 import { logStartupPoint, getStartupElapsedMs } from '../StartupTiming';
 
 const STARTUP_BASELINE_WINDOW_MS = 2_000;
+
+function backgroundTasksEnabled(config: AppConfig): boolean {
+  return config.enableBackgroundTasks && !backgroundRuntimeState.isTempDisabled();
+}
 
 export class ClipboardChangedHandler {
   private readonly remoteClipboardProcessingTask = new SingletonTask();
@@ -188,7 +193,7 @@ export class ClipboardChangedHandler {
     if (content.type === 'Image' && (config.autoCopyTextOnly || !content.fileUri)) return;
 
     const autoSyncEnabled = config?.autoSync ?? false;
-    const bgDownloadEnabled = config.enableBackgroundTasks && config.enableBackgroundDownload;
+    const bgDownloadEnabled = backgroundTasksEnabled(config) && config.enableBackgroundDownload;
     const isAppActive = AppState.currentState === 'active';
     const shouldAutoCopy = autoSyncEnabled || (!isAppActive && bgDownloadEnabled);
 
@@ -246,7 +251,7 @@ export class ClipboardChangedHandler {
     const config = await configService.getConfig();
 
     const autoSync = config?.autoSync ?? false;
-    const bgUpload = config.enableBackgroundTasks && config.enableBackgroundUpload;
+    const bgUpload = backgroundTasksEnabled(config) && config.enableBackgroundUpload;
     if (!autoSync && !bgUpload) return;
 
     const activeServer = await configService.getActiveServer();
