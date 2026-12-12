@@ -1,11 +1,19 @@
 import { downloadRemoteClipboard, setRemoteClipboard } from '@/services/sync/ClipboardSyncActions';
 import { clipboardSyncState } from '@/services/sync/SyncState';
 import { historyService } from '@/services/history/HistoryService';
-import { readFileSync, readdirSync, rmSync, writeFileSync, copyFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, copyFileSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { nativeCalculateFileHash, nativeCopyFile } from 'native-util';
 import { SharedUploadFile } from '@/services/clipboard/sharedUploadFile';
-import { calculateDirectorySize, clearDirectory, CLIPBOARD_TEMP_DIR } from '@/utils/fileStorage';
+import {
+  calculateDirectorySize,
+  clearDirectory,
+  CLIPBOARD_TEMP_DIR,
+  prepareTempFilePath,
+  getLongTextCacheDirectory,
+  calculateClipboardCacheSize,
+  clearClipboardCache,
+} from '@/utils/fileStorage';
 
 jest.mock('@/services/sync/RemoteClipboardMonitor', () => ({
   remoteClipboardMonitor: { addCallback: jest.fn() },
@@ -34,7 +42,7 @@ jest.mock('expo-crypto', () => ({ randomUUID: jest.requireActual('node:crypto').
 jest.mock('expo-file-system', () => {
   const { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } =
     jest.requireActual<typeof import('node:fs')>('node:fs');
-  const { join, dirname } = jest.requireActual<typeof import('node:path')>('node:path');
+  const { join, dirname, basename } = jest.requireActual<typeof import('node:path')>('node:path');
   const { tmpdir } = jest.requireActual<typeof import('node:os')>('node:os');
   class Entry {
     uri: string;
@@ -49,6 +57,10 @@ jest.mock('expo-file-system', () => {
     }
   }
   class File extends Entry {
+    get exists() {
+      return super.exists && statSync(this.uri).isFile();
+    }
+
     get parentDirectory() {
       return new Directory(dirname(this.uri));
     }
@@ -60,6 +72,12 @@ jest.mock('expo-file-system', () => {
     }
   }
   class Directory extends Entry {
+    get name() {
+      return basename(this.uri);
+    }
+    get exists() {
+      return super.exists && statSync(this.uri).isDirectory();
+    }
     create() {
       mkdirSync(this.uri, { recursive: true });
     }
@@ -70,7 +88,7 @@ jest.mock('expo-file-system', () => {
     }
   }
   const root = mkdtempSync(join(tmpdir(), 'share-upload-test-'));
-  return { File, Directory, Paths: { cache: root, document: root } };
+  return { File, Directory, Paths: { cache: new Directory(root), document: root } };
 });
 
 const source = join(CLIPBOARD_TEMP_DIR.uri, '..', 'source.png');
@@ -181,3 +199,46 @@ it.each(['complete', 'deleted', 'truncated', 'source-cleared'])(
     }
   }
 );
+
+it('counts and clears only the three managed cache directories', () => {
+  const root = dirname(CLIPBOARD_TEMP_DIR.uri);
+  const shared = join(root, 'shared_files');
+  mkdirSync(shared, { recursive: true });
+  const other = join(root, 'long_text_backup');
+  mkdirSync(other, { recursive: true });
+  writeFileSync(join(other, 'keep'), 'unrelated');
+  const name = 'hash.txt';
+  const ordinary = prepareTempFilePath(name);
+  const textDir = getLongTextCacheDirectory().uri;
+  expect(textDir).toBe(join(root, 'long_text'));
+  writeFileSync(ordinary, 'abc');
+  writeFileSync(join(textDir, name), '中😀');
+  writeFileSync(join(shared, name), '1234');
+  writeFileSync(source, 'unmanaged');
+  expect(calculateClipboardCacheSize()).toBe(14);
+  clearClipboardCache();
+  expect(calculateClipboardCacheSize()).toBe(0);
+  for (const dir of [CLIPBOARD_TEMP_DIR.uri, shared, textDir]) {
+    expect(readdirSync(dir)).toEqual([]);
+  }
+  expect(readFileSync(source, 'utf8')).toBe('unmanaged');
+  expect(readFileSync(join(other, 'keep'), 'utf8')).toBe('unrelated');
+});
+
+it('preserves a file staged by the previous Android version under the directory name', () => {
+  const root = dirname(CLIPBOARD_TEMP_DIR.uri);
+  const legacy = join(root, 'long_text');
+  if (readdirSync(root).includes('long_text')) {
+    rmSync(legacy, { recursive: true });
+  }
+  writeFileSync(legacy, 'keep');
+  const directory = getLongTextCacheDirectory();
+  writeFileSync(join(directory.uri, 'hash.txt'), 'abc');
+  expect(readFileSync(legacy, 'utf8')).toBe('keep');
+  expect(calculateClipboardCacheSize()).toBe(3);
+  // 系统可能单独回收旧文件。设置页仍应能清理已建立的备用目录。
+  rmSync(legacy);
+  expect(calculateClipboardCacheSize()).toBe(3);
+  clearClipboardCache();
+  expect(readdirSync(directory.uri)).toEqual([]);
+});
