@@ -647,12 +647,6 @@ const zh = {
     emptyText: '分享的文字内容为空',
   },
 
-  processText: {
-    uploadingText: '正在上传文字…',
-    uploadSuccess: '上传成功',
-    uploadFailed: '上传失败',
-  },
-
   syncStatus: {
     notConnected: '未连接服务器',
     syncing: '同步中...',

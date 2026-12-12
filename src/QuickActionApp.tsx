@@ -16,7 +16,6 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { I18nProvider } from './contexts/I18nContext';
 import { QuickTileLoadingScreen } from './screens/QuickTileLoadingScreen';
-import { ProcessTextScreen } from './screens/ProcessTextScreen';
 import { DirectShareReceiveScreen } from './screens/DirectShareReceiveScreen';
 import { SyncDirection } from './types/sync';
 import { useSettingsStore } from './stores';
@@ -89,32 +88,22 @@ export default function QuickActionApp({
     return null;
   }
 
-  // Share mode: receive shared content from other apps (direct data, not via expo-sharing)
-  if (shareMode && shareData) {
+  let incomingShare = shareMode ? shareData : undefined;
+  if (!incomingShare && text) {
+    incomingShare = { type: 'text', text };
+  }
+
+  if (incomingShare) {
     return (
       <GestureHandlerRootView style={styles.container}>
         <I18nProvider>
           <ThemeProvider systemColorSchemeOverride={systemTheme}>
             <StatusBar backgroundColor="transparent" translucent barStyle="light-content" />
             <DirectShareReceiveScreen
-              shareData={shareData}
+              shareData={incomingShare}
               onComplete={handleComplete}
               overlayMode
             />
-          </ThemeProvider>
-        </I18nProvider>
-      </GestureHandlerRootView>
-    );
-  }
-
-  // Process text mode: upload selected text
-  if (text) {
-    return (
-      <GestureHandlerRootView style={styles.container}>
-        <I18nProvider>
-          <ThemeProvider systemColorSchemeOverride={systemTheme}>
-            <StatusBar backgroundColor="transparent" translucent barStyle="light-content" />
-            <ProcessTextScreen text={text} onComplete={handleComplete} overlayMode />
           </ThemeProvider>
         </I18nProvider>
       </GestureHandlerRootView>
