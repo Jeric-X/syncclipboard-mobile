@@ -189,7 +189,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   };
 
   const previewText = getPreviewText();
-  const isLongText = previewText.length > 200;
+  const isLongText = clipboard.hasData || previewText.length > 200;
 
   // 判断是否需要下载额外文件
   const needsFileDownload = (): boolean => {

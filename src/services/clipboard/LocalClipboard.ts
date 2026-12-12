@@ -4,6 +4,7 @@
  */
 
 import * as Clipboard from 'expo-clipboard';
+import { graphemeSegments } from 'unicode-segmenter/grapheme';
 import * as ClipboardProxy from '@/utils/clipboardProxy';
 import * as FileSystem from 'expo-file-system';
 import { ClipboardContent } from '@/types';
@@ -21,6 +22,24 @@ import { measureStartup } from '@/services/StartupTiming';
 
 /** 超过此字符数时，本机剪贴板将文本保存为附件。 */
 const TEXT_STORAGE_THRESHOLD = 1000;
+const TEXT_PREVIEW_MAX_LENGTH = 200;
+
+/** 预览最多取 200 个 UTF-16 码元，避免截断代理对和组合 emoji。 */
+function previewText(text: string): string {
+  if (text.length <= TEXT_PREVIEW_MAX_LENGTH) {
+    return text;
+  }
+  // 额外查看一个完整码点，判断边界处的字素是否仍在延续。
+  const prefix = text.slice(0, TEXT_PREVIEW_MAX_LENGTH + 2);
+  let end = 0;
+  for (const { index } of graphemeSegments(prefix)) {
+    if (index > TEXT_PREVIEW_MAX_LENGTH) {
+      break;
+    }
+    end = index;
+  }
+  return text.slice(0, end) + '...';
+}
 
 /**
  * 剪贴板复制生命周期回调，由外部模块（如 ClipboardMonitor）注册
@@ -105,16 +124,10 @@ export class LocalClipboard {
         const historyFile = getExistingFile(historyItem.fileUri);
 
         if (historyFile) {
-          // 生成预览文本：如果有历史文本则使用，否则从当前文本取前200字符
-          let previewText = historyItem.text;
-          if (!previewText) {
-            previewText = text.length > 200 ? text.substring(0, 200) + '...' : text;
-          }
-
           // 使用历史记录中的文件信息
           return {
             type: 'Text',
-            text: previewText,
+            text: historyItem.text || previewText(text),
             fileUri: historyFile.uri,
             fileName: historyItem.dataName,
             fileSize: historyItem.size || text.length,
@@ -138,9 +151,6 @@ export class LocalClipboard {
       }
     }
 
-    // 历史记录中没有找到或文件不存在，继续处理
-    const TEXT_PREVIEW_MAX_LENGTH = 200;
-
     // 如果文本长度超过阈值，保存为文件
     if (text.length > TEXT_STORAGE_THRESHOLD) {
       try {
@@ -160,15 +170,9 @@ export class LocalClipboard {
           );
         }
 
-        // 生成预览文本
-        const previewText =
-          text.length > TEXT_PREVIEW_MAX_LENGTH
-            ? text.substring(0, TEXT_PREVIEW_MAX_LENGTH) + '...'
-            : text;
-
         return {
           type: 'Text',
-          text: previewText, // 只保存预览文本在内存中
+          text: previewText(text), // 只保存预览文本在内存中
           fileUri: tempFile.uri, // 文件路径
           fileName: fileName,
           fileSize: text.length,
