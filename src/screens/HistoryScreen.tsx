@@ -27,7 +27,7 @@ import type { BottomTabNavigationOptions } from '@react-navigation/bottom-tabs';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
 import { pickClipboardImage } from '@/screens/pickClipboardImage';
-import { TabView, TabBar, type Route } from 'react-native-tab-view';
+import { type Route } from 'react-native-tab-view';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
 import { useHistoryStore } from '@/stores/historyStore';
@@ -37,6 +37,7 @@ import { useTransferQueueStore } from '@/stores/transferQueueStore';
 import { useHistoryDisplaySettings } from '@/hooks/useHistoryDisplaySettings';
 import { HistoryItem, ClipboardContent, createHistoryItem } from '@/types/clipboard';
 import { HistoryFilter } from '@/types/storage';
+import { HistoryCategoryPager } from '@/components/HistoryCategoryPager';
 import { HistoryImageTile } from '@/components/HistoryImageTile';
 import { HistoryImageViewer } from '@/components/HistoryImageViewer';
 import { measurePreviewSource, type PreviewSource } from '@/components/historyImagePreviewSource';
@@ -109,6 +110,23 @@ export function HistoryScreen() {
 
   const [searchText, setSearchText] = useState('');
   const [tabIndex, setTabIndex] = useState(0);
+  const [screenReaderEnabled, setScreenReaderEnabled] = useState(false);
+  useEffect(() => {
+    let useInitial = true;
+    const subscription = AccessibilityInfo.addEventListener('screenReaderChanged', (enabled) => {
+      useInitial = false;
+      setScreenReaderEnabled(enabled);
+    });
+    void AccessibilityInfo.isScreenReaderEnabled().then((enabled) => {
+      if (useInitial) {
+        setScreenReaderEnabled(enabled);
+      }
+    });
+    return () => {
+      useInitial = false;
+      subscription.remove();
+    };
+  }, []);
   const [isMultiSelectMode, setIsMultiSelectMode] = useState(false);
   const [sortField, setSortField] = useState<'timestamp' | 'lastAccessed'>('timestamp');
   const { message, showMessage, clearMessage } = useMessageStore();
@@ -880,18 +898,20 @@ export function HistoryScreen() {
 
   const previewNodes = useRef(new Map<string, View>());
   const sceneViewport = useRef<View>(null);
-  const measurePreview = useCallback(
-    (hash: string): PreviewSource | null => {
-      const category = tabRoutes[tabIndex].key;
-      return measurePreviewSource(
-        previewNodes.current.get(category + ':' + hash),
-        sceneViewport.current,
-        category === 'Image' ? 4 : 8,
-        'cover'
-      );
-    },
-    [tabRoutes, tabIndex]
-  );
+  const activeCategory = tabRoutes[tabIndex].key;
+  const activeCategoryRef = useRef(activeCategory);
+  useLayoutEffect(() => {
+    activeCategoryRef.current = activeCategory;
+  }, [activeCategory]);
+  const measurePreview = useCallback((hash: string): PreviewSource | null => {
+    const category = activeCategoryRef.current;
+    return measurePreviewSource(
+      previewNodes.current.get(category + ':' + hash),
+      sceneViewport.current,
+      category === 'Image' ? 4 : 8,
+      'cover'
+    );
+  }, []);
   const gallerySession = useRef(0);
   const [gallery, setGallery] = useState<{
     session: number;
@@ -900,8 +920,8 @@ export function HistoryScreen() {
     source: PreviewSource | null;
   } | null>(null);
   const openGallery = useCallback(
-    (item: HistoryItem) => {
-      const category = tabRoutes[tabIndex].key;
+    (item: HistoryItem, animateFromTile = true) => {
+      const category = activeCategoryRef.current;
       const ids = filteredItemsByTab[category]
         .filter((image) => image.type === 'Image')
         .map((image) => image.profileHash);
@@ -909,10 +929,10 @@ export function HistoryScreen() {
         session: ++gallerySession.current,
         ids,
         initialHash: item.profileHash,
-        source: measurePreview(item.profileHash),
+        source: animateFromTile ? measurePreview(item.profileHash) : null,
       });
     },
-    [filteredItemsByTab, tabIndex, tabRoutes, measurePreview]
+    [filteredItemsByTab, measurePreview]
   );
 
   const handlePreviewDelete = (item: HistoryItem) => {
@@ -941,7 +961,8 @@ export function HistoryScreen() {
   const renderItem = useCallback(
     (
       { item, transitionOnly }: { item: HistoryItem; transitionOnly?: boolean },
-      category: string
+      category: string,
+      active: boolean
     ) => {
       if (transitionOnly) {
         return (
@@ -980,6 +1001,7 @@ export function HistoryScreen() {
           onWordPick={setWordPickerText}
           showFullImage={showFullImage}
           showDebugInfo={isDebugMode && showHistoryDebugInfo}
+          allowAutoDownload={active}
           enableHistorySync={historySyncEnabled}
           isMultiSelectMode={isMultiSelectMode}
           isSelected={selectedIds.has(item.profileHash)}
@@ -1079,23 +1101,26 @@ export function HistoryScreen() {
 
   // 渲染每个 Tab 的内容
   const renderScene = useCallback(
-    ({ route }: { route: Route }) => {
+    ({
+      route,
+      active,
+    }: Parameters<React.ComponentProps<typeof HistoryCategoryPager>['renderScene']>[0]) => {
       if (route.key === 'Image' && loadingDisplaySettings) {
         return null;
       }
       const tabItems = filteredItemsByTab[route.key] || [];
-      const activeListRef = route.key === tabRoutes[tabIndex]?.key ? listRef : undefined;
+      const activeListRef = active ? listRef : undefined;
       const sharedProps = {
         data: tabItems,
         keyExtractor: (item: HistoryItem) => item.profileHash,
-        onEndReached: handleEndReached,
+        onEndReached: active ? handleEndReached : undefined,
         onEndReachedThreshold: 0.5,
         ListEmptyComponent: renderEmptyComponent,
         refreshing: isRefreshing,
         onRefresh: historySyncEnabled ? () => handleIncrementalSync(true) : undefined,
       };
       const renderTabItem = (info: { item: HistoryItem; transitionOnly?: boolean }) =>
-        renderItem(info, route.key);
+        renderItem(info, route.key, active);
       return (
         <View
           ref={activeListRef ? sceneViewport : undefined}
@@ -1138,8 +1163,6 @@ export function HistoryScreen() {
       setImageGridColumns,
       loadingDisplaySettings,
       filteredItemsByTab,
-      tabRoutes,
-      tabIndex,
       renderItem,
       handleEndReached,
       renderEmptyComponent,
@@ -1147,21 +1170,6 @@ export function HistoryScreen() {
       historySyncEnabled,
       handleIncrementalSync,
     ]
-  );
-
-  // 自定义 TabBar
-  const renderTabBar = useCallback(
-    (props: Parameters<NonNullable<React.ComponentProps<typeof TabView>['renderTabBar']>>[0]) => (
-      <TabBar
-        {...props}
-        style={[styles.tabBar, { backgroundColor: theme.colors.surface }]}
-        indicatorStyle={[styles.tabIndicator, { backgroundColor: theme.colors.primary }]}
-        activeColor={theme.colors.primary}
-        inactiveColor={theme.colors.textSecondary}
-        pressColor={theme.colors.border}
-      />
-    ),
-    [theme]
   );
 
   // 菜单项配置
@@ -1373,13 +1381,12 @@ export function HistoryScreen() {
       </View>
 
       {/* 分类 TabView */}
-      <TabView
+      <HistoryCategoryPager
         navigationState={{ index: tabIndex, routes: tabRoutes }}
         renderScene={renderScene}
+        nativePaging={screenReaderEnabled}
         onIndexChange={setTabIndex}
-        initialLayout={{ width: layout.width }}
-        renderTabBar={renderTabBar}
-        lazy
+        initialWidth={layout.width}
       />
 
       {/* 多选操作栏 */}
@@ -1585,16 +1592,6 @@ const styles = StyleSheet.create({
   clearSearchButtonText: {
     fontSize: 14,
     fontWeight: '500',
-  },
-  tabBar: {
-    elevation: 0,
-    shadowOpacity: 0,
-  },
-  tabIndicator: {
-    height: 3,
-    borderRadius: 1.5,
-    width: 24,
-    marginHorizontal: 'auto',
   },
   tab: {
     width: 'auto',

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useLayoutEffect, useState } from 'react';
 import { Image, Pressable, StyleSheet, View, type ImageProps } from 'react-native';
 import { File } from 'expo-file-system';
 import { Image as ExpoImage } from 'expo-image';
@@ -13,6 +13,11 @@ export const HISTORY_TILE_PADDING = 2;
 export const HistoryThumbnailFrame = createContext<
   ((image: React.ReactNode) => React.ReactNode) | null
 >(null);
+
+export const GridThumbnailDisplay = createContext<{
+  layerFade: boolean;
+  report: (hash: string, uri: string, displayed: boolean) => void;
+} | null>(null);
 
 /** 仅在预览解码失败时检查附件，保留本地文件的分享和传输操作。 */
 export function hasImageAttachment(item: HistoryItem): boolean {
@@ -40,8 +45,21 @@ export function HistoryImage({
     theme: { colors },
   } = useTheme();
   const { t } = useTranslation();
+  const display = useContext(GridThumbnailDisplay);
+  const report = display?.report;
+  const { profileHash, fileUri } = item;
+  const failed = item === failedItem;
+  useLayoutEffect(() => {
+    if (!fileUri || !report) {
+      return;
+    }
+    if (failed) {
+      report(profileHash, fileUri, true);
+    }
+    return () => report(profileHash, fileUri, false);
+  }, [failed, fileUri, profileHash, report]);
   const label = item.dataName || item.text || t('common.typeImage');
-  if (item.fileUri && item !== failedItem) {
+  if (fileUri && !failed) {
     const handleError = () => {
       setFailedItem(item);
       onError?.(item);
@@ -49,12 +67,15 @@ export function HistoryImage({
     if (renderFrame && !fullSize) {
       return renderFrame(
         <ExpoImage
+          key={fileUri}
           accessible={false}
           accessibilityLabel={label}
           style={StyleSheet.absoluteFill}
           source={{ uri: item.fileUri }}
           contentFit="cover"
           cachePolicy="memory"
+          transition={display?.layerFade ? 0 : 300}
+          onDisplay={() => report?.(profileHash, fileUri, true)}
           enforceEarlyResizing
           autoplay
           onError={handleError}

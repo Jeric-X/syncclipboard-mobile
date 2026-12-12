@@ -41,6 +41,7 @@ interface HistoryListItemProps {
   showFullImage?: boolean;
   showDebugInfo?: boolean;
   enableHistorySync?: boolean;
+  allowAutoDownload?: boolean;
   isSelected?: boolean;
   isMultiSelectMode?: boolean;
   showImageCopyButton?: boolean;
@@ -72,6 +73,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
       showFullImage = false,
       showDebugInfo = false,
       enableHistorySync = true,
+      allowAutoDownload = true,
       isSelected = false,
       isMultiSelectMode = false,
       showImageCopyButton = false,
@@ -96,19 +98,20 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
     );
 
     // 组件挂载或 item/设置 变化时触发自动下载（FlashList 复用场景）
+    const canAutoDownload = enableHistorySync && allowAutoDownload && imageAutoDownload !== 'off';
     const autoDownloadAttempt = useRef<AbortController | null>(null);
     useEffect(() => {
       return () => {
         autoDownloadAttempt.current?.abort();
         autoDownloadAttempt.current = null;
       };
-    }, [item.type, item.profileHash, imageAutoDownload, enableHistorySync, localFileReady]);
+    }, [item.type, item.profileHash, imageAutoDownload, canAutoDownload, localFileReady]);
 
     useEffect(() => {
       if (autoDownloadAttempt.current || item.type !== 'Image' || localFileReady) {
         return;
       }
-      if (!enableHistorySync || imageAutoDownload === 'off') {
+      if (!canAutoDownload) {
         return;
       }
 
@@ -135,7 +138,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
         }
       };
       void doAutoDownload().catch(() => {});
-    }, [item, localFileReady, enableHistorySync, imageAutoDownload]);
+    }, [item, localFileReady, canAutoDownload, imageAutoDownload]);
 
     const profileId = getProfileId(item.type, item.profileHash);
     const activeTask = tasks.find(
