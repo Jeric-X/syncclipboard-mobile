@@ -61,44 +61,33 @@ export class HistoryService {
   }
 
   async addLocalContent(content: ClipboardContent): Promise<HistoryItem> {
-    let fileUri: string | undefined;
-
-    if (content.hasData) {
-      if (!content.fileName || !content.profileHash) {
-        throw new Error(
-          '[HistoryService] addLocalContent: fileName and profileHash are required when hasData is true'
-        );
-      }
-
-      const existingUri = await getHistoryFileUri(
-        content.type,
-        content.profileHash,
-        content.fileName
+    const item = clipboardContentToItem(content, {
+      fileUri: undefined,
+      syncStatus: HistorySyncStatus.LocalOnly,
+    });
+    if (!content.hasData) {
+      return historyStorage.addItem(item);
+    }
+    const { fileName, profileHash } = content;
+    if (!fileName || !profileHash) {
+      throw new Error(
+        '[HistoryService] addLocalContent: fileName and profileHash are required when hasData is true'
       );
-
+    }
+    return historyStorage.addItemWithAttachment(item, async () => {
+      const existingUri = await getHistoryFileUri(content.type, profileHash, fileName);
       if (existingUri) {
-        fileUri = existingUri;
-      } else if (content.fileUri) {
-        const destUri = await prepareHistoryFileUri(
-          content.type,
-          content.profileHash,
-          content.fileName
-        );
-        await nativeCopyFile(content.fileUri, destUri);
-        fileUri = destUri;
-      } else {
+        return existingUri;
+      }
+      if (!content.fileUri) {
         throw new Error(
           '[HistoryService] addLocalContent: fileUri is required when hasData is true and file does not exist in history'
         );
       }
-    }
-
-    const historyItem = clipboardContentToItem(content, {
-      fileUri,
-      syncStatus: HistorySyncStatus.LocalOnly,
+      const destUri = await prepareHistoryFileUri(content.type, profileHash, fileName);
+      await nativeCopyFile(content.fileUri, destUri);
+      return destUri;
     });
-
-    return historyStorage.addItem(historyItem);
   }
 
   addItems(items: HistoryItem[]): Promise<void> {

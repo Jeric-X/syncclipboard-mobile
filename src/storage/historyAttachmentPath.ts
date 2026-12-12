@@ -1,3 +1,4 @@
+import { Paths } from 'expo-file-system';
 import type { HistoryItem } from '../types/clipboard';
 import { HISTORY_BASE_DIR } from '../utils/fileStorage';
 
@@ -46,6 +47,51 @@ function storedPath(uri: string | undefined, root: string): string | undefined {
 
 function hasScheme(uri: string): boolean {
   return /^[a-z][a-z\d+.-]*:/i.test(uri);
+}
+
+/** 统一系统为同一应用容器提供的绝对路径别名。 */
+function canonicalLocalPath(path: string): string {
+  return Paths.normalize(path)
+    .replace(/^\/data\/data\//, '/data/user/0/')
+    .replace(/^\/private\/var\//, '/var/');
+}
+
+/** 清理时只匹配当前安装的历史目录，排除其他位置的备份或同名文件。 */
+export function historyCleanupRoot(): string {
+  return (
+    canonicalLocalPath(decodeURIComponent(new URL(historyDirectoryUri()).pathname)).replace(
+      /\/+$/,
+      ''
+    ) + '/'
+  );
+}
+
+/** 获取一条历史记录的文件路径在当前历史根目录下占用的一级目录。 */
+export function referencedAttachmentDirectory(
+  uri: string | undefined,
+  root: string
+): string | undefined {
+  if (!uri) {
+    return undefined;
+  }
+  let path = uri;
+  if (!path.startsWith('/')) {
+    if (!/^file:/i.test(path)) {
+      return undefined;
+    }
+    try {
+      path = decodeURIComponent(new URL(path).pathname);
+    } catch {
+      // 旧 URI 的文件名可能含有未转义的百分号；仍保留可识别的目录。
+      path = uri.replace(/^file:\/\//i, '');
+    }
+  }
+  const absolute = canonicalLocalPath(path);
+  if (!absolute.startsWith(root)) {
+    return undefined;
+  }
+  const separator = absolute.indexOf('/', root.length);
+  return separator < 0 ? undefined : absolute.slice(root.length, separator);
 }
 
 /** 仅将历史目录里的文件写成可还原的相对路径。 */

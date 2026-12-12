@@ -13,6 +13,8 @@ import {
   initFileStorage,
   HISTORY_BASE_DIR,
 } from '../utils/fileStorage';
+import { getProfileId } from '../utils/clipboard/profileId';
+import { historyCleanupRoot, referencedAttachmentDirectory } from './historyAttachmentPath';
 import { configStorage } from './ConfigStorage';
 import { HistoryDatabase } from './HistoryDatabase';
 import { File, Directory } from 'expo-file-system';
@@ -31,6 +33,7 @@ type RemoteFlags = 'starred' | 'pinned' | 'isDeleted';
 type RemoteHistoryItem = Omit<HistoryItem, RemoteFlags> & Partial<Pick<HistoryItem, RemoteFlags>>;
 
 const HISTORY_BATCH_SIZE = 128;
+const DIRECTORY_DELETE_BATCH_SIZE = 16;
 
 function matchesSyncSnapshot(current: HistoryItem, sent: HistoryItem): boolean {
   return (
@@ -66,10 +69,11 @@ function throwIfAborted(signal?: AbortSignal): void {
 async function forEachInBatches<T>(
   items: readonly T[],
   signal: AbortSignal | undefined,
-  visit: (item: T, index: number) => void
+  visit: (item: T, index: number) => void,
+  batchSize = HISTORY_BATCH_SIZE
 ): Promise<void> {
   for (const [index, item] of items.entries()) {
-    if (signal && index > 0 && index % HISTORY_BATCH_SIZE === 0) {
+    if (signal && index > 0 && index % batchSize === 0) {
       await nativeSleep(1, signal);
     }
     throwIfAborted(signal);
@@ -82,6 +86,7 @@ export class HistoryStorage {
   private static instance: HistoryStorage | null = null;
   private history: HistoryItem[] = [];
   private initialized = false;
+  private readonly pendingAttachments = new Set<HistoryItem>();
   // 可取消的准备阶段改过内存，提交前退出时需重新加载。
   private hasPendingEdits = false;
   private readonly access = new AsyncSemaphore(1);
@@ -403,6 +408,21 @@ export class HistoryStorage {
       console.error('[HistoryStorage] Failed to save history:', error);
       this.initialized = false;
       throw error;
+    }
+  }
+
+  /** 在复制开始前保护目标目录，直到记录提交或操作失败。 */
+  public async addItemWithAttachment(
+    item: HistoryItem,
+    prepare: () => Promise<string>
+  ): Promise<HistoryItem> {
+    const pending = { ...item };
+    this.pendingAttachments.add(pending);
+    try {
+      pending.fileUri = await prepare();
+      return await this.addItem(pending);
+    } finally {
+      this.pendingAttachments.delete(pending);
     }
   }
 
@@ -1607,6 +1627,15 @@ export class HistoryStorage {
     }, signal);
   }
 
+  private hasPendingAttachment(directory: string): boolean {
+    for (const item of this.pendingAttachments) {
+      if (getProfileId(item.type, item.profileHash).toLowerCase() === directory) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /**
    * 清理孤儿数据（文件存在但记录不存在的数据）
    */
@@ -1622,35 +1651,56 @@ export class HistoryStorage {
           return 0;
         }
 
-        const validProfileHashes = new Set(
-          this.history.map((item) => {
-            throwIfAborted(signal);
-            return item.profileHash.toLowerCase();
-          })
-        );
+        const sweepSignal = signal ?? new AbortController().signal;
+        const referenced = new Set<string>();
+        await forEachInBatches(this.history, sweepSignal, (item) => {
+          referenced.add(getProfileId(item.type, item.profileHash).toLowerCase());
+        });
 
-        const typeDirs = HISTORY_BASE_DIR.list();
-        for (const typeDir of typeDirs) {
-          throwIfAborted(signal);
-          if (!('isDirectory' in typeDir) || !typeDir.isDirectory) continue;
-
-          const hashDirs = (typeDir as Directory).list();
-          for (const hashDir of hashDirs) {
-            throwIfAborted(signal);
-            if (!('isDirectory' in hashDir) || !hashDir.isDirectory) continue;
-
-            const hashFromDir = (hashDir as Directory).name?.toLowerCase();
-            if (hashFromDir && !validProfileHashes.has(hashFromDir)) {
-              try {
-                (hashDir as Directory).delete();
-                cleanedCount++;
-                console.log(`[HistoryStorage] Cleaned orphaned directory: ${hashDir.uri}`);
-              } catch (error) {
-                console.error('[HistoryStorage] Failed to delete orphaned directory:', error);
-              }
-            }
+        const candidates: Directory[] = [];
+        await forEachInBatches(HISTORY_BASE_DIR.list(), sweepSignal, (entry) => {
+          if (!(entry instanceof Directory)) {
+            return;
           }
+          const name = entry.name.toLowerCase();
+          const managed = /^(text|image|file|group)-[a-f0-9]{64}$/.test(name);
+          if (managed && !referenced.has(name)) {
+            candidates.push(entry);
+          }
+        });
+        if (candidates.length === 0) {
+          return 0;
         }
+
+        // 旧记录的实际文件路径可能和类型、哈希不同，删除前再核对一次。
+        const root = historyCleanupRoot();
+        await forEachInBatches(this.history, sweepSignal, (item) => {
+          const directory = referencedAttachmentDirectory(item.fileUri, root);
+          if (directory) {
+            referenced.add(directory.toLowerCase());
+          }
+        });
+        await forEachInBatches(
+          candidates,
+          sweepSignal,
+          (entry) => {
+            const name = entry.name.toLowerCase();
+            if (referenced.has(name) || this.hasPendingAttachment(name)) {
+              return;
+            }
+            try {
+              entry.delete();
+              cleanedCount++;
+            } catch (error) {
+              console.error(
+                '[HistoryStorage] Failed to delete orphaned directory:',
+                entry.uri,
+                error
+              );
+            }
+          },
+          DIRECTORY_DELETE_BATCH_SIZE
+        );
 
         if (cleanedCount > 0) {
           console.log(`[HistoryStorage] Cleaned ${cleanedCount} orphaned data directories`);
