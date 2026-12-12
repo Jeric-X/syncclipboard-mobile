@@ -61,13 +61,13 @@ function renderPage(item: HistoryItem, pageIndex: number, gestures: ImagePageGes
   );
 }
 
-function mountPager(keys: string[], touched: string) {
+function mountPager(keys: string[], touched: string, fileUri?: string) {
   let pager!: ReturnType<typeof useHistoryImagePager>;
   const scroll = jest.fn();
   function Harness({ keys }: { keys: string[] }) {
     const images = React.useMemo(
-      () => keys.map((profileHash) => ({ profileHash }) as HistoryItem),
-      [keys]
+      () => keys.map((profileHash) => ({ profileHash, fileUri }) as HistoryItem),
+      [keys, fileUri]
     );
     pager = useHistoryImagePager(images, touched, width);
     const pageIndex = keys.indexOf(touched);
@@ -85,12 +85,12 @@ function mountPager(keys: string[], touched: string) {
     view = TestRenderer.create(<Harness keys={keys} />);
   });
   pager.onContentSizeChange(keys.length * width);
-  const pan = () =>
+  const handler = (name: string) =>
     view.root
       .findByType('GestureDetector')
       .props.gesture.toGestureArray()
-      .find((gesture: { handlerName: string }) => gesture.handlerName === 'PanGestureHandler')
-      .handlers;
+      .find((gesture: { handlerName: string }) => gesture.handlerName === name).handlers;
+  const pan = () => handler('PanGestureHandler');
   const down = (numberOfTouches: number) =>
     pan().onTouchesDown({ numberOfTouches }, { fail: jest.fn() });
   return {
@@ -99,6 +99,12 @@ function mountPager(keys: string[], touched: string) {
     start() {
       down(1);
       pan().onStart({});
+    },
+    isSettled: () => pager.isCurrentPageSettled(),
+    pinchFail() {
+      const fail = jest.fn();
+      handler('PinchGestureHandler').onTouchesDown({ numberOfTouches: 2 }, { fail });
+      return fail;
     },
     secondFinger() {
       down(2);
@@ -350,5 +356,57 @@ test('向外拖动期间末尾追加图片，手指回到原位时仍停在首�
   page.layout(5);
   page.move(0);
   expect(page.gestures.scrollX.value).toBe(0);
+  page.unmount();
+});
+
+test('目标被移除时，回拖可翻页的位移也应实际移动画面', () => {
+  const page = mountPager(pageKeys, 'a');
+  page.gestures.scrollX.value = 20;
+  page.gestures.snapTarget.value = { offset: width, hash: 'b' };
+  page.start();
+  page.move(200);
+  page.update(['a', 'c', 'd']);
+  page.layout(3);
+  page.move(120);
+  expect(page.gestures.scrollX.value).toBe(80);
+  page.release(120, 0);
+  expect(page.gestures.snapTarget.value?.hash).toBe('c');
+  page.unmount();
+});
+
+test('新首图布局前，双指仍在屏幕上已对齐的图上接管', () => {
+  const page = mountPager(pageKeys, 'b', 'file:///b.png');
+  page.gestures.scrollX.value = 450;
+  page.gestures.snapTarget.value = { offset: 2 * width, hash: 'c' };
+  page.start();
+  page.move(50);
+  page.update(['x', ...pageKeys]);
+  expect(page.pinchFail()).not.toHaveBeenCalled();
+  page.secondFinger();
+  expect(page.gestures.scrollX.value).toBe(width);
+  page.unmount();
+});
+
+test('布局待更新时不允许删除位置已变动的选中图', () => {
+  const page = mountPager(pageKeys, 'b');
+  expect(page.isSettled()).toBe(true);
+  page.update(['x', ...pageKeys]);
+  expect(page.isSettled()).toBe(false);
+  page.layout(5);
+  expect(page.isSettled()).toBe(true);
+  page.unmount();
+});
+
+test('拖至原邻图并对齐后插入图片，松手保留屏幕上的图', () => {
+  const page = mountPager(['a', 'b', 'c'], 'c');
+  page.gestures.scrollX.value = 750;
+  page.gestures.snapTarget.value = { offset: width, hash: 'b' };
+  page.start();
+  page.move(-120);
+  page.update(['a', 'b', 'x', 'c']);
+  page.layout(4);
+  page.release(-120, 0);
+  expect(page.gestures.scrollX.value).toBe(3 * width);
+  expect(page.gestures.snapTarget.value).toBeNull();
   page.unmount();
 });

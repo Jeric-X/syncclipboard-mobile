@@ -221,9 +221,18 @@ export function useHistoryImagePager(images: HistoryItem[], initialHash: string,
     }
   }
 
-  function isSettledPage(hash: string, page: number) {
+  function isSettledPage(hash: string, expectedPage?: number) {
     'worklet';
     if (hash !== visibleKey.value || nativeDragging.value) {
+      return false;
+    }
+    const layout = displayedLayout.value;
+    const index = layout.keys.indexOf(hash);
+    if (index < 0) {
+      return false;
+    }
+    const page = pageCoordinate(index, layout.keys.length, rtl) * layout.width;
+    if (expectedPage !== undefined && expectedPage !== page) {
       return false;
     }
     return isPageSettled(scrollX.value ?? page, page, snapTarget.value?.offset ?? null);

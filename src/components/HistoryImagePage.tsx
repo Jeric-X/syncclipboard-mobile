@@ -172,7 +172,7 @@ export function HistoryImagePage({
         return;
       }
       // 手指落在翻页途中露出的图片上时，这次捏合不能接管翻页。
-      if (event.numberOfTouches === 2 && !isSettledPage(pageKey, pageFromLeft * width)) {
+      if (event.numberOfTouches === 2 && !isSettledPage(pageKey)) {
         manager.fail();
       }
     })
@@ -292,7 +292,7 @@ export function HistoryImagePage({
       if (event.numberOfTouches > 1) {
         // 双指接管后，即使先抬起一指，也不再恢复本次触摸的翻页或退出。
         dragTarget.value = null;
-        if (pageDrag.value && isSettledPage(pageKey, pageFromLeft * width)) {
+        if (pageDrag.value && isSettledPage(pageKey)) {
           pageDrag.value = { ...pageDrag.value, baseKey: pageKey };
         }
         finishPageDrag(0, false);
