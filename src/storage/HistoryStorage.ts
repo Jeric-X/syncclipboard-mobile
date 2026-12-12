@@ -98,6 +98,7 @@ export class HistoryStorage {
   private static instance: HistoryStorage | null = null;
   private history: HistoryItem[] = [];
   private initialized = false;
+  private readonly attachmentWrites = new Map<string, { lock: AsyncSemaphore; users: number }>();
   private readonly pendingAttachments = new Set<{ directory: string; cachedDirectory?: string }>();
   // 可取消的准备阶段改过内存，提交前退出时需重新加载。
   private hasPendingEdits = false;
@@ -423,16 +424,34 @@ export class HistoryStorage {
     }
   }
 
-  /** 在复制开始前保护目标目录，直到记录提交或操作失败。 */
+  /** 同一目录的保存依次执行，前一次提交后再判断能否复用附件。 */
   public async addItemWithAttachment(
     item: HistoryItem,
     prepare: () => Promise<string>
   ): Promise<HistoryItem> {
     const pending = { ...item };
     return this.withPendingAttachment(pending, async () => {
-      const existing = await this.getItem(item.profileHash);
-      pending.fileUri = recordedAttachmentUri(existing, item.type) ?? (await prepare());
-      return this.addItem(pending);
+      const directory = getProfileId(pending.type, pending.profileHash).toLowerCase();
+      let writes = this.attachmentWrites.get(directory);
+      if (!writes) {
+        writes = { lock: new AsyncSemaphore(1), users: 0 };
+        this.attachmentWrites.set(directory, writes);
+      }
+
+      // 等待中的调用也持有引用，避免交接时为同一目录创建另一把锁。
+      writes.users++;
+      await writes.lock.acquire();
+      try {
+        const existing = await this.getItem(pending.profileHash);
+        pending.fileUri = recordedAttachmentUri(existing, pending.type) ?? (await prepare());
+        return await this.addItem(pending);
+      } finally {
+        writes.lock.release();
+        writes.users--;
+        if (writes.users === 0) {
+          this.attachmentWrites.delete(directory);
+        }
+      }
     });
   }
 

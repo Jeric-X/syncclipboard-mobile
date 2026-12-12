@@ -77,6 +77,7 @@ function mockAttachmentFiles(bytes: Map<string, string>) {
 const defaultFile = jest.mocked(File).getMockImplementation()!;
 afterEach(() => {
   jest.restoreAllMocks();
+  jest.mocked(nativeCopyFile).mockReset().mockResolvedValue(undefined);
   jest.mocked(File).mockReset().mockImplementation(defaultFile);
 });
 
@@ -134,7 +135,7 @@ test('重启时回收已移除记录的附件，保留已引用、未识别的�
   expect(kept.list).not.toHaveBeenCalled();
 });
 
-test('本地附件复制期间发起清理，保存后仍保留附件目录', async () => {
+test('同一附件并发保存只复制一次，复制期间仍可清理和保存其他附件', async () => {
   const { connection } = await createHistorySqlite();
   const storage = new HistoryStorage(
     new HistoryDatabase(
@@ -160,36 +161,51 @@ test('本地附件复制期间发起清理，保存后仍保留附件目录', as
   const paused = new Promise<void>((resolve) => {
     resume = resolve;
   });
-  jest.mocked(nativeCopyFile).mockImplementationOnce(async (_, dest) => {
+  const copy = jest.mocked(nativeCopyFile).mockImplementation(async (_, dest) => {
+    if (!dest.startsWith(target.uri)) {
+      bytes.set(dest, 'other');
+      return;
+    }
     started();
     await paused;
     bytes.set(dest, 'image');
   });
-  const adding = historyService.addLocalContent({
-    type: 'Image',
+  const content = {
+    type: 'Image' as const,
     profileHash: hash,
     timestamp: 1,
     text: '',
     hasData: true,
     fileUri: 'file:///cache/image.png',
     fileName: 'image.png',
-  });
+  };
+  const adding = historyService.addLocalContent(content);
   await copying;
+  const waiting = historyService.addLocalContent(content);
   jest.mocked(HISTORY_BASE_DIR.list).mockReturnValue([target]);
   const cleaning = storage.cleanupOrphanedData();
   try {
     expect(await cleaning).toBe(0);
     expect(await storage.getCount()).toBe(0);
+    const other = await historyService.addLocalContent({
+      ...content,
+      profileHash: 'b'.repeat(64),
+      fileUri: 'file:///cache/other.png',
+    });
+    expect(bytes.get(other.fileUri!)).toBe('other');
+    expect(copy).toHaveBeenCalledTimes(2);
   } finally {
     resume();
-    await adding;
+    await Promise.all([adding, waiting]);
   }
+  expect(copy).toHaveBeenCalledTimes(2);
+  expect((await waiting).fileUri).toBe((await adding).fileUri);
   expect(bytes.get((await storage.getItem(hash))!.fileUri!)).toBe('image');
   expect(await storage.cleanupOrphanedData()).toBe(0);
   expect(target.delete).not.toHaveBeenCalled();
 });
 
-test('同目录并发写入各自释放保护，失败的最后一次写入可在下次清理时回收', async () => {
+test('首次复制失败后等待方重新复制，所有写入失败后清理可以回收目录', async () => {
   const { connection } = await createHistorySqlite();
   const storage = new HistoryStorage(
     new HistoryDatabase(
@@ -214,15 +230,17 @@ test('同目录并发写入各自释放保护，失败的最后一次写入可�
     fail = reject;
   });
   const writing = storage.addItemWithAttachment(item, () => delayed);
-  await expect(
-    storage.addItemWithAttachment(item, async () => {
-      throw new Error('copy failed');
-    })
-  ).rejects.toThrow('copy failed');
+  const retry = jest.fn(async () => {
+    throw new Error('copy failed');
+  });
+  const waiting = expect(storage.addItemWithAttachment(item, retry)).rejects.toThrow('copy failed');
   jest.mocked(HISTORY_BASE_DIR.list).mockReturnValue([target]);
   expect(await storage.cleanupOrphanedData()).toBe(0);
+  expect(retry).not.toHaveBeenCalled();
   fail(new Error('cancelled'));
   await expect(writing).rejects.toThrow('cancelled');
+  await waiting;
+  expect(retry).toHaveBeenCalledTimes(1);
   expect(await storage.cleanupOrphanedData()).toBe(1);
   expect(target.delete).toHaveBeenCalledTimes(1);
 });
