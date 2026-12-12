@@ -20,14 +20,14 @@ final class MultipartUploadDelegate: FileUploadDelegate, @unchecked Sendable {
       let (stream, stop) = try body.makeStream { error in
         session.delegateQueue.addOperation { [weak self, weak task] in
           guard let self, let task, self.generation == attempt else { return }
-          self.localFailure = UnexpectedException(error)
+          self.localFailure = error
           task.cancel()
         }
       }
       stopStream = stop
       completionHandler(stream)
     } catch {
-      localFailure = UnexpectedException(error)
+      localFailure = error
       completionHandler(nil)
     }
   }

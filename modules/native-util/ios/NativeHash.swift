@@ -54,14 +54,14 @@ final class HashProgressObserver {
 
 extension NativeUtilModule {
   func startFileMD5(_ file: URL) -> String {
-    startFileJob { _ in
+    startFileJob("FileMD5") { _ in
       let digest = try NativeHash.fileDigest(file, using: Insecure.MD5.self)
       return Data(digest).base64EncodedString()
     }
   }
 
   func startFileSHA256(_ file: URL) -> String {
-    startFileJob { [weak self] jobId in
+    startFileJob("FileSHA256") { [weak self] jobId in
       let digest = try NativeHash.fileDigest(file, using: SHA256.self) { bytesRead, totalBytes in
         // Expo starts observing asynchronously. A short job can finish before that notification.
         guard let self, bytesRead == totalBytes || self.hashProgress.isObserved else { return }

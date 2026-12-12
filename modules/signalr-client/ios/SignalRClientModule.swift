@@ -1,4 +1,5 @@
 import ExpoModulesCore
+import NativeUtil
 import SignalRClient
 
 public final class SignalRClientModule: Module {
@@ -7,7 +8,12 @@ public final class SignalRClientModule: Module {
 
     Class("Connection", ClipboardHubConnection.self) {
       Constructor { (url: String, username: String, password: String) in
-        try ClipboardHubConnection(url: url, username: username, password: password)
+        do {
+          return try ClipboardHubConnection(url: url, username: username, password: password)
+        } catch {
+          NativeLogger.log(.error, tag: "SignalR", message: "Invalid endpoint")
+          throw error
+        }
       }
       Function("connect") { (connection: ClipboardHubConnection) in connection.connect() }
       Function("getState") { (connection: ClipboardHubConnection) in connection.state }
@@ -17,6 +23,7 @@ public final class SignalRClientModule: Module {
 
 /// 每个 SharedObject 独占协商、Hub 和重试任务。所有状态转换在实例自己的队列上执行。
 private final class ClipboardHubConnection: SharedObject {
+  private let connectionId = UUID().uuidString
   private let endpoint: HubEndpoint
   private let queue = DispatchQueue(label: "SyncClipboard.SignalR")
   private var status = "DISCONNECTED"
@@ -46,7 +53,8 @@ private final class ClipboardHubConnection: SharedObject {
     generation += 1
     let attempt = generation
     status = "CONNECTING"
-    let timeout = DispatchWorkItem { [weak self] in self?.retryConnection(attempt) }
+    log(.debug, "Connecting attempt=\(attempt)")
+    let timeout = DispatchWorkItem { [weak self] in self?.retryConnection(attempt, reason: "timeout") }
     deadline = timeout
     queue.asyncAfter(deadline: .now() + 30, execute: timeout)
     let hub = endpoint.makeHub()
@@ -59,7 +67,7 @@ private final class ClipboardHubConnection: SharedObject {
         await hub.on("RemoteHistoryChanged") { [weak self] (event: ClipboardHubEvent) in
           self?.publish("onHistoryChanged", event.history, attempt)
         }
-        await hub.onClosed { [weak self] _ in self?.failed(attempt) }
+        await hub.onClosed { [weak self] _ in self?.failed(attempt, reason: "closed") }
         try Task.checkCancellation()
         try await hub.start()
         guard self?.connected(attempt) == true else {
@@ -67,7 +75,7 @@ private final class ClipboardHubConnection: SharedObject {
           return
         }
       } catch {
-        self?.failed(attempt)
+        self?.failed(attempt, reason: "start failed")
       }
     }
   }
@@ -79,6 +87,7 @@ private final class ClipboardHubConnection: SharedObject {
       deadline = nil
       startup = nil
       retryDelay = 2
+      log(.info, "Connected attempt=\(attempt)")
       changeState("CONNECTED")
       return true
     }
@@ -91,12 +100,13 @@ private final class ClipboardHubConnection: SharedObject {
     }
   }
 
-  private func failed(_ attempt: Int) {
-    queue.async { [weak self] in self?.retryConnection(attempt) }
+  private func failed(_ attempt: Int, reason: String) {
+    queue.async { [weak self] in self?.retryConnection(attempt, reason: reason) }
   }
 
-  private func retryConnection(_ attempt: Int) {
+  private func retryConnection(_ attempt: Int, reason: String) {
     guard generation == attempt else { return }
+    log(.warning, "Disconnected attempt=\(attempt) reason=\(reason) retryInSeconds=\(retryDelay)")
     stopAttempt()
     changeState("DISCONNECTED")
     let retry = DispatchWorkItem { [weak self] in
@@ -107,6 +117,10 @@ private final class ClipboardHubConnection: SharedObject {
     self.retry = retry
     queue.asyncAfter(deadline: .now() + .seconds(retryDelay), execute: retry)
     retryDelay = min(retryDelay * 2, 10)
+  }
+
+  private func log(_ level: NativeLogLevel, _ message: String) {
+    NativeLogger.log(level, tag: "SignalR", message: "connection=\(connectionId) \(message)")
   }
 
   private func changeState(_ value: String) {
@@ -131,6 +145,7 @@ private final class ClipboardHubConnection: SharedObject {
 
   private func close() {
     guard !released else { return }
+    log(.debug, "Released state=\(status)")
     released = true
     retry?.cancel()
     retry = nil
