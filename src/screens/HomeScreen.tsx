@@ -28,7 +28,7 @@ import { WordPickerScreen } from '@/screens/WordPickerScreen';
 import { useMessageStore } from '@/stores/messageStore';
 import { useErrorStore } from '@/stores/errorStore';
 import { QuickLoadingPage } from '@/components/QuickLoadingPage';
-import { createContentFromFile } from '@/utils/clipboard/clipboardContentUtils';
+import { SharedUploadFile } from '@/services/clipboard/sharedUploadFile';
 import {
   setRemoteClipboard,
   uploadLocalClipboard,
@@ -50,8 +50,8 @@ export function HomeScreen() {
     uri: string;
     fileName: string;
     mimeType?: string | null;
-    fileSize?: number;
   } | null>(null);
+  const [uploadPreviewUri, setUploadPreviewUri] = useState<string>();
   const [wordPickerText, setWordPickerText] = useState<string | null>(null);
   const { error, setError, clearError } = useErrorStore();
   const { message, showMessage, clearMessage } = useMessageStore();
@@ -142,7 +142,6 @@ export function HomeScreen() {
         uri: asset.uri,
         fileName: asset.name || 'file',
         mimeType: asset.mimeType,
-        fileSize: asset.size,
       });
     } catch (error) {
       console.error('[HomeScreen] Failed to pick file:', error);
@@ -169,7 +168,6 @@ export function HomeScreen() {
         uri: asset.uri,
         fileName: asset.fileName,
         mimeType: asset.mimeType,
-        fileSize: asset.fileSize,
       });
     } catch (error) {
       console.error('[HomeScreen] Failed to pick image:', error);
@@ -177,26 +175,40 @@ export function HomeScreen() {
     }
   }, [clearError, showMessage, t]);
 
+  const uploadFile = useMemo(() => {
+    if (fileUploadPayload) {
+      return new SharedUploadFile(fileUploadPayload.uri, fileUploadPayload.fileName);
+    }
+    return null;
+  }, [fileUploadPayload]);
+
+  useEffect(
+    () => () => {
+      void uploadFile?.dispose();
+    },
+    [uploadFile]
+  );
+
   const fileUploadTask = useCallback(
     async (signal: AbortSignal) => {
-      if (!fileUploadPayload) throw new Error(t('home.noFileToUpload'));
-
-      const content = await createContentFromFile(
-        fileUploadPayload.uri,
-        fileUploadPayload.fileName,
-        fileUploadPayload.mimeType,
-        fileUploadPayload.fileSize,
-        { signal }
-      );
-      await setRemoteClipboard(content, signal, (info) => {
-        setFileUploadProgress(info);
+      if (!uploadFile) {
+        throw new Error(t('home.noFileToUpload'));
+      }
+      await uploadFile.use(signal, async (content) => {
+        if (!signal.aborted) {
+          setUploadPreviewUri(content.fileUri);
+        }
+        await setRemoteClipboard(content, signal, (info) => {
+          setFileUploadProgress(info);
+        });
       });
     },
-    [fileUploadPayload, t]
+    [uploadFile, t]
   );
 
   const handleFileUploadComplete = useCallback(() => {
     setFileUploadPayload(null);
+    setUploadPreviewUri(undefined);
     setFileUploadProgress(null);
   }, []);
 
@@ -480,7 +492,9 @@ export function HomeScreen() {
             progress={fileUploadProgress}
             previewText={fileUploadPayload.fileName}
             previewImage={
-              fileUploadPayload.mimeType?.startsWith('image/') ? fileUploadPayload.uri : undefined
+              fileUploadPayload.mimeType?.startsWith('image/')
+                ? (uploadPreviewUri ?? fileUploadPayload.uri)
+                : undefined
             }
           />
         </View>

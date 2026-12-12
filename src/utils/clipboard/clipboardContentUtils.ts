@@ -36,7 +36,6 @@ export async function createContentFromFile(
   fileSize?: number,
   options?: CreateContentFromFileOptions
 ): Promise<ClipboardContent> {
-  const contentType = getSingleFileProfileType(fileName);
   const tempPath = prepareTempFilePath(fileName);
   const sourceFile = new File(sourceUri);
 
@@ -44,7 +43,18 @@ export async function createContentFromFile(
     await nativeCopyFile(sourceFile.uri, tempPath, options?.signal);
   }
 
-  const { fileHash, profileHash } = await calculateFileHashes(tempPath, fileName, options?.signal);
+  return contentFromCopiedFile(tempPath, fileName, options?.signal, fileSize);
+}
+
+/** 根据已准备好的本地文件构建单文件剪贴板内容。 */
+export async function contentFromCopiedFile(
+  tempPath: string,
+  fileName: string,
+  signal?: AbortSignal,
+  fileSize?: number
+): Promise<ClipboardContent> {
+  const contentType = getSingleFileProfileType(fileName);
+  const { fileHash, profileHash } = await calculateFileHashes(tempPath, fileName, signal);
   const resolvedSize = fileSize ?? new File(tempPath).size;
 
   return {
