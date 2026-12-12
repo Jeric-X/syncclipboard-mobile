@@ -88,7 +88,7 @@ export async function setRemoteClipboard(
       setJustUploadedHash(profileHash);
     }
     // 即使策略选中了“不使用服务器”，分享的内容也保留在本地历史。
-    await historyService.addLocalContent(content);
+    const savedItem = await historyService.addLocalContent(content);
     const server = await waitAsync(configService.getActiveServer(), sig);
     if (!server) {
       throw new Error(i18n.t('common.serverNotConfigured'));
@@ -96,11 +96,20 @@ export async function setRemoteClipboard(
     if (sig.aborted) {
       throw abortError();
     }
+    const historyUri = content.hasData ? savedItem?.fileUri : undefined;
+    const expectedSize = historyUri && content.fileUri ? new File(content.fileUri).size : undefined;
     await getClientService().setRemoteClipboard(content, notify, sig);
     if (sig.aborted) {
       throw abortError();
     }
-    clipboardSyncState.setRemoteContent(content);
+    // 上传时历史可能已被清空。此时保留远端身份，首页可重新下载附件。
+    if (historyUri) {
+      const file = new File(historyUri);
+      const complete = file.exists && (expectedSize === undefined || file.size === expectedSize);
+      clipboardSyncState.setRemoteContent({ ...content, fileUri: complete ? file.uri : undefined });
+    } else {
+      clipboardSyncState.setRemoteContent(content);
+    }
     return true;
   });
 }
@@ -162,6 +171,19 @@ export async function downloadRemoteClipboard(
   }
 }
 
+/** 文件和图片的协议大小是字节数。已知大小不符时需要重新下载。 */
+function canReuseCachedFile(file: File, content: ClipboardContent): boolean {
+  if (!file.exists) {
+    return false;
+  }
+  const sizeIsBytes = content.type === 'Image' || content.type === 'File';
+  if (!sizeIsBytes || content.fileSize === undefined) {
+    return true;
+  }
+  const size = file.size;
+  return size == null || size === content.fileSize;
+}
+
 async function downloadCurrentContent(
   content?: ClipboardContent | null,
   onProgress?: (info: ProgressDetail) => void,
@@ -186,7 +208,7 @@ async function downloadCurrentContent(
             );
             if (cachedItem?.fileUri) {
               const cachedFile = new File(cachedItem.fileUri);
-              if (cachedFile.exists) {
+              if (canReuseCachedFile(cachedFile, actualContent)) {
                 const result = { ...actualContent, fileUri: cachedItem.fileUri };
                 return result;
               }
