@@ -31,13 +31,12 @@ jest.mock('@/services/history/HistoryTransferQueue', () => ({
 jest.mock('@/storage/ConfigStorage', () => ({
   configStorage: {
     getConfig: () => mockGetConfig(),
-    getActiveServer: async () => (await mockGetConfig()).servers[0],
-    setActiveServerById: jest.fn(),
+    updateConfig: jest.fn(),
     updateModule: jest.fn(async (_module, updates) => {
       mockEnabled = updates.enableHistorySync ?? mockEnabled;
     }),
-    importConfig: jest.fn(async (json) => {
-      mockEnabled = JSON.parse(json).enableHistorySync;
+    replaceConfig: jest.fn(async (saved) => {
+      mockEnabled = saved.enableHistorySync;
     }),
   },
 }));
@@ -96,7 +95,7 @@ let database: HistoryDatabase;
 let storage: HistoryStorage;
 let service: HistorySyncService;
 const config = () => ({
-  servers: [active],
+  servers: [active, ...[a, b].filter((server) => server.id !== active.id)],
   activeServerIndex: 0,
   enableHistorySync: mockEnabled,
   maxHistoryItems: 0,
@@ -189,7 +188,7 @@ test('写入失败时保留旧客户端的历史整理，提交切服后才取�
   const reorganize = new AbortController();
   service.setReorganizeAbortController(reorganize);
   const original = await getAPIClient();
-  jest.mocked(configStorage.setActiveServerById).mockRejectedValueOnce(new Error('write failed'));
+  jest.mocked(configStorage.updateConfig).mockRejectedValueOnce(new Error('write failed'));
   await expect(configService.setActiveServerById('b')).rejects.toThrow('write failed');
   expect(await getAPIClient()).toBe(original);
   expect(reorganize.signal.aborted).toBe(false);
@@ -208,7 +207,7 @@ test.each(['webdav', 's3'] as const)(
     const waiting = deferred<typeof item>();
     const readRecord = jest.spyOn(storage, 'getSyncSnapshot').mockReturnValueOnce(waiting.promise);
     const running = callback([item], 'update');
-    active = { ...s3Options, type, url: 'https://storage.test' };
+    active = { ...s3Options, id: 'storage', type, url: 'https://storage.test' };
     await configService.setActiveServerById('storage');
     await service.ensureInitialized();
     waiting.resolve(item);
@@ -332,7 +331,7 @@ test.each(['webdav', 's3'] as const)(
   async (type) => {
     const item = await storage.addItem({ ...pendingItem(), type: 'Image', hasData: true });
     const oldCallback = changeCallback();
-    active = { ...s3Options, type, url: 'https://storage.test' };
+    active = { ...s3Options, id: 'storage', type, url: 'https://storage.test' };
     await configService.setActiveServerById('storage');
     await service.ensureInitialized();
     const listeners = new Set(
@@ -585,12 +584,12 @@ test('only committed history changes reach the module listener and the running s
   const unsubscribe = configService.subscribeModule('history', notify);
   try {
     await configService.updateModule('appearance', { theme: 'dark' });
-    jest.mocked(configStorage.importConfig).mockRejectedValueOnce(new Error('disk full'));
-    await expect(configService.importConfig('{}')).rejects.toThrow('disk full');
+    jest.mocked(configStorage.replaceConfig).mockRejectedValueOnce(new Error('disk full'));
+    await expect(configService.importConfig(JSON.stringify(config()))).rejects.toThrow('disk full');
     expect(notify).not.toHaveBeenCalled();
     expect(service.isInitialized()).toBe(true);
 
-    await configService.importConfig(JSON.stringify({ enableHistorySync: false }));
+    await configService.importConfig(JSON.stringify({ ...config(), enableHistorySync: false }));
     expect(service.isInitialized()).toBe(false);
     expect(notify).toHaveBeenCalledTimes(1);
     const [history] = notify.mock.calls[0];
@@ -599,7 +598,7 @@ test('only committed history changes reach the module listener and the running s
 
     const rebound = deferred<void>();
     mockSetHistoryAPI.mockImplementationOnce(() => rebound.resolve());
-    await configService.importConfig(JSON.stringify({ enableHistorySync: true }));
+    await configService.importConfig(JSON.stringify({ ...config(), enableHistorySync: true }));
     await rebound.promise;
     expect(service.isInitialized()).toBe(true);
   } finally {

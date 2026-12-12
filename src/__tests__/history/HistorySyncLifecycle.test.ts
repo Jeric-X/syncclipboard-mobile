@@ -546,7 +546,9 @@ test('配置存储的普通写入不推导待全量标记，服务切服只写�
   await configStorage.updateConfig({ activeServerIndex: 1 });
   expect((await configStorage.getConfig()).needsHistoryFullSync).toBe(false);
   save.mockClear();
+  const update = jest.spyOn(configStorage, 'updateConfig');
   await configService.setActiveServer(0);
+  expect(update).toHaveBeenCalledWith({ activeServerIndex: 0, needsHistoryFullSync: true });
   expect(save).toHaveBeenCalledTimes(1);
   const stored = JSON.parse(save.mock.calls[0][1]);
   expect(stored).toMatchObject({ activeServerIndex: 0, needsHistoryFullSync: true });
