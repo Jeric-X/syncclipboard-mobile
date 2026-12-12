@@ -65,6 +65,13 @@ class RemoteClipboardMonitor {
 
   removeBackgroundRunningChecker(fn: () => boolean): void {
     this._bgRunningCheckers.delete(fn);
+    // 通知栏在后台撤销同步订阅时，不会再有一次 AppState 变化。
+    const hasTransport = this.connecting || this.signalRClient || this.isPolling();
+    if (AppState.currentState === 'background' && hasTransport) {
+      void this.handleBackground().catch((error) => {
+        console.error('[RemoteClipboardMonitor] Failed to apply background policy:', error);
+      });
+    }
   }
 
   private _isBgRunningEnabled(): boolean {

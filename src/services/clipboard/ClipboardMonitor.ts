@@ -72,6 +72,10 @@ export class ClipboardMonitor {
     this._bgRunningCheckers.delete(fn);
   }
 
+  private isPausedInBackground(): boolean {
+    return AppState.currentState === 'background' && !this._isBgRunningEnabled();
+  }
+
   /**
    * 开始剪贴板监控。
    */
@@ -93,6 +97,9 @@ export class ClipboardMonitor {
    * 启动或恢复剪贴板监控传输层，不检查当前是否已处于监控状态。
    */
   async startMonitoring(): Promise<void> {
+    if (this.isPausedInBackground()) {
+      return;
+    }
     const generation = ++this.monitoringGeneration;
     // 事件监听在非 Android 平台会直接返回 false，统一回退至轮询。
     const eventListening = await measureStartup('local.installListener', () =>
@@ -267,6 +274,10 @@ export class ClipboardMonitor {
   /** 配置或 Shizuku 授权变化后，切换事件模式与轮询兜底。 */
   async refreshListeningMode(): Promise<void> {
     if (!this.isMonitoring || Platform.OS !== 'android') return;
+    if (this.isPausedInBackground()) {
+      await this.stopMonitoring();
+      return;
+    }
 
     const generation = this.monitoringGeneration;
     const shouldUseEvents = await isShizukuClipboardRequested();

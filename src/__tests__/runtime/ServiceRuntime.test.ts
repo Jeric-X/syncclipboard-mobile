@@ -33,8 +33,9 @@ import {
   startServiceRuntime,
   requestServiceRuntime,
   stopServiceRuntimeIfIdle,
-  stopServiceRuntime,
+  applyStopPolicy,
 } from '@/services/ServiceRuntime';
+import type { AppConfig } from '@/types/storage';
 import { configService } from '@/services/ConfigService';
 import { backgroundRuntimeState } from '@/services/BackgroundRuntimeState';
 import { longRunningTaskManager } from '@/longRunningTask/LongRunningTaskManager';
@@ -107,7 +108,7 @@ describe('service runtime bootstrap', () => {
     expect((configService.updateModule as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
       (longRunningTaskManager.startAll as jest.Mock).mock.invocationCallOrder[0]
     );
-    expect(stopReason).toBe('stop');
+    expect(stopReason).toBeNull();
   });
 
   it('does not let a Headless task clear temporary pause even while an Activity is active', async () => {
@@ -424,94 +425,62 @@ describe('service runtime bootstrap', () => {
   });
 });
 
-describe('Headless controlled shutdown', () => {
+describe('Android 通知栏停止策略', () => {
+  let reason: string | null;
   beforeEach(() => {
     jest.clearAllMocks();
-    AppState.currentState = 'active';
-    (ForegroundService.getSessionId as jest.Mock).mockReturnValue('control-1');
-    (ForegroundService.getStopReason as jest.Mock).mockReturnValue(null);
-    (configService.updateModule as jest.Mock).mockResolvedValue({ enableBackgroundTasks: false });
-    (longRunningTaskManager.stopAll as jest.Mock).mockResolvedValue(undefined);
-    (ForegroundService.finishHeadlessRuntime as jest.Mock).mockResolvedValue(undefined);
-  });
-
-  it('lets Headless persist stop, clean tasks, then finish its own session even with UI active', async () => {
-    await stopServiceRuntime('control-1', 'stop');
-    expect(backgroundRuntimeState.setTempDisabled).toHaveBeenCalledWith(true);
-    expect(configService.updateModule).toHaveBeenCalledWith('background', {
-      enableBackgroundTasks: false,
+    AppState.currentState = 'background';
+    reason = null;
+    jest.mocked(ForegroundService.getSessionId).mockReturnValue('control-1');
+    jest.mocked(ForegroundService.getStopReason).mockImplementation(() => reason);
+    jest.mocked(ForegroundService.clearStopReason).mockImplementation(() => {
+      reason = null;
     });
-    expect(longRunningTaskManager.stopAll).toHaveBeenCalledTimes(1);
-    expect(ForegroundService.finishHeadlessRuntime).toHaveBeenCalledWith('control-1');
-    expect((longRunningTaskManager.stopAll as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
-      (ForegroundService.finishHeadlessRuntime as jest.Mock).mock.invocationCallOrder[0]
-    );
-    expect(ForegroundService.clearStopReason).not.toHaveBeenCalled();
+    jest
+      .mocked(configService.updateModule)
+      .mockResolvedValue({ enableBackgroundTasks: false } as AppConfig);
+    headlessRuntimeInitialization.end('control-1');
+    jest.mocked(ForegroundService.startHeadlessRuntime).mockResolvedValue('control-1');
   });
 
-  it('temporary stop leaves background preference unchanged and deduplicates cleanup', async () => {
-    const first = stopServiceRuntime('control-1', 'temporary');
-    const second = stopServiceRuntime('control-1', 'temporary');
-    expect(first).toBe(second);
-    await first;
-    expect(configService.updateModule).not.toHaveBeenCalled();
-    expect(longRunningTaskManager.stopAll).toHaveBeenCalledTimes(1);
-  });
+  it.each(['temporary', 'stop'])(
+    '从历史页退后台并点 %s 后，回前台复用已就绪的服务',
+    async (command) => {
+      await headlessRuntimeInitialization.initialize('control-1', startServiceRuntime);
+      reason = command;
+      await applyStopPolicy();
+      expect(longRunningTaskManager.stopAll).not.toHaveBeenCalled();
+      expect(ForegroundService.finishHeadlessRuntime).not.toHaveBeenCalled();
+      if (command === 'temporary') {
+        expect(configService.updateModule).not.toHaveBeenCalled();
+        expect(reason).toBe('temporary');
+        expect(backgroundRuntimeState.setTempDisabled).toHaveBeenLastCalledWith(true);
+      } else {
+        expect(configService.updateModule).toHaveBeenCalledWith('background', {
+          enableBackgroundTasks: false,
+        });
+        expect(reason).toBeNull();
+      }
+      AppState.currentState = 'active';
+      await requestServiceRuntime(true);
+      expect(reason).toBeNull();
+      expect(backgroundRuntimeState.setTempDisabled).toHaveBeenLastCalledWith(false);
+      expect(longRunningTaskManager.startAll).toHaveBeenCalledTimes(1);
+    }
+  );
 
-  it('does not let an old Headless command stop its replacement', async () => {
-    await stopServiceRuntime('old-control', 'stop');
-    expect(backgroundRuntimeState.setTempDisabled).not.toHaveBeenCalled();
-    expect(longRunningTaskManager.stopAll).not.toHaveBeenCalled();
+  it('永久停止保存失败时保留暂停和待处理命令，回前台重试', async () => {
+    await headlessRuntimeInitialization.initialize('control-1', startServiceRuntime);
+    reason = 'stop';
+    jest.mocked(configService.updateModule).mockRejectedValueOnce(new Error('disk failed'));
+    await expect(applyStopPolicy()).rejects.toThrow('disk failed');
+    expect(reason).toBe('stop');
+    expect(backgroundRuntimeState.setTempDisabled).toHaveBeenLastCalledWith(true);
     expect(ForegroundService.finishHeadlessRuntime).not.toHaveBeenCalled();
-  });
-
-  it('cleans tasks and ends the session even when saving the preference fails', async () => {
-    (configService.updateModule as jest.Mock).mockRejectedValueOnce(new Error('disk failed'));
-    await expect(stopServiceRuntime('control-1', 'stop')).rejects.toThrow('disk failed');
-    expect(longRunningTaskManager.stopAll).toHaveBeenCalledTimes(1);
-    expect(ForegroundService.finishHeadlessRuntime).toHaveBeenCalledWith('control-1');
-  });
-
-  it('does not lose a permanent stop arriving while temporary cleanup is running', async () => {
-    (longRunningTaskManager.stopAll as jest.Mock).mockImplementationOnce(async () => {
-      (ForegroundService.getStopReason as jest.Mock).mockReturnValue('stop');
-    });
-    await stopServiceRuntime('control-1', 'temporary');
-    expect(configService.updateModule).toHaveBeenCalledWith('background', {
-      enableBackgroundTasks: false,
-    });
-  });
-
-  it('waits for controlled shutdown before an explicit foreground request can resume', async () => {
-    let release!: () => void;
-    (longRunningTaskManager.stopAll as jest.Mock).mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          release = resolve;
-        })
-    );
-    (ForegroundService.getStopReason as jest.Mock).mockReturnValue('temporary');
-    (ForegroundService.clearStopReason as jest.Mock).mockImplementation(() => {
-      (ForegroundService.getStopReason as jest.Mock).mockReturnValue(null);
-    });
-    (ForegroundService.startHeadlessRuntime as jest.Mock).mockImplementation(async () => {
-      (ForegroundService.getSessionId as jest.Mock).mockReturnValue('control-next');
-      await headlessRuntimeInitialization.initialize('control-next', async () => {});
-      return 'control-next';
-    });
-    const stopped = stopServiceRuntime('control-1', 'temporary');
-    const resumed = requestServiceRuntime(true);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(ForegroundService.clearStopReason).not.toHaveBeenCalled();
-    expect(ForegroundService.startHeadlessRuntime).not.toHaveBeenCalled();
-    release();
-    await Promise.all([stopped, resumed]);
-    expect(ForegroundService.startHeadlessRuntime).toHaveBeenCalledTimes(1);
-    expect(
-      (ForegroundService.finishHeadlessRuntime as jest.Mock).mock.invocationCallOrder[0]
-    ).toBeLessThan(
-      (ForegroundService.startHeadlessRuntime as jest.Mock).mock.invocationCallOrder[0]
-    );
-    headlessRuntimeInitialization.end('control-next');
+    expect(configService.updateModule).toHaveBeenCalledTimes(1);
+    AppState.currentState = 'active';
+    await requestServiceRuntime(true);
+    expect(configService.updateModule).toHaveBeenCalledTimes(2);
+    expect(reason).toBeNull();
   });
 });
