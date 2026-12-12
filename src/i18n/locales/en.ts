@@ -664,12 +664,6 @@ const en: DeepString<typeof zh> = {
     emptyText: 'Shared text content is empty',
   },
 
-  processText: {
-    uploadingText: 'Uploading text…',
-    uploadSuccess: 'Upload successful',
-    uploadFailed: 'Upload failed',
-  },
-
   syncStatus: {
     notConnected: 'Server not connected',
     syncing: 'Syncing...',

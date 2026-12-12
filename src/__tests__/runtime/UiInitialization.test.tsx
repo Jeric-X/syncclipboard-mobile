@@ -11,7 +11,6 @@ import { readIosShareData } from '@/utils/iosSharing';
 import QuickActionApp from '@/QuickActionApp';
 import { AppNavigator } from '@/navigation/AppNavigator';
 import { DirectShareReceiveScreen } from '@/screens/DirectShareReceiveScreen';
-import { ProcessTextScreen } from '@/screens/ProcessTextScreen';
 import ServiceRestartApp from '@/ServiceRestartApp';
 import { QuickTileLoadingScreen } from '@/screens/QuickTileLoadingScreen';
 import { startServiceRuntime, requestServiceRuntime } from '@/services/ServiceRuntime';
@@ -28,7 +27,6 @@ jest.mock('@/i18n', () => ({ t: (key: string) => key }));
 jest.mock('@/navigation/AppNavigator', () => ({ AppNavigator: 'AppNavigator' }));
 jest.mock('@/screens/QuickTileLoadingScreen', () => ({ QuickTileLoadingScreen: 'QuickTile' }));
 jest.mock('@/utils/iosSharing', () => ({ readIosShareData: jest.fn() }));
-jest.mock('@/screens/ProcessTextScreen', () => ({ ProcessTextScreen: 'ProcessText' }));
 jest.mock('@/screens/DirectShareReceiveScreen', () => ({
   DirectShareReceiveScreen: 'DirectShare',
 }));
@@ -101,7 +99,7 @@ it.each([
     <QuickActionApp shareMode shareData={{ type: 'text', text: 'shared' }} />,
     DirectShareReceiveScreen,
   ],
-  ['文本处理', <QuickActionApp text="selected" />, ProcessTextScreen],
+  ['文本处理', <QuickActionApp text="selected" />, DirectShareReceiveScreen],
 ] as const)('%s 等待运行时完成启动后才挂载业务页面', async (_name, element, page) => {
   let finish!: () => void;
   const pending = new Promise<void>((resolve) => {
@@ -371,9 +369,10 @@ it('主页恢复期间独立快捷操作维持相同的界面和操作实例', a
   await act(async () => {
     root = TestRenderer.create(<QuickActionApp text="selection" />);
   });
-  const operation = root.root.findByType(ProcessTextScreen);
+  const operation = root.root.findByType(DirectShareReceiveScreen);
+  expect(operation.props.shareData).toEqual({ type: 'text', text: 'selection' });
   const quickView = root.toJSON();
   await act(async () => mockRecovery.setState(Promise.resolve(), true));
   expect(root.toJSON()).toEqual(quickView);
-  expect(root.root.findByType(ProcessTextScreen)).toBe(operation);
+  expect(root.root.findByType(DirectShareReceiveScreen)).toBe(operation);
 });
