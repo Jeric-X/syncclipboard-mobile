@@ -1,4 +1,5 @@
 import { SyncClipboardClient } from '@/api/clients/SyncClipboardClient';
+import { WebDAVClient } from '@/api/clients/WebDAVClient';
 import type { ISyncClipboardAPI } from '@/api/clients/APIClient';
 import { abortError } from '@/utils/async';
 import type { ClipboardContent } from '@/types/clipboard';
@@ -62,7 +63,8 @@ export class ClientService {
     if (signal?.aborted) {
       throw abortError();
     }
-    if (!content.hasData) {
+    // WebDAV 还需根据转换后的 profile 判断附件是否必需。
+    if (!content.hasData && !(apiClient instanceof WebDAVClient)) {
       return this.publishProfile(apiClient, content, signal);
     }
 
