@@ -7,11 +7,9 @@
 import type { HistoryItem, ClipboardContent } from '@/types/clipboard';
 import type { HistoryFilter, HistorySort } from '@/types/storage';
 import type { HistoryChangeCallback } from '@/storage/HistoryStorage';
-import { File } from 'expo-file-system';
-import { prepareTempFilePath } from '@/utils/fileStorage';
-import { randomUUID } from 'expo-crypto';
 import { HistorySyncStatus } from '@/types/clipboard';
 import { clipboardContentToItem } from '@/utils/clipboard/convert';
+import { prepareHistoryFileUri } from '@/utils/fileStorage';
 import { nativeCopyFile } from 'native-util';
 import { historyStorage } from '@/storage';
 import { getProfileId } from '@/utils/clipboard/profileId';
@@ -80,21 +78,18 @@ export class HistoryService {
         '[HistoryService] addLocalContent: fileName and profileHash are required when hasData is true'
       );
     }
-    let staged: File | undefined;
-    try {
-      return await historyStorage.addItemWithAttachment(item, async () => {
-        if (!content.fileUri) {
-          throw new Error('[HistoryService] A source file is required for a new attachment');
-        }
-        staged = new File(prepareTempFilePath(randomUUID()));
-        await nativeCopyFile(content.fileUri, staged.uri);
-        return staged.uri;
-      });
-    } finally {
-      if (staged?.exists) {
-        staged.delete();
+    return historyStorage.addItemWithAttachment(item, async () => {
+      if (!content.fileUri) {
+        throw new Error(
+          '[HistoryService] addLocalContent: fileUri is required when hasData is true and file does not exist in history'
+        );
       }
-    }
+      const destUri = await prepareHistoryFileUri(content.type, profileHash, fileName);
+      if (content.fileUri !== destUri) {
+        await nativeCopyFile(content.fileUri, destUri);
+      }
+      return destUri;
+    });
   }
 
   addItems(items: HistoryItem[]): Promise<void> {

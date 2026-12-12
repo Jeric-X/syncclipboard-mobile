@@ -56,22 +56,18 @@ async function handleDownloadTask(task: TransferTask): Promise<void> {
       });
     }
   } else if (task.status === 'completed') {
-    clipboardSyncState.clearDownloadState();
     if (!currentRemote.fileName || !currentRemote.hasData) {
+      clipboardSyncState.clearDownloadState();
       return;
     }
     try {
       const item = await historyStorage.getItem(currentRemote.profileHash);
-      const latest = clipboardSyncState.getState().remoteContent;
-      if (latest?.type !== currentRemote.type || latest.profileHash !== currentRemote.profileHash) {
-        return;
-      }
       const fileUri = recordedAttachmentUri(item, currentRemote.type);
-      if (fileUri && fileUri !== latest.fileUri) {
+      if (fileUri && fileUri !== currentRemote.fileUri) {
         clipboardSyncState.updateRemoteContentFileUri(fileUri);
       }
-    } catch (error) {
-      console.warn('[HistoryTransferQueue] Failed to read completed attachment:', error);
+    } finally {
+      clipboardSyncState.clearDownloadState();
     }
   } else {
     clipboardSyncState.clearDownloadState();

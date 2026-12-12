@@ -1,6 +1,5 @@
 import { posix } from 'node:path';
 import { Directory, File, Paths } from 'expo-file-system';
-import { moveAsync } from 'expo-file-system/legacy';
 import { nativeCopyFile } from 'native-util';
 import { downloadForStorage } from '@/services/client/StorageClient';
 import { getAPIClient } from '@/services/ClientFactory';
@@ -9,10 +8,9 @@ import { HistoryDatabase } from '@/storage/HistoryDatabase';
 import { HistoryStorage, historyStorage } from '@/storage/HistoryStorage';
 import { historyService } from '@/services/history/HistoryService';
 import { createHistoryItem } from '@/types/clipboard';
-import { HISTORY_BASE_DIR, prepareTempFilePath } from '@/utils/fileStorage';
+import { HISTORY_BASE_DIR, prepareHistoryFileUri } from '@/utils/fileStorage';
 import { createHistorySqlite } from '../../../test/helpers/historySqlite';
 
-jest.mock('expo-crypto', () => ({ randomUUID: jest.requireActual('node:crypto').randomUUID }));
 jest.mock('@/services/ClientFactory', () => ({ getAPIClient: jest.fn() }));
 jest.mock('@/services/history/HistoryTransferQueue', () => ({}));
 jest.mock('@/storage', () => jest.requireActual('@/storage/HistoryStorage'));
@@ -25,7 +23,8 @@ jest.mock('@/utils/fileStorage', () => ({
   },
   initFileStorage: jest.fn(),
   deleteHistoryFileDir: jest.fn().mockResolvedValue(undefined),
-  prepareTempFilePath: jest.fn(),
+  prepareTempFilePath: (name: string) => 'file:///cache/' + name,
+  prepareHistoryFileUri: jest.fn(),
   getHistoryFileDir: (type: string, hash: string) => ({
     exists: true,
     uri: `file:///data/user/0/My%20App/files/clipboards/history/${type}-${hash}/`,
@@ -44,20 +43,16 @@ function directory(name: string) {
 }
 
 function mockAttachmentFiles(bytes: Map<string, string>) {
+  jest
+    .mocked(prepareHistoryFileUri)
+    .mockImplementation(
+      async (type, hash, name) => HISTORY_BASE_DIR.uri + type + '-' + hash + '/' + name
+    );
   function uriOf(...parts: (string | Directory | File)[]) {
     return parts
       .map((part) => (typeof part === 'string' ? part : part.uri).replace(/\/$/, ''))
       .join('/');
   }
-  Object.assign(Paths, {
-    join: uriOf,
-    info: (uri: string) => ({ exists: bytes.has(uri) }),
-  });
-  jest.mocked(prepareTempFilePath).mockImplementation((name) => 'file:///cache/' + name);
-  jest.mocked(moveAsync).mockImplementation(async ({ from, to }) => {
-    bytes.set(to, bytes.get(from)!);
-    bytes.delete(from);
-  });
   jest.mocked(File).mockImplementation((base, ...parts) => {
     const uri = uriOf(base, ...parts);
     return {
@@ -65,34 +60,24 @@ function mockAttachmentFiles(bytes: Map<string, string>) {
       get exists() {
         return bytes.has(uri);
       },
+      move(target: File) {
+        if (bytes.has(target.uri)) {
+          throw new Error('Target already exists');
+        }
+        bytes.set(target.uri, bytes.get(uri)!);
+        bytes.delete(uri);
+      },
       delete() {
         bytes.delete(uri);
       },
     } as File;
   });
-  jest.mocked(Directory).mockImplementation((base, ...parts) => {
-    const uri = uriOf(base, ...parts);
-    return {
-      uri,
-      exists: true,
-      create: jest.fn(),
-      delete() {
-        for (const path of bytes.keys()) {
-          if (path.startsWith(uri + '/')) {
-            bytes.delete(path);
-          }
-        }
-      },
-    } as unknown as Directory;
-  });
 }
 
 const defaultFile = jest.mocked(File).getMockImplementation()!;
-const defaultDirectory = jest.mocked(Directory).getMockImplementation()!;
 afterEach(() => {
   jest.restoreAllMocks();
   jest.mocked(File).mockReset().mockImplementation(defaultFile);
-  jest.mocked(Directory).mockReset().mockImplementation(defaultDirectory);
 });
 
 test('重启时回收已移除记录的附件，保留已引用、未识别的目录和普通文件', async () => {
@@ -368,134 +353,66 @@ test('软删除后迟到的下载不写回路径，重启时回收残留目录',
   }
 });
 
-test.each(['local', 'download', 'shared'] as const)(
-  '附件入库仅复用当前记录登记的文件：%s',
-  async (entry) => {
-    const { raw, connection } = await createHistorySqlite();
-    const storage = new HistoryStorage(
-      new HistoryDatabase(
-        async () => connection,
-        async () => []
-      )
-    );
-    jest.mocked(HISTORY_BASE_DIR.list).mockReturnValue([]);
-    jest
-      .spyOn(historyStorage, 'addItemWithAttachment')
-      .mockImplementation(storage.addItemWithAttachment.bind(storage));
-    jest.spyOn(historyService, 'getItem').mockImplementation(storage.getItem.bind(storage));
-    jest.spyOn(historyService, 'addItem').mockImplementation(storage.addItem.bind(storage));
-    const hash = 'a'.repeat(64);
-    const content = {
-      type: 'File' as const,
-      text: '',
-      profileHash: hash,
-      fileName: 'data.pdf',
-      hasData: true,
-    };
-    const targetUri = HISTORY_BASE_DIR.uri + 'File-' + hash + '/data.pdf';
-    const sourceUri = 'file:///cache/picked.pdf';
-    const bytes = new Map([
-      [targetUri, 'part'],
-      [sourceUri, 'complete file'],
-    ]);
-    mockAttachmentFiles(bytes);
-    const copy = jest.mocked(nativeCopyFile).mockImplementation(async (src, dest) => {
-      bytes.set(dest, bytes.get(src)!);
-    });
-    const downloadFile = jest.fn(async () => sourceUri);
-    jest
-      .mocked(getAPIClient)
-      .mockResolvedValue({ downloadFile } as unknown as Awaited<ReturnType<typeof getAPIClient>>);
-    try {
-      if (entry === 'shared') {
-        await storage.addItems([
-          createHistoryItem({
-            type: 'File',
-            text: '',
-            timestamp: 1,
-            hasData: true,
-            profileHash: 'b'.repeat(64),
-            fileUri: targetUri,
-          }),
-        ]);
-      }
-      if (entry === 'local') {
-        copy.mockImplementationOnce(async (_, dest) => {
-          bytes.set(dest, 'partial copy');
-          throw new Error('copy interrupted');
-        });
-        await expect(
-          historyService.addLocalContent({ ...content, fileUri: sourceUri })
-        ).rejects.toThrow('copy interrupted');
-        expect(await storage.getItem(hash)).toBeNull();
-        expect(bytes.size).toBe(2);
-      }
-      const stored =
-        entry === 'local'
-          ? await historyService.addLocalContent({ ...content, fileUri: sourceUri })
-          : await downloadForStorage(content);
-      expect(bytes.get(stored.fileUri!)).toBe('complete file');
-      expect(bytes.get(targetUri)).toBe('part');
-      expect(stored.fileUri).not.toBe(targetUri);
-      expect((await storage.getItem(hash))?.fileUri).toBe(stored.fileUri);
-      const copies = copy.mock.calls.length;
-      const moves = jest.mocked(moveAsync).mock.calls.length;
-      const reused = await historyService.addLocalContent(content);
-      expect(reused.fileUri).toBe(stored.fileUri);
-      expect(copy).toHaveBeenCalledTimes(copies);
-      expect(moveAsync).toHaveBeenCalledTimes(moves);
-    } finally {
-      raw.close();
-    }
-  }
-);
-
-test.each([false, true])(
-  '移动期间取消后完成入库，数据库写入失败时恢复源文件：%s',
-  async (failSave) => {
-    const { raw, connection } = await createHistorySqlite();
-    const reopen = () =>
-      new HistoryStorage(
-        new HistoryDatabase(
-          async () => connection,
-          async () => []
-        )
-      );
-    const storage = reopen();
-    const controller = new AbortController();
-    const source = 'file:///cache/download';
-    const bytes = new Map([[source, 'complete']]);
-    mockAttachmentFiles(bytes);
-    jest.mocked(HISTORY_BASE_DIR.list).mockReturnValue([]);
-    const item = createHistoryItem({
-      type: 'File',
-      text: 'test',
-      timestamp: 1,
-      hasData: true,
-      profileHash: 'abc',
-      dataName: 'file',
-      fileUri: source,
-    });
-    try {
-      await storage.addItem({ ...item, profileHash: 'other', fileUri: undefined });
-      jest.mocked(moveAsync).mockImplementationOnce(async ({ from, to }) => {
-        controller.abort();
-        bytes.set(to, bytes.get(from)!);
-        bytes.delete(from);
+test.each(['local', 'download'] as const)('附件入库仅复用当前记录登记的文件：%s', async (entry) => {
+  const { raw, connection } = await createHistorySqlite();
+  const storage = new HistoryStorage(
+    new HistoryDatabase(
+      async () => connection,
+      async () => []
+    )
+  );
+  jest.mocked(HISTORY_BASE_DIR.list).mockReturnValue([]);
+  jest
+    .spyOn(historyStorage, 'addItemWithAttachment')
+    .mockImplementation(storage.addItemWithAttachment.bind(storage));
+  jest.spyOn(historyService, 'getItem').mockImplementation(storage.getItem.bind(storage));
+  jest.spyOn(historyService, 'addItem').mockImplementation(storage.addItem.bind(storage));
+  const hash = 'a'.repeat(64);
+  const content = {
+    type: 'File' as const,
+    text: '',
+    profileHash: hash,
+    fileName: 'data.pdf',
+    hasData: true,
+  };
+  const targetUri = HISTORY_BASE_DIR.uri + 'File-' + hash + '/data.pdf';
+  const sourceUri = 'file:///cache/picked.pdf';
+  const bytes = new Map([
+    [targetUri, 'part'],
+    [sourceUri, 'complete file'],
+  ]);
+  mockAttachmentFiles(bytes);
+  const copy = jest.mocked(nativeCopyFile).mockImplementation(async (src, dest) => {
+    bytes.set(dest, bytes.get(src)!);
+  });
+  const downloadFile = jest.fn(async () => sourceUri);
+  jest
+    .mocked(getAPIClient)
+    .mockResolvedValue({ downloadFile } as unknown as Awaited<ReturnType<typeof getAPIClient>>);
+  try {
+    if (entry === 'local') {
+      copy.mockImplementationOnce(async (_, dest) => {
+        bytes.set(dest, 'partial copy');
+        throw new Error('copy interrupted');
       });
-      if (failSave) {
-        await connection.execAsync('PRAGMA query_only = ON');
-        await expect(storage.addItem(item, controller.signal)).rejects.toThrow(/readonly/i);
-        expect(bytes).toEqual(new Map([[source, 'complete']]));
-        expect(await storage.getItem(item.profileHash)).toBeNull();
-        return;
-      }
-      const saved = await storage.addItem(item, controller.signal);
-      const stored = await reopen().getItem(item.profileHash);
-      expect(stored?.fileUri).toBe(saved.fileUri);
-      expect(bytes.get(stored!.fileUri!)).toBe('complete');
-    } finally {
-      raw.close();
+      await expect(
+        historyService.addLocalContent({ ...content, fileUri: sourceUri })
+      ).rejects.toThrow('copy interrupted');
+      expect(await storage.getItem(hash)).toBeNull();
+      expect(bytes.size).toBe(2);
     }
+    const stored =
+      entry === 'local'
+        ? await historyService.addLocalContent({ ...content, fileUri: sourceUri })
+        : await downloadForStorage(content);
+    expect(bytes.get(stored.fileUri!)).toBe('complete file');
+    expect(stored.fileUri).toBe(targetUri);
+    expect((await storage.getItem(hash))?.fileUri).toBe(stored.fileUri);
+    const copies = copy.mock.calls.length;
+    const reused = await historyService.addLocalContent(content);
+    expect(reused.fileUri).toBe(stored.fileUri);
+    expect(copy).toHaveBeenCalledTimes(copies);
+  } finally {
+    raw.close();
   }
-);
+});

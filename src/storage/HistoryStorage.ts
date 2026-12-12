@@ -4,7 +4,7 @@
  */
 
 import { nativeSleep } from 'native-timer';
-import { nativeCopyFile } from 'native-util';
+import { getExistingFile } from '@/utils/getExistingFile';
 import { abortError, AsyncSemaphore } from '../utils/async';
 import { HistoryItem, HistorySyncStatus, isLocalFileReady } from '../types/clipboard';
 import { HistoryFilter, HistorySort } from '../types/storage';
@@ -15,12 +15,10 @@ import {
   HISTORY_BASE_DIR,
 } from '../utils/fileStorage';
 import { getProfileId } from '../utils/clipboard/profileId';
-import { randomUUID } from 'expo-crypto';
-import { moveAsync } from 'expo-file-system/legacy';
 import { historyCleanupRoot, referencedAttachmentDirectory } from './historyAttachmentPath';
 import { configStorage } from './ConfigStorage';
 import { HistoryDatabase } from './HistoryDatabase';
-import { File, Directory, Paths } from 'expo-file-system';
+import { File, Directory } from 'expo-file-system';
 
 /**
  * 历史记录变更事件类型
@@ -38,12 +36,6 @@ type RemoteHistoryItem = Omit<HistoryItem, RemoteFlags> & Partial<Pick<HistoryIt
 const HISTORY_BATCH_SIZE = 128;
 const DIRECTORY_DELETE_BATCH_SIZE = 16;
 
-function isPathComponent(value: string): boolean {
-  return (
-    !!value && value !== '.' && value !== '..' && !value.includes('/') && !value.includes('\0')
-  );
-}
-
 /** 只复用同类型历史记录中已登记且仍存在的附件。 */
 export function recordedAttachmentUri(
   existing: HistoryItem | undefined | null,
@@ -52,13 +44,7 @@ export function recordedAttachmentUri(
   if (existing?.type !== type || !existing.fileUri) {
     return undefined;
   }
-  try {
-    const uri = existing.fileUri;
-    const file = uri.startsWith('/') ? new File('file:///', uri) : new File(uri);
-    return file.exists ? file.uri : undefined;
-  } catch {
-    return undefined;
-  }
+  return getExistingFile(existing.fileUri)?.uri;
 }
 
 function matchesSyncSnapshot(current: HistoryItem, sent: HistoryItem): boolean {
@@ -470,26 +456,6 @@ export class HistoryStorage {
     }
   }
 
-  /** 为新附件选择写入位置。已有文件或目录可能仍被其他记录引用。 */
-  private attachmentDestination(item: HistoryItem, name: string): File {
-    if (![item.type, item.profileHash, name].every(isPathComponent)) {
-      throw new Error('Invalid history attachment path');
-    }
-    let directory = getHistoryFileDir(item.type, item.profileHash);
-    const candidate = Paths.join(directory, name);
-    const owner = getProfileId(item.type, item.profileHash);
-    if (referencedAttachmentDirectory(candidate, historyCleanupRoot()) !== owner) {
-      throw new Error('Invalid history attachment destination');
-    }
-    if (Paths.info(candidate).exists) {
-      directory = new Directory(directory, randomUUID());
-    }
-    if (!directory.exists) {
-      directory.create({ intermediates: true });
-    }
-    return new File(directory, name);
-  }
-
   /**
    * 添加历史记录
    */
@@ -497,44 +463,30 @@ export class HistoryStorage {
     return this.withHistoryLock(async () => {
       const processedItem = { ...item };
       const existingIndex = this.findHistoryIndex(item.profileHash, signal);
-      let installedFile: File | undefined;
-      let movedFrom: string | undefined;
       if (item.hasData && item.fileUri && item.dataName) {
         const recordedUri = recordedAttachmentUri(this.history[existingIndex], item.type);
         if (recordedUri) {
           processedItem.fileUri = recordedUri;
         } else {
-          const source = new File(item.fileUri);
-          if (!source.exists) {
-            throw new Error('History attachment source is missing: ' + source.uri);
+          const directory = getHistoryFileDir(item.type, item.profileHash);
+          const target = new File(directory, item.dataName);
+          const source = getExistingFile(item.fileUri);
+          if (!source) {
+            throw new Error('History attachment source is missing: ' + item.fileUri);
           }
-          const owner = referencedAttachmentDirectory(source.uri, historyCleanupRoot());
-          if (owner === getProfileId(item.type, item.profileHash)) {
-            processedItem.fileUri = source.uri;
-          } else {
-            const target = this.attachmentDestination(item, item.dataName);
-            if (owner) {
-              // 新入库的来源也可能属于其他记录。
-              try {
-                await nativeCopyFile(source.uri, target.uri);
-              } catch (error) {
-                if (target.exists) {
-                  target.delete();
-                }
-                throw error;
-              }
-            } else {
-              // 两端以原生移动安装完整副本，Android 7 也无需在 JS 线程再次复制。
-              await moveAsync({ from: source.uri, to: target.uri });
-              movedFrom = source.uri;
+          if (source.uri !== target.uri) {
+            if (!directory.exists) {
+              directory.create();
             }
-            installedFile = target;
-            processedItem.fileUri = target.uri;
+            if (target.exists) {
+              target.delete();
+            }
+            source.move(target);
           }
+          processedItem.fileUri = target.uri;
         }
       }
 
-      const commitSignal = installedFile ? undefined : signal;
       this.hasPendingEdits = true;
       let removed: HistoryItem[] = [];
       let action: 'add' | 'update';
@@ -564,7 +516,7 @@ export class HistoryStorage {
 
         // 从旧位置移除，重新插入到正确位置
         this.history.splice(existingIndex, 1);
-        const updateIdx = this.findInsertIndex(resultItem, commitSignal);
+        const updateIdx = this.findInsertIndex(resultItem, signal);
         this.history.splice(updateIdx, 0, resultItem);
         action = 'update';
       } else {
@@ -573,27 +525,16 @@ export class HistoryStorage {
           ...processedItem,
           timestamp: processedItem.timestamp || Date.now(),
         };
-        const insertIdx = this.findInsertIndex(resultItem, commitSignal);
+        const insertIdx = this.findInsertIndex(resultItem, signal);
         this.history.splice(insertIdx, 0, resultItem);
         action = 'add';
 
         // 清理超出数量的记录（仅清理 LocalOnly 状态的记录）
-        removed = await this.takeExcessItems(this.maxHistorySize, commitSignal);
+        removed = await this.takeExcessItems(this.maxHistorySize, signal);
       }
 
-      throwIfAborted(commitSignal);
-      try {
-        await this.saveHistory();
-      } catch (error) {
-        if (installedFile) {
-          if (movedFrom && !new File(movedFrom).exists) {
-            await moveAsync({ from: installedFile.uri, to: movedFrom });
-          } else {
-            installedFile.delete();
-          }
-        }
-        throw error;
-      }
+      throwIfAborted(signal);
+      await this.saveHistory();
       this.notifyRemoved(removed);
       this.notifyChange(resultItem, action);
       await this.deleteHistoryFiles(removed);
