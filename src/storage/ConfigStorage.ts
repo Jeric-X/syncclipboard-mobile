@@ -11,6 +11,9 @@ import { createStableId } from '../utils/id';
 import { ConfigModule, ConfigModuleUpdates, pickModuleUpdates } from '../types/configModules';
 import type { NetworkAutoSwitchUpdate } from '../types/networkAutoSwitch';
 
+/** 保存前基于队列中的实际配置和本次修改生成最终快照。 */
+export type PrepareConfig = (previous: AppConfig, next: AppConfig) => AppConfig;
+
 function createDefaultConfig(): AppConfig {
   return migrateAppConfig(DEFAULT_APP_CONFIG, DEFAULT_APP_CONFIG);
 }
@@ -136,8 +139,14 @@ export class ConfigStorage {
   }
 
   /** 写入队列内只生成本操作拥有的字段；失败不污染内存缓存。 */
-  private async updateFields(build: (config: AppConfig) => Partial<AppConfig>): Promise<void> {
-    await this.writeConfig((config) => ({ ...config, ...build(config) }));
+  private async updateFields(
+    build: (config: AppConfig) => Partial<AppConfig>,
+    prepare?: PrepareConfig
+  ): Promise<void> {
+    await this.writeConfig((config) => {
+      const next = { ...config, ...build(config) };
+      return prepare ? prepare(config, next) : next;
+    });
   }
 
   private async writeConfig(build: (config: AppConfig) => AppConfig): Promise<void> {
@@ -145,21 +154,7 @@ export class ConfigStorage {
       .catch(() => {})
       .then(async () => {
         await this.initialize();
-        const previous = this.config!;
-        const next = build(previous);
-        const server = next.servers[next.activeServerIndex];
-        const oldServer = previous.servers[previous.activeServerIndex];
-        if (server !== oldServer) {
-          if (server?.type !== 'syncclipboard') {
-            delete next.needsHistoryFullSync;
-          } else {
-            const connectionFields = ['id', 'type', 'url', 'username', 'password'] as const;
-            const changed = connectionFields.some((key) => server[key] !== oldServer?.[key]);
-            if (changed) {
-              next.needsHistoryFullSync = true;
-            }
-          }
-        }
+        const next = build(this.config!);
         await this.saveConfig(next);
         this.config = next;
       });
@@ -198,7 +193,7 @@ export class ConfigStorage {
   /**
    * 添加服务器配置
    */
-  public async addServer(server: ServerConfig): Promise<number> {
+  public async addServer(server: ServerConfig, prepare?: PrepareConfig): Promise<number> {
     let index = -1;
     await this.updateFields((config) => {
       const usedIds = new Set(config.servers.map((item) => item.id));
@@ -207,12 +202,16 @@ export class ConfigStorage {
       const servers = [...config.servers, { ...server, id }];
       index = servers.length - 1;
       return { servers, ...(servers.length === 1 ? { activeServerIndex: 0 } : {}) };
-    });
+    }, prepare);
     return index;
   }
 
   /** 更新指定服务器，保留不可变的 ID；不回写其他模块。 */
-  public async updateServer(index: number, updates: Partial<ServerConfig>): Promise<void> {
+  public async updateServer(
+    index: number,
+    updates: Partial<ServerConfig>,
+    prepare?: PrepareConfig
+  ): Promise<void> {
     await this.updateFields((config) => {
       if (index < 0 || index >= config.servers.length)
         throw new Error(`Invalid server index: ${index}`);
@@ -220,11 +219,11 @@ export class ConfigStorage {
       const current = servers[index];
       servers[index] = { ...current, ...updates, id: current.id };
       return { servers };
-    });
+    }, prepare);
   }
 
   /** 删除服务器并修复相关引用。 */
-  public async deleteServer(index: number): Promise<void> {
+  public async deleteServer(index: number, prepare?: PrepareConfig): Promise<void> {
     await this.updateFields((config) => {
       if (index < 0 || index >= config.servers.length)
         throw new Error(`Invalid server index: ${index}`);
@@ -245,26 +244,29 @@ export class ConfigStorage {
         };
       }
       return patch;
-    });
+    }, prepare);
   }
 
   /** 仅更新当前服务器选择。 */
-  public async setActiveServer(index: number): Promise<void> {
+  public async setActiveServer(index: number, prepare?: PrepareConfig): Promise<void> {
     await this.updateFields((config) => {
       if (index < -1 || index >= config.servers.length)
         throw new Error(`Invalid server index: ${index}`);
       return { activeServerIndex: index };
-    });
+    }, prepare);
   }
 
   /** 使用稳定 ID 设置当前服务器；null 表示不使用服务器。 */
-  public async setActiveServerById(serverId: string | null): Promise<void> {
+  public async setActiveServerById(
+    serverId: string | null,
+    prepare?: PrepareConfig
+  ): Promise<void> {
     await this.updateFields((config) => {
       const index =
         serverId === null ? -1 : config.servers.findIndex((server) => server.id === serverId);
       if (serverId !== null && index < 0) throw new Error(`Invalid server id: ${serverId}`);
       return { activeServerIndex: index, needsHistoryReorganize: true };
-    });
+    }, prepare);
   }
 
   // ========== 主题管理 ==========
@@ -334,7 +336,7 @@ export class ConfigStorage {
   /**
    * 从 JSON 导入配置
    */
-  public async importConfig(json: string): Promise<void> {
+  public async importConfig(json: string, prepare?: PrepareConfig): Promise<void> {
     try {
       const config = JSON.parse(json) as AppConfig;
 
@@ -366,10 +368,7 @@ export class ConfigStorage {
       }
 
       // 合并默认配置（确保所有字段都存在）
-      await this.writeConfig((current) => ({
-        ...migrated,
-        needsHistoryFullSync: current.needsHistoryFullSync,
-      }));
+      await this.writeConfig((current) => (prepare ? prepare(current, migrated) : migrated));
     } catch (error) {
       console.error('[ConfigStorage] Failed to import config:', error);
       throw new Error('Invalid config JSON');

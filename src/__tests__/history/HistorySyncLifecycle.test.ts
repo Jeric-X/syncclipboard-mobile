@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { configStorage } from '@/storage/ConfigStorage';
 import { configService } from '@/services/ConfigService';
 import { STORAGE_KEYS } from '@/types/storage';
 import { ConfigurationError } from '@/errors';
@@ -538,4 +539,38 @@ test('切服写入排队时旧同步不能清除标记，重命名不会触发�
   expect((await configService.getConfig()).needsHistoryFullSync).toBeFalsy();
   await configService.updateServer(0, { password: 'changed' });
   expect((await configService.getConfig()).needsHistoryFullSync).toBe(true);
+});
+
+test('配置存储的普通写入不推导待全量标记，服务切服只写盘一次', async () => {
+  const save = jest.spyOn(AsyncStorage, 'setItem');
+  await configStorage.updateConfig({ activeServerIndex: 1 });
+  expect((await configStorage.getConfig()).needsHistoryFullSync).toBe(false);
+  save.mockClear();
+  await configService.setActiveServer(0);
+  expect(save).toHaveBeenCalledTimes(1);
+  const stored = JSON.parse(save.mock.calls[0][1]);
+  expect(stored).toMatchObject({ activeServerIndex: 0, needsHistoryFullSync: true });
+  await configService.updateModule('appearance', { theme: 'dark' });
+  expect((await configService.getConfig()).needsHistoryFullSync).toBe(true);
+});
+
+test('导入时按本机活动连接决定标记，写入失败保留原服务器与标记', async () => {
+  const original = await configService.getConfig();
+  const imported = { ...original, needsHistoryFullSync: true };
+  await configService.importConfig(JSON.stringify(imported));
+  expect((await configService.getConfig()).needsHistoryFullSync).toBe(false);
+  const save = jest.spyOn(AsyncStorage, 'setItem').mockRejectedValueOnce(new Error('disk full'));
+  await expect(configService.setActiveServerById(original.servers[1].id!)).rejects.toThrow(
+    'disk full'
+  );
+  expect(await configService.getConfig()).toMatchObject({
+    activeServerIndex: 0,
+    needsHistoryFullSync: false,
+  });
+  save.mockClear();
+  await configService.importConfig(JSON.stringify({ ...original, activeServerIndex: 1 }));
+  expect(save).toHaveBeenCalledTimes(1);
+  expect((await configService.getConfig()).needsHistoryFullSync).toBe(true);
+  await configService.setActiveServerById(null);
+  expect((await configService.getConfig()).needsHistoryFullSync).toBeUndefined();
 });

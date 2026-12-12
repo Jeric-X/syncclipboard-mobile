@@ -8,7 +8,7 @@
  * - 变更方法返回最新 AppConfig，避免调用方二次读取
  */
 
-import { configStorage } from '../storage/ConfigStorage';
+import { configStorage, type PrepareConfig } from '../storage/ConfigStorage';
 import type { AppConfig } from '../types/storage';
 import type { ServerConfig } from '../types/api';
 
@@ -30,6 +30,19 @@ function moduleConfig<K extends ConfigModule>(module: K, config: AppConfig): Mod
   return Object.fromEntries(
     CONFIG_MODULE_FIELDS[module].map((key) => [key, config[key]])
   ) as ModuleConfig<K>;
+}
+
+function prepareServerChange(previous: AppConfig, next: AppConfig): AppConfig {
+  const server = next.servers[next.activeServerIndex];
+  if (server?.type !== 'syncclipboard') {
+    return { ...next, needsHistoryFullSync: undefined };
+  }
+
+  const oldServer = previous.servers[previous.activeServerIndex];
+  const connectionFields = ['id', 'type', 'url', 'username', 'password'] as const;
+  const changed = connectionFields.some((key) => server[key] !== oldServer?.[key]);
+  // 同一连接沿用本机标记，导入配置中携带的标记不代表本机历史状态。
+  return { ...next, needsHistoryFullSync: changed || previous.needsHistoryFullSync };
 }
 
 class ConfigServiceClass {
@@ -140,29 +153,38 @@ class ConfigServiceClass {
 
   // ─── 服务器管理 ──────────────────────────────────────────────
 
+  /** 服务器变更和本机待全量状态在同一次配置提交中生效。 */
+  private writeServerChange(
+    save: (prepare: PrepareConfig) => Promise<unknown>
+  ): Promise<AppConfig> {
+    return this.write(() => save(prepareServerChange));
+  }
+
   /** 添加服务器 */
   async addServer(server: ServerConfig): Promise<AppConfig> {
-    return this.write(() => configStorage.addServer(server));
+    return this.writeServerChange((prepare) => configStorage.addServer(server, prepare));
   }
 
   /** 更新服务器 */
   async updateServer(index: number, updates: Partial<ServerConfig>): Promise<AppConfig> {
-    return this.write(() => configStorage.updateServer(index, updates));
+    return this.writeServerChange((prepare) => configStorage.updateServer(index, updates, prepare));
   }
 
   /** 删除服务器 */
   async deleteServer(index: number): Promise<AppConfig> {
-    return this.write(() => configStorage.deleteServer(index));
+    return this.writeServerChange((prepare) => configStorage.deleteServer(index, prepare));
   }
 
   /** 设置激活的服务器 */
   async setActiveServer(index: number): Promise<AppConfig> {
-    return this.write(() => configStorage.setActiveServer(index));
+    return this.writeServerChange((prepare) => configStorage.setActiveServer(index, prepare));
   }
 
   /** 使用稳定服务器 ID 切换，null 表示不使用服务器。 */
   async setActiveServerById(serverId: string | null): Promise<AppConfig> {
-    return this.write(() => configStorage.setActiveServerById(serverId));
+    return this.writeServerChange((prepare) =>
+      configStorage.setActiveServerById(serverId, prepare)
+    );
   }
 
   // ─── 导入/导出 ───────────────────────────────────────────────
@@ -175,7 +197,7 @@ class ConfigServiceClass {
 
   /** 从 JSON 导入配置 */
   async importConfig(json: string): Promise<AppConfig> {
-    return this.write(() => configStorage.importConfig(json));
+    return this.writeServerChange((prepare) => configStorage.importConfig(json, prepare));
   }
 }
 
