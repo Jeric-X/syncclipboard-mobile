@@ -17,23 +17,3 @@ diff --git a/node_modules/expo-sharing/ios/SharingModule.swift b/node_modules/ex
            promise.resolve(nil)
          }
        }
-diff --git a/node_modules/expo-sharing/plugin/template-files/ios/ShareIntoViewController.swift b/node_modules/expo-sharing/plugin/template-files/ios/ShareIntoViewController.swift
---- a/node_modules/expo-sharing/plugin/template-files/ios/ShareIntoViewController.swift
-+++ b/node_modules/expo-sharing/plugin/template-files/ios/ShareIntoViewController.swift
-@@ -42,5 +42,16 @@
-   private func handleShare() {
-     guard let items = extensionContext?.inputItems as? [NSExtensionItem] else {
-       self.extensionContext?.completeRequest(returningItems: nil)
-       return
-     }
-+
-+    // The extension can receive files before the host app's first launch.
-+    if var group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) {
-+      var values = URLResourceValues()
-+      values.isExcludedFromBackup = true
-+      do {
-+        try group.setResourceValues(values)
-+      } catch {
-+        NSLog("Failed to exclude the share container from backup: %ld", (error as NSError).code)
-+      }
-+    }
