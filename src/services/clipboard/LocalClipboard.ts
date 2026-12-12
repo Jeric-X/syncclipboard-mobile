@@ -7,13 +7,13 @@ import * as Clipboard from 'expo-clipboard';
 import * as ClipboardProxy from '@/utils/clipboardProxy';
 import * as FileSystem from 'expo-file-system';
 import { ClipboardContent } from '@/types';
-import { isLocalFileReady } from '@/types/clipboard';
+import { isLocalFileReady, type HistoryItem } from '@/types/clipboard';
 import { calculateTextHash, calculateFileHash } from '@/utils/hash';
 import { abortError } from '@/utils/async';
 import { isTextInvalid } from '@/utils/index';
 import { historyStorage } from '../../storage/HistoryStorage';
 import { prepareTempFilePath, CLIPBOARD_TEMP_DIR } from '@/utils/fileStorage';
-import { getSingleFileProfileType } from '@/utils/clipboard/convert';
+import { getExtensionFromMimeType, getSingleFileProfileType } from '@/utils/clipboard/convert';
 import { getExistingFile } from '@/utils/fileActions';
 import { nativeSetClipboardImageFromFile } from 'native-util';
 import i18n from '@/i18n';
@@ -214,15 +214,7 @@ export class LocalClipboard {
         throw new Error('No image data in clipboard');
       }
       const randomTempFilePath = saved.filePath;
-      const imageExt = saved.mimeType.includes('png')
-        ? 'png'
-        : saved.mimeType.includes('jpeg') || saved.mimeType.includes('jpg')
-          ? 'jpg'
-          : saved.mimeType.includes('gif')
-            ? 'gif'
-            : saved.mimeType.includes('webp')
-              ? 'webp'
-              : (saved.fileExtension ?? 'png');
+      const imageExt = saved.fileExtension ?? getExtensionFromMimeType(saved.mimeType);
 
       // ========== 阶段2: 从文件计算 localClipboardHash ==========
       const localClipboardHash = await calculateFileHash(randomTempFilePath);
@@ -250,18 +242,31 @@ export class LocalClipboard {
 
       // 根据 localClipboardHash 查询历史记录
       // 相同字节可对应不同文件名，程序内复制时优先保留用户选择的记录。
+      const matchesProfile = (item: HistoryItem) => {
+        if (item.isDeleted || item.type !== profileType || !item.hasData || !item.dataName) {
+          return false;
+        }
+        return !!getExistingFile(item.fileUri);
+      };
       let historyItem =
         this.lastCopiedImage?.localClipboardHash === localClipboardHash
           ? await historyStorage.getItem(this.lastCopiedImage.profileHash)
           : null;
-      if (!historyItem || historyItem.localClipboardHash !== localClipboardHash) {
-        historyItem = await historyStorage.getItemByLocalHash(localClipboardHash);
+      if (
+        !historyItem ||
+        historyItem.localClipboardHash !== localClipboardHash ||
+        !matchesProfile(historyItem)
+      ) {
+        historyItem = await historyStorage.getItemByLocalHash(
+          localClipboardHash,
+          undefined,
+          matchesProfile
+        );
       }
 
-      const isSingleFile = historyItem?.type === 'Image' || historyItem?.type === 'File';
-      if (isSingleFile && historyItem?.hasData && historyItem.dataName) {
+      if (historyItem?.dataName) {
         const historyFile = getExistingFile(historyItem.fileUri);
-        if (historyFile && getSingleFileProfileType(historyItem.dataName) === profileType) {
+        if (historyFile) {
           return {
             type: profileType,
             text: historyItem.dataName,
@@ -282,14 +287,14 @@ export class LocalClipboard {
       const fileSize = tempFile.size;
 
       // 根据服务器规则计算 profileHash
-      const combinedString = `${tempFile.name}|${localClipboardHash.toUpperCase()}`;
+      const combinedString = `${hashTempFileName}|${localClipboardHash.toUpperCase()}`;
       const profileHash = await calculateTextHash(combinedString);
 
       return {
         type: profileType,
-        text: tempFile.name,
+        text: hashTempFileName,
         fileUri,
-        fileName: tempFile.name,
+        fileName: hashTempFileName,
         fileSize,
         profileHash,
         localClipboardHash,

@@ -632,13 +632,14 @@ export class HistoryStorage {
    */
   public async getItemByLocalHash(
     localClipboardHash: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    matches?: (item: HistoryItem) => boolean
   ): Promise<HistoryItem | null> {
     return this.withHistoryLock(() => {
       return (
         this.history.find((item) => {
           throwIfAborted(signal);
-          return item.localClipboardHash === localClipboardHash;
+          return item.localClipboardHash === localClipboardHash && (matches?.(item) ?? true);
         }) || null
       );
     }, signal);
