@@ -1,0 +1,160 @@
+import { createHistorySqlite } from '../../../test/helpers/historySqlite';
+import { HistoryDatabase } from '../../storage/HistoryDatabase';
+import { HistoryStorage } from '../../storage/HistoryStorage';
+import { createHistoryItem, HistorySyncStatus } from '../../types/clipboard';
+
+jest.mock('../../utils/fileStorage', () => ({
+  initFileStorage: jest.fn(),
+  HISTORY_BASE_DIR: { uri: 'file:///history', exists: false },
+}));
+jest.mock('../../storage/ConfigStorage', () => ({
+  configStorage: { getConfig: async () => ({ maxHistoryItems: 0 }) },
+}));
+
+const deletionCases = [
+  { name: '单条', selected: ['a'], remove: (s: HistoryStorage) => s.softDeleteItem('a') },
+  {
+    name: '批量',
+    selected: ['a', 'b'],
+    remove: (s: HistoryStorage) => s.softDeleteItems(['a', 'b']),
+  },
+];
+
+test.each(deletionCases)(
+  '$name软删除写盘失败时保留附件，重试成功后只清理已删除记录的附件',
+  async ({ selected, remove }) => {
+    const { raw, connection } = await createHistorySqlite();
+    const reopen = () =>
+      new HistoryStorage(
+        new HistoryDatabase(
+          async () => connection,
+          async () => []
+        )
+      );
+    const records = ['a', 'b', 'c'].map((hash) =>
+      createHistoryItem({
+        type: 'File',
+        text: hash,
+        profileHash: hash,
+        timestamp: 1,
+        hasData: true,
+        fileUri: `file:///history/File_${hash}/data`,
+        syncStatus: HistorySyncStatus.Synced,
+      })
+    );
+    const deleteFile = jest.spyOn(HistoryStorage, 'deleteHistoryFile').mockResolvedValue(true);
+    try {
+      const storage = reopen();
+      await storage.addItems(records);
+      await connection.execAsync('PRAGMA query_only = ON');
+      await expect(remove(storage)).rejects.toThrow(/readonly/i);
+      expect(deleteFile).not.toHaveBeenCalled();
+      await connection.execAsync('PRAGMA query_only = OFF');
+      const restarted = reopen();
+      for (const item of records) {
+        expect(await restarted.getItem(item.profileHash)).toEqual(item);
+      }
+
+      await remove(restarted);
+      expect(deleteFile.mock.calls.map(([, hash]) => hash).sort()).toEqual(selected);
+      const saved = reopen();
+      for (const item of records) {
+        const record = await saved.getItem(item.profileHash);
+        if (selected.includes(item.profileHash)) {
+          expect(record).toMatchObject({
+            isDeleted: true,
+            version: 1,
+            syncStatus: HistorySyncStatus.NeedSync,
+          });
+          expect(record?.fileUri).toBeUndefined();
+        } else {
+          expect(record).toEqual(item);
+        }
+      }
+    } finally {
+      deleteFile.mockRestore();
+      raw.close();
+    }
+  }
+);
+
+test.each(deletionCases)('$name软删除提交期间重新添加同一附件时保留文件', async ({ remove }) => {
+  const { raw, connection } = await createHistorySqlite();
+  const database = new HistoryDatabase(
+    async () => connection,
+    async () => []
+  );
+  const storage = new HistoryStorage(database);
+  const item = createHistoryItem({
+    type: 'File',
+    profileHash: 'a',
+    text: 'a',
+    timestamp: 1,
+    hasData: true,
+    fileUri: 'file:///history/File-a/data',
+  });
+  const deleteFile = jest.spyOn(HistoryStorage, 'deleteHistoryFile').mockResolvedValue(true);
+  try {
+    await storage.addItem(item);
+    const save = database.save.bind(database);
+    let pendingAdd: ReturnType<HistoryStorage['addItemWithAttachment']> | undefined;
+    jest.spyOn(database, 'save').mockImplementationOnce(async (...args) => {
+      pendingAdd = storage.addItemWithAttachment(item, async () => 'file:///history/File-a/data');
+      await save(...args);
+    });
+    await remove(storage);
+    await expect(pendingAdd).resolves.toMatchObject({ isDeleted: false, fileUri: item.fileUri });
+    expect(deleteFile).not.toHaveBeenCalled();
+  } finally {
+    deleteFile.mockRestore();
+    raw.close();
+  }
+});
+
+test('批量软删除提交后让出事件循环，期间取消仍清理已提交的整批附件', async () => {
+  const { raw, connection } = await createHistorySqlite();
+  const storage = new HistoryStorage(
+    new HistoryDatabase(
+      async () => connection,
+      async () => []
+    )
+  );
+  const records = Array.from({ length: 64 }, (_, index) =>
+    createHistoryItem({
+      type: 'File',
+      profileHash: String(index),
+      timestamp: 1,
+      text: '',
+      hasData: true,
+    })
+  );
+  const controller = new AbortController();
+  let countAtCancel = 0;
+  const deleteFile = jest.spyOn(HistoryStorage, 'deleteHistoryFile').mockResolvedValue(true);
+  const cancelled = new Promise<void>((resolve) => {
+    deleteFile.mockImplementationOnce(async () => {
+      setTimeout(() => {
+        countAtCancel = deleteFile.mock.calls.length;
+        controller.abort();
+        resolve();
+      }, 0);
+      return true;
+    });
+  });
+  try {
+    await storage.addItems(records);
+    await Promise.all([
+      storage.softDeleteItems(
+        records.map((item) => item.profileHash),
+        controller.signal
+      ),
+      cancelled,
+    ]);
+    expect(countAtCancel).toBeGreaterThan(0);
+    expect(countAtCancel).toBeLessThan(records.length);
+    expect(deleteFile).toHaveBeenCalledTimes(records.length);
+  } finally {
+    deleteFile.mockRestore();
+    raw.close();
+  }
+});

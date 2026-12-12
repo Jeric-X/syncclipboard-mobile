@@ -1017,9 +1017,6 @@ export class HistoryStorage {
       if (index >= 0) {
         const item = this.history[index];
 
-        // 删除本地文件
-        await HistoryStorage.deleteHistoryFile(item.type, item.profileHash);
-
         // 更新为软删除状态，清空 fileUri
         this.history[index] = {
           ...item,
@@ -1031,6 +1028,7 @@ export class HistoryStorage {
         };
 
         await this.saveHistory();
+        await this.cleanSoftDeletedAttachments([item]);
         this.notifyChange(this.history[index], 'update');
       }
     }, signal);
@@ -1058,9 +1056,6 @@ export class HistoryStorage {
           throwIfAborted(signal);
           const item = this.history[i];
           if (!item.isDeleted && selected.has(item.profileHash.toLowerCase())) {
-            // 删除本地文件
-            await HistoryStorage.deleteHistoryFile(item.type, item.profileHash);
-
             this.history[i] = {
               ...item,
               isDeleted: true,
@@ -1073,13 +1068,28 @@ export class HistoryStorage {
           }
         }
       } finally {
-        // 已经删除附件的记录必须提交，即使下一批等待被取消或失败。
+        // 即使后续批次被取消，仍提交已处理的记录，再清理对应附件。
         if (updatedItems.length > 0) {
           await this.saveHistory();
+          await this.cleanSoftDeletedAttachments(updatedItems);
           this.notifyChangeBatch(updatedItems, 'update');
         }
       }
     }, signal);
+  }
+
+  /** 提交软删除后保留正在被重新添加的附件，其余附件立即清理。 */
+  private async cleanSoftDeletedAttachments(items: HistoryItem[]): Promise<void> {
+    const cleanupSignal = new AbortController().signal;
+    for (const [index, item] of items.entries()) {
+      if (index > 0 && index % DIRECTORY_DELETE_BATCH_SIZE === 0) {
+        await nativeSleep(1, cleanupSignal);
+      }
+      const directory = getProfileId(item.type, item.profileHash).toLowerCase();
+      if (!this.hasPendingAttachment(directory)) {
+        await HistoryStorage.deleteHistoryFile(item.type, item.profileHash);
+      }
+    }
   }
 
   /**
@@ -1654,7 +1664,10 @@ export class HistoryStorage {
         const sweepSignal = signal ?? new AbortController().signal;
         const referenced = new Set<string>();
         await forEachInBatches(this.history, sweepSignal, (item) => {
-          referenced.add(getProfileId(item.type, item.profileHash).toLowerCase());
+          // 软删除已提交但附件清理中断时，重启后继续回收。
+          if (!item.isDeleted || item.fileUri) {
+            referenced.add(getProfileId(item.type, item.profileHash).toLowerCase());
+          }
         });
 
         const candidates: Directory[] = [];

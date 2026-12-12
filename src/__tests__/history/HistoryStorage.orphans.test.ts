@@ -50,6 +50,8 @@ test('重启时回收已移除记录的附件，保留已引用、未识别的�
   const kept = directory('Image-' + keptHash.toUpperCase());
   const linked = directory('File-' + 'c'.repeat(64));
   const orphan = directory('Group-' + deletedHash);
+  const softDeletedHash = 'd'.repeat(64);
+  const softDeleted = directory('File-' + softDeletedHash);
   const unknown = directory('File-backup');
   const legacy = directory('Image');
   const looseFile = Object.assign(Object.create(File.prototype), {
@@ -58,7 +60,7 @@ test('重启时回收已移除记录的附件，保留已引用、未识别的�
   });
   jest
     .mocked(HISTORY_BASE_DIR.list)
-    .mockReturnValue([kept, linked, orphan, unknown, legacy, looseFile]);
+    .mockReturnValue([kept, linked, orphan, softDeleted, unknown, legacy, looseFile]);
   const item = createHistoryItem({
     type: 'Image',
     profileHash: keptHash,
@@ -73,11 +75,17 @@ test('重启时回收已移除记录的附件，保留已引用、未识别的�
     fileUri: 'file:///Downloads/backup/clipboards/history/' + orphan.name + '/backup.zip',
   };
   await db.save([item, external, { ...item, type: 'Group', profileHash: deletedHash }]);
-  await db.save([item, external]);
+  await db.save([
+    item,
+    external,
+    { ...item, type: 'File', profileHash: softDeletedHash, isDeleted: true, fileUri: undefined },
+  ]);
   const storage = new HistoryStorage(new HistoryDatabase(async () => connection));
   await storage.initialize();
   await storage.getCount(); // 排在启动清理之后
   expect(orphan.delete).toHaveBeenCalledTimes(1);
+  expect(softDeleted.delete).toHaveBeenCalledTimes(1);
+  expect(await storage.getItem(softDeletedHash)).toMatchObject({ isDeleted: true });
   for (const entry of [kept, linked, unknown, legacy, looseFile]) {
     expect(entry.delete).not.toHaveBeenCalled();
   }
