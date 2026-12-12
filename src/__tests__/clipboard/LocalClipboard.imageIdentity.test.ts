@@ -223,14 +223,14 @@ test.each([
   }
 );
 
-test('a matching text record does not hide the imported SVG with the same bytes', async () => {
+test('finds the local SVG among text and unavailable files with matching bytes', async () => {
   const text = clipboardContentToItem({
     type: 'Text',
     text: '<svg/>',
     profileHash: fileHash,
     localClipboardHash: fileHash,
     hasData: false,
-    timestamp: 2,
+    timestamp: 3,
   });
   const svg = clipboardContentToItem({
     type: 'File',
@@ -242,14 +242,23 @@ test('a matching text record does not hide the imported SVG with the same bytes'
     hasData: true,
     timestamp: 1,
   });
+  const missing = {
+    ...svg,
+    dataName: 'other.svg',
+    profileHash: 'missing-profile',
+    fileUri: undefined,
+    timestamp: 2,
+  };
   const database = new HistoryDatabase();
-  jest.spyOn(database, 'load').mockResolvedValue([text, svg]);
+  jest.spyOn(database, 'load').mockResolvedValue([text, missing, svg]);
   const storage = new HistoryStorage(database);
   jest.spyOn(storage, 'cleanupOrphanedData').mockResolvedValue(0);
   jest
     .mocked(historyStorage.getItemByLocalHash)
     .mockImplementation(storage.getItemByLocalHash.bind(storage));
-  expect((await storage.getItemByLocalHash(fileHash))?.type).toBe('Text');
+  expect(await storage.getItemByLocalHash(fileHash)).toMatchObject({
+    type: 'File',
+  });
   jest.mocked(clipboardProxy.saveImageToFileAsync).mockResolvedValue({
     filePath: 'file:///temp/source.svg',
     mimeType: 'image/svg+xml',

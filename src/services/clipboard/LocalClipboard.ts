@@ -7,11 +7,11 @@ import * as Clipboard from 'expo-clipboard';
 import * as ClipboardProxy from '@/utils/clipboardProxy';
 import * as FileSystem from 'expo-file-system';
 import { ClipboardContent } from '@/types';
-import { isLocalFileReady, type HistoryItem } from '@/types/clipboard';
+import { isLocalFileReady } from '@/types/clipboard';
 import { calculateTextHash, calculateFileHash } from '@/utils/hash';
 import { abortError } from '@/utils/async';
 import { isTextInvalid } from '@/utils/index';
-import { historyStorage } from '../../storage/HistoryStorage';
+import { historyStorage, recordedAttachmentUri } from '../../storage/HistoryStorage';
 import { prepareTempFilePath, CLIPBOARD_TEMP_DIR } from '@/utils/fileStorage';
 import { getExtensionFromMimeType, getSingleFileProfileType } from '@/utils/clipboard/convert';
 import { getExistingFile } from '@/utils/fileActions';
@@ -242,29 +242,24 @@ export class LocalClipboard {
 
       // 根据 localClipboardHash 查询历史记录
       // 相同字节可对应不同文件名，程序内复制时优先保留用户选择的记录。
-      const matchesProfile = (item: HistoryItem) => {
-        if (item.isDeleted || item.type !== profileType || !item.hasData || !item.dataName) {
-          return false;
-        }
-        return !!getExistingFile(item.fileUri);
-      };
       let historyItem =
         this.lastCopiedImage?.localClipboardHash === localClipboardHash
           ? await historyStorage.getItem(this.lastCopiedImage.profileHash)
           : null;
+      const selectedFile = recordedAttachmentUri(historyItem, profileType);
       if (
-        !historyItem ||
-        historyItem.localClipboardHash !== localClipboardHash ||
-        !matchesProfile(historyItem)
+        !selectedFile ||
+        historyItem?.isDeleted ||
+        historyItem?.localClipboardHash !== localClipboardHash
       ) {
         historyItem = await historyStorage.getItemByLocalHash(
           localClipboardHash,
           undefined,
-          matchesProfile
+          profileType
         );
       }
 
-      if (historyItem?.dataName) {
+      if (historyItem?.type === profileType && historyItem.dataName) {
         const historyFile = getExistingFile(historyItem.fileUri);
         if (historyFile) {
           return {
