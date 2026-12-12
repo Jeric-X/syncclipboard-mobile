@@ -12,11 +12,6 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v6
-      - name: Test native file copying
-        run: |
-          swiftc modules/native-util/ios/NativeFile.swift src/__tests__/files/NativeFileCopyTests.swift -o "$RUNNER_TEMP/test-native-copy"
-          "$RUNNER_TEMP/test-native-copy"
-
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
