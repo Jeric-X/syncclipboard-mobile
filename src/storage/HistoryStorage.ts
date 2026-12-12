@@ -1560,6 +1560,7 @@ export class HistoryStorage {
       throwIfAborted(signal);
       return (
         (item.syncStatus === HistorySyncStatus.LocalOnly || item.syncStatus === undefined) &&
+        !item.isDeleted &&
         !item.starred &&
         !item.pinned
       );

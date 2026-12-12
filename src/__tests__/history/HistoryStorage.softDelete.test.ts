@@ -252,3 +252,57 @@ test.each(['ack', 'merge'])('服务器确认软删除时保留正在重新添加
     raw.close();
   }
 });
+
+test('同步返回 404 后，软删除记录不占用可见记录名额并按删除时间过期', async () => {
+  const { raw, connection } = await createHistorySqlite();
+  const storage = new HistoryStorage(
+    new HistoryDatabase(
+      async () => connection,
+      async () => []
+    )
+  );
+  const day = 24 * 60 * 60 * 1000;
+  const createdAt = Date.now();
+  const deletedAt = createdAt + 10 * day;
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(createdAt);
+  try {
+    await storage.addItems(
+      ['older', 'deleted', 'newer'].map((hash, index) =>
+        createHistoryItem({
+          type: 'Text',
+          text: hash,
+          profileHash: hash,
+          timestamp: createdAt - 3 + index,
+          hasData: false,
+          syncStatus: HistorySyncStatus.LocalOnly,
+        })
+      )
+    );
+    clock.mockReturnValue(deletedAt);
+    await storage.softDeleteItem('deleted');
+    const deleted = (await storage.getItem('deleted'))!;
+    await storage.tryApplySyncResponse(
+      deleted,
+      { syncStatus: HistorySyncStatus.LocalOnly },
+      new AbortController().signal
+    );
+
+    await expect(storage.cleanupByCount(2)).resolves.toBe(0);
+    await expect(storage.cleanupByCount(1)).resolves.toBe(1);
+    await expect(storage.getItem('older')).resolves.toBeNull();
+    await expect(storage.getItem('newer')).resolves.toMatchObject({ isDeleted: false });
+    await expect(storage.getItem('deleted')).resolves.toMatchObject({
+      isDeleted: true,
+      syncStatus: HistorySyncStatus.LocalOnly,
+    });
+
+    clock.mockReturnValue(deletedAt + 29 * day);
+    await expect(storage.cleanupExpiredSoftDeletes()).resolves.toBe(0);
+    clock.mockReturnValue(deletedAt + 31 * day);
+    await expect(storage.cleanupExpiredSoftDeletes()).resolves.toBe(1);
+    await expect(storage.getItem('deleted')).resolves.toBeNull();
+  } finally {
+    clock.mockRestore();
+    raw.close();
+  }
+});
