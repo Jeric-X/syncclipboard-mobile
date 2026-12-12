@@ -1,6 +1,7 @@
 import { type TransferTask } from '../history/HistoryTransferQueue';
 import { clipboardSyncState } from './SyncState';
-import { getHistoryFileUri } from '../../utils/fileStorage';
+import { historyStorage } from '@/storage/HistoryStorage';
+import { File } from 'expo-file-system';
 import { getProfileId } from '@/utils';
 import { useLocalClipboardStore } from '../../stores/localClipboardStore';
 
@@ -56,19 +57,23 @@ async function handleDownloadTask(task: TransferTask): Promise<void> {
       });
     }
   } else if (task.status === 'completed') {
+    clipboardSyncState.clearDownloadState();
     if (!currentRemote.fileName || !currentRemote.hasData) {
-      clipboardSyncState.clearDownloadState();
       return;
     }
-    const fileUri = await getHistoryFileUri(
-      currentRemote.type,
-      currentRemote.profileHash,
-      currentRemote.fileName
-    );
-    if (fileUri && fileUri !== currentRemote.fileUri) {
-      clipboardSyncState.updateRemoteContentFileUri(fileUri);
+    try {
+      const item = await historyStorage.getItem(currentRemote.profileHash);
+      const latest = clipboardSyncState.getState().remoteContent;
+      if (latest?.type !== currentRemote.type || latest.profileHash !== currentRemote.profileHash) {
+        return;
+      }
+      const fileUri = item?.type === currentRemote.type ? item.fileUri : undefined;
+      if (fileUri && fileUri !== latest.fileUri && new File(fileUri).exists) {
+        clipboardSyncState.updateRemoteContentFileUri(fileUri);
+      }
+    } catch (error) {
+      console.warn('[HistoryTransferQueue] Failed to read completed attachment:', error);
     }
-    clipboardSyncState.clearDownloadState();
   } else {
     clipboardSyncState.clearDownloadState();
   }

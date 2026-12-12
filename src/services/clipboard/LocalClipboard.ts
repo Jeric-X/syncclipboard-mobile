@@ -12,7 +12,7 @@ import { calculateTextHash, calculateFileHash } from '@/utils/hash';
 import { abortError } from '@/utils/async';
 import { isTextInvalid } from '@/utils/index';
 import { historyStorage } from '../../storage/HistoryStorage';
-import { prepareTempFilePath, CLIPBOARD_TEMP_DIR, getHistoryFileUri } from '@/utils/fileStorage';
+import { prepareTempFilePath, CLIPBOARD_TEMP_DIR } from '@/utils/fileStorage';
 import { nativeSetClipboardImageFromFile } from 'native-util';
 import i18n from '@/i18n';
 import { measureStartup } from '@/services/StartupTiming';
@@ -28,6 +28,15 @@ export interface CopyLifecycleCallbacks {
   onBeforeCopy: () => void | Promise<void>;
   /** 复制结束后调用，无论成功与否（恢复剪贴板监控） */
   onAfterCopy: (written?: ClipboardContent) => void | Promise<void>;
+}
+
+function existingHistoryFile(uri: string): FileSystem.File | undefined {
+  try {
+    const file = new FileSystem.File(uri);
+    return file.exists ? file : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -99,37 +108,28 @@ export class LocalClipboard {
 
     if (historyItem?.type === 'Text' && isLocalFileReady(historyItem)) {
       // 如果历史记录有外部文件，验证文件是否存在
-      if (historyItem.hasData && historyItem.dataName) {
-        const historyFileUri = await getHistoryFileUri(
-          'Text',
-          historyItem.profileHash,
-          historyItem.dataName
-        );
+      if (historyItem.hasData && historyItem.dataName && historyItem.fileUri) {
+        const historyFile = existingHistoryFile(historyItem.fileUri);
 
-        if (historyFileUri) {
-          const { File } = FileSystem;
-          const historyFile = new File(historyFileUri);
-
-          if (historyFile.exists) {
-            // 生成预览文本：如果有历史文本则使用，否则从当前文本取前200字符
-            let previewText = historyItem.text;
-            if (!previewText) {
-              previewText = text.length > 200 ? text.substring(0, 200) + '...' : text;
-            }
-
-            // 使用历史记录中的文件信息
-            return {
-              type: 'Text',
-              text: previewText,
-              fileUri: historyFile.uri,
-              fileName: historyItem.dataName,
-              fileSize: historyItem.size || text.length,
-              profileHash: historyItem.profileHash,
-              localClipboardHash: historyItem.profileHash, // 文本类型，两者相同
-              hasData: true,
-              timestamp,
-            };
+        if (historyFile) {
+          // 生成预览文本：如果有历史文本则使用，否则从当前文本取前200字符
+          let previewText = historyItem.text;
+          if (!previewText) {
+            previewText = text.length > 200 ? text.substring(0, 200) + '...' : text;
           }
+
+          // 使用历史记录中的文件信息
+          return {
+            type: 'Text',
+            text: previewText,
+            fileUri: historyFile.uri,
+            fileName: historyItem.dataName,
+            fileSize: historyItem.size || text.length,
+            profileHash: historyItem.profileHash,
+            localClipboardHash: historyItem.profileHash, // 文本类型，两者相同
+            hasData: true,
+            timestamp,
+          };
         }
       } else if (!historyItem.hasData) {
         // 直接沿用历史记录中的内联文本
@@ -264,29 +264,25 @@ export class LocalClipboard {
         historyItem = await historyStorage.getItemByLocalHash(localClipboardHash);
       }
 
-      if (historyItem && historyItem.hasData && historyItem.dataName) {
-        // 从历史记录中获取文件路径
-        const historyFileUri = await getHistoryFileUri(
-          'Image',
-          historyItem.profileHash,
-          historyItem.dataName
-        );
-
-        if (historyFileUri) {
-          const historyFile = new File(historyFileUri);
-          if (historyFile.exists) {
-            return {
-              type: 'Image',
-              text: historyItem.dataName,
-              fileUri: historyFile.uri,
-              fileName: historyItem.dataName,
-              fileSize: historyFile.size,
-              profileHash: historyItem.profileHash,
-              localClipboardHash,
-              hasData: true,
-              timestamp,
-            };
-          }
+      if (
+        historyItem?.type === 'Image' &&
+        historyItem.hasData &&
+        historyItem.dataName &&
+        historyItem.fileUri
+      ) {
+        const historyFile = existingHistoryFile(historyItem.fileUri);
+        if (historyFile) {
+          return {
+            type: 'Image',
+            text: historyItem.dataName,
+            fileUri: historyFile.uri,
+            fileName: historyItem.dataName,
+            fileSize: historyFile.size,
+            profileHash: historyItem.profileHash,
+            localClipboardHash,
+            hasData: true,
+            timestamp,
+          };
         }
       }
 
