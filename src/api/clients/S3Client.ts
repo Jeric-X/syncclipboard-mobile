@@ -46,14 +46,10 @@ export interface S3ClientConfig {
  * 已解析的端点信息
  */
 interface ResolvedEndpoint {
-  /** 完整基础 URL（含 bucket） */
   baseURL: string;
-  /** 请求的 Host 头 */
   host: string;
-  /** 路径前缀（path-style 时为 /{bucket}，否则为空） */
-  bucketPath: string;
-  /** 是否使用 HTTPS */
-  useHttps: boolean;
+  /** 用于 SigV4 的端点子路径和路径寻址下的桶名。 */
+  canonicalBucketPath: string;
 }
 
 const UNSIGNED_PAYLOAD = 'UNSIGNED-PAYLOAD';
@@ -68,26 +64,21 @@ export class S3Client implements ISyncClipboardAPI {
   private client: AxiosInstance;
   private endpoint: ResolvedEndpoint;
   private region: string;
-  private bucketName: string;
   private objectPrefix: string;
   private accessKeyId: string;
   private secretAccessKey: string;
-  private isCustomEndpoint: boolean;
 
   constructor(config: S3ClientConfig) {
     this.validateConfig(config);
 
     this.region = (config.region || 'us-east-1').trim();
-    this.bucketName = config.bucketName.trim();
-    this.objectPrefix = (config.objectPrefix || '').replace(/^\/+|\/+$/g, '');
+    this.objectPrefix = (config.objectPrefix || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
     this.accessKeyId = config.accessKeyId.trim();
     this.secretAccessKey = config.secretAccessKey;
-    this.isCustomEndpoint = !!config.serviceURL?.trim();
 
     this.endpoint = this.resolveEndpoint(config);
 
     this.client = axios.create({
-      baseURL: this.endpoint.baseURL,
       timeout: config.timeout || 30000,
       // S3 返回 XML，不自动解析
       transformResponse: (data) => data,
@@ -104,11 +95,10 @@ export class S3Client implements ISyncClipboardAPI {
    */
   async getClipboard(signal?: AbortSignal): Promise<ProfileDto> {
     const key = this.buildObjectKey(PROFILE_FILENAME);
-    const path = `${this.endpoint.bucketPath}/${key}`;
 
     try {
-      const headers = this.signRequest('GET', path, {}, '', signal);
-      const response = await this.client.get(`/${key}`, { headers, signal });
+      const { url, headers } = this.signRequest('GET', key);
+      const response = await this.client.get(url, { headers, signal });
 
       const profile: ProfileDto =
         typeof response.data === 'string' ? JSON.parse(response.data) : response.data;
@@ -131,7 +121,6 @@ export class S3Client implements ISyncClipboardAPI {
     this.validateProfile(profile);
 
     const key = this.buildObjectKey(PROFILE_FILENAME);
-    const path = `${this.endpoint.bucketPath}/${key}`;
     const body = JSON.stringify(profile);
 
     try {
@@ -140,8 +129,8 @@ export class S3Client implements ISyncClipboardAPI {
         'Content-Type': 'application/json; charset=utf-8',
         'Content-MD5': contentMD5,
       };
-      const headers = this.signRequest('PUT', path, extraHeaders, body, signal);
-      await this.client.put(`/${key}`, body, { headers, signal });
+      const { url, headers } = this.signRequest('PUT', key, extraHeaders);
+      await this.client.put(url, body, { headers, signal });
     } catch (error) {
       console.error('[S3Client] Failed to put clipboard:', error);
       throw this.wrapError(error);
@@ -161,11 +150,9 @@ export class S3Client implements ISyncClipboardAPI {
     if (!destinationUri) throw new ValidationError('Destination URI is required');
 
     const key = this.buildObjectKey(`${FILE_FOLDER}/${fileName}`);
-    const path = `${this.endpoint.bucketPath}/${key}`;
-    const url = `${this.endpoint.baseURL}/${key}`;
 
     try {
-      const headers = this.signRequest('GET', path, {}, '', signal);
+      const { url, headers } = this.signRequest('GET', key);
       console.log(`[S3Client] Downloading file ${fileName} to ${destinationUri}`);
       await nativeDownloadFile(url, headers, destinationUri, signal, onProgress);
       console.log(`[S3Client] File downloaded successfully: ${fileName}`);
@@ -189,8 +176,6 @@ export class S3Client implements ISyncClipboardAPI {
     if (!fileUri) throw new ValidationError('File URI is required');
 
     const key = this.buildObjectKey(`${FILE_FOLDER}/${fileName}`);
-    const path = `${this.endpoint.bucketPath}/${key}`;
-    const url = `${this.endpoint.baseURL}/${key}`;
 
     try {
       const contentMD5 = await nativeCalculateFileMD5Base64(fileUri, signal);
@@ -198,7 +183,7 @@ export class S3Client implements ISyncClipboardAPI {
         'Content-Type': 'application/octet-stream',
         'Content-MD5': contentMD5,
       };
-      const headers = this.signRequest('PUT', path, extraHeaders, '', signal);
+      const { url, headers } = this.signRequest('PUT', key, extraHeaders);
       console.log(`[S3Client] Uploading file: ${fileName}`);
       await nativeUploadFile(url, headers, fileUri, signal, onProgress);
       console.log(`[S3Client] File uploaded successfully: ${fileName}`);
@@ -243,20 +228,7 @@ export class S3Client implements ISyncClipboardAPI {
    */
   async getServerTime(signal?: AbortSignal): Promise<Date> {
     try {
-      const key = this.buildObjectKey('');
-      const path = `${this.endpoint.bucketPath}/${key}`.replace(/\/+$/, '/') || '/';
-      const query: Record<string, string> = {
-        'list-type': '2',
-        prefix: key ? `${key}/` : '',
-        'max-keys': '1',
-      };
-
-      const headers = this.signRequest('GET', path, {}, '', signal, query);
-      const queryString = Object.entries(query)
-        .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
-        .join('&');
-
-      const response = await this.client.get(`/${key}?${queryString}`, { headers, signal });
+      const response = await this.listObjects(signal);
       const dateHeader = response.headers['date'];
       return dateHeader ? new Date(dateHeader) : new Date();
     } catch {
@@ -295,25 +267,8 @@ export class S3Client implements ISyncClipboardAPI {
    * 测试连接（ListObjectsV2）
    */
   async testConnection(signal?: AbortSignal): Promise<void> {
-    const prefix = this.objectPrefix ? `${this.objectPrefix}/` : '';
-    // path-style: /{bucket}/ ; virtual-host: /
-    const path = this.endpoint.bucketPath ? `${this.endpoint.bucketPath}/` : '/';
-    const query: Record<string, string> = {
-      'list-type': '2',
-      'max-keys': '1',
-    };
-    if (prefix) {
-      query['prefix'] = prefix;
-    }
-
     try {
-      const headers = this.signRequest('GET', path, {}, '', signal, query);
-      const queryString = Object.entries(query)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
-        .join('&');
-
-      await this.client.get(`/?${queryString}`, { headers, signal });
+      await this.listObjects(signal);
       console.log('[S3Client] Connection test succeeded');
     } catch (error) {
       if (axios.isAxiosError(error) && error.response) {
@@ -331,30 +286,63 @@ export class S3Client implements ISyncClipboardAPI {
 
   // ─── S3 内部方法 ──────────────────────────────────────────────
 
-  /**
-   * 确保 file/ 目录标记存在
-   */
+  private async listObjects(signal?: AbortSignal) {
+    try {
+      return await this.listPrefix(this.objectPrefix, signal);
+    } catch (error) {
+      // 先按桌面端的前缀列举。旧账号可能仅获准列举带末尾斜杠的目录。
+      const denied = axios.isAxiosError(error) && error.response?.status === 403;
+      if (!denied || !this.objectPrefix || signal?.aborted) {
+        throw error;
+      }
+      return this.listPrefix(`${this.objectPrefix}/`, signal);
+    }
+  }
+
+  private listPrefix(prefix: string, signal?: AbortSignal) {
+    const query = this.buildCanonicalQueryString({
+      'list-type': '2',
+      'max-keys': '1',
+      prefix,
+    });
+    const { url, headers } = this.signRequest('GET', '', {}, query);
+    return this.client.get(url, { headers, signal });
+  }
+
+  /** 与桌面端一样，仅在标记不存在时创建。目录初始化失败不阻止附件上传。 */
   private async ensureFileFolderExists(signal?: AbortSignal): Promise<void> {
-    const markerKey = this.buildObjectKey(`${FILE_FOLDER}/`);
-    const path = `${this.endpoint.bucketPath}/${markerKey}`;
+    const key = this.buildObjectKey(`${FILE_FOLDER}/`);
+    try {
+      const { url, headers } = this.signRequest('HEAD', key);
+      await this.client.head(url, { headers, signal });
+      return;
+    } catch (error) {
+      if (signal?.aborted || axios.isCancel(error)) {
+        throw this.wrapError(error);
+      }
+      if (!axios.isAxiosError(error) || error.response?.status !== 404) {
+        console.warn(
+          '[S3Client] Failed to check file folder marker:',
+          this.wrapError(error).message
+        );
+        return;
+      }
+    }
 
     try {
-      // HEAD 检查目录标记是否存在
-      const headers = this.signRequest('HEAD', path, {}, '', signal);
-      await this.client.head(`/${markerKey}`, { headers, signal });
-    } catch {
-      // 不存在则创建
-      try {
-        const contentMD5 = nativeCalculateStringMD5Base64('');
-        const extraHeaders: Record<string, string> = {
-          'Content-Type': 'application/x-directory',
-          'Content-MD5': contentMD5,
-        };
-        const headers = this.signRequest('PUT', path, extraHeaders, '', signal);
-        await this.client.put(`/${markerKey}`, '', { headers, signal });
-      } catch (putError) {
-        console.warn('[S3Client] Failed to create file folder marker:', putError);
+      const { url, headers } = this.signRequest('PUT', key, {
+        'Content-Type': 'application/x-directory',
+        'Content-MD5': nativeCalculateStringMD5Base64(''),
+      });
+      await this.client.put(url, '', { headers, signal });
+    } catch (error) {
+      if (signal?.aborted || axios.isCancel(error)) {
+        throw this.wrapError(error);
       }
+      console.warn(
+        '[S3Client] Failed to create file folder marker:',
+        this.wrapError(error).message
+      );
     }
   }
 
@@ -372,58 +360,59 @@ export class S3Client implements ISyncClipboardAPI {
    * 解析 S3 端点
    */
   private resolveEndpoint(config: S3ClientConfig): ResolvedEndpoint {
-    const serviceURL = config.serviceURL?.trim().replace(/\/+$/, '');
+    const serviceURL = config.serviceURL?.trim();
+    const url = new URL(serviceURL || this.awsEndpoint());
     const bucket = config.bucketName.trim();
-    const region = (config.region || 'us-east-1').trim();
-    const forcePathStyle = config.forcePathStyle ?? false;
+    const forcePathStyle = !!serviceURL && config.forcePathStyle;
+    const pathStyle = forcePathStyle || !this.canUseVirtualHost(url, bucket);
+    const host = pathStyle ? url.host : `${bucket}.${url.host}`;
+    const endpointPath = url.pathname.replace(/\/+$/, '');
+    const bucketPath = pathStyle ? `/${this.uriEncode(bucket)}` : '';
+    // 桌面 AWSSDK.S3 保留端点的转义路径，签名时再对该路径编码。对象 key 独立编码一次。
+    return {
+      baseURL: `${url.protocol}//${host}${endpointPath}${bucketPath}`,
+      host,
+      canonicalBucketPath: this.encodePath(endpointPath) + bucketPath,
+    };
+  }
 
-    if (serviceURL) {
-      // 自定义端点
-      const url = new URL(serviceURL);
-      const useHttps = url.protocol === 'https:';
-
-      if (forcePathStyle) {
-        return {
-          baseURL: `${serviceURL}/${bucket}`,
-          host: url.host,
-          bucketPath: `/${bucket}`,
-          useHttps,
-        };
-      } else {
-        const host = `${bucket}.${url.host}`;
-        return {
-          baseURL: `${url.protocol}//${host}`,
-          host,
-          bucketPath: '',
-          useHttps,
-        };
-      }
-    } else {
-      // AWS 原生端点
-      const host = `${bucket}.s3.${region}.amazonaws.com`;
-      return {
-        baseURL: `https://${host}`,
-        host,
-        bucketPath: '',
-        useHttps: true,
-      };
+  private awsEndpoint(): string {
+    if (this.region === 'us-east-1') {
+      return 'https://s3.amazonaws.com';
     }
+    const suffix = this.region.startsWith('cn-') ? 'amazonaws.com.cn' : 'amazonaws.com';
+    return `https://s3.${this.region}.${suffix}`;
+  }
+
+  /** 对齐桌面 AWS SDK 的桶名和端点寻址规则。 */
+  private canUseVirtualHost(url: URL, bucket: string): boolean {
+    const ipv4 = /^\d+\.\d+\.\d+\.\d+$/;
+    // Expo 无法解析在 IP 地址前拼接桶名的 URL，包括 HTTP 下带点的桶名。
+    if (url.hostname.includes(':') || ipv4.test(url.hostname)) {
+      return false;
+    }
+    if (url.protocol === 'https:' && bucket.includes('.')) {
+      return false;
+    }
+    if (bucket.length < 3 || bucket.length > 63 || ipv4.test(bucket)) {
+      return false;
+    }
+    return bucket.split('.').every((label) => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label));
   }
 
   // ─── AWS Signature V4 ────────────────────────────────────────
 
-  /**
-   * 对请求进行 AWS Signature V4 签名
-   * 返回包含 Authorization 和其他必要头的 headers 对象
-   */
+  /** 实际 URL 和 SigV4 签名共用已编码的对象 key 和查询串。 */
   private signRequest(
     method: string,
-    canonicalPath: string,
-    extraHeaders: Record<string, string>,
-    payload: string,
-    _signal?: AbortSignal,
-    queryParams?: Record<string, string>
-  ): Record<string, string> {
+    key: string,
+    extraHeaders: Record<string, string> = {},
+    canonicalQueryString = ''
+  ): { url: string; headers: Record<string, string> } {
+    const encodedKey = this.encodePath(key);
+    const canonicalUri = `${this.endpoint.canonicalBucketPath}/${encodedKey}`;
+    const query = canonicalQueryString ? `?${canonicalQueryString}` : '';
+    const url = `${this.endpoint.baseURL}/${encodedKey}${query}`;
     const now = new Date();
     const amzDate = this.formatAmzDate(now);
     const dateStamp = amzDate.substring(0, 8);
@@ -437,8 +426,6 @@ export class S3Client implements ISyncClipboardAPI {
     };
 
     // 1. 构建 Canonical Request
-    const canonicalUri = this.encodeCanonicalUri(canonicalPath || '/');
-    const canonicalQueryString = this.buildCanonicalQueryString(queryParams || {});
     const { canonicalHeaders, signedHeaders } = this.buildCanonicalHeaders(headers);
     const payloadHash = UNSIGNED_PAYLOAD;
 
@@ -489,7 +476,7 @@ export class S3Client implements ISyncClipboardAPI {
         result[key] = value;
       }
     }
-    return result;
+    return { url, headers: result };
   }
 
   /**
@@ -513,27 +500,20 @@ export class S3Client implements ISyncClipboardAPI {
     return date.toISOString().replace(/[:-]|\.\d{3}/g, '');
   }
 
-  /**
-   * URI 编码 canonical path（保留 /）
-   */
-  private encodeCanonicalUri(path: string): string {
-    if (!path || path === '/') return '/';
-    const hasTrailingSlash = path.endsWith('/');
-    const encoded =
-      '/' +
-      path
-        .split('/')
-        .filter((s) => s)
-        .map((segment) => this.uriEncode(segment))
-        .join('/');
-    return hasTrailingSlash ? encoded + '/' : encoded;
+  /** 保留对象名中的连续斜杠及目录标记的末尾斜杠。 */
+  private encodePath(path: string): string {
+    return path
+      .split('/')
+      .map((segment) => this.uriEncode(segment))
+      .join('/');
   }
 
-  /**
-   * AWS URI 编码（RFC 3986，不编码 ~）
-   */
+  /** AWS 仅保留 RFC 3986 非保留字符。 */
   private uriEncode(str: string): string {
-    return encodeURIComponent(str).replace(/%7E/gi, '~');
+    return encodeURIComponent(str).replace(
+      /[!'()*]/g,
+      (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`
+    );
   }
 
   /**
