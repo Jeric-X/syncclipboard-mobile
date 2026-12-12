@@ -73,6 +73,13 @@ describe('WebDAV 连接测试', () => {
     expect(requests[0].data).toContain('resourcetype');
   });
 
+  it('绝对地址需要与请求同源，允许显式默认端口', async () => {
+    const xml = multistatus('<d:collection/>', 200, 'https://DAV.example.com:443/team/clip/');
+    await setup(207, xml).client.testConnection();
+    const other = xml.replace('DAV.example.com', 'other.example.com');
+    await expect(setup(207, other).client.testConnection()).rejects.toThrow();
+  });
+
   it('重定向后匹配最终请求地址的目录', async () => {
     const xml = multistatus('<d:collection/>', 200, '/storage/user/');
     await setup(207, xml, baseURL, 'https://dav.example.com/storage/user/').client.testConnection();

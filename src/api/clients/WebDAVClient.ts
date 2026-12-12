@@ -29,13 +29,13 @@ function davChildren(parent: Element, name: string): Element[] {
   );
 }
 
-function directoryPath(url: string): string {
-  const path = url.replace(/^https?:\/\/[^/]+/i, '').split(/[?#]/, 1)[0];
-  return path
+function directoryKey(url: URL): string {
+  const path = url.pathname
     .replace(/\/+$/, '')
     .split('/')
     .map((segment) => encodeURIComponent(decodeURIComponent(segment)))
     .join('/');
+  return url.origin + path;
 }
 
 /** 只接受目标资源成功返回的 DAV:resourcetype，忽略子目录及失败的属性。 */
@@ -46,10 +46,10 @@ function isDirectoryResponse(xml: string, baseURL: string): boolean {
     if (root?.namespaceURI !== 'DAV:' || root.localName !== 'multistatus') {
       return false;
     }
-    const target = directoryPath(baseURL);
+    const target = directoryKey(new URL(baseURL));
     for (const response of davChildren(root, 'response')) {
       const href = davChildren(response, 'href')[0]?.textContent?.trim();
-      if (!href || directoryPath(href) !== target) {
+      if (!href || directoryKey(new URL(href, baseURL)) !== target) {
         continue;
       }
       for (const propstat of davChildren(response, 'propstat')) {
