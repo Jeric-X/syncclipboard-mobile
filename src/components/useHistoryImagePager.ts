@@ -15,7 +15,9 @@ import {
   getScrolledPreviewHash,
   isPageSettled,
   pageCoordinate,
+  reconcilePreviewDrag,
   resolvePreviewPosition,
+  type PreviewDrag,
 } from './historyImagePagination';
 import type { HistoryItem } from '@/types/clipboard';
 
@@ -23,6 +25,7 @@ import type { HistoryItem } from '@/types/clipboard';
 export function useHistoryImagePager(images: HistoryItem[], initialHash: string, width: number) {
   const list = useAnimatedRef<FlatList<HistoryItem>>();
   const scrollX = useSharedValue<number | null>(null);
+  const pageDrag = useSharedValue<PreviewDrag | null>(null);
   const pagingOwner = useSharedValue<string | null>(null);
   const keys = useMemo(() => images.map((image) => image.profileHash), [images]);
   const displayedLayout = useSharedValue<{ keys: string[]; width: number }>({ keys: [], width: 0 });
@@ -65,9 +68,12 @@ export function useHistoryImagePager(images: HistoryItem[], initialHash: string,
         }
         androidSnapFrame.value = null;
       }
+      if (!shouldAnimate) {
+        scrollX.value = target;
+      }
       scrollTo(list, target, 0, shouldAnimate);
     },
-    [androidSnapFrame, list, snapTarget, visibleKey]
+    [androidSnapFrame, list, scrollX, snapTarget, visibleKey]
   );
   const nativeDragging = useSharedValue(false);
   const readPageScroll = (event: NativeScrollEvent) => {
@@ -161,11 +167,23 @@ export function useHistoryImagePager(images: HistoryItem[], initialHash: string,
         const sameLayoutSize = !resized && before.length === keys.length;
         const alreadyPositioned =
           next.offset === scrollX.value && next.destination === (target?.offset ?? null);
+        if (resized || pagingOwner.value === null) {
+          pageDrag.value = null;
+        } else if (pageDrag.value !== null) {
+          pageDrag.value = reconcilePreviewDrag(
+            pageDrag.value,
+            before,
+            keys,
+            next,
+            offset,
+            width,
+            rtl
+          );
+        }
         if (sameLayoutSize && alreadyPositioned) {
           return;
         }
         scrollPager(next.offset, offset, null);
-        scrollX.value = next.offset;
         if (next.destination !== null) {
           scrollPager(next.destination, next.offset, target?.hash ?? null);
         }
@@ -173,6 +191,7 @@ export function useHistoryImagePager(images: HistoryItem[], initialHash: string,
     },
     [
       displayedLayout,
+      pageDrag,
       keys,
       nativeDragging,
       pagingOwner,
@@ -220,7 +239,18 @@ export function useHistoryImagePager(images: HistoryItem[], initialHash: string,
       pagingOwner.value === null &&
       !!item &&
       isSettledPage(item.profileHash, pageCoordinate(activeIndex, keys.length, rtl) * width),
-    pageGestures: { pager, pageKeys: keys, scrollX, scrollPager, pagingOwner, isSettledPage },
+    pageGestures: {
+      pager,
+      pageKeys: keys,
+      displayedLayout,
+      pageDrag,
+      visibleKey,
+      scrollX,
+      snapTarget,
+      scrollPager,
+      pagingOwner,
+      isSettledPage,
+    },
   };
 }
 

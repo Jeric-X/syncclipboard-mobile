@@ -1,0 +1,354 @@
+import React from 'react';
+// @ts-expect-error react-test-renderer 未提供类型声明
+import TestRenderer, { act } from 'react-test-renderer';
+import { Image, PixelRatio, Platform, StyleSheet } from 'react-native';
+import { Gesture } from 'react-native-gesture-handler';
+import { HistoryImagePage } from '@/components/HistoryImagePage';
+import { useHistoryImagePager, type ImagePageGestures } from '@/components/useHistoryImagePager';
+import type { HistoryItem } from '@/types/clipboard';
+
+jest.mock('react-native-gesture-handler', () => ({
+  GestureDetector: 'GestureDetector',
+  Gesture: jest.requireActual(
+    'react-native-gesture-handler/lib/commonjs/handlers/gestures/gestureObjects'
+  ).GestureObjects,
+}));
+jest.mock('react-native-worklets', () => ({
+  scheduleOnUI: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args),
+}));
+jest.mock('react-native-reanimated', () => ({
+  __esModule: true,
+  default: { View: 'AnimatedView' },
+  useAnimatedStyle: jest.fn(),
+  useAnimatedReaction: jest.fn(),
+  useAnimatedScrollHandler: jest.fn(),
+  useAnimatedRef: () => jest.requireActual('react').useRef(null),
+  scrollTo: jest.fn(),
+  useSharedValue: (value: unknown) => jest.requireActual('react').useRef({ value }).current,
+  useDerivedValue: (read: () => unknown) => ({
+    get value() {
+      return read();
+    },
+  }),
+  cancelAnimation: jest.fn(),
+  clamp: (value: number, low: number, high: number) => Math.max(low, Math.min(high, value)),
+}));
+jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Icon' }));
+jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } }) }));
+
+const pageKeys = ['a', 'b', 'c', 'd'];
+const width = 400;
+
+function renderPage(item: HistoryItem, pageIndex: number, gestures: ImagePageGestures) {
+  const shared = { value: 0 } as React.ComponentProps<typeof HistoryImagePage>['turns'];
+  return (
+    <HistoryImagePage
+      item={item}
+      width={width}
+      height={800}
+      pageIndex={pageIndex}
+      gestures={gestures}
+      source={{ value: null } as React.ComponentProps<typeof HistoryImagePage>['source']}
+      turns={shared}
+      progress={shared}
+      dismissY={shared}
+      thumbnailTurns={shared}
+      onClose={jest.fn()}
+      onError={jest.fn()}
+      onToggleControls={jest.fn()}
+    />
+  );
+}
+
+function mountPager(keys: string[], touched: string) {
+  let pager!: ReturnType<typeof useHistoryImagePager>;
+  const scroll = jest.fn();
+  function Harness({ keys }: { keys: string[] }) {
+    const images = React.useMemo(
+      () => keys.map((profileHash) => ({ profileHash }) as HistoryItem),
+      [keys]
+    );
+    pager = useHistoryImagePager(images, touched, width);
+    const pageIndex = keys.indexOf(touched);
+    const gestures = {
+      ...pager.pageGestures,
+      scrollPager: (...args: Parameters<ImagePageGestures['scrollPager']>) => {
+        scroll(...args);
+        pager.pageGestures.scrollPager(...args);
+      },
+    };
+    return renderPage(images[pageIndex], pageIndex, gestures);
+  }
+  let view: ReturnType<typeof TestRenderer.create>;
+  act(() => {
+    view = TestRenderer.create(<Harness keys={keys} />);
+  });
+  pager.onContentSizeChange(keys.length * width);
+  const pan = () =>
+    view.root
+      .findByType('GestureDetector')
+      .props.gesture.toGestureArray()
+      .find((gesture: { handlerName: string }) => gesture.handlerName === 'PanGestureHandler')
+      .handlers;
+  const down = (numberOfTouches: number) =>
+    pan().onTouchesDown({ numberOfTouches }, { fail: jest.fn() });
+  return {
+    scroll,
+    gestures: pager.pageGestures,
+    start() {
+      down(1);
+      pan().onStart({});
+    },
+    secondFinger() {
+      down(2);
+    },
+    move(dx: number) {
+      pan().onUpdate({ translationX: dx, translationY: 0, numberOfPointers: 1 });
+    },
+    release(dx: number, velocityX: number, success = true) {
+      pan().onFinalize(
+        { translationX: dx, translationY: 0, velocityX, numberOfPointers: 1 },
+        success
+      );
+    },
+    update(next: string[]) {
+      act(() => view.update(<Harness keys={next} />));
+    },
+    layout(count: number) {
+      pager.onContentSizeChange(count * width);
+    },
+    unmount() {
+      act(() => view.unmount());
+    },
+  };
+}
+
+function dragDuringSnap(
+  touched: number,
+  selected: number | null,
+  offset: number,
+  dx: number,
+  velocity: number,
+  success = true
+) {
+  const page = mountPager(pageKeys, pageKeys[touched]);
+  page.gestures.scrollX.value = offset;
+  page.gestures.snapTarget.value =
+    selected === null ? null : { offset: selected * width, hash: pageKeys[selected] };
+  page.start();
+  page.move(dx);
+  page.release(dx, velocity, success);
+  page.unmount();
+  return page.scroll.mock.calls;
+}
+
+test.each([
+  [0, 1, 80, -36, -900, 2],
+  [1, 1, 80, -36, -900, 2],
+  [2, 1, 730, 36, 900, 0],
+  [0, 1, 80, 36, 900, 0],
+  [0, 1, 80, -20, -100, 1],
+  [2, 3, 950, -70, -900, 3],
+  [1, 0, 240, 70, 900, 0],
+  [1, 1, 400, -130, -100, 2],
+])(
+  '触摸第 %i 页，上次目标 %i、偏移 %i，拖动 %i、速度 %i 后落到第 %i 页',
+  (touched, selected, offset, dx, velocity, expected) => {
+    const commands = dragDuringSnap(touched, selected, offset, dx, velocity);
+    expect(commands[0][0]).toBe(offset - dx);
+    expect(commands.at(-1)).toEqual([expected * width, offset - dx, pageKeys[expected]]);
+  }
+);
+
+test('接管翻页后被取消，回到上次选定的图片', () => {
+  const commands = dragDuringSnap(0, 1, 80, -130, -1000, false);
+  expect(commands.at(-1)?.[2]).toBe('b');
+});
+
+test('列表移除相邻页后，松手从已对齐的实际位置结算', () => {
+  const page = mountPager(pageKeys, 'b');
+  page.start();
+  page.move(-40);
+  page.update(['a', 'b', 'd']);
+  page.layout(3);
+  expect(page.gestures.scrollX.value).toBe(400);
+  page.release(-40, -60);
+  expect(page.scroll.mock.calls).toEqual([[440, 400, null]]);
+  page.unmount();
+});
+
+test('在已停稳的第一页继续向外拖动时不发送原生拖动指令', () => {
+  const commands = dragDuringSnap(0, null, 0, 140, 900);
+  expect(commands).toHaveLength(0);
+});
+
+test('首图被删除且新布局尚未完成，按已显示的图片继续翻页', () => {
+  const page = mountPager(['x', ...pageKeys], 'b');
+  page.update(pageKeys);
+  page.start();
+  page.move(-120);
+  page.layout(4);
+  page.move(-130);
+  page.release(-130, -900);
+  expect(page.scroll.mock.calls.slice(-2)).toEqual([
+    [530, 520, null],
+    [800, 530, 'c'],
+  ]);
+  page.unmount();
+});
+
+test('第一页向外拖动时插入新首图，后续只移动手指新增的距离', () => {
+  const page = mountPager(pageKeys, 'a');
+  page.start();
+  page.move(100);
+  page.update(['x', ...pageKeys]);
+  page.layout(5);
+  page.move(101);
+  expect(page.scroll).toHaveBeenLastCalledWith(399, 400, null);
+  page.unmount();
+});
+
+test('中断翻页并拖回原图后，第二指可以就地接管', () => {
+  const page = mountPager(pageKeys, 'a');
+  page.gestures.scrollX.value = 90;
+  page.gestures.snapTarget.value = { offset: width, hash: 'b' };
+  page.start();
+  page.move(90);
+  page.secondFinger();
+  page.release(90, 0);
+  expect(page.gestures.scrollX.value).toBe(0);
+  expect(page.gestures.snapTarget.value).toBeNull();
+  page.unmount();
+});
+
+test.each([
+  [-75, -100, 'c'],
+  [-74, -100, 'b'],
+  [75, 100, 'a'],
+  [-10, -451, 'c'],
+  [-9, -900, 'b'],
+  [-10, -450, 'b'],
+  [-10, 900, 'b'],
+])('屏宽 400、位移 %i、松手速度 %i 时选中 %s', (dx, velocity, expected) => {
+  const commands = dragDuringSnap(1, null, width, dx, velocity);
+  expect(commands.at(-1)?.[2]).toBe(expected);
+});
+
+test.each(['android', 'ios'] as const)(
+  '%s 从加载回调测量小图时，首个可见帧使用原图尺寸',
+  async (os) => {
+    const oldPlatform = Platform.OS;
+    Platform.OS = os;
+    const probe = jest
+      .spyOn(Image, 'getSize')
+      .mockImplementation(() => Promise.reject(new Error('no metadata')));
+    let view: ReturnType<typeof TestRenderer.create>;
+    try {
+      const item = { profileHash: 'small', fileUri: 'file:///small.png' } as HistoryItem;
+      const gestures = {
+        pageKeys: ['small'],
+        pager: Gesture.Native(),
+        pagingOwner: { value: null },
+      } as unknown as ImagePageGestures;
+      await act(async () => {
+        view = TestRenderer.create(renderPage(item, 0, gestures));
+      });
+      const image = () => view.root.findByType(Image);
+      expect(StyleSheet.flatten(image().props.style).opacity).toBe(0);
+      const size = { width: 180, height: 90 };
+      act(() => image().props.onLoad({ nativeEvent: { source: size } }));
+      const frame = view.root.findAllByType('AnimatedView').at(-1);
+      expect(StyleSheet.flatten(frame.props.style)).toMatchObject({
+        width: size.width / PixelRatio.get(),
+        height: size.height / PixelRatio.get(),
+      });
+      expect(StyleSheet.flatten(image().props.style).opacity ?? 1).toBe(1);
+      if (os === 'android') {
+        expect(probe).not.toHaveBeenCalled();
+      }
+    } finally {
+      if (view) {
+        act(() => view.unmount());
+      }
+      probe.mockRestore();
+      Platform.OS = oldPlatform;
+    }
+  }
+);
+
+test('边界外的拖动不能翻到中途插入的新首图', () => {
+  const page = mountPager(pageKeys, 'a');
+  page.start();
+  page.move(100);
+  page.update(['x', ...pageKeys]);
+  page.layout(5);
+  page.release(100, 900);
+  expect(page.gestures.snapTarget.value).toBeNull();
+  expect(page.gestures.scrollX.value).toBe(width);
+  page.unmount();
+});
+
+test('连续翻页目标在拖动中被删除，从保留的图计算后续滑动', () => {
+  const page = mountPager(pageKeys, 'a');
+  page.gestures.scrollX.value = 80;
+  page.gestures.snapTarget.value = { offset: width, hash: 'b' };
+  page.start();
+  page.move(-20);
+  page.update(['a', 'c', 'd']);
+  page.layout(3);
+  page.move(-120);
+  page.release(-120, -100);
+  expect(page.gestures.snapTarget.value).toEqual({ offset: width, hash: 'c' });
+  page.unmount();
+});
+
+test('手指在新布局提交之前松开时，仍按显示顺序选图', () => {
+  const page = mountPager(pageKeys, 'b');
+  page.start();
+  page.move(-120);
+  page.update(['a', 'b', 'x', 'c', 'd']);
+  page.release(-120, -100);
+  expect(page.gestures.snapTarget.value?.hash).toBe('c');
+  page.layout(5);
+  expect(page.gestures.visibleKey.value).toBe('c');
+  page.unmount();
+});
+
+test('中途插入邻图导致视口对齐另一张图，原地松手保留该图', () => {
+  const page = mountPager(pageKeys, 'b');
+  page.start();
+  page.move(-240);
+  page.gestures.visibleKey.value = 'c';
+  page.update(['a', 'b', 'x', 'c', 'd']);
+  page.layout(5);
+  expect(page.gestures.scrollX.value).toBe(1200);
+  page.release(-240, -100);
+  expect(page.gestures.snapTarget.value).toBeNull();
+  expect(page.gestures.visibleKey.value).toBe('c');
+  page.unmount();
+});
+
+test('可见两页保留时，替换后续邻图也保留上次翻页目标', () => {
+  const page = mountPager(pageKeys, 'a');
+  page.gestures.scrollX.value = 80;
+  page.gestures.snapTarget.value = { offset: width, hash: 'b' };
+  page.start();
+  page.move(-30);
+  page.update(['a', 'b', 'x', 'c', 'd']);
+  page.layout(5);
+  page.release(-30, 0);
+  expect(page.gestures.snapTarget.value?.hash).toBe('b');
+  page.unmount();
+});
+
+test('向外拖动期间末尾追加图片，手指回到原位时仍停在首图', () => {
+  const page = mountPager(pageKeys, 'a');
+  page.start();
+  page.move(100);
+  page.update([...pageKeys, 'x']);
+  page.layout(5);
+  page.move(0);
+  expect(page.gestures.scrollX.value).toBe(0);
+  page.unmount();
+});

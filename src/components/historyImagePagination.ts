@@ -116,3 +116,43 @@ export function isPageSettled(offset: number, page: number, destination: number 
   'worklet';
   return destination === null && Math.abs(offset - page) < 0.5;
 }
+
+/** 手指位移、画面起点及本次翻页的逻辑起点。 */
+export interface PreviewDrag {
+  baseKey: string;
+  originX: number;
+  travel: number;
+  turnOrigin: number;
+}
+
+/** 布局变更后，只有仍指向同一张邻图的位移才计入松手翻页。 */
+export function reconcilePreviewDrag(
+  drag: PreviewDrag,
+  before: string[],
+  after: string[],
+  next: { hash: string; offset: number },
+  previousOffset: number,
+  width: number,
+  rtl: boolean
+): PreviewDrag {
+  'worklet';
+  const oldIndex = before.indexOf(drag.baseKey);
+  const newIndex = after.indexOf(drag.baseKey);
+  const direction = Math.sign(drag.travel - drag.turnOrigin) * (rtl ? 1 : -1);
+  const sameNeighbor =
+    oldIndex >= 0 && newIndex >= 0 && before[oldIndex + direction] === after[newIndex + direction];
+  const mappedOffset = survivingPageOffset(before, after, previousOffset, width, rtl);
+  const keepBase = newIndex >= 0 && mappedOffset === next.offset;
+  const travel = Math.max(-width, Math.min(width, drag.travel));
+  const shiftedOrigin = drag.originX + (next.offset - previousOffset);
+  const lastOffset = (after.length - 1) * width;
+  const shiftedOffset = Math.max(0, Math.min(lastOffset, shiftedOrigin - travel));
+  // 边界未移动时保留被截住的位移。边界放开时从屏幕实际位置继续。
+  const keepOrigin = Math.abs(shiftedOffset - next.offset) < 0.5;
+  return {
+    baseKey: keepBase ? drag.baseKey : next.hash,
+    originX: keepOrigin ? shiftedOrigin : next.offset + travel,
+    travel: drag.travel,
+    turnOrigin: keepBase && sameNeighbor ? drag.turnOrigin : drag.travel,
+  };
+}
