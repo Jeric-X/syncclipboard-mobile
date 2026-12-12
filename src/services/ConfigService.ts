@@ -119,6 +119,15 @@ class ConfigServiceClass {
     return this.write(() => configStorage.updateModule(module, updates));
   }
 
+  /** 与切服共用写入队列，旧同步只能清除其绑定仍有效时的标记。 */
+  async completeHistoryFullSync(signal: AbortSignal): Promise<void> {
+    await this.write(async () => {
+      if (!signal.aborted) {
+        await configStorage.updateConfig({ needsHistoryFullSync: false });
+      }
+    });
+  }
+
   /** 网络自动切换只合并提交的子字段，不回写其他配置。 */
   async updateNetworkAutoSwitch(updates: NetworkAutoSwitchUpdate): Promise<AppConfig> {
     return this.write(() => configStorage.updateNetworkAutoSwitch(updates));

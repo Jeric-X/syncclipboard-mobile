@@ -145,7 +145,21 @@ export class ConfigStorage {
       .catch(() => {})
       .then(async () => {
         await this.initialize();
-        const next = build(this.config!);
+        const previous = this.config!;
+        const next = build(previous);
+        const server = next.servers[next.activeServerIndex];
+        const oldServer = previous.servers[previous.activeServerIndex];
+        if (server !== oldServer) {
+          if (server?.type !== 'syncclipboard') {
+            delete next.needsHistoryFullSync;
+          } else {
+            const connectionFields = ['id', 'type', 'url', 'username', 'password'] as const;
+            const changed = connectionFields.some((key) => server[key] !== oldServer?.[key]);
+            if (changed) {
+              next.needsHistoryFullSync = true;
+            }
+          }
+        }
         await this.saveConfig(next);
         this.config = next;
       });
@@ -352,7 +366,10 @@ export class ConfigStorage {
       }
 
       // 合并默认配置（确保所有字段都存在）
-      await this.writeConfig(() => migrated);
+      await this.writeConfig((current) => ({
+        ...migrated,
+        needsHistoryFullSync: current.needsHistoryFullSync,
+      }));
     } catch (error) {
       console.error('[ConfigStorage] Failed to import config:', error);
       throw new Error('Invalid config JSON');
