@@ -9,7 +9,7 @@ import type { HistoryFilter, HistorySort } from '@/types/storage';
 import type { HistoryChangeCallback } from '@/storage/HistoryStorage';
 import { HistorySyncStatus } from '@/types/clipboard';
 import { clipboardContentToItem } from '@/utils/clipboard/convert';
-import { getHistoryFileUri, prepareHistoryFileUri } from '@/utils/fileStorage';
+import { prepareHistoryFileUri } from '@/utils/fileStorage';
 import { nativeCopyFile } from 'native-util';
 import { historyStorage } from '@/storage';
 import { getProfileId } from '@/utils/clipboard/profileId';
@@ -79,17 +79,15 @@ export class HistoryService {
       );
     }
     return historyStorage.addItemWithAttachment(item, async () => {
-      const existingUri = await getHistoryFileUri(content.type, profileHash, fileName);
-      if (existingUri) {
-        return existingUri;
-      }
       if (!content.fileUri) {
         throw new Error(
           '[HistoryService] addLocalContent: fileUri is required when hasData is true and file does not exist in history'
         );
       }
       const destUri = await prepareHistoryFileUri(content.type, profileHash, fileName);
-      await nativeCopyFile(content.fileUri, destUri);
+      if (content.fileUri !== destUri) {
+        await nativeCopyFile(content.fileUri, destUri);
+      }
       return destUri;
     });
   }

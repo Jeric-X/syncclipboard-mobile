@@ -8,7 +8,7 @@ import { prepareTempFilePath } from '@/utils/fileStorage';
 import { calculateFileHash, calculateFileProfileHash } from '@/utils/hash';
 import { ISyncClipboardAPI, type DownloadProgressCallback } from '@/api/clients/APIClient';
 import { HistorySyncStatus } from '@/types/clipboard';
-import { File } from 'expo-file-system';
+import { getExistingFile } from '@/utils/fileActions';
 
 async function downloadAndAddToHistory(
   content: ClipboardContent,
@@ -26,12 +26,11 @@ async function downloadAndAddToHistory(
   // 仅在 profileHash 不为空时查询历史记录缓存
   if (content.profileHash) {
     const historyItem = await historyService.getItem(content.profileHash);
-    if (historyItem?.fileUri) {
-      const cachedUri = historyItem.fileUri;
-      const cachedFile = new File(cachedUri);
-      if (cachedFile.exists) {
+    if (historyItem?.type === content.type) {
+      const cachedFile = getExistingFile(historyItem.fileUri);
+      if (cachedFile) {
         return historyService.withCachedAttachment(historyItem, () =>
-          addDownloadedFileToHistory(content, cachedUri, hasData, signal)
+          addDownloadedFileToHistory(content, cachedFile.uri, hasData, signal)
         );
       }
     }

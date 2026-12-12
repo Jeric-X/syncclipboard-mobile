@@ -4,6 +4,7 @@
  */
 
 import { nativeSleep } from 'native-timer';
+import { getExistingFile } from '@/utils/fileActions';
 import { abortError, AsyncSemaphore } from '../utils/async';
 import { HistoryItem, HistorySyncStatus, isLocalFileReady } from '../types/clipboard';
 import { HistoryFilter, HistorySort } from '../types/storage';
@@ -34,6 +35,17 @@ type RemoteHistoryItem = Omit<HistoryItem, RemoteFlags> & Partial<Pick<HistoryIt
 
 const HISTORY_BATCH_SIZE = 128;
 const DIRECTORY_DELETE_BATCH_SIZE = 16;
+
+/** 只复用同类型历史记录中已登记且仍存在的附件。 */
+export function recordedAttachmentUri(
+  existing: HistoryItem | undefined | null,
+  type: HistoryItem['type']
+): string | undefined {
+  if (existing?.type !== type || !existing.fileUri) {
+    return undefined;
+  }
+  return getExistingFile(existing.fileUri)?.uri;
+}
 
 function matchesSyncSnapshot(current: HistoryItem, sent: HistoryItem): boolean {
   return (
@@ -418,7 +430,8 @@ export class HistoryStorage {
   ): Promise<HistoryItem> {
     const pending = { ...item };
     return this.withPendingAttachment(pending, async () => {
-      pending.fileUri = await prepare();
+      const existing = await this.getItem(item.profileHash);
+      pending.fileUri = recordedAttachmentUri(existing, item.type) ?? (await prepare());
       return this.addItem(pending);
     });
   }
@@ -448,55 +461,31 @@ export class HistoryStorage {
    */
   public async addItem(item: HistoryItem, signal?: AbortSignal): Promise<HistoryItem> {
     return this.withHistoryLock(async () => {
-      // 处理文件复制逻辑
-      let processedItem = { ...item };
-      let movedFile = false;
-
-      // 检查是否有文件数据且需要复制
-      if (
-        processedItem.hasData &&
-        processedItem.fileUri &&
-        processedItem.profileHash &&
-        processedItem.dataName
-      ) {
-        try {
-          // 获取历史记录目录
-          const historyDir = getHistoryFileDir(processedItem.type, processedItem.profileHash);
-          const historyDirUri = historyDir.uri;
-
-          // 检查文件是否已经在历史记录目录中
-          if (!processedItem.fileUri.startsWith(historyDirUri)) {
-            // 读取源文件数据
-            const sourceFile = new File(processedItem.fileUri);
-            if (sourceFile.exists) {
-              // 获取历史记录目录
-              const historyDir = getHistoryFileDir(processedItem.type, processedItem.profileHash);
-
-              // 确保历史记录目录存在
-              if (!historyDir.exists) {
-                historyDir.create();
-              }
-
-              // 创建目标文件
-              const targetFile = new File(historyDir, processedItem.dataName);
-              if (!targetFile.exists) {
-                sourceFile.move(targetFile);
-                movedFile = true;
-              }
-
-              // 更新 fileUri 为新的路径
-              processedItem.fileUri = targetFile.uri;
-              console.log('[HistoryStorage] File moved to history directory:', targetFile.uri);
-            }
+      const processedItem = { ...item };
+      const existingIndex = this.findHistoryIndex(item.profileHash, signal);
+      if (item.hasData && item.fileUri && item.dataName) {
+        const recordedUri = recordedAttachmentUri(this.history[existingIndex], item.type);
+        if (recordedUri) {
+          processedItem.fileUri = recordedUri;
+        } else {
+          const directory = getHistoryFileDir(item.type, item.profileHash);
+          const target = new File(directory, item.dataName);
+          const source = getExistingFile(item.fileUri);
+          if (!source) {
+            throw new Error('History attachment source is missing: ' + item.fileUri);
           }
-        } catch (error) {
-          console.error('[HistoryStorage] Failed to move file to history directory:', error);
-          // 继续执行，不阻止历史记录添加
+          if (source.uri !== target.uri) {
+            if (!directory.exists) {
+              directory.create();
+            }
+            if (target.exists) {
+              target.delete();
+            }
+            source.move(target);
+          }
+          processedItem.fileUri = target.uri;
         }
       }
-
-      // 检查是否已存在相同 hash 的记录（不区分大小写）
-      const existingIndex = this.findHistoryIndex(processedItem.profileHash, signal);
 
       this.hasPendingEdits = true;
       let removed: HistoryItem[] = [];
@@ -541,12 +530,10 @@ export class HistoryStorage {
         action = 'add';
 
         // 清理超出数量的记录（仅清理 LocalOnly 状态的记录）
-        removed = await this.takeExcessItems(this.maxHistorySize, movedFile ? undefined : signal);
+        removed = await this.takeExcessItems(this.maxHistorySize, signal);
       }
 
-      if (!movedFile) {
-        throwIfAborted(signal);
-      }
+      throwIfAborted(signal);
       await this.saveHistory();
       this.notifyRemoved(removed);
       this.notifyChange(resultItem, action);

@@ -1,6 +1,6 @@
 import { type TransferTask } from '../history/HistoryTransferQueue';
 import { clipboardSyncState } from './SyncState';
-import { getHistoryFileUri } from '../../utils/fileStorage';
+import { historyStorage, recordedAttachmentUri } from '@/storage/HistoryStorage';
 import { getProfileId } from '@/utils';
 import { useLocalClipboardStore } from '../../stores/localClipboardStore';
 
@@ -60,15 +60,15 @@ async function handleDownloadTask(task: TransferTask): Promise<void> {
       clipboardSyncState.clearDownloadState();
       return;
     }
-    const fileUri = await getHistoryFileUri(
-      currentRemote.type,
-      currentRemote.profileHash,
-      currentRemote.fileName
-    );
-    if (fileUri && fileUri !== currentRemote.fileUri) {
-      clipboardSyncState.updateRemoteContentFileUri(fileUri);
+    try {
+      const item = await historyStorage.getItem(currentRemote.profileHash);
+      const fileUri = recordedAttachmentUri(item, currentRemote.type);
+      if (fileUri && fileUri !== currentRemote.fileUri) {
+        clipboardSyncState.updateRemoteContentFileUri(fileUri);
+      }
+    } finally {
+      clipboardSyncState.clearDownloadState();
     }
-    clipboardSyncState.clearDownloadState();
   } else {
     clipboardSyncState.clearDownloadState();
   }

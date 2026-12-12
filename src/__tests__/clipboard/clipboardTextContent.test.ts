@@ -20,7 +20,6 @@ jest.mock('@/utils/fileStorage', () => ({
   prepareTempFilePath: (name: string) => 'file:///temp/' + name,
   getHistoryFileUri: jest.fn(),
 }));
-jest.mock('@/utils/fileActions', () => ({}));
 jest.mock('@/utils/index', () => ({ isTextInvalid: (text: unknown) => text == null }));
 
 const clipboard = new LocalClipboard();
