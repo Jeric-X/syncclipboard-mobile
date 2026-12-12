@@ -89,10 +89,14 @@ it('原生传输和网络失败只输出已知状态和传输错误码', async (
   }
 });
 
-it.each(['ERR_INVALID_PERMISSION', 'ERR_UNABLE_TO_CREATE', 'ERR_UNABLE_TO_DELETE'])(
-  'Android 文件操作失败保留 %s，移除文件路径',
-  (code) => {
-    const error = Object.assign(new Error('private-marker-path'), { code });
-    expect(logErrorDetails(error)).toBe(`code=${code}`);
-  }
-);
+it.each([
+  'ERR_INVALID_PERMISSION',
+  'ERR_UNABLE_TO_CREATE',
+  'ERR_UNABLE_TO_DELETE',
+  'ERR_NO_PERMISSION',
+  'ERR_OVERLAY_SHOW',
+  'ERR_SHIZUKU_CLIPBOARD_READ',
+])('Android 原生操作失败保留 %s，移除异常消息', (code) => {
+  const error = Object.assign(new Error('private-marker-path'), { code });
+  expect(logErrorDetails(error)).toBe(`code=${code}`);
+});
