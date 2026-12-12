@@ -35,9 +35,6 @@ interface HistoryState {
   /** 选中的项目ID */
   selectedIds: Set<string>;
 
-  /** 最后添加项目的时间戳 */
-  lastAddedTimestamp: number;
-
   /** 最后删除的 profileHash 列表（用于通知其他组件） */
   lastDeletedHashes: string[];
 
@@ -123,7 +120,6 @@ const initialState = {
   isLoading: false,
   error: null,
   selectedIds: new Set<string>(),
-  lastAddedTimestamp: 0,
   lastDeletedHashes: [],
   historyCleared: false,
 };
@@ -179,9 +175,6 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
     try {
       const savedItem = await historyService.addItem(item);
 
-      // 更新最后添加时间戳
-      set({ lastAddedTimestamp: Date.now() });
-
       // 刷新当前页
       await get().refresh();
 
@@ -198,8 +191,6 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
 
     try {
       await historyService.addItems(items);
-
-      set({ lastAddedTimestamp: Date.now() });
 
       await get().refresh();
     } catch (error) {
@@ -480,7 +471,6 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
         set({
           items: newItems,
           totalCount: get().totalCount + filteredItems.length,
-          lastAddedTimestamp: Date.now(),
         });
       }
     } else if (action === 'update') {
@@ -541,7 +531,6 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
           selectedIds: new Set(
             [...get().selectedIds].filter((id) => !softDeletedHashes.has(id.toLowerCase()))
           ),
-          ...(addedCount > 0 ? { lastAddedTimestamp: Date.now() } : {}),
         });
       } else {
         // 即使只有位置变化也需要创建新数组引用，否则 React 不会重渲染

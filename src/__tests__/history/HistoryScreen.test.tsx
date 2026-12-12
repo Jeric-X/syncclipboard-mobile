@@ -6,12 +6,13 @@ import { HistoryScreen } from '@/screens/HistoryScreen';
 import { historyService } from '@/services/history/HistoryService';
 import type { HistoryChangeCallback } from '@/storage/HistoryStorage';
 
-const mockNavigation = { addListener: jest.fn(), setOptions: jest.fn() };
+const mockNavigation = { addListener: jest.fn(), setOptions: jest.fn(), isFocused: () => true };
 const mockTranslate = (key: string) => key;
 const mockSubscribeQueue = () => () => {};
 const mockHistory = {
   items: [] as { type: string; profileHash: string }[],
-  selectedIds: new Set(),
+  selectedIds: new Set<string>(),
+  lastAddedTimestamp: 0,
   handleStorageChange: jest.fn(),
   refresh: jest.fn(),
   searchItems: jest.fn(),
@@ -66,7 +67,34 @@ jest.mock('@/utils/fileStorage', () => ({}));
 jest.mock('@/utils/clipboard/clipboardContentUtils', () => ({}));
 jest.mock('@/utils/clipboard/convert', () => ({}));
 jest.mock('@/components/HistoryCategoryPager', () => ({ HistoryCategoryPager: 'CategoryPager' }));
-jest.mock('@shopify/flash-list', () => ({}));
+const mockTiming = jest.fn((value: number, _config: { duration: number }) => value);
+const mockDelay = jest.fn((_ms: number, value: number) => value);
+function mockSharedValue(value: number) {
+  return React.useRef({ value }).current;
+}
+jest.mock('react-native-reanimated', () => ({
+  __esModule: true,
+  default: { View: 'AnimatedHistoryCell' },
+  useReducedMotion: () => false,
+  ReduceMotion: { Never: 'never' },
+  useSharedValue: (v: number) => mockSharedValue(v),
+  useAnimatedStyle: (read: () => unknown) => read(),
+  useAnimatedProps: (read: () => unknown) => read(),
+  withTiming: (v: number, config: { duration: number }) => mockTiming(v, config),
+  withDelay: (ms: number, v: number) => mockDelay(ms, v),
+}));
+type MockListProps = {
+  data: ({ profileHash: string } | null)[];
+  CellRendererComponent: React.ComponentType<{ index: number; style: { top: number } }>;
+};
+function MockList(props: MockListProps) {
+  const Cell = props.CellRendererComponent;
+  const cells = props.data.map((row, index) => (
+    <Cell key={row?.profileHash ?? 'padding'} index={index} style={{ top: index * 80 }} />
+  ));
+  return React.createElement('NativeHistoryList', props, cells);
+}
+jest.mock('@shopify/flash-list', () => ({ FlashList: (props: MockListProps) => MockList(props) }));
 jest.mock('@expo/vector-icons/Ionicons', () => 'Ionicons');
 jest.mock('expo-document-picker', () => ({}));
 jest.mock('expo-image-picker', () => ({}));
@@ -246,6 +274,127 @@ it('确认删除后继续预览剩余图片，删除最后一张才关闭', asyn
     alert.mockRestore();
     remove.mockRestore();
     mockHistory.items = [];
+    env.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+it('新增记录由列表保持浏览位置，只有再次点击历史标签才主动回顶', async () => {
+  const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previous = env.IS_REACT_ACT_ENVIRONMENT;
+  env.IS_REACT_ACT_ENVIRONMENT = true;
+  jest.useFakeTimers();
+  mockSettings.config.needsHistoryReorganize = false;
+  mockHistory.items = [{ type: 'Text', profileHash: 'old' }];
+  const scrollToOffset = jest.fn();
+  const prepare = jest.fn();
+  let offset = 0;
+  let screen: ReturnType<typeof TestRenderer.create>;
+  let list: ReturnType<typeof TestRenderer.create>;
+  try {
+    await act(async () => {
+      screen = TestRenderer.create(<HistoryScreen />);
+    });
+    const currentList = () => {
+      const pager = screen.root.findByType('CategoryPager').props;
+      const route = pager.navigationState.routes[0];
+      return pager.renderScene({ route, active: true }).props.children;
+    };
+    await act(async () => {
+      list = TestRenderer.create(currentList(), {
+        createNodeMock: () => ({
+          scrollToOffset,
+          getAbsoluteLastScrollOffset: () => offset,
+          prepareForLayoutAnimationRender: prepare,
+        }),
+      });
+    });
+    const nativeList = () => list.root.findByType('NativeHistoryList').props;
+    const firstKey = () => nativeList().keyExtractor(nativeList().data[0], 0);
+    const topAnchor = firstKey();
+    const oldKey = nativeList().keyExtractor(nativeList().data[1], 1);
+    expect(oldKey).toBe('old');
+    for (const hash of ['first', 'second']) {
+      offset = hash === 'first' ? 0 : 150;
+      mockHistory.items = [{ type: 'Text', profileHash: hash }, ...mockHistory.items];
+      mockHistory.lastAddedTimestamp++;
+      await act(async () => screen.update(<HistoryScreen />));
+      await act(async () => list.update(currentList()));
+      await act(async () => jest.advanceTimersByTime(200));
+      expect(scrollToOffset).not.toHaveBeenCalled();
+      if (offset === 0) {
+        expect(mockTiming).toHaveBeenCalledWith(160, { duration: 210, reduceMotion: 'never' });
+        expect(mockDelay).toHaveBeenCalledWith(110, 1);
+      } else {
+        expect(mockTiming).not.toHaveBeenCalled();
+      }
+      mockTiming.mockClear();
+      expect(firstKey()).toBe(topAnchor);
+      expect(nativeList().data[1].profileHash).toBe(hash);
+      expect(nativeList().data.at(-1).profileHash).toBe(oldKey);
+    }
+    offset = 0;
+    for (const hash of ['burst-1', 'burst-2', 'burst-3']) {
+      mockHistory.items = [{ type: 'Text', profileHash: hash }, ...mockHistory.items];
+      await act(async () => screen.update(<HistoryScreen />));
+      await act(async () => list.update(currentList()));
+      await act(async () => jest.advanceTimersByTime(15));
+    }
+    expect(nativeList().data[1].profileHash).toBe('second');
+    await act(async () => jest.advanceTimersByTime(65));
+    expect(nativeList().data[1].profileHash).toBe('burst-3');
+    mockHistory.items = [{ type: 'Text', profileHash: 'during-drag' }, ...mockHistory.items];
+    await act(async () => screen.update(<HistoryScreen />));
+    await act(async () => list.update(currentList()));
+    offset = 80;
+    await act(async () => jest.advanceTimersByTime(100));
+    expect(nativeList().data[1].profileHash).toBe('during-drag');
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(nativeList().maintainVisibleContentPosition).toEqual({ autoscrollToTopThreshold: 0 });
+    const tabPress = mockNavigation.addListener.mock.calls.find(([event]) => event === 'tabPress');
+    tabPress![1]();
+    expect(scrollToOffset).toHaveBeenCalledWith({ offset: 0, animated: true });
+  } finally {
+    await act(async () => list?.unmount());
+    await act(async () => screen?.unmount());
+    mockHistory.items = [];
+    mockHistory.lastAddedTimestamp = 0;
+    jest.useRealTimers();
+    env.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+it('图片分类立即显示新增图片并保留滚动位置', async () => {
+  const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previous = env.IS_REACT_ACT_ENVIRONMENT;
+  env.IS_REACT_ACT_ENVIRONMENT = true;
+  jest.useFakeTimers();
+  const older = { type: 'Image', profileHash: 'old' };
+  const newer = { type: 'Image', profileHash: 'new' };
+  mockSettings.config.needsHistoryReorganize = false;
+  mockHistory.items = [older];
+  let screen: ReturnType<typeof TestRenderer.create>;
+  try {
+    await act(async () => {
+      screen = TestRenderer.create(<HistoryScreen />);
+    });
+    const currentGrid = () => {
+      const pager = screen.root.findByType('CategoryPager').props;
+      const route = pager.navigationState.routes.find((r: { key: string }) => r.key === 'Image');
+      return pager.renderScene({ route, active: true }).props.children.props;
+    };
+    const scrollToOffset = jest.fn();
+    currentGrid().activeListRef.current = { scrollToOffset };
+    mockHistory.items = [newer, older];
+    mockHistory.lastAddedTimestamp++;
+    await act(async () => screen.update(<HistoryScreen />));
+    await act(async () => jest.advanceTimersByTime(200));
+    expect(currentGrid().data).toEqual([newer, older]);
+    expect(scrollToOffset).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => screen?.unmount());
+    mockHistory.items = [];
+    mockHistory.lastAddedTimestamp = 0;
+    jest.useRealTimers();
     env.IS_REACT_ACT_ENVIRONMENT = previous;
   }
 });

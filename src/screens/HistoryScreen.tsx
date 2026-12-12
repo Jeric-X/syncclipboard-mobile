@@ -22,7 +22,7 @@ import {
 } from 'react-native';
 import { Check, RefreshCw, List } from 'react-native-feather';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { FlashList } from '@shopify/flash-list';
+import { HistoryRecordList } from '@/components/HistoryRecordList';
 import type { BottomTabNavigationOptions } from '@react-navigation/bottom-tabs';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
@@ -87,7 +87,6 @@ export function HistoryScreen() {
     addItems,
     clearHistory,
     toggleStar,
-    lastAddedTimestamp,
     handleStorageChange,
     setSort,
     selectedIds,
@@ -226,21 +225,6 @@ export function HistoryScreen() {
 
     return () => clearTimeout(timer);
   }, [searchText, searchItems, isReorganizing]);
-
-  // 监听新项目添加，滚动到顶部
-  useEffect(() => {
-    if (lastAddedTimestamp > 0) {
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
-              listRef.current?.scrollToOffset({ offset: 0, animated: true });
-            });
-          });
-        });
-      });
-    }
-  }, [lastAddedTimestamp]);
 
   const pageReorganization = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -1112,7 +1096,6 @@ export function HistoryScreen() {
       const activeListRef = active ? listRef : undefined;
       const sharedProps = {
         data: tabItems,
-        keyExtractor: (item: HistoryItem) => item.profileHash,
         onEndReached: active ? handleEndReached : undefined,
         onEndReachedThreshold: 0.5,
         ListEmptyComponent: renderEmptyComponent,
@@ -1138,7 +1121,7 @@ export function HistoryScreen() {
               renderItem={renderTabItem}
             />
           ) : (
-            <FlashList
+            <HistoryRecordList
               {...sharedProps}
               ref={
                 activeListRef
@@ -1148,7 +1131,6 @@ export function HistoryScreen() {
                   : undefined
               }
               renderItem={renderTabItem}
-              contentContainerStyle={styles.listContent}
             />
           )}
         </View>
@@ -1601,9 +1583,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '500',
     textTransform: 'none',
-  },
-  listContent: {
-    paddingVertical: 8,
   },
   emptyContainer: {
     flex: 1,
