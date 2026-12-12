@@ -5,6 +5,7 @@ import { createHistoryItem, HistorySyncStatus } from '../../types/clipboard';
 
 jest.mock('../../utils/fileStorage', () => ({
   initFileStorage: jest.fn(),
+  deleteHistoryFileDir: jest.fn().mockResolvedValue(undefined),
   HISTORY_BASE_DIR: { uri: 'file:///history', exists: false },
 }));
 jest.mock('../../storage/ConfigStorage', () => ({
@@ -158,3 +159,48 @@ test('批量软删除提交后让出事件循环，期间取消仍清理已提�
     raw.close();
   }
 });
+
+test.each([true, false])(
+  '提交软删除时下载等待写回路径，删除提交成功=%s',
+  async (commitDeletion) => {
+    const { raw, connection } = await createHistorySqlite();
+    const database = new HistoryDatabase(
+      async () => connection,
+      async () => []
+    );
+    const storage = new HistoryStorage(database);
+    const downloaded = 'file:///history/File-a/data';
+    try {
+      await storage.addItem(
+        createHistoryItem({
+          type: 'File',
+          profileHash: 'a',
+          text: 'a',
+          timestamp: 1,
+          hasData: true,
+        })
+      );
+      const save = database.save.bind(database);
+      let pendingDownload: Promise<void> | undefined;
+      jest.spyOn(database, 'save').mockImplementationOnce(async (...args) => {
+        pendingDownload = storage.updateItem('a', { fileUri: downloaded });
+        if (!commitDeletion) {
+          throw new Error('write failed');
+        }
+        await save(...args);
+      });
+      const deleting = storage.softDeleteItems(['a']);
+      if (commitDeletion) {
+        await deleting;
+        await expect(pendingDownload).rejects.toMatchObject({ name: 'AbortError' });
+        expect((await storage.getItem('a'))?.fileUri).toBeUndefined();
+      } else {
+        await expect(deleting).rejects.toThrow('write failed');
+        await expect(pendingDownload).resolves.toBeUndefined();
+        expect(await storage.getItem('a')).toMatchObject({ isDeleted: false, fileUri: downloaded });
+      }
+    } finally {
+      raw.close();
+    }
+  }
+);

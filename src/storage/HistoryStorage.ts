@@ -803,6 +803,12 @@ export class HistoryStorage {
       if (sent && !matchesSyncSnapshot(current, sent)) {
         return false;
       }
+      // 下载完成时，等待存储锁期间记录可能已被软删除。
+      const attachesToDeletedItem =
+        current.isDeleted && updates.fileUri && updates.isDeleted !== false;
+      if (attachesToDeletedItem) {
+        throw abortError();
+      }
       const filteredUpdates = Object.fromEntries(
         Object.entries(updates).filter(([, value]) => value !== undefined)
       );
