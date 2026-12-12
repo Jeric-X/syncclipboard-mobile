@@ -38,11 +38,43 @@ public final class NativeUtilModule: Module {
   private var previewRequest: Task<Void, Never>?
   let hashProgress = HashProgressObserver()
 
+  // 每次启动都标记父目录，覆盖升级前的文件和日后重建的数据库、附件及日志。
+  private static func excludeAppDataFromBackup() {
+    let files = FileManager.default
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+
+    func exclude(_ directory: URL, tag: String) {
+      var url = directory
+      do {
+        try url.setResourceValues(values)
+      } catch {
+        NativeLogger.failure(error, tag: tag)
+      }
+    }
+
+    for directory in files.urls(for: .documentDirectory, in: .userDomainMask) {
+      exclude(directory, tag: "Backup.Documents")
+    }
+    for directory in files.urls(for: .libraryDirectory, in: .userDomainMask) {
+      exclude(directory, tag: "Backup.Library")
+    }
+
+    // 分享扩展与主应用使用同一个独立的 App Group 容器。
+    guard let id = Bundle.main.object(forInfoDictionaryKey: "ExpoShareIntoAppGroupId") as? String else { return }
+    guard let group = files.containerURL(forSecurityApplicationGroupIdentifier: id) else {
+      NativeLogger.log(.error, tag: "Backup.AppGroup", message: "Container unavailable")
+      return
+    }
+    exclude(group, tag: "Backup.AppGroup")
+  }
+
   public func definition() -> ModuleDefinition {
     Name("NativeUtilModule")
     Events("onUploadProgress", "onDownloadProgress", "onHashProgress", "onZipProgress", "onCopyProgress")
 
     OnCreate {
+      Self.excludeAppDataFromBackup()
       NativeLogger.cleanAbandonedExports()
       let info = Bundle.main.infoDictionary
       let version = info?["CFBundleShortVersionString"] as? String ?? "unknown"
