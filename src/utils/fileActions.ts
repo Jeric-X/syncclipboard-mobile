@@ -5,7 +5,7 @@
 
 import * as MediaLibrary from 'expo-media-library';
 import * as FileSystem from 'expo-file-system/legacy';
-import { Directory } from 'expo-file-system';
+import { Directory, File } from 'expo-file-system';
 import * as IntentLauncher from 'expo-intent-launcher';
 import * as Sharing from 'expo-sharing';
 import { Alert, Platform } from 'react-native';
@@ -21,6 +21,33 @@ import i18n from '@/i18n';
 const APP_PACKAGE = 'com.jericx.syncclipboardmobile';
 
 let pickingSaveDirectory = false;
+
+/** 返回可访问的文件。相对路径以调用方传入的目录为基准。 */
+export function getExistingFile(
+  path: string | File | null | undefined,
+  base?: Directory
+): File | undefined {
+  if (!path) {
+    return undefined;
+  }
+  try {
+    let file: File;
+    if (typeof path !== 'string') {
+      file = path;
+    } else if (path.startsWith('/')) {
+      file = new File('file:///', path);
+    } else if (/^[a-z][a-z0-9+.-]*:/i.test(path)) {
+      file = new File(path);
+    } else if (base) {
+      file = new File(base, path);
+    } else {
+      return undefined;
+    }
+    return file.exists ? file : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** 选择保存目录，重复请求直接跳过，仅在用户关闭选择器时通知取消。 */
 export async function pickSaveDirectory(onCancel: () => void): Promise<string | null> {

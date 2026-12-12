@@ -1,5 +1,5 @@
 import { Directory, File } from 'expo-file-system';
-import { getExistingFile } from '@/utils/getExistingFile';
+import { getExistingFile } from '@/utils/fileActions';
 
 const existing = { exists: true } as File;
 beforeEach(() => {

@@ -8,7 +8,7 @@ import { prepareTempFilePath } from '@/utils/fileStorage';
 import { calculateFileHash, calculateFileProfileHash } from '@/utils/hash';
 import { ISyncClipboardAPI, type DownloadProgressCallback } from '@/api/clients/APIClient';
 import { HistorySyncStatus } from '@/types/clipboard';
-import { getExistingFile } from '@/utils/getExistingFile';
+import { getExistingFile } from '@/utils/fileActions';
 
 async function downloadAndAddToHistory(
   content: ClipboardContent,

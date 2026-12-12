@@ -24,7 +24,6 @@ jest.mock('@/utils/hash', () => ({
   calculateTextHash: jest.fn(),
   calculateFileHashes: jest.fn(),
 }));
-jest.mock('@/utils/fileActions', () => ({ copyFileToDirectory: jest.fn() }));
 jest.mock('@/utils/fileStorage', () => ({
   CLIPBOARD_TEMP_DIR: { exists: true, uri: 'file:///temp/' },
   prepareTempFilePath: (name: string) => `file:///temp/${name}`,

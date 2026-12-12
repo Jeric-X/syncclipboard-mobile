@@ -25,6 +25,9 @@ jest.mock('expo-clipboard', () => ({
   setImageAsync: jest.fn(),
 }));
 
+jest.mock('expo-media-library', () => ({}));
+jest.mock('expo-file-system/legacy', () => ({}));
+
 jest.mock('expo-file-system', () => {
   const { extname } = jest.requireActual('node:path');
   const { URL } = jest.requireActual('node:url');

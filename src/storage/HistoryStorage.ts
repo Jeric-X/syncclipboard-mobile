@@ -4,7 +4,7 @@
  */
 
 import { nativeSleep } from 'native-timer';
-import { getExistingFile } from '@/utils/getExistingFile';
+import { getExistingFile } from '@/utils/fileActions';
 import { abortError, AsyncSemaphore } from '../utils/async';
 import { HistoryItem, HistorySyncStatus, isLocalFileReady } from '../types/clipboard';
 import { HistoryFilter, HistorySort } from '../types/storage';
