@@ -45,7 +45,7 @@ function isPathComponent(value: string): boolean {
 }
 
 /** 只复用同类型历史记录中已登记且仍存在的附件。 */
-function recordedAttachmentUri(
+export function recordedAttachmentUri(
   existing: HistoryItem | undefined | null,
   type: HistoryItem['type']
 ): string | undefined {
@@ -53,7 +53,9 @@ function recordedAttachmentUri(
     return undefined;
   }
   try {
-    return new File(existing.fileUri).exists ? existing.fileUri : undefined;
+    const uri = existing.fileUri;
+    const file = uri.startsWith('/') ? new File('file:///', uri) : new File(uri);
+    return file.exists ? file.uri : undefined;
   } catch {
     return undefined;
   }
@@ -495,7 +497,8 @@ export class HistoryStorage {
     return this.withHistoryLock(async () => {
       const processedItem = { ...item };
       const existingIndex = this.findHistoryIndex(item.profileHash, signal);
-      let movedFile = false;
+      let installedFile: File | undefined;
+      let movedFrom: string | undefined;
       if (item.hasData && item.fileUri && item.dataName) {
         const recordedUri = recordedAttachmentUri(this.history[existingIndex], item.type);
         if (recordedUri) {
@@ -512,18 +515,26 @@ export class HistoryStorage {
             const target = this.attachmentDestination(item, item.dataName);
             if (owner) {
               // 新入库的来源也可能属于其他记录。
-              await nativeCopyFile(source.uri, target.uri);
+              try {
+                await nativeCopyFile(source.uri, target.uri);
+              } catch (error) {
+                if (target.exists) {
+                  target.delete();
+                }
+                throw error;
+              }
             } else {
               // 两端以原生移动安装完整副本，Android 7 也无需在 JS 线程再次复制。
               await moveAsync({ from: source.uri, to: target.uri });
-              movedFile = true;
+              movedFrom = source.uri;
             }
+            installedFile = target;
             processedItem.fileUri = target.uri;
           }
         }
       }
 
-      const commitSignal = movedFile ? undefined : signal;
+      const commitSignal = installedFile ? undefined : signal;
       this.hasPendingEdits = true;
       let removed: HistoryItem[] = [];
       let action: 'add' | 'update';
@@ -571,7 +582,18 @@ export class HistoryStorage {
       }
 
       throwIfAborted(commitSignal);
-      await this.saveHistory();
+      try {
+        await this.saveHistory();
+      } catch (error) {
+        if (installedFile) {
+          if (movedFrom && !new File(movedFrom).exists) {
+            await moveAsync({ from: installedFile.uri, to: movedFrom });
+          } else {
+            installedFile.delete();
+          }
+        }
+        throw error;
+      }
       this.notifyRemoved(removed);
       this.notifyChange(resultItem, action);
       await this.deleteHistoryFiles(removed);

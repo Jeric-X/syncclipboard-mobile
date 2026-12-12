@@ -32,7 +32,9 @@ export interface CopyLifecycleCallbacks {
 
 function existingHistoryFile(uri: string): FileSystem.File | undefined {
   try {
-    const file = new FileSystem.File(uri);
+    const file = uri.startsWith('/')
+      ? new FileSystem.File('file:///', uri)
+      : new FileSystem.File(uri);
     return file.exists ? file : undefined;
   } catch {
     return undefined;
@@ -108,7 +110,7 @@ export class LocalClipboard {
 
     if (historyItem?.type === 'Text' && isLocalFileReady(historyItem)) {
       // 如果历史记录有外部文件，验证文件是否存在
-      if (historyItem.hasData && historyItem.dataName && historyItem.fileUri) {
+      if (historyItem.hasData && historyItem.fileUri) {
         const historyFile = existingHistoryFile(historyItem.fileUri);
 
         if (historyFile) {
@@ -123,7 +125,7 @@ export class LocalClipboard {
             type: 'Text',
             text: previewText,
             fileUri: historyFile.uri,
-            fileName: historyItem.dataName,
+            fileName: historyItem.dataName || historyFile.name,
             fileSize: historyItem.size || text.length,
             profileHash: historyItem.profileHash,
             localClipboardHash: historyItem.profileHash, // 文本类型，两者相同
@@ -264,19 +266,14 @@ export class LocalClipboard {
         historyItem = await historyStorage.getItemByLocalHash(localClipboardHash);
       }
 
-      if (
-        historyItem?.type === 'Image' &&
-        historyItem.hasData &&
-        historyItem.dataName &&
-        historyItem.fileUri
-      ) {
+      if (historyItem?.type === 'Image' && historyItem.hasData && historyItem.fileUri) {
         const historyFile = existingHistoryFile(historyItem.fileUri);
         if (historyFile) {
           return {
             type: 'Image',
-            text: historyItem.dataName,
+            text: historyItem.dataName || historyFile.name,
             fileUri: historyFile.uri,
-            fileName: historyItem.dataName,
+            fileName: historyItem.dataName || historyFile.name,
             fileSize: historyFile.size,
             profileHash: historyItem.profileHash,
             localClipboardHash,

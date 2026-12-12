@@ -449,3 +449,53 @@ test.each(['local', 'download', 'shared'] as const)(
     }
   }
 );
+
+test.each([false, true])(
+  '移动期间取消后完成入库，数据库写入失败时恢复源文件：%s',
+  async (failSave) => {
+    const { raw, connection } = await createHistorySqlite();
+    const reopen = () =>
+      new HistoryStorage(
+        new HistoryDatabase(
+          async () => connection,
+          async () => []
+        )
+      );
+    const storage = reopen();
+    const controller = new AbortController();
+    const source = 'file:///cache/download';
+    const bytes = new Map([[source, 'complete']]);
+    mockAttachmentFiles(bytes);
+    jest.mocked(HISTORY_BASE_DIR.list).mockReturnValue([]);
+    const item = createHistoryItem({
+      type: 'File',
+      text: 'test',
+      timestamp: 1,
+      hasData: true,
+      profileHash: 'abc',
+      dataName: 'file',
+      fileUri: source,
+    });
+    try {
+      await storage.addItem({ ...item, profileHash: 'other', fileUri: undefined });
+      jest.mocked(moveAsync).mockImplementationOnce(async ({ from, to }) => {
+        controller.abort();
+        bytes.set(to, bytes.get(from)!);
+        bytes.delete(from);
+      });
+      if (failSave) {
+        await connection.execAsync('PRAGMA query_only = ON');
+        await expect(storage.addItem(item, controller.signal)).rejects.toThrow(/readonly/i);
+        expect(bytes).toEqual(new Map([[source, 'complete']]));
+        expect(await storage.getItem(item.profileHash)).toBeNull();
+        return;
+      }
+      const saved = await storage.addItem(item, controller.signal);
+      const stored = await reopen().getItem(item.profileHash);
+      expect(stored?.fileUri).toBe(saved.fileUri);
+      expect(bytes.get(stored!.fileUri!)).toBe('complete');
+    } finally {
+      raw.close();
+    }
+  }
+);

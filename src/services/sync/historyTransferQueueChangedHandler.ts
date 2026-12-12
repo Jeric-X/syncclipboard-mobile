@@ -1,7 +1,6 @@
 import { type TransferTask } from '../history/HistoryTransferQueue';
 import { clipboardSyncState } from './SyncState';
-import { historyStorage } from '@/storage/HistoryStorage';
-import { File } from 'expo-file-system';
+import { historyStorage, recordedAttachmentUri } from '@/storage/HistoryStorage';
 import { getProfileId } from '@/utils';
 import { useLocalClipboardStore } from '../../stores/localClipboardStore';
 
@@ -67,8 +66,8 @@ async function handleDownloadTask(task: TransferTask): Promise<void> {
       if (latest?.type !== currentRemote.type || latest.profileHash !== currentRemote.profileHash) {
         return;
       }
-      const fileUri = item?.type === currentRemote.type ? item.fileUri : undefined;
-      if (fileUri && fileUri !== latest.fileUri && new File(fileUri).exists) {
+      const fileUri = recordedAttachmentUri(item, currentRemote.type);
+      if (fileUri && fileUri !== latest.fileUri) {
         clipboardSyncState.updateRemoteContentFileUri(fileUri);
       }
     } catch (error) {
