@@ -71,3 +71,28 @@ it('shows archive bytes before upload and clears them while waiting for upload p
     env.IS_REACT_ACT_ENVIRONMENT = previous;
   }
 });
+
+it.each([
+  [true, 300],
+  [false, undefined],
+] as const)('sets the text upload success delay for overlayMode=%s', async (overlayMode, delay) => {
+  const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previous = env.IS_REACT_ACT_ENVIRONMENT;
+  env.IS_REACT_ACT_ENVIRONMENT = true;
+  let root: ReturnType<typeof TestRenderer.create>;
+  try {
+    await act(async () => {
+      root = TestRenderer.create(
+        <DirectShareReceiveScreen
+          shareData={{ type: 'text', text: 'selected text' }}
+          onComplete={jest.fn()}
+          overlayMode={overlayMode}
+        />
+      );
+    });
+    expect(root.root.findByType(QuickLoadingPage).props.autoCloseDelayMs).toBe(delay);
+  } finally {
+    await act(async () => root?.unmount());
+    env.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
