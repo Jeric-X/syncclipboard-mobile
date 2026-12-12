@@ -22,6 +22,29 @@ export const HISTORY_BASE_DIR = new Directory(BASE_DIR, 'history');
 // 临时剪贴板文件存储目录（供 ClipboardManager 和 SyncManager 共用）
 export const CLIPBOARD_TEMP_DIR = new Directory(Paths.cache, 'temp_files');
 
+const LONG_TEXT_DIR = new Directory(Paths.cache, 'long_text');
+// shared_files 与 Android ShareActivity 的接收目录一致。
+const SHARED_FILES_DIR = new Directory(Paths.cache, 'shared_files');
+const CLIPBOARD_CACHE_DIRS = [CLIPBOARD_TEMP_DIR, LONG_TEXT_DIR, SHARED_FILES_DIR];
+
+/** 按需创建长文本专用目录。 */
+export function getLongTextCacheDirectory(): Directory {
+  if (!LONG_TEXT_DIR.exists) {
+    LONG_TEXT_DIR.create({ idempotent: true });
+  }
+  return LONG_TEXT_DIR;
+}
+
+/** 统计三类附件缓存的总字节数。 */
+export function calculateClipboardCacheSize(): number {
+  return CLIPBOARD_CACHE_DIRS.reduce((sum, dir) => sum + calculateDirectorySize(dir), 0);
+}
+
+/** 清空主应用的附件缓存，保留历史记录及其他缓存。 */
+export function clearClipboardCache(): void {
+  CLIPBOARD_CACHE_DIRS.forEach(clearDirectory);
+}
+
 /**
  * 初始化文件存储目录
  */

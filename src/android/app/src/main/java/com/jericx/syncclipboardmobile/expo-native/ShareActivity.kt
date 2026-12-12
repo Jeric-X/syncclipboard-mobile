@@ -7,7 +7,6 @@ import android.os.Bundle
 import expo.modules.nativeutil.NativeLogger
 import java.io.File
 import java.io.FileOutputStream
-import java.io.InputStream
 
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
@@ -175,31 +174,27 @@ class ShareActivity : ReactActivity() {
      */
     private fun copyUriToCache(uri: Uri, mimeType: String?, desiredName: String? = null): File? {
         return try {
-            // Open input stream from content provider
-            val inputStream: InputStream? = contentResolver.openInputStream(uri)
+            val fileName = desiredName ?: getFileName(uri, mimeType)
+            val isSingleName = fileName.isNotBlank() && fileName != "." && fileName != ".."
+            require(isSingleName && File(fileName).name == fileName) { "Invalid shared file name" }
+
+            val directory = File(cacheDir, "shared_files")
+            if (!directory.isDirectory) {
+                directory.mkdirs()
+                check(directory.isDirectory) { "Cannot create share cache directory" }
+            }
+            val outputFile = File(directory, fileName)
+            val inputStream = contentResolver.openInputStream(uri)
             if (inputStream == null) {
                 NativeLogger.e(TAG, "Cannot open input stream for URI: $uri")
                 return null
             }
-            
-            // Get file name from URI or generate one (use desiredName if provided for dedup)
-            val fileName = desiredName ?: getFileName(uri, mimeType)
-            
-            // Create file in cache directory
-            val cacheDir = cacheDir
-            val outputFile = File(cacheDir, fileName)
-            
-            // Copy content
-            FileOutputStream(outputFile).use { outputStream ->
-                inputStream.use { input ->
-                    val buffer = ByteArray(8192)
-                    var bytesRead: Int
-                    while (input.read(buffer).also { bytesRead = it } != -1) {
-                        outputStream.write(buffer, 0, bytesRead)
-                    }
+            inputStream.use { input ->
+                FileOutputStream(outputFile).use { output ->
+                    input.copyTo(output)
                 }
             }
-            
+
             NativeLogger.d(TAG, "File copied successfully: ${outputFile.absolutePath} (${outputFile.length()} bytes)")
             outputFile
         } catch (e: Exception) {

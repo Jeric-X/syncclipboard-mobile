@@ -1,7 +1,11 @@
 import { SettingAction, SettingItem, SettingsSection } from '@/components/settings';
 import { useTheme } from '@/hooks/useTheme';
 import { calculateLogSize, clearLogs, formatFileSize } from '@/utils';
-import { calculateDirectorySize, clearDirectory, CLIPBOARD_TEMP_DIR } from '@/utils/fileStorage';
+import {
+  calculateDirectorySize,
+  calculateClipboardCacheSize,
+  clearClipboardCache,
+} from '@/utils/fileStorage';
 import { Directory, Paths } from 'expo-file-system';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -30,16 +34,12 @@ export const StorageSettings = ({ showMessage }: SettingsModuleProps) => {
   const [isCalculating, setIsCalculating] = useState<boolean>(true);
 
   // 目录对象
-  const cacheDir = CLIPBOARD_TEMP_DIR;
-
   const historyDir = new Directory(Paths.document, 'clipboards', 'history');
 
   // 调试日志
   useEffect(() => {
     try {
-      console.log('Cache directory:', cacheDir.uri);
       console.log('History directory:', historyDir.uri);
-      console.log('Cache directory exists:', cacheDir.exists);
       console.log('History directory exists:', historyDir.exists);
     } catch (error) {
       console.error('Error checking directories:', error);
@@ -52,7 +52,7 @@ export const StorageSettings = ({ showMessage }: SettingsModuleProps) => {
     try {
       // 使用setTimeout模拟异步操作，避免UI阻塞
       await new Promise((resolve) => setTimeout(resolve, 100));
-      const cacheSizeValue = calculateDirectorySize(cacheDir);
+      const cacheSizeValue = calculateClipboardCacheSize();
       const historySizeValue = calculateDirectorySize(historyDir);
       const logSizeValue = calculateLogSize();
       setCacheSize(cacheSizeValue);
@@ -79,7 +79,7 @@ export const StorageSettings = ({ showMessage }: SettingsModuleProps) => {
           text: t('settings.confirmOk'),
           onPress: async () => {
             try {
-              clearDirectory(cacheDir);
+              clearClipboardCache();
               await calculateStorageSizes();
               showMessage(t('settings.cacheCleared'), 'success');
             } catch {

@@ -17,6 +17,7 @@ jest.mock('@/storage/HistoryStorage', () => ({
   historyStorage: { getItem: jest.fn() },
 }));
 jest.mock('@/utils/fileStorage', () => ({
+  getLongTextCacheDirectory: () => ({ uri: 'file:///long_text' }),
   prepareTempFilePath: (name: string) => 'file:///temp/' + name,
   getHistoryFileUri: jest.fn(),
 }));
@@ -36,13 +37,71 @@ beforeEach(() => {
     return {
       uri,
       exists: files.has(uri),
-      size: files.get(uri)?.length || 0,
+      get size() {
+        return files.get(uri)?.length || 0;
+      },
       write: (bytes: Uint8Array) => {
         files.set(uri, bytes);
       },
       text: async () => new TextDecoder().decode(files.get(uri)),
     } as unknown as File;
   });
+});
+
+describe('long text cache', () => {
+  const text = 'aé中😀'.repeat(250);
+  const bytes = new TextEncoder().encode(text);
+  const name = createHash('sha256').update(text).digest('hex').toUpperCase() + '.txt';
+  const uri = 'file:///long_text/' + name;
+
+  it('isolates the attachment from a same-name ordinary file of the same size', async () => {
+    const ordinary = 'file:///temp/' + name;
+    const other = new Uint8Array(bytes.length);
+    files.set(ordinary, other);
+    const content = await createContentFromText(text);
+    expect(content).toMatchObject({ fileUri: uri, fileName: name, fileSize: text.length });
+    expect(files.get(uri)).toEqual(bytes);
+    expect(files.get(ordinary)).toBe(other);
+  });
+
+  it('reuses a matching UTF-8 size without encoding the text or rewriting the file', async () => {
+    files.set(uri, bytes);
+    const encode = jest.spyOn(TextEncoder.prototype, 'encode');
+    try {
+      const content = await createContentFromText(text);
+      expect(content.fileUri).toBe(uri);
+      expect(encode).not.toHaveBeenCalled();
+      expect(files.get(uri)).toBe(bytes);
+    } finally {
+      encode.mockRestore();
+    }
+  });
+
+  it('falls back to inline text on a short write and repairs it on retry', async () => {
+    jest.mocked(File).mockImplementationOnce(
+      () =>
+        ({
+          uri,
+          exists: false,
+          size: 1,
+          write: () => files.set(uri, bytes.slice(0, 1)),
+        }) as unknown as File
+    );
+    expect(await createContentFromText(text)).toMatchObject({ text, hasData: false });
+    expect(await createContentFromText(text)).toMatchObject({ fileUri: uri, hasData: true });
+    expect(files.get(uri)).toEqual(bytes);
+  });
+
+  it.each([0, text.length, bytes.length - 1, bytes.length + 1])(
+    'rewrites stale or interrupted cache entries of size %i',
+    async (size) => {
+      const first = await createContentFromText(text);
+      files.set(first.fileUri!, new Uint8Array(size));
+      const content = await createContentFromText(text);
+      expect(content.fileUri).toBe(first.fileUri);
+      expect(files.get(first.fileUri!)).toEqual(bytes);
+    }
+  );
 });
 
 describe.each([

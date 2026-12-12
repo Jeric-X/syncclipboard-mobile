@@ -1,11 +1,19 @@
 import { downloadRemoteClipboard, setRemoteClipboard } from '@/services/sync/ClipboardSyncActions';
 import { clipboardSyncState } from '@/services/sync/SyncState';
 import { historyService } from '@/services/history/HistoryService';
-import { readFileSync, readdirSync, rmSync, writeFileSync, copyFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, copyFileSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { nativeCalculateFileHash, nativeCopyFile } from 'native-util';
 import { SharedUploadFile } from '@/services/clipboard/sharedUploadFile';
-import { calculateDirectorySize, clearDirectory, CLIPBOARD_TEMP_DIR } from '@/utils/fileStorage';
+import {
+  calculateDirectorySize,
+  clearDirectory,
+  CLIPBOARD_TEMP_DIR,
+  prepareTempFilePath,
+  getLongTextCacheDirectory,
+  calculateClipboardCacheSize,
+  clearClipboardCache,
+} from '@/utils/fileStorage';
 
 jest.mock('@/services/sync/RemoteClipboardMonitor', () => ({
   remoteClipboardMonitor: { addCallback: jest.fn() },
@@ -49,6 +57,10 @@ jest.mock('expo-file-system', () => {
     }
   }
   class File extends Entry {
+    get exists() {
+      return super.exists && statSync(this.uri).isFile();
+    }
+
     get parentDirectory() {
       return new Directory(dirname(this.uri));
     }
@@ -60,6 +72,9 @@ jest.mock('expo-file-system', () => {
     }
   }
   class Directory extends Entry {
+    get exists() {
+      return super.exists && statSync(this.uri).isDirectory();
+    }
     create() {
       mkdirSync(this.uri, { recursive: true });
     }
@@ -70,7 +85,7 @@ jest.mock('expo-file-system', () => {
     }
   }
   const root = mkdtempSync(join(tmpdir(), 'share-upload-test-'));
-  return { File, Directory, Paths: { cache: root, document: root } };
+  return { File, Directory, Paths: { cache: new Directory(root), document: root } };
 });
 
 const source = join(CLIPBOARD_TEMP_DIR.uri, '..', 'source.png');
@@ -181,3 +196,32 @@ it.each(['complete', 'deleted', 'truncated', 'source-cleared'])(
     }
   }
 );
+
+it('counts and clears only the three managed cache directories', () => {
+  const root = dirname(CLIPBOARD_TEMP_DIR.uri);
+  const shared = join(root, 'shared_files');
+  mkdirSync(shared, { recursive: true });
+  const unrelated = ['long_text_1', 'shared_files_2', 'long_text_backup'];
+  for (const name of unrelated) {
+    mkdirSync(join(root, name));
+    writeFileSync(join(root, name, 'keep'), 'unrelated');
+  }
+  const name = 'hash.txt';
+  const ordinary = prepareTempFilePath(name);
+  const textDir = getLongTextCacheDirectory().uri;
+  expect(textDir).toBe(join(root, 'long_text'));
+  writeFileSync(ordinary, 'abc');
+  writeFileSync(join(textDir, name), '中😀');
+  writeFileSync(join(shared, name), '1234');
+  writeFileSync(source, 'unmanaged');
+  expect(calculateClipboardCacheSize()).toBe(14);
+  clearClipboardCache();
+  expect(calculateClipboardCacheSize()).toBe(0);
+  for (const dir of [CLIPBOARD_TEMP_DIR.uri, shared, textDir]) {
+    expect(readdirSync(dir)).toEqual([]);
+  }
+  expect(readFileSync(source, 'utf8')).toBe('unmanaged');
+  for (const name of unrelated) {
+    expect(readFileSync(join(root, name, 'keep'), 'utf8')).toBe('unrelated');
+  }
+});

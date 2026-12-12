@@ -13,7 +13,11 @@ import { calculateTextHash, calculateFileHash } from '@/utils/hash';
 import { abortError } from '@/utils/async';
 import { isTextInvalid } from '@/utils/index';
 import { historyStorage, recordedAttachmentUri } from '../../storage/HistoryStorage';
-import { prepareTempFilePath, CLIPBOARD_TEMP_DIR } from '@/utils/fileStorage';
+import {
+  prepareTempFilePath,
+  CLIPBOARD_TEMP_DIR,
+  getLongTextCacheDirectory,
+} from '@/utils/fileStorage';
 import { getExtensionFromMimeType, getSingleFileProfileType } from '@/utils/clipboard/convert';
 import { getExistingFile } from '@/utils/fileActions';
 import { nativeSetClipboardImageFromFile } from 'native-util';
@@ -39,6 +43,41 @@ function previewText(text: string): string {
     end = index;
   }
   return text.slice(0, end) + '...';
+}
+
+/** 只计数字节，缓存命中时无需分配完整的 UTF-8 数组。 */
+function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  for (let index = 0; index < text.length; index++) {
+    const point = text.codePointAt(index)!;
+    if (point < 0x80) {
+      bytes++;
+    } else if (point < 0x800) {
+      bytes += 2;
+    } else if (point <= 0xffff) {
+      // 未配对的代理码元按 TextEncoder 的替换字符 U+FFFD 计算。
+      bytes += 3;
+    } else {
+      bytes += 4;
+      index++;
+    }
+  }
+  return bytes;
+}
+
+/** 长文本与按原名保存的普通附件分目录，避免同名文件相互覆盖。 */
+function cacheLongText(text: string, fileName: string): FileSystem.File {
+  const file = new FileSystem.File(getLongTextCacheDirectory(), fileName);
+  if (file.exists && file.size === utf8ByteLength(text)) {
+    return file;
+  }
+
+  const bytes = new TextEncoder().encode(text);
+  file.write(bytes);
+  if (file.size !== bytes.length) {
+    throw new Error('Incomplete long text cache write');
+  }
+  return file;
 }
 
 /**
@@ -156,19 +195,7 @@ export class LocalClipboard {
       try {
         // 生成文件名
         const fileName = `${profileHash}.txt`;
-        const tempFile = new FileSystem.File(prepareTempFilePath(fileName));
-
-        // 检查文件是否已存在
-        if (!tempFile.exists) {
-          // 文件不存在，保存完整文本到文件
-          tempFile.write(new TextEncoder().encode(text));
-          console.log(`[ClipboardManager] Text saved to file: ${fileName}, length: ${text.length}`);
-        } else {
-          // 文件已存在，直接使用
-          console.debug(
-            `[ClipboardManager] Text file already exists: ${fileName}, length: ${text.length}`
-          );
-        }
+        const tempFile = cacheLongText(text, fileName);
 
         return {
           type: 'Text',
