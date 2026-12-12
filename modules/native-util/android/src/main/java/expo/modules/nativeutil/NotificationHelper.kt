@@ -21,6 +21,29 @@ internal data class NativeNotificationOptions(
 
 /** Shared Android system-notification implementation exposed by native-util. */
 internal object NotificationHelper {
+    fun show(context: Context?, options: Map<String, Any?>): Boolean {
+        val id = (options["id"] as? Number)?.toInt() ?: return false
+        val channelId = options["channelId"] as? String ?: return false
+        val channelName = options["channelName"] as? String ?: return false
+        val title = options["title"] as? String ?: return false
+        val content = options["content"] as? String ?: return false
+        return show(
+            context,
+            NativeNotificationOptions(
+                id = id,
+                channelId = channelId,
+                channelName = channelName,
+                title = title,
+                content = content,
+                importance = options["importance"] as? String ?: "low",
+                timeoutMs = ((options["timeoutMs"] as? Number)?.toLong() ?: 0L)
+                    .coerceAtLeast(0L),
+                autoCancel = options["autoCancel"] as? Boolean ?: true,
+                openApp = options["openApp"] as? Boolean ?: true
+            )
+        )
+    }
+
     fun show(context: Context?, options: NativeNotificationOptions): Boolean {
         if (context == null || options.channelId.isBlank()) return false
 
