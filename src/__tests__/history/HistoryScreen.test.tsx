@@ -1,12 +1,18 @@
 import React, { useEffect } from 'react';
 // @ts-expect-error React Native 提供了 renderer，但未提供类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
-import { Alert, Text, TextInput } from 'react-native';
+import { Alert, AppState, Text, TextInput } from 'react-native';
+import { NavigationCoveredContext } from '@/components/NavigationOverlay';
 import { HistoryScreen } from '@/screens/HistoryScreen';
 import { historyService } from '@/services/history/HistoryService';
+import type { AppConfig } from '@/types/storage';
 import type { HistoryChangeCallback } from '@/storage/HistoryStorage';
 
 const mockNavigation = { addListener: jest.fn(), setOptions: jest.fn(), isFocused: () => true };
+const mockEnsureCurrentServer = jest.fn(async () => {});
+jest.mock('@/services/NetworkAutoSwitchService', () => ({
+  networkAutoSwitchService: { selectServerForCurrentNetworkOnce: () => mockEnsureCurrentServer() },
+}));
 const mockTranslate = (key: string) => key;
 const mockSubscribeQueue = () => () => {};
 const mockHistory = {
@@ -18,8 +24,13 @@ const mockHistory = {
   searchItems: jest.fn(),
   setSort: jest.fn(),
 };
-const mockSettings = { config: { needsHistoryReorganize: true }, updateModule: jest.fn() };
+const mockSettings = {
+  config: { needsHistoryReorganize: true } as Partial<AppConfig>,
+  updateModule: jest.fn(),
+};
 const mockSync = {
+  waitUntilReady: jest.fn(async () => true),
+  syncIncremental: jest.fn(async () => {}),
   getReorganizeAbortController: () => mockController,
   setReorganizeAbortController: (controller: AbortController | null) => {
     mockController = controller;
@@ -108,9 +119,120 @@ jest.mock('@/components/MessageToast', () => ({ MessageToast: () => null }));
 jest.mock('@/screens/WordPickerScreen', () => ({}));
 
 beforeEach(() => {
+  AppState.currentState = 'active';
   mockSettings.config = { needsHistoryReorganize: true };
   jest.clearAllMocks();
   mockConvert.mockReset();
+  jest.mocked(AppState.addEventListener).mockReturnValue({ remove: jest.fn() });
+});
+
+it('历史页打开时切服会请求新服务器，离开后切服只在返回时请求', async () => {
+  const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previous = env.IS_REACT_ACT_ENVIRONMENT;
+  env.IS_REACT_ACT_ENVIRONMENT = true;
+  const appEvents = jest.mocked(AppState.addEventListener);
+  const servers = ['a', 'b'].map((id) => ({
+    id,
+    type: 'syncclipboard' as const,
+    url: 'https://' + id,
+  }));
+  mockSettings.config = { servers, activeServerIndex: 0, enableHistorySync: true };
+  let finish!: () => void;
+  mockSync.syncIncremental.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      })
+  );
+  const page = (covered = false) => (
+    <NavigationCoveredContext.Provider value={covered}>
+      <HistoryScreen />
+    </NavigationCoveredContext.Provider>
+  );
+  let screen: ReturnType<typeof TestRenderer.create>;
+  try {
+    await act(async () => {
+      screen = TestRenderer.create(page());
+    });
+    expect(mockSync.syncIncremental).toHaveBeenCalledTimes(1);
+    mockSettings.config = { ...mockSettings.config, activeServerIndex: 1 };
+    await act(async () => screen.update(page()));
+    expect(mockSync.syncIncremental).toHaveBeenCalledTimes(2);
+    await act(async () => finish());
+    mockFocused = false;
+    mockSettings.config = { ...mockSettings.config, activeServerIndex: 0 };
+    await act(async () => screen.update(page()));
+    expect(mockSync.syncIncremental).toHaveBeenCalledTimes(2);
+    mockFocused = true;
+    await act(async () => screen.update(page()));
+    expect(mockSync.syncIncremental).toHaveBeenCalledTimes(3);
+    expect(appEvents.mock.calls.some(([event]) => event === 'change')).toBe(false);
+    AppState.currentState = 'background';
+    mockSettings.config = { ...mockSettings.config, activeServerIndex: 1 };
+    await act(async () => screen.update(page()));
+    expect(mockSync.syncIncremental).toHaveBeenCalledTimes(3);
+    AppState.currentState = 'active';
+    await act(async () => screen.update(page()));
+    expect(mockSync.syncIncremental).toHaveBeenCalledTimes(3);
+
+    mockFocused = false;
+    await act(async () => screen.update(page()));
+    let selected!: () => void;
+    mockEnsureCurrentServer.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          selected = resolve;
+        })
+    );
+    mockFocused = true;
+    await act(async () => screen.update(page()));
+    expect(mockSync.syncIncremental).toHaveBeenCalledTimes(3);
+    await act(async () => selected());
+    expect(mockSync.syncIncremental).toHaveBeenCalledTimes(4);
+    await act(async () => screen.update(page(true)));
+    mockSettings.config = { ...mockSettings.config, activeServerIndex: 0 };
+    await act(async () => screen.update(page(true)));
+    expect(mockSync.syncIncremental).toHaveBeenCalledTimes(4);
+    await act(async () => screen.update(page()));
+    expect(mockSync.syncIncremental).toHaveBeenCalledTimes(5);
+  } finally {
+    finish?.();
+    mockFocused = true;
+    await act(async () => screen?.unmount());
+    env.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+it('原服务器不支持历史同步时，等待当前网络选服后再判断是否整理', async () => {
+  const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previous = env.IS_REACT_ACT_ENVIRONMENT;
+  env.IS_REACT_ACT_ENVIRONMENT = true;
+  mockSettings.config = {
+    servers: [
+      { type: 'webdav', url: 'https://a' },
+      { type: 'syncclipboard', url: 'https://b' },
+    ],
+    activeServerIndex: 0,
+    enableHistorySync: true,
+    needsHistoryReorganize: true,
+  };
+  mockEnsureCurrentServer.mockImplementationOnce(async () => {
+    mockSettings.config = { ...mockSettings.config, activeServerIndex: 1 };
+  });
+  let screen: ReturnType<typeof TestRenderer.create>;
+  try {
+    await act(async () => {
+      screen = TestRenderer.create(<HistoryScreen />);
+    });
+    expect(mockEnsureCurrentServer).toHaveBeenCalledTimes(1);
+    expect(mockConvert).not.toHaveBeenCalled();
+    expect(mockSettings.updateModule).toHaveBeenCalledWith('history', {
+      needsHistoryReorganize: false,
+    });
+  } finally {
+    await act(async () => screen?.unmount());
+    env.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
 });
 
 it.each(['success', 'failure', 'cancel', 'unmount'])(
@@ -141,6 +263,7 @@ it.each(['success', 'failure', 'cancel', 'unmount'])(
               node.props.children === 'history.reorganizing'
           )
       ).toBe(true);
+      expect(mockEnsureCurrentServer).not.toHaveBeenCalled();
       mockNotify([], 'delete');
       expect(listener).toHaveBeenCalledWith([], 'delete');
       expect(mockHistory.handleStorageChange).not.toHaveBeenCalled();

@@ -80,6 +80,8 @@ export interface AppConfig {
 
   /** 是否需要整理历史记录（关闭同步或切换服务器后设置） */
   needsHistoryReorganize?: boolean;
+  /** 当前服务器等待历史页执行一次全量同步。旧配置缺省为否。 */
+  needsHistoryFullSync?: boolean;
 
   /** 日志等级 */
   logLevel: 'debug' | 'info' | 'warn' | 'error';

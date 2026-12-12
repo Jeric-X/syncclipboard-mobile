@@ -55,7 +55,6 @@ export interface SyncProgressCallback {
 
 export interface HistorySyncConfig {
   historyAPI: IHistoryAPI & Pick<SyncClipboardClient, 'subscribeRemoteHistoryChanged'>;
-  fullSync: boolean;
 }
 
 // 短文本随历史记录自动上传。需要传文件的记录（hasData）留给用户手动上传，以节省移动流量。
@@ -78,9 +77,9 @@ export class HistorySyncService {
   private selectionChanged = new AbortController();
   private initializing: Promise<boolean> | null = null;
   private pendingBind: Promise<boolean> | null = null;
-  private needsFullSync = false;
   private lastSyncTime: number | null = null;
   private isSyncing = false;
+  private syncOperationMode: 'pending' | 'full' | 'incremental' = 'pending';
   private syncOperationBinding: AbortController | null = null;
   private syncOperation: Promise<boolean> | null = null;
   private syncVersion = 0;
@@ -112,8 +111,6 @@ export class HistorySyncService {
       }
     });
     this.unsubscribeClient = subscribeActiveClientChange((client) => {
-      // Factory 只在配置提交时通知，下一次绑定需重新读取该服务器的历史。
-      this.needsFullSync = true;
       this.cancelReorganize();
       this.notifySelectionChanged();
       this.selectClient(client);
@@ -158,12 +155,11 @@ export class HistorySyncService {
     this.initializing = null;
     this.activeClient = undefined;
     this.pendingBind = null;
-    this.needsFullSync = false;
     this.detach();
     await this.stopTransferQueue();
   }
 
-  private async bind({ historyAPI, fullSync }: HistorySyncConfig): Promise<boolean> {
+  private async bind({ historyAPI }: HistorySyncConfig): Promise<boolean> {
     const controller = new AbortController();
     this.binding = controller;
     const { signal } = controller;
@@ -176,17 +172,11 @@ export class HistorySyncService {
       if (signal.aborted) {
         return false;
       }
-      if (fullSync) {
-        await this.historyStorage.setLastSyncTime(null, signal);
-      } else {
-        const lastSyncTime = await this.historyStorage.getLastSyncTime(signal);
-        if (!signal.aborted) {
-          this.lastSyncTime = lastSyncTime;
-        }
-      }
+      const lastSyncTime = await this.historyStorage.getLastSyncTime(signal);
       if (signal.aborted) {
         return false;
       }
+      this.lastSyncTime = lastSyncTime;
       if (this.syncVersion !== version) {
         this.detach();
         return false;
@@ -212,12 +202,6 @@ export class HistorySyncService {
       await queue.start();
       if (signal.aborted) {
         return false;
-      }
-      if (fullSync) {
-        this.needsFullSync = false;
-        void this.runSync(true).catch((error) => {
-          console.error('[HistorySyncService] Background server sync failed:', error);
-        });
       }
       return true;
     } catch (error) {
@@ -254,7 +238,12 @@ export class HistorySyncService {
     }
     if (this.syncOperation) {
       if (this.syncOperationBinding === binding) {
-        return this.syncOperation;
+        if (isFullSync && this.syncOperationMode === 'pending') {
+          this.syncOperationMode = 'full';
+        }
+        if (!isFullSync || this.syncOperationMode === 'full') {
+          return this.syncOperation;
+        }
       }
       const version = this.syncVersion;
       return this.syncOperation
@@ -266,8 +255,9 @@ export class HistorySyncService {
           return false;
         });
     }
+    this.syncOperationMode = isFullSync ? 'full' : 'pending';
     this.syncOperationBinding = binding;
-    const operation = this.executeSync(isFullSync, progressCallback).finally(() => {
+    const operation = this.executeSync(progressCallback).finally(() => {
       if (this.syncOperation === operation) {
         this.syncOperation = null;
         this.syncOperationBinding = null;
@@ -277,10 +267,7 @@ export class HistorySyncService {
     return operation;
   }
 
-  private async executeSync(
-    isFullSync: boolean,
-    progressCallback?: SyncProgressCallback
-  ): Promise<boolean> {
+  private async executeSync(progressCallback?: SyncProgressCallback): Promise<boolean> {
     if (this.isSyncing) {
       console.log('[HistorySyncService] Sync already in progress');
       return false;
@@ -302,6 +289,10 @@ export class HistorySyncService {
       if (!this.enabled || controller.signal.aborted) {
         return false;
       }
+      const { needsHistoryFullSync } = await configService.getConfig();
+      this.throwIfSyncAborted(controller.signal);
+      const isFullSync = this.syncOperationMode === 'full' || needsHistoryFullSync;
+      this.syncOperationMode = isFullSync ? 'full' : 'incremental';
       // 等待迁移和所有历史写入，再读取对应游标。
       await this.loadLastSyncTime(controller.signal);
       this.throwIfSyncAborted(controller.signal);
@@ -350,6 +341,10 @@ export class HistorySyncService {
       this.lastSyncTime = syncStartedAt;
 
       this.throwIfSyncAborted(controller.signal);
+      if (needsHistoryFullSync) {
+        await configService.completeHistoryFullSync(controller.signal);
+        this.throwIfSyncAborted(controller.signal);
+      }
       await this.notifyProgress({ phase: 'completed', message: '同步完成' });
       return true;
     } catch (error) {
@@ -1138,7 +1133,6 @@ export class HistorySyncService {
 
     const pending = this.bind({
       historyAPI: this.activeClient,
-      fullSync: this.needsFullSync,
     }).finally(() => {
       if (this.pendingBind === pending) {
         this.pendingBind = null;

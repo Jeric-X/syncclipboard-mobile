@@ -244,7 +244,7 @@ test('a download rechecks the binding after saving its local history record', as
     return item;
   });
   const binding = deferred();
-  mockResetCursor.mockReturnValueOnce(binding.promise);
+  mockReadCursor.mockReturnValueOnce(binding.promise);
   mockQueue.enqueue.mockReturnValue({
     task: { awaiter: Promise.resolve(downloaded) },
     reused: false,

@@ -5,6 +5,7 @@
 
 import React, { useEffect, useState, useCallback, useMemo, useRef, useLayoutEffect } from 'react';
 import {
+  AppState,
   View,
   Text,
   StyleSheet,
@@ -22,6 +23,7 @@ import {
 } from 'react-native';
 import { Check, RefreshCw, List } from 'react-native-feather';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { NavigationCoveredContext } from '@/components/NavigationOverlay';
 import { HistoryRecordList } from '@/components/HistoryRecordList';
 import type { BottomTabNavigationOptions } from '@react-navigation/bottom-tabs';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
@@ -58,6 +60,7 @@ import { calculateTextHash } from '@/utils/hash';
 import { createContentFromFile } from '@/utils/clipboard/clipboardContentUtils';
 import { isHistorySyncEnabled } from '@/utils/config';
 import { updateScopedSelection } from '@/utils/historySelection';
+import { networkAutoSwitchService } from '@/services/NetworkAutoSwitchService';
 import { historyService } from '@/services/history/HistoryService';
 import { getHistorySyncService } from '@/services/history/HistorySyncService';
 import type { TransferType } from '@/services/history/HistoryTransferQueue';
@@ -160,6 +163,10 @@ export function HistoryScreen() {
   } = useTransferQueueStore();
 
   const historySyncEnabled = useMemo(() => isHistorySyncEnabled(config), [config]);
+
+  const covered = React.useContext(NavigationCoveredContext);
+  const enableHistorySync = config?.enableHistorySync;
+  const historyServer = historySyncEnabled ? config?.servers[config.activeServerIndex] : undefined;
 
   // 加载排序设置并同步到 store
   useEffect(() => {
@@ -545,7 +552,9 @@ export function HistoryScreen() {
   }, [showMessage]);
 
   // 重新同步历史记录
-  const [isSyncing, setIsSyncing] = useState(false);
+  const [manualSyncing, setManualSyncing] = useState(false);
+  const [focusSyncing, setFocusSyncing] = useState(false);
+  const isSyncing = manualSyncing || focusSyncing;
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // 同步动画
@@ -580,10 +589,11 @@ export function HistoryScreen() {
   const handleResyncHistory = useCallback(async () => {
     if (isSyncing) return;
 
-    setIsSyncing(true);
+    setManualSyncing(true);
     showMessage(t('history.syncStarted'), 'info');
 
     try {
+      await networkAutoSwitchService.selectServerForCurrentNetworkOnce();
       const result = await getHistorySyncService().syncAll((progress) => {
         if (progress.message) {
           console.log(`[HistoryScreen] Sync progress: ${progress.message}`);
@@ -609,7 +619,7 @@ export function HistoryScreen() {
       });
       showMessage(t('history.syncFailedMessage', { error: errorMessage }), 'error');
     } finally {
-      setIsSyncing(false);
+      setManualSyncing(false);
     }
   }, [isSyncing, showMessage, setError]);
 
@@ -617,25 +627,26 @@ export function HistoryScreen() {
     async (isPullToRefresh = false) => {
       if (isSyncing) return;
 
-      setIsSyncing(true);
+      setManualSyncing(true);
       if (isPullToRefresh) {
         setIsRefreshing(true);
       }
 
       try {
+        await networkAutoSwitchService.selectServerForCurrentNetworkOnce();
         await getHistorySyncService().syncIncremental();
       } catch (error) {
         if (error instanceof Error && error.name === 'AbortError') {
           return;
         }
-        console.error('[HistoryScreen] Failed to incremental sync:', error);
+        console.error('[HistoryScreen] History sync failed:', error);
         const errorMessage = error instanceof Error ? error.message : t('common.unknownError');
         setError({
-          title: t('history.incrementalSyncFailedTitle'),
+          title: t('history.syncFailedTitle'),
           message: errorMessage,
         });
       } finally {
-        setIsSyncing(false);
+        setManualSyncing(false);
         if (isPullToRefresh) {
           setIsRefreshing(false);
         }
@@ -682,13 +693,24 @@ export function HistoryScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      if (covered || AppState.currentState === 'background') {
+        return;
+      }
       let active = true;
+      // 页面焦点和切服触发同步。AppState 只用于跳过已退到后台的请求。
+      const canContinue = () => active && AppState.currentState !== 'background';
       const onScreenFocus = async () => {
         if (reorganizationDone.current) {
           await reorganizationDone.current;
-          if (!active) {
+          if (!canContinue()) {
             return;
           }
+        }
+        if (enableHistorySync) {
+          await networkAutoSwitchService.selectServerForCurrentNetworkOnce();
+        }
+        if (!canContinue()) {
+          return;
         }
         const currentConfig = useSettingsStore.getState().config;
         if (currentConfig?.needsHistoryReorganize) {
@@ -703,54 +725,39 @@ export function HistoryScreen() {
           }
         }
 
-        if (historySyncEnabled) {
-          console.log('[HistoryScreen] Screen focused, starting incremental sync');
-          const syncService = getHistorySyncService();
-          const ready = await syncService.waitUntilReady();
-          if (!active) return;
-          if (ready) {
-            if (syncService.isSyncInProgress()) {
-              console.log('[HistoryScreen] Sync already in progress, showing indicator');
-              setIsSyncing(true);
-              const progressCallback = (progress: { phase: string }) => {
-                if (progress.phase === 'completed' || progress.phase === 'error') {
-                  syncService.removeProgressCallback(progressCallback);
-                  setIsSyncing(false);
-                }
-              };
-              syncService.addProgressCallback(progressCallback);
-            } else {
-              setIsSyncing(true);
-              try {
-                await syncService.syncIncremental();
-              } catch (error) {
-                console.error('[HistoryScreen] Failed to incremental sync:', error);
-                const errorMessage =
-                  error instanceof Error ? error.message : t('common.unknownError');
-                setError({
-                  title: t('history.incrementalSyncFailedTitle'),
-                  message: errorMessage,
-                });
-              } finally {
-                setIsSyncing(false);
-              }
-            }
+        if (!canContinue() || !historyServer) {
+          return;
+        }
+        const syncService = getHistorySyncService();
+        const ready = await syncService.waitUntilReady();
+        if (!canContinue() || !ready) {
+          return;
+        }
+        setFocusSyncing(true);
+        try {
+          await syncService.syncIncremental();
+        } finally {
+          if (active) {
+            setFocusSyncing(false);
           }
         }
       };
 
       void onScreenFocus().catch((error) => {
-        if (!active) return;
-        console.error('[HistoryScreen] Failed to prepare history sync:', error);
+        if (!canContinue()) {
+          return;
+        }
+        console.error('[HistoryScreen] History sync failed:', error);
         setError({
-          title: t('history.incrementalSyncFailedTitle'),
+          title: t('history.syncFailedTitle'),
           message: error instanceof Error ? error.message : t('common.unknownError'),
         });
       });
       return () => {
         active = false;
+        setFocusSyncing(false);
       };
-    }, [historySyncEnabled, setError, t, reorganizeHistory])
+    }, [covered, enableHistorySync, historyServer, setError, t, reorganizeHistory])
   );
 
   const generateRandomDebugText = useCallback(() => {

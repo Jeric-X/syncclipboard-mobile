@@ -1,6 +1,7 @@
-import { ConfigStorage } from '../storage/ConfigStorage';
-import { AppConfig, DEFAULT_APP_CONFIG, STORAGE_KEYS } from '../types/storage';
-import { ServerConfig } from '../types/api';
+import { configService } from '@/services/ConfigService';
+import { ConfigStorage } from '@/storage/ConfigStorage';
+import { AppConfig, DEFAULT_APP_CONFIG, STORAGE_KEYS } from '@/types/storage';
+import { ServerConfig } from '@/types/api';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   getItem: jest.fn(),
@@ -230,7 +231,7 @@ describe('ConfigStorage', () => {
     );
     const saving = configStorage.updateConfig({ enableBackgroundTasks: false });
     await new Promise<void>((resolve) => setImmediate(resolve));
-    const switching = configStorage.setActiveServerById('a');
+    const switching = configService.setActiveServerById('a');
     finish();
     await Promise.all([saving, switching]);
     expect((await configStorage.getConfig()).enableBackgroundTasks).toBe(false);
@@ -262,10 +263,10 @@ describe('ConfigStorage', () => {
     mockSetItem.mockRejectedValueOnce(new Error('disk failed'));
     const log = jest.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      await expect(configStorage.updateServer(0, { url: 'https://new.example' })).rejects.toThrow(
+      await expect(configService.updateServer(0, { url: 'https://new.example' })).rejects.toThrow(
         'disk failed'
       );
-      expect((await configStorage.getActiveServer())?.url).toBe('https://a.example');
+      expect((await configService.getActiveServer())?.url).toBe('https://a.example');
     } finally {
       log.mockRestore();
     }
@@ -276,8 +277,11 @@ describe('ConfigStorage', () => {
     mockSetItem.mockResolvedValue(undefined);
     await configStorage.initialize();
     await configStorage.updateConfig({ needsHistoryReorganize: true });
-    if (operation === 'reset') await configStorage.resetConfig();
-    else await configStorage.importConfig(JSON.stringify(DEFAULT_APP_CONFIG));
+    if (operation === 'reset') {
+      await configStorage.resetConfig();
+    } else {
+      await configService.importConfig(JSON.stringify(DEFAULT_APP_CONFIG));
+    }
     expect((await configStorage.getConfig()).needsHistoryReorganize).toBeUndefined();
   });
 
@@ -294,7 +298,7 @@ describe('ConfigStorage', () => {
       ipRanges: [],
       matchMode: 'all' as const,
     };
-    await configStorage.updateNetworkAutoSwitch({
+    await configService.updateNetworkAutoSwitch({
       rules: [
         { ...rule, id: 'a' },
         { ...rule, id: 'b' },
@@ -302,7 +306,7 @@ describe('ConfigStorage', () => {
     });
     await Promise.all(
       ['a', 'b'].map((id) =>
-        configStorage.updateNetworkAutoSwitch((current) => ({
+        configService.updateNetworkAutoSwitch((current) => ({
           rules: current.rules.map((item) => (item.id === id ? { ...item, enabled: false } : item)),
         }))
       )
@@ -310,6 +314,37 @@ describe('ConfigStorage', () => {
     expect(
       (await configStorage.getConfig()).networkAutoSwitch.rules.map((rule) => rule.enabled)
     ).toEqual([false, false]);
+  });
+
+  it('删除服务器与自动切服规则编辑共用队列，保留其他服务器的新规则', async () => {
+    await configService.importConfig(
+      JSON.stringify({
+        servers: [
+          { id: 'a', type: 'webdav', url: 'https://a.example' },
+          { id: 'b', type: 'webdav', url: 'https://b.example' },
+        ],
+        activeServerIndex: 0,
+      })
+    );
+    const rule = {
+      name: 'Wi-Fi',
+      enabled: true,
+      networkTypes: [],
+      ssids: [],
+      ipRanges: [],
+      matchMode: 'all' as const,
+    };
+    await Promise.all([
+      configService.updateNetworkAutoSwitch({
+        rules: [
+          { ...rule, id: 'first', targetServerId: 'a' },
+          { ...rule, id: 'second', targetServerId: 'b' },
+        ],
+      }),
+      configService.deleteServer(0),
+    ]);
+    const saved = await configStorage.getConfig();
+    expect(saved.networkAutoSwitch.rules.map((entry) => entry.id)).toEqual(['second']);
   });
 
   describe('updateConfig', () => {
@@ -441,7 +476,7 @@ describe('ConfigStorage', () => {
         },
       };
 
-      await configStorage.importConfig(JSON.stringify(imported));
+      await configService.importConfig(JSON.stringify(imported));
 
       const result = await configStorage.getConfig();
       expect(result.activeServerIndex).toBe(-1);
@@ -463,24 +498,24 @@ describe('ConfigStorage', () => {
 
     describe('getServers', () => {
       it('should return all servers', async () => {
-        const servers = await configStorage.getServers();
+        const servers = await configService.getServers();
 
         expect(servers).toHaveLength(1);
         expect(servers[0].url).toBe('https://server1.com');
       });
 
       it('should return a copy of servers array', async () => {
-        const servers = await configStorage.getServers();
+        const servers = await configService.getServers();
         servers.push({ type: 'webdav', url: 'https://server2.com' });
 
-        const servers2 = await configStorage.getServers();
+        const servers2 = await configService.getServers();
         expect(servers2).toHaveLength(1);
       });
     });
 
     describe('getActiveServer', () => {
       it('should return active server', async () => {
-        const server = await configStorage.getActiveServer();
+        const server = await configService.getActiveServer();
 
         expect(server).not.toBeNull();
         expect(server?.url).toBe('https://server1.com');
@@ -494,21 +529,21 @@ describe('ConfigStorage', () => {
         privateProps.initialized = false;
         await configStorage.initialize();
 
-        const server = await configStorage.getActiveServer();
+        const server = await configService.getActiveServer();
 
         expect(server).toBeNull();
       });
     });
 
     describe('addServer', () => {
-      it('should add server and return index', async () => {
+      it('should append the server with a stable ID', async () => {
         const newServer: ServerConfig = { type: 'syncclipboard', url: 'https://server2.com' };
         mockSetItem.mockResolvedValue(undefined);
 
-        const index = await configStorage.addServer(newServer);
+        const saved = await configService.addServer(newServer);
 
-        expect(index).toBe(1);
-        expect((await configStorage.getServers())[1].id).toMatch(/^server_/);
+        expect(saved.servers[1]).toMatchObject(newServer);
+        expect((await configService.getServers())[1].id).toMatch(/^server_/);
       });
 
       it('should auto-activate first server', async () => {
@@ -521,9 +556,9 @@ describe('ConfigStorage', () => {
         await configStorage.initialize();
         mockSetItem.mockResolvedValue(undefined);
 
-        await configStorage.addServer(newServer);
+        await configService.addServer(newServer);
 
-        const server = await configStorage.getActiveServer();
+        const server = await configService.getActiveServer();
         expect(server).not.toBeNull();
       });
     });
@@ -532,22 +567,22 @@ describe('ConfigStorage', () => {
       it('should update server at index', async () => {
         mockSetItem.mockResolvedValue(undefined);
 
-        await configStorage.updateServer(0, { url: 'https://updated.com' });
+        await configService.updateServer(0, { url: 'https://updated.com' });
 
-        const servers = await configStorage.getServers();
+        const servers = await configService.getServers();
         expect(servers[0].url).toBe('https://updated.com');
       });
 
       it('should throw error for invalid index', async () => {
-        await expect(configStorage.updateServer(99, { url: 'https://test.com' })).rejects.toThrow(
+        await expect(configService.updateServer(99, { url: 'https://test.com' })).rejects.toThrow(
           'Invalid server index'
         );
       });
 
       it('should keep immutable server id while editing', async () => {
-        const before = (await configStorage.getServers())[0].id;
-        await configStorage.updateServer(0, { id: 'replaced', name: 'Updated' });
-        expect((await configStorage.getServers())[0].id).toBe(before);
+        const before = (await configService.getServers())[0].id;
+        await configService.updateServer(0, { id: 'replaced', name: 'Updated' });
+        expect((await configService.getServers())[0].id).toBe(before);
       });
     });
 
@@ -555,27 +590,27 @@ describe('ConfigStorage', () => {
       it('should delete server at index', async () => {
         mockSetItem.mockResolvedValue(undefined);
 
-        await configStorage.deleteServer(0);
+        await configService.deleteServer(0);
 
-        const servers = await configStorage.getServers();
+        const servers = await configService.getServers();
         expect(servers).toHaveLength(0);
       });
 
       it('should adjust active index when deleting active server', async () => {
         mockSetItem.mockResolvedValue(undefined);
 
-        await configStorage.deleteServer(0);
+        await configService.deleteServer(0);
 
         const config = await configStorage.getConfig();
         expect(config.activeServerIndex).toBe(-1);
       });
 
       it('should throw error for invalid index', async () => {
-        await expect(configStorage.deleteServer(99)).rejects.toThrow('Invalid server index');
+        await expect(configService.deleteServer(99)).rejects.toThrow('Invalid server index');
       });
 
       it('should remove associated rules and repair default action', async () => {
-        const serverId = (await configStorage.getServers())[0].id!;
+        const serverId = (await configService.getServers())[0].id!;
         await configStorage.updateConfig({
           networkAutoSwitch: {
             enabled: true,
@@ -597,7 +632,7 @@ describe('ConfigStorage', () => {
           },
         });
 
-        await configStorage.deleteServer(0);
+        await configService.deleteServer(0);
         const result = await configStorage.getConfig();
         expect(result.networkAutoSwitch.rules).toEqual([]);
         expect(result.networkAutoSwitch.defaultServerId).toBeUndefined();
@@ -622,7 +657,7 @@ describe('ConfigStorage', () => {
         await configStorage.initialize();
         mockSetItem.mockResolvedValue(undefined);
 
-        await configStorage.setActiveServer(1);
+        await configService.setActiveServer(1);
 
         const config = await configStorage.getConfig();
         expect(config.activeServerIndex).toBe(1);
