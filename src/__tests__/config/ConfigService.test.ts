@@ -7,8 +7,7 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 }));
 
 test('配置已保存时，切服订阅者抛错仍会通知其余订阅者', async () => {
-  await configService.addServer({ id: 'a', type: 'webdav', url: 'https://a.example' });
-  await configService.addServer({ id: 'b', type: 'webdav', url: 'https://b.example' });
+  await selectServerA();
   const unsubscribe = configService.subscribeActiveServerChange(() => {
     throw new Error('listener failed');
   });
