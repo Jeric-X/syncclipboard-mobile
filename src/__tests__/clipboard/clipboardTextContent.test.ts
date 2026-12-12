@@ -140,3 +140,41 @@ describe.each([
     expect(files.size).toBe(1);
   });
 });
+
+describe.each(['😀', '👍🏽', '❤️', '🇨🇳', '👩‍👩‍👧‍👦'])('preview boundary with %s', (emoji) => {
+  it('omits the entire emoji if it straddles the limit', async () => {
+    const prefix = '中'.repeat(201 - emoji.length);
+    const text = prefix + emoji + long;
+    const content = await clipboard.getTextContentFromString(text);
+    expect(content.text).toBe(prefix + '...');
+    expect(Buffer.from(files.get(content.fileUri!)!)).toEqual(Buffer.from(text));
+  });
+
+  it('keeps an emoji ending exactly at the limit', async () => {
+    const prefix = '中'.repeat(200 - emoji.length) + emoji;
+    const content = await clipboard.getTextContentFromString(prefix + long);
+    expect(content.text).toBe(prefix + '...');
+  });
+});
+
+it('does not split emoji when reconstructing a missing history preview', async () => {
+  const prefix = 'A'.repeat(199);
+  const text = prefix + '😀' + long;
+  const fileUri = 'file:///history/original.txt';
+  files.set(fileUri, new TextEncoder().encode(text));
+  jest.mocked(historyStorage.getItem).mockResolvedValue(
+    createHistoryItem({
+      type: 'Text',
+      text: '',
+      hasData: true,
+      dataName: 'original.txt',
+      fileUri,
+      profileHash: createHash('sha256').update(text).digest('hex').toUpperCase(),
+      timestamp: 1,
+    })
+  );
+  expect(await clipboard.getTextContentFromString(text)).toMatchObject({
+    text: prefix + '...',
+    fileUri,
+  });
+});
