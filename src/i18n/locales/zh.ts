@@ -640,7 +640,7 @@ const zh = {
     processingFileProgress: '正在处理文件 {{current}}/{{total}}…',
     packingFiles: '正在打包文件…',
     resolving: '正在解析分享内容…',
-    success: '接收并上传成功',
+    success: '上传成功',
     failed: '处理失败',
     resolveError: '解析分享内容失败: {{error}}',
     noContent: '没有可处理的分享内容',
