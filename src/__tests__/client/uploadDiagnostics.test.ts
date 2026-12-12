@@ -88,3 +88,11 @@ it('原生传输和网络失败只输出已知状态和传输错误码', async (
     failures.mockRestore();
   }
 });
+
+it.each(['ERR_INVALID_PERMISSION', 'ERR_UNABLE_TO_CREATE', 'ERR_UNABLE_TO_DELETE'])(
+  'Android 文件操作失败保留 %s，移除文件路径',
+  (code) => {
+    const error = Object.assign(new Error('private-marker-path'), { code });
+    expect(logErrorDetails(error)).toBe(`code=${code}`);
+  }
+);
