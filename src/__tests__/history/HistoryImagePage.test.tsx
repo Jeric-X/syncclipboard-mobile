@@ -217,12 +217,13 @@ test('第一页向外拖动时插入新首图，后续只移动手指新增的�
 
 test('中断翻页并拖回原图后，第二指可以就地接管', () => {
   const page = mountPager(pageKeys, 'a');
-  page.gestures.scrollX.value = 90;
+  page.gestures.scrollX.value = 250;
+  page.gestures.visibleKey.value = 'b';
   page.gestures.snapTarget.value = { offset: width, hash: 'b' };
   page.start();
-  page.move(90);
+  page.move(250);
   page.secondFinger();
-  page.release(90, 0);
+  page.release(250, 0);
   expect(page.gestures.scrollX.value).toBe(0);
   expect(page.gestures.snapTarget.value).toBeNull();
   page.unmount();

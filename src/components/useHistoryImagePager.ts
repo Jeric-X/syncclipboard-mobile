@@ -55,9 +55,6 @@ export function useHistoryImagePager(images: HistoryItem[], initialHash: string,
       'worklet';
       const shouldAnimate = hash !== null && Math.abs(target - from) >= 0.5;
       snapTarget.value = shouldAnimate ? { hash, offset: target } : null;
-      if (hash !== null && !shouldAnimate) {
-        visibleKey.value = hash;
-      }
       if (Platform.OS === 'android') {
         // 原生 smoothScrollTo 的动画无法通过即时定位中止。由 UI 线程持有翻页动画。
         cancelAnimation(androidSnapFrame);
@@ -70,10 +67,16 @@ export function useHistoryImagePager(images: HistoryItem[], initialHash: string,
       }
       if (!shouldAnimate) {
         scrollX.value = target;
+        const layout = displayedLayout.value;
+        const index = pageCoordinate(Math.round(target / layout.width), layout.keys.length, rtl);
+        const visible = hash ?? layout.keys[index];
+        if (visible !== undefined) {
+          visibleKey.value = visible;
+        }
       }
       scrollTo(list, target, 0, shouldAnimate);
     },
-    [androidSnapFrame, list, scrollX, snapTarget, visibleKey]
+    [androidSnapFrame, displayedLayout, list, rtl, scrollX, snapTarget, visibleKey]
   );
   const nativeDragging = useSharedValue(false);
   const readPageScroll = (event: NativeScrollEvent) => {
