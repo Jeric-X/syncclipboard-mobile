@@ -55,21 +55,27 @@ async function handleDownloadTask(task: TransferTask): Promise<void> {
         totalBytes: task.totalBytes || 0,
       });
     }
-  } else if (task.status === 'completed') {
-    if (!currentRemote.fileName || !currentRemote.hasData) {
-      clipboardSyncState.clearDownloadState();
-      return;
-    }
-    try {
-      const item = await historyStorage.getItem(currentRemote.profileHash);
-      const fileUri = recordedAttachmentUri(item, currentRemote.type);
-      if (fileUri && fileUri !== currentRemote.fileUri) {
-        clipboardSyncState.updateRemoteContentFileUri(fileUri);
-      }
-    } finally {
-      clipboardSyncState.clearDownloadState();
-    }
-  } else {
-    clipboardSyncState.clearDownloadState();
+    return;
+  }
+
+  // 先结束当前任务的进度，避免等待读取历史后清掉新下载的进度。
+  clipboardSyncState.clearDownloadState();
+  if (task.status !== 'completed' || !currentRemote.hasData || !currentRemote.fileName) {
+    return;
+  }
+
+  const item = await historyStorage.getItem(currentRemote.profileHash);
+  const latest = clipboardSyncState.getState().remoteContent;
+  if (!latest?.hasData || !latest.fileName) {
+    return;
+  }
+  const sameAttachment =
+    latest.type === currentRemote.type && latest.profileHash === currentRemote.profileHash;
+  if (!sameAttachment) {
+    return;
+  }
+  const fileUri = recordedAttachmentUri(item, latest.type);
+  if (fileUri && fileUri !== latest.fileUri) {
+    clipboardSyncState.updateRemoteContentFileUri(fileUri);
   }
 }
