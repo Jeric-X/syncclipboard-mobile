@@ -41,9 +41,10 @@ function needsHistoryFullSync(previous: AppConfig, next: AppConfig): boolean | u
   }
 
   const oldServer = previous.servers[previous.activeServerIndex];
-  const connectionFields = ['id', 'type', 'url', 'username', 'password'] as const;
-  const changed = connectionFields.some((key) => server[key] !== oldServer?.[key]);
-  // 同一连接沿用本机标记，导入配置中携带的标记不代表本机历史状态。
+  // 改密会刷新认证，历史游标仍属于同一服务器和账号。
+  const accountFields = ['id', 'type', 'url', 'username'] as const;
+  const changed = accountFields.some((key) => server[key] !== oldServer?.[key]);
+  // 同一账号沿用本机标记，导入配置中携带的标记不代表本机历史状态。
   return changed || previous.needsHistoryFullSync;
 }
 
