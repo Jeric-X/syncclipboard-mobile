@@ -96,6 +96,9 @@ it.each([
   'ERR_NO_PERMISSION',
   'ERR_OVERLAY_SHOW',
   'ERR_SHIZUKU_CLIPBOARD_READ',
+  'ERR_SHARING_IN_PROGRESS',
+  'ERR_SHARING_INVALID_ARGS',
+  'ERR_SHARING_FAILED',
 ])('Android 原生操作失败保留 %s，移除异常消息', (code) => {
   const error = Object.assign(new Error('private-marker-path'), { code });
   expect(logErrorDetails(error)).toBe(`code=${code}`);
