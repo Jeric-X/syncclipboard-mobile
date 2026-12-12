@@ -33,6 +33,17 @@ export function gridTouchSample(all: Point[], lifted: Point[] = []): Sample {
   };
 }
 
+/** 分页和图片列表共用同一方向阈值，按下后首次越过阈值的方向优先。 */
+export function historyDragAxis(dx: number, dy: number): 'none' | 'vertical' | 'horizontal' {
+  'worklet';
+  const x = Math.abs(dx);
+  const y = Math.abs(dy);
+  if (x > 10 && x > y * 1.25) {
+    return 'horizontal';
+  }
+  return y > 10 ? 'vertical' : 'none';
+}
+
 interface Actions {
   beginPinch: (x: number, y: number, distance: number) => void;
   movePinch: (distance: number) => void;
@@ -116,11 +127,9 @@ export function useHistoryGridTouch({
       cancelAnimation(holdDelay);
     }
     if (axis.value === 'none') {
-      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.25) {
-        axis.value = 'horizontal';
+      axis.value = historyDragAxis(dx, dy);
+      if (axis.value === 'horizontal') {
         owned.value = true;
-      } else if (Math.abs(dy) > 10) {
-        axis.value = 'vertical';
       }
     }
     if (owned.value && axis.value === 'vertical') {

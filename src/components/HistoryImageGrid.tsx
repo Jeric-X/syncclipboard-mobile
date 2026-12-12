@@ -194,10 +194,15 @@ export function HistoryImageGrid({
     lead: preloadLead.value,
     correction: scrollCorrection.value,
   }));
-  const hitLayout = useDerivedValue<GridHitLayout>(() => {
+  const hitShiftY = useDerivedValue(() => {
     const hit = gridLayerLayout(layerViewport.value, composition.value.dominant);
-    return { ...hit, shiftY: hit.shiftY + scrollCorrection.value };
+    return hit.shiftY + scrollCorrection.value;
   });
+  const hitLayout = useDerivedValue<GridHitLayout>(() => ({
+    columns: composition.value.dominant,
+    size: layout.value.size,
+    shiftY: hitShiftY.value,
+  }));
   const contentStyle = useAnimatedStyle(() => {
     if (anchor.value) {
       // 两指按住时保持原生内容高度，避免 ScrollView 自动钳制滚动位置。
@@ -543,7 +548,10 @@ export function HistoryImageGrid({
               />
             ))}
           </View>
-          <View style={StyleSheet.absoluteFill} pointerEvents="none">
+          <View
+            style={StyleSheet.absoluteFill}
+            pointerEvents={categorySwipe?.nativePaging ? 'box-none' : 'none'}
+          >
             {data.slice(range.hitStart, range.hitEnd).map((item, offset) => (
               <GridCell
                 key={item.profileHash}

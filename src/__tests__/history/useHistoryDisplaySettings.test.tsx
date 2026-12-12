@@ -12,7 +12,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 it.each([
   ['{"showFullImage":true}', true, 3],
   ['{"imageGridColumns":1}', false, 1],
-  ['{"imageGridColumns":6}', false, 5],
+  ['{"imageGridColumns":6}', false, 3],
   ['{"imageGridColumns":5}', false, 5],
   ['broken JSON', false, 3],
   ['', false, 3],

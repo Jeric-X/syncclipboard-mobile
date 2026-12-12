@@ -2,7 +2,7 @@ import React from 'react';
 // @ts-expect-error react-test-renderer 未提供类型声明
 import TestRenderer, { act } from 'react-test-renderer';
 import { ScrollView, Image, Platform, RefreshControl, StyleSheet, View } from 'react-native';
-import type { GestureTouchEvent } from 'react-native-gesture-handler';
+import { State, type GestureTouchEvent } from 'react-native-gesture-handler';
 import {
   scrollTo,
   useAnimatedReaction,
@@ -38,6 +38,7 @@ jest.mock('react-native-worklets', () => ({
 }));
 jest.mock('react-native-gesture-handler', () => ({
   GestureDetector: 'GestureDetector',
+  State: jest.requireActual('react-native-gesture-handler/lib/commonjs/State').State,
   Gesture: jest.requireActual(
     'react-native-gesture-handler/lib/commonjs/handlers/gestures/gestureObjects'
   ).GestureObjects,
@@ -638,8 +639,36 @@ test('图片页横拖途中加入第二指时立即回正，短拖松手在 UI �
   const stripX = animatedTranslate(view.root.findAllByType('AnimatedThumbnail')[1]);
   jest.mocked(scrollTo).mockClear();
   expect(canPressImage()).toBe(true);
+  const manager = { activate: jest.fn(), fail: jest.fn() };
+  const lower = { ...a, absoluteY: a.absoluteY + 70 };
   pan.onTouchesDown({ allTouches: [a] });
-  pan.onUpdate({ absoluteX: 80, numberOfPointers: 1 });
+  pan.onTouchesMove({ allTouches: [lower] }, manager);
+  expect(manager.fail).not.toHaveBeenCalled();
+  expect(manager.activate).not.toHaveBeenCalled();
+  pan.onTouchesDown({ allTouches: [lower, b] });
+  pan.onTouchesUp({ allTouches: [lower, b], changedTouches: [b] });
+  pan.onTouchesMove({ allTouches: [{ ...lower, absoluteX: lower.absoluteX - 40 }] }, manager);
+  expect(manager.activate).toHaveBeenCalledTimes(1);
+  pan.onFinalize();
+  pan.onTouchesDown({ allTouches: [a] });
+  pan.onTouchesDown({ allTouches: [a, b] });
+  pan.onTouchesUp({ allTouches: [a, b], changedTouches: [b] });
+  pan.onTouchesMove(
+    { allTouches: [{ ...a, absoluteX: a.absoluteX + 40 }], state: State.ACTIVE },
+    manager
+  );
+  expect(manager.activate).toHaveBeenCalledTimes(1);
+  pan.onTouchesDown({ allTouches: [a, b] });
+  pan.onTouchesUp({ allTouches: [a, b], changedTouches: [b] });
+  const diagonal = { ...a, absoluteX: a.absoluteX - 48, absoluteY: a.absoluteY + 44 };
+  pan.onTouchesMove({ allTouches: [diagonal] }, manager);
+  pan.onUpdate({ ...diagonal, numberOfPointers: 1 });
+  pan.onUpdate({ ...a, absoluteX: a.absoluteX - 120, numberOfPointers: 1 });
+  expect(manager.activate).toHaveBeenCalledTimes(1);
+  expect(stripX()).toBe(-320);
+  pan.onFinalize();
+  pan.onTouchesDown({ allTouches: [a] });
+  pan.onUpdate({ absoluteX: 80, absoluteY: a.absoluteY, numberOfPointers: 1 });
   expect(canPressImage()).toBe(false);
   act(() => pan.onTouchesDown({ allTouches: [a, b] }));
   expect(scrollTo).not.toHaveBeenCalled();
@@ -687,7 +716,7 @@ test('连续三次横滑从全部到文件，文件的两侧仍是图片和收�
     const end = { ...point, absoluteX: 160 + dx, x: 160 + dx };
     act(() => {
       pan.onTouchesDown({ allTouches: [point], changedTouches: [point] });
-      pan.onUpdate({ absoluteX: end.absoluteX, numberOfPointers: 1 });
+      pan.onUpdate({ absoluteX: end.absoluteX, absoluteY: end.absoluteY, numberOfPointers: 1 });
       expect(indicatorX()).toBeCloseTo(start - dx / routes.length);
       expect(stripX()).toBeCloseTo(-indicatorX() * routes.length);
       pan.onEnd({ absoluteX: end.absoluteX }, true);
@@ -740,6 +769,12 @@ test('原生辅助滑动接管时忽略上次惯性的结束事件', () => {
     );
   });
   const scroll = view.root.findByType(ScrollView);
+  const nativeOffsetChanged = jest.mocked(useAnimatedReaction).mock.lastCall![1];
+  act(() => nativeOffsetChanged({ x: 640, width: 640 }, { x: 640, width: 320 }));
+  expect(selected).not.toHaveBeenCalled();
+  act(() => nativeOffsetChanged({ x: 320, width: 320 }, { x: 275, width: 320 }));
+  expect(selected).toHaveBeenLastCalledWith(1);
+  selected.mockClear();
   expect(scroll.props.scrollEnabled).toBe(true);
   act(() => {
     scroll.props.onScrollBeginDrag();

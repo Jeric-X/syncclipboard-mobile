@@ -12,6 +12,7 @@ import { I18nManager, Text, Pressable, Keyboard, ScrollView, StyleSheet, View } 
 import {
   Gesture,
   GestureDetector,
+  State,
   type GestureType,
   type ComposedGesture,
 } from 'react-native-gesture-handler';
@@ -31,11 +32,13 @@ import Reanimated, {
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 import type { Route } from 'react-native-tab-view';
 import { useTheme } from '@/hooks/useTheme';
+import { historyDragAxis } from './useHistoryGridTouch';
 
 const dismissKeyboard = () => Keyboard.dismiss();
 
 type PagerPan = ReturnType<typeof Gesture.Pan>;
 interface CategorySwipe {
+  nativePaging: boolean;
   pan: PagerPan;
   block: () => void;
   canPressImage: () => boolean;
@@ -195,11 +198,12 @@ export function HistoryCategoryPager({
   const stripStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: nativePaging ? 0 : -offset.value }],
   }));
+  const nativeDragging = useSharedValue(false);
   const generation = useSharedValue(0);
   const dragOrigin = useSharedValue<number | null>(null);
   const finger = useSharedValue<{ x: number; y: number } | null>(null);
   const blocked = useSharedValue(false);
-  const needsDirection = useSharedValue(false);
+  const axis = useSharedValue<ReturnType<typeof historyDragAxis>>('none');
   const [moving, setMoving] = useState(false);
   useAnimatedReaction(
     () => (nativePaging ? animatedX.value : -1),
@@ -273,8 +277,7 @@ export function HistoryCategoryPager({
     };
     const pan = Gesture.Pan()
       .enabled(!nativePaging)
-      .activeOffsetX([-10, 10])
-      .failOffsetY([-12, 12])
+      .manualActivation(true)
       .onTouchesDown((e) => {
         if (e.allTouches.length !== 1) {
           block();
@@ -284,7 +287,29 @@ export function HistoryCategoryPager({
         const p = e.allTouches[0];
         finger.value = { x: p.absoluteX, y: p.absoluteY };
         blocked.value = false;
-        needsDirection.value = false;
+        axis.value = 'none';
+      })
+      .onTouchesMove((event, manager) => {
+        'worklet';
+        if (
+          event.allTouches.length !== 1 ||
+          blocked.value ||
+          !finger.value ||
+          axis.value !== 'none'
+        ) {
+          return;
+        }
+        const point = event.allTouches[0];
+        axis.value = historyDragAxis(
+          point.absoluteX - finger.value.x,
+          point.absoluteY - finger.value.y
+        );
+        if (axis.value === 'horizontal' && event.state !== State.ACTIVE) {
+          manager.activate();
+        } else if (axis.value === 'vertical' && page.value !== imagePage) {
+          // 图片页仍需等待第二指，其他页可直接让原生列表接管。
+          manager.fail();
+        }
       })
       .onTouchesUp((e) => {
         if (finger.value !== null) {
@@ -297,7 +322,7 @@ export function HistoryCategoryPager({
           const p = remaining[0];
           finger.value = { x: p.absoluteX, y: p.absoluteY };
           blocked.value = false;
-          needsDirection.value = true;
+          axis.value = 'none';
         }
       })
       .onUpdate((e) => {
@@ -305,11 +330,11 @@ export function HistoryCategoryPager({
           return;
         }
         const dx = e.absoluteX - finger.value.x;
-        if (needsDirection.value) {
-          if (Math.abs(dx) <= 10 || Math.abs(dx) <= Math.abs(e.absoluteY - finger.value.y)) {
-            return;
-          }
-          needsDirection.value = false;
+        if (axis.value === 'none') {
+          axis.value = historyDragAxis(dx, e.absoluteY - finger.value.y);
+        }
+        if (axis.value !== 'horizontal') {
+          return;
         }
         if (dragOrigin.value === null) {
           ++generation.value;
@@ -319,7 +344,7 @@ export function HistoryCategoryPager({
         animatedX.value = Math.max(0, Math.min(last * width, dragOrigin.value - dx));
       })
       .onEnd((e, success) => {
-        if (!success || blocked.value || !finger.value || needsDirection.value) {
+        if (!success || blocked.value || !finger.value || axis.value !== 'horizontal') {
           return;
         }
         const dx = e.absoluteX - finger.value.x;
@@ -339,7 +364,7 @@ export function HistoryCategoryPager({
       'worklet';
       return page.value === imagePage && animatedX.value < 0 && dragOrigin.value === null;
     };
-    return { pan, block, canPressImage, settle };
+    return { pan, block, canPressImage, settle, nativePaging };
   }, [
     animatedX,
     blocked,
@@ -350,13 +375,32 @@ export function HistoryCategoryPager({
     last,
     native,
     nativePaging,
-    needsDirection,
+    axis,
     onIndexChange,
     page,
     rtl,
     width,
   ]);
   const { pan, settle } = controls;
+  // 读屏的原生滚动操作可能只产生位置更新，没有手指拖动或惯性结束事件。
+  useAnimatedReaction(
+    () => ({ x: nativePaging ? nativeOffset.value : -1, width }),
+    ({ x, width }, previous) => {
+      if (!previous || previous.width !== width || previous.x === x) {
+        return;
+      }
+      if (previous.x < 0 || x < 0 || width <= 0) {
+        return;
+      }
+      if (nativeDragging.value || animatedX.value >= 0) {
+        return;
+      }
+      const destination = Math.round(x / width);
+      if (destination !== page.value && Math.abs(x - destination * width) < 1) {
+        settle(destination, false);
+      }
+    }
+  );
   const contentWidth = useRef(0);
   const nativePhase = useRef<'idle' | 'dragging' | 'coasting'>('idle');
   const previousNativePaging = useRef(nativePaging);
@@ -365,18 +409,20 @@ export function HistoryCategoryPager({
     previousNativePaging.current = nativePaging;
     if (leavingNativePaging) {
       nativePhase.current = 'idle';
+      nativeDragging.value = false;
       scheduleOnUI(() => {
         'worklet';
         scrollTo(native, 0, 0, false);
         settle(page.value, false);
       });
     }
-  }, [native, nativePaging, page, settle]);
+  }, [native, nativeDragging, nativePaging, page, settle]);
   const finishNativeDrag = (offset: number) => {
     if (!nativePaging || nativePhase.current !== 'coasting' || width <= 0) {
       return;
     }
     nativePhase.current = 'idle';
+    nativeDragging.value = false;
     const destination = Math.round(offset / width);
     scheduleOnUI(settle, destination, true, offset);
   };
@@ -431,6 +477,7 @@ export function HistoryCategoryPager({
                     return;
                   }
                   nativePhase.current = 'dragging';
+                  nativeDragging.value = true;
                   scheduleOnUI(() => {
                     'worklet';
                     ++generation.value;
