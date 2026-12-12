@@ -13,7 +13,7 @@ jest.mock('@/storage', () => jest.requireActual('@/storage/HistoryStorage'));
 jest.mock('@/storage/ConfigStorage', () => ({ configStorage: { getConfig: async () => ({}) } }));
 jest.mock('@/utils/fileStorage', () => ({
   HISTORY_BASE_DIR: {
-    uri: 'file:///data/user/0/app/files/clipboards/history/',
+    uri: 'file:///data/user/0/My%20App/files/clipboards/history/',
     exists: true,
     list: jest.fn(),
   },
@@ -21,7 +21,7 @@ jest.mock('@/utils/fileStorage', () => ({
   getHistoryFileUri: jest.fn(),
   prepareHistoryFileUri: jest.fn(),
   getHistoryFileDir: (type: string, hash: string) => ({
-    uri: `file:///data/user/0/app/files/clipboards/history/${type}-${hash}/`,
+    uri: `file:///data/user/0/My%20App/files/clipboards/history/${type}-${hash}/`,
   }),
 }));
 
@@ -65,7 +65,7 @@ test('重启时回收已移除记录的附件，保留已引用、未识别的�
     timestamp: 1,
     text: '',
     hasData: true,
-    fileUri: 'FILE:///data/data/app/files/clipboards/history/./' + linked.name + '/image.png',
+    fileUri: 'FILE:///data/data/My%20App/files/clipboards/history/./' + linked.name + '/100%.png',
   });
   const external = {
     ...item,

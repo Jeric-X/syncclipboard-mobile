@@ -80,11 +80,21 @@ export function referencedAttachmentDirectory(
       return undefined;
     }
     try {
-      path = decodeURIComponent(new URL(path).pathname);
+      path = new URL(path).pathname;
     } catch {
-      // 旧 URI 的文件名可能含有未转义的百分号；仍保留可识别的目录。
-      path = uri.replace(/^file:\/\//i, '');
+      return undefined;
     }
+    // 逐段解码，旧文件名中的裸百分号不影响其上级目录。
+    path = path
+      .split('/')
+      .map((segment) => {
+        try {
+          return decodeURIComponent(segment);
+        } catch {
+          return segment;
+        }
+      })
+      .join('/');
   }
   const absolute = canonicalLocalPath(path);
   if (!absolute.startsWith(root)) {
