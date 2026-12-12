@@ -22,6 +22,7 @@ jest.mock('@/utils/fileStorage', () => ({
     list: jest.fn(),
   },
   initFileStorage: jest.fn(),
+  deleteHistoryFileDir: jest.fn().mockResolvedValue(undefined),
   getHistoryFileUri: jest.fn(),
   prepareHistoryFileUri: jest.fn(),
   getHistoryFileDir: (type: string, hash: string) => ({
@@ -285,6 +286,40 @@ test.each([false, true])('下载命中缓存时保护实际目录，使用旧记
     expect(source.move).toHaveBeenCalledTimes(legacyPath ? 1 : 0);
     expect(result.fileUri).toBe(canonicalUri);
     expect(await storage.getItem(hash)).toMatchObject({ isDeleted: false, fileUri: canonicalUri });
+  } finally {
+    raw.close();
+  }
+});
+
+test('软删除后迟到的下载不写回路径，重启时回收残留目录', async () => {
+  const { raw, connection } = await createHistorySqlite();
+  const reopen = () =>
+    new HistoryStorage(
+      new HistoryDatabase(
+        async () => connection,
+        async () => []
+      )
+    );
+  const storage = reopen();
+  const hash = 'f'.repeat(64);
+  const late = directory('File-' + hash);
+  jest.mocked(HISTORY_BASE_DIR.list).mockReturnValue([]);
+  try {
+    await storage.addItem(
+      createHistoryItem({ type: 'File', profileHash: hash, text: '', timestamp: 1, hasData: true })
+    );
+    await storage.softDeleteItems([hash]);
+    jest.mocked(HISTORY_BASE_DIR.list).mockReturnValue([late]);
+    await expect(
+      storage.updateItem(hash, { fileUri: late.uri + 'late.zip' })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(late.delete).not.toHaveBeenCalled();
+    const restarted = reopen();
+    await restarted.initialize();
+    const record = await restarted.getItem(hash);
+    expect(record).toMatchObject({ isDeleted: true });
+    expect(record?.fileUri).toBeUndefined();
+    expect(late.delete).toHaveBeenCalledTimes(1);
   } finally {
     raw.close();
   }

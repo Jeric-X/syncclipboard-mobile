@@ -204,3 +204,51 @@ test.each([true, false])(
     }
   }
 );
+
+test.each(['ack', 'merge'])('服务器确认软删除时保留正在重新添加的附件，入口 %s', async (source) => {
+  const { raw, connection } = await createHistorySqlite();
+  const storage = new HistoryStorage(
+    new HistoryDatabase(
+      async () => connection,
+      async () => []
+    )
+  );
+  const item = createHistoryItem({
+    type: 'File',
+    profileHash: 'a',
+    text: 'a',
+    timestamp: 1,
+    hasData: true,
+  });
+  const deleteFile = jest.spyOn(HistoryStorage, 'deleteHistoryFile').mockResolvedValue(true);
+  const signal = new AbortController().signal;
+  try {
+    await storage.addItem(item);
+    const restored = await storage.addItemWithAttachment(item, async () => {
+      await storage.softDeleteItem('a');
+      const tombstone = (await storage.getItem('a'))!;
+      const confirmed = { ...tombstone, syncStatus: HistorySyncStatus.Synced };
+      if (source === 'ack') {
+        expect(
+          await storage.tryApplySyncResponse(
+            tombstone,
+            { isDeleted: true, syncStatus: HistorySyncStatus.Synced },
+            signal
+          )
+        ).toBe(true);
+      } else {
+        await storage.mergeRemoteHistory([confirmed], signal);
+      }
+      expect(await storage.getItem('a')).toMatchObject({
+        isDeleted: true,
+        syncStatus: HistorySyncStatus.Synced,
+      });
+      return 'file:///history/File-a/data';
+    });
+    expect(restored.isDeleted).toBe(false);
+    expect(deleteFile).not.toHaveBeenCalled();
+  } finally {
+    deleteFile.mockRestore();
+    raw.close();
+  }
+});

@@ -842,7 +842,7 @@ export class HistoryStorage {
       }
       await this.saveHistory();
       if (deleteAttachment) {
-        await HistoryStorage.deleteHistoryFile(current.type, current.profileHash);
+        await this.cleanSoftDeletedAttachments([current]);
       }
       this.notifyChange(updatedItem, 'update');
       return true;
@@ -967,7 +967,8 @@ export class HistoryStorage {
       if (updatedItems.length) {
         this.notifyChangeBatch(updatedItems, 'update');
       }
-      await this.deleteHistoryFiles([...deletedFiles.values(), ...removed]);
+      await this.cleanSoftDeletedAttachments([...deletedFiles.values()]);
+      await this.deleteHistoryFiles(removed);
     }, signal);
   }
 
