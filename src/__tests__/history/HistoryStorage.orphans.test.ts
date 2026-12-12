@@ -133,6 +133,8 @@ test('本地附件复制期间发起清理，保存后仍保留附件目录', as
     resume();
     await adding;
   }
+  expect((await storage.getItem(hash))?.fileUri).toBe(target.uri + 'image.png');
+  expect(await storage.cleanupOrphanedData()).toBe(0);
   expect(target.delete).not.toHaveBeenCalled();
 });
 
