@@ -961,7 +961,8 @@ export function HistoryScreen() {
   const renderItem = useCallback(
     (
       { item, transitionOnly }: { item: HistoryItem; transitionOnly?: boolean },
-      category: string
+      category: string,
+      active: boolean
     ) => {
       if (transitionOnly) {
         return (
@@ -1000,6 +1001,7 @@ export function HistoryScreen() {
           onWordPick={setWordPickerText}
           showFullImage={showFullImage}
           showDebugInfo={isDebugMode && showHistoryDebugInfo}
+          allowAutoDownload={active}
           enableHistorySync={historySyncEnabled}
           isMultiSelectMode={isMultiSelectMode}
           isSelected={selectedIds.has(item.profileHash)}
@@ -1111,14 +1113,14 @@ export function HistoryScreen() {
       const sharedProps = {
         data: tabItems,
         keyExtractor: (item: HistoryItem) => item.profileHash,
-        onEndReached: handleEndReached,
+        onEndReached: active ? handleEndReached : undefined,
         onEndReachedThreshold: 0.5,
         ListEmptyComponent: renderEmptyComponent,
         refreshing: isRefreshing,
         onRefresh: historySyncEnabled ? () => handleIncrementalSync(true) : undefined,
       };
       const renderTabItem = (info: { item: HistoryItem; transitionOnly?: boolean }) =>
-        renderItem(info, route.key);
+        renderItem(info, route.key, active);
       return (
         <View
           ref={activeListRef ? sceneViewport : undefined}

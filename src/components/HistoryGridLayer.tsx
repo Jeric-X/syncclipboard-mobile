@@ -306,23 +306,49 @@ export function HistoryGridLayer({
     }
   );
   const displayed = useRef(new Map<string, string>());
-  const checkReady = useRef<(() => void) | null>(null);
+  const checkReady = useRef<((hash: string) => void) | null>(null);
   useLayoutEffect(() => {
     if (revision === undefined) {
       return;
     }
-    checkReady.current = () => {
-      const { visibleStart, visibleEnd } = window.value;
-      for (let i = visibleStart; i < visibleEnd; i++) {
-        const item = data[i];
-        if (item?.fileUri && displayed.current.get(item.profileHash) !== item.fileUri) {
-          return;
+    const visible = new Map<string, string>();
+    const pending = new Set<string>();
+    for (let i = requested.visibleStart; i < requested.visibleEnd; i++) {
+      const item = data[i];
+      if (item?.fileUri) {
+        visible.set(item.profileHash, item.fileUri);
+        if (displayed.current.get(item.profileHash) !== item.fileUri) {
+          pending.add(item.profileHash);
         }
+      }
+    }
+    const finishIfReady = () => {
+      if (pending.size > 0) {
+        return;
+      }
+      const current = window.value;
+      if (
+        current.visibleStart !== requested.visibleStart ||
+        current.visibleEnd !== requested.visibleEnd
+      ) {
+        setRequested(current);
+        return;
       }
       checkReady.current = null;
       markReady(revision);
     };
-    checkReady.current();
+    checkReady.current = (hash) => {
+      const uri = visible.get(hash);
+      if (!uri) {
+        return;
+      }
+      if (displayed.current.get(hash) !== uri) {
+        pending.add(hash);
+      } else if (pending.delete(hash)) {
+        finishIfReady();
+      }
+    };
+    finishIfReady();
     return () => {
       checkReady.current = null;
     };
@@ -330,10 +356,10 @@ export function HistoryGridLayer({
   const report = useCallback((hash: string, uri: string, ready: boolean) => {
     if (ready) {
       displayed.current.set(hash, uri);
-      checkReady.current?.();
     } else if (displayed.current.get(hash) === uri) {
       displayed.current.delete(hash);
     }
+    checkReady.current?.(hash);
   }, []);
   const layerFade = revision !== undefined;
   const display = useMemo(() => ({ report, layerFade }), [report, layerFade]);

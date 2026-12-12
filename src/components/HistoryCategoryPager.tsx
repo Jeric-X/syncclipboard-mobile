@@ -204,7 +204,8 @@ export function HistoryCategoryPager({
   const finger = useSharedValue<{ x: number; y: number } | null>(null);
   const blocked = useSharedValue(false);
   const axis = useSharedValue<ReturnType<typeof historyDragAxis>>('none');
-  const [moving, setMoving] = useState(false);
+  const [movingTo, setMovingTo] = useState<number | null>(null);
+  const moving = movingTo !== null;
   useAnimatedReaction(
     () => (nativePaging ? animatedX.value : -1),
     (x) => {
@@ -219,7 +220,7 @@ export function HistoryCategoryPager({
       if (generation.value !== id) {
         return;
       }
-      setMoving(true);
+      setMovingTo(logical);
       setVisited((previous) => {
         const next = new Set(previous);
         for (let i = Math.max(0, logical - 1); i <= Math.min(last, logical + 1); i++) {
@@ -233,7 +234,7 @@ export function HistoryCategoryPager({
         return;
       }
       onIndexChange(logical);
-      setMoving(false);
+      setMovingTo(null);
     };
     const settle = (destination: number, animate: boolean, releasedAt?: number) => {
       'worklet';
@@ -439,6 +440,10 @@ export function HistoryCategoryPager({
             position={position}
             onPress={() => {
               Keyboard.dismiss();
+              if (nativePaging) {
+                nativePhase.current = 'idle';
+                nativeDragging.value = false;
+              }
               scheduleOnUI(settle, physicalIndex(logical), Math.abs(logical - index) <= 1);
             }}
           />
@@ -453,7 +458,11 @@ export function HistoryCategoryPager({
       <SwipeContext.Provider value={controls}>
         <GestureDetector gesture={pan}>
           <View style={styles.pager} collapsable={false}>
-            <PageViewport imageActive={!nativePaging && routes[index]?.key === 'Image' && !moving}>
+            <PageViewport
+              imageActive={
+                !nativePaging && routes[index]?.key === 'Image' && (!moving || movingTo === index)
+              }
+            >
               <ScrollView
                 ref={attachScroll}
                 style={styles.pages}

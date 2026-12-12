@@ -510,9 +510,13 @@ test('换列等到当前可见缩略图已显示，解码失败显示占位，�
   const images = view.root.findAllByType(ExpoImage);
   expect(images.length).toBeGreaterThan(2);
   expect(images[0].props.transition).toBe(0);
+  const windowRead = jest.fn(() => ({ offset: 0, height: 100, lead: 0, correction: 0 }));
+  Object.defineProperty(props.viewWindow, 'value', { get: windowRead });
   act(() => images[0].props.onDisplay());
+  expect(windowRead).not.toHaveBeenCalled();
   expect(markReady).not.toHaveBeenCalled();
   act(() => images[1].props.onError());
+  expect(windowRead).toHaveBeenCalledTimes(1);
   expect(markReady).toHaveBeenCalledWith(7);
   act(() => view.unmount());
 });
@@ -676,9 +680,14 @@ test('图片页横拖途中加入第二指时立即回正，短拖松手在 UI �
   pan.onUpdate({ absoluteX: 45, numberOfPointers: 2 });
   pan.onTouchesUp({ allTouches: [a, b], changedTouches: [b] });
   pan.onUpdate({ absoluteX: 132, absoluteY: 180, numberOfPointers: 1 });
+  act(() => pan.onEnd({ absoluteX: 132 }, true));
+  expect(view.root.findByProps({ imageActive: true })).toBeTruthy();
+  expect(canPressImage()).toBe(false);
+  pan.onTouchesDown({ allTouches: [a] });
+  pan.onUpdate({ absoluteX: 168, absoluteY: a.absoluteY, numberOfPointers: 1 });
   const busyJS = jest.spyOn(worklets, 'scheduleOnRN').mockImplementation(() => {});
   try {
-    act(() => pan.onEnd({ absoluteX: 132 }, true));
+    act(() => pan.onEnd({ absoluteX: 168 }, true));
   } finally {
     busyJS.mockRestore();
   }
@@ -792,6 +801,15 @@ test('原生辅助滑动接管时忽略上次惯性的结束事件', () => {
     scroll.props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x: 640 } } });
   });
   expect(selected).toHaveBeenCalledWith(2);
+  act(() => {
+    scroll.props.onScrollBeginDrag();
+    scroll.props.onScrollEndDrag({
+      nativeEvent: { contentOffset: { x: 590 }, velocity: { x: 1 } },
+    });
+    view.root.findByProps({ route: routes[3], index: 3 }).props.onPress();
+    scroll.props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x: 320 } } });
+  });
+  expect(selected).toHaveBeenLastCalledWith(3);
   act(() => view.unmount());
 });
 

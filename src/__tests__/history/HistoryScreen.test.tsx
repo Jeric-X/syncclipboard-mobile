@@ -215,7 +215,14 @@ it('确认删除后继续预览剩余图片，删除最后一张才关闭', asyn
       screen = TestRenderer.create(<HistoryScreen />);
     });
     const tab = screen.root.findByType('CategoryPager');
-    const scene = tab.props.renderScene({ route: tab.props.navigationState.routes[0] });
+    const route = tab.props.navigationState.routes[0];
+    const neighbor = tab.props.renderScene({ route, active: false });
+    expect(neighbor.props.children.props.renderItem({ item: e }).props.allowAutoDownload).toBe(
+      false
+    );
+    expect(neighbor.props.children.props.onEndReached).toBeUndefined();
+    const scene = tab.props.renderScene({ route, active: true });
+    expect(scene.props.children.props.renderItem({ item: e }).props.allowAutoDownload).toBe(true);
     await act(async () =>
       scene.props.children.props.renderItem({ item: e }).props.onPreviewImage(e)
     );
