@@ -2,6 +2,7 @@ import { requireNativeModule } from 'expo-modules-core';
 import { clearAllTimers, clearTimer, nativeSleep, setTimer } from 'native-timer';
 import { Platform } from 'react-native';
 
+jest.unmock('native-timer');
 jest.mock('react-native', () => ({ Platform: { OS: 'android' } }));
 jest.mock('expo-modules-core', () => ({ requireNativeModule: jest.fn() }));
 
@@ -86,45 +87,37 @@ test('late ticks cannot fire a replacement timer or duplicate a repeat', () => {
   expect(nativeModule.scheduleOnce).toHaveBeenLastCalledWith(20);
 });
 
-test('clearing all timers leaves independent sleeps intact', async () => {
-  const waiting = nativeSleep(1, new AbortController().signal);
-  const sleepId = nextId;
+test.each(['ios', 'android'] as const)(
+  '%s schedules both repeats and independent sleeps natively and clears only repeats',
+  async (os) => {
+    jest.replaceProperty(Platform, 'OS', os);
+    const waiting = nativeSleep(15, new AbortController().signal);
+    const sleepId = nextId;
+    const callback = jest.fn();
+    setTimer(callback, 10);
+    const timerId = nextId;
+    expect(nativeModule.scheduleOnce.mock.calls).toEqual([[15], [10]]);
+
+    clearAllTimers();
+    expect(nativeModule.cancel.mock.calls).toEqual([[timerId]]);
+    onTick({ id: timerId });
+    expect(callback).not.toHaveBeenCalled();
+    onTick({ id: sleepId });
+    await waiting;
+  }
+);
+
+test('web keeps JS delays for both sleep and repeat', async () => {
+  jest.replaceProperty(Platform, 'OS', 'web');
+  jest.useFakeTimers();
   const callback = jest.fn();
   setTimer(callback, 10);
-  const timerId = nextId;
-  clearAllTimers();
-  expect(nativeModule.cancel).toHaveBeenCalledTimes(1);
-  expect(nativeModule.cancel).toHaveBeenCalledWith(timerId);
-  onTick({ id: timerId });
-  expect(callback).not.toHaveBeenCalled();
-  onTick({ id: sleepId });
-  await waiting;
-});
-
-test('iOS uses one-shot JS delays for both sleep and repeat', async () => {
-  jest.replaceProperty(Platform, 'OS', 'ios');
-  jest.useFakeTimers();
-  const callback = jest.fn();
-  const tag = setTimer(callback, 10);
   const waiting = nativeSleep(15, new AbortController().signal);
-  jest.advanceTimersByTime(20);
+  jest.advanceTimersByTime(10);
+  clearAllTimers();
+  jest.advanceTimersByTime(10);
   await waiting;
-  expect(callback).toHaveBeenCalledTimes(2);
-  clearTimer(tag);
-  const controller = new AbortController();
-  const aborted = nativeSleep(100, controller.signal);
-  controller.abort();
-  await aborted;
+  expect(callback).toHaveBeenCalledTimes(1);
   expect(jest.getTimerCount()).toBe(0);
   expect(nativeModule.scheduleOnce).not.toHaveBeenCalled();
-});
-
-test('clearing JS timers cannot strand a pending sleep', async () => {
-  jest.replaceProperty(Platform, 'OS', 'ios');
-  jest.useFakeTimers();
-  const waiting = nativeSleep(1, new AbortController().signal);
-  clearAllTimers();
-  expect(jest.getTimerCount()).toBe(1);
-  jest.advanceTimersByTime(1);
-  await waiting;
 });

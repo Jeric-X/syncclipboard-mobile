@@ -82,6 +82,24 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   },
 }));
 
+// 历史存储分批处理时需要让出事件循环，Jest 环境没有原生计时器。
+jest.mock('native-timer', () => ({
+  nativeSleep: (delayMs, signal) =>
+    new Promise((resolve) => {
+      if (signal.aborted) {
+        resolve();
+        return;
+      }
+      const timeout = setTimeout(finish, delayMs);
+      function finish() {
+        clearTimeout(timeout);
+        signal.removeEventListener('abort', finish);
+        resolve();
+      }
+      signal.addEventListener('abort', finish);
+    }),
+}));
+
 jest.mock('native-util', () => ({
   getLegacyHistoryDatabasePath: jest.fn(() => null),
   getCurrentNetworkInfo: jest.fn(() => null),

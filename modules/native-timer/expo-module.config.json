@@ -1,5 +1,8 @@
 {
-  "platforms": ["android"],
+  "platforms": ["android", "apple"],
+  "apple": {
+    "modules": ["NativeTimerModule"]
+  },
   "android": {
     "modules": ["expo.modules.nativetimer.NativeTimerModule"]
   }

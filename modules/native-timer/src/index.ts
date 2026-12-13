@@ -29,9 +29,9 @@ function getNativeModule(): NativeTimerModuleInterface {
   return nativeModule;
 }
 
-/** 单次可取消的延迟调度。Android 后台使用原生 Handler。 */
+/** 单次可取消的延迟调度。重复调度由 JS 统一管理。 */
 function scheduleOnce(callback: TimerCallback, delayMs: number): Cancel {
-  if (Platform.OS !== 'android') {
+  if (Platform.OS !== 'android' && Platform.OS !== 'ios') {
     const timeout = globalThis.setTimeout(callback, delayMs);
     return () => globalThis.clearTimeout(timeout);
   }
