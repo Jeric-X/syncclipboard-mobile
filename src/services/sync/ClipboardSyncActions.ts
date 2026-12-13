@@ -13,7 +13,7 @@ import { clipboardSyncState } from './SyncState';
 import { isSameContent, isSameDownload } from './clipboardTransfer';
 import { clipboardMonitor } from '../clipboard/ClipboardMonitor';
 import { localClipboard } from '../clipboard/LocalClipboard';
-import { abortError, SingletonTask, waitAsync } from '@/utils/async';
+import { abortError, SingletonTask, throwIfAborted, waitAsync } from '@/utils/async';
 import { DedupedOperation } from '@/utils/DedupedOperation';
 import { File } from 'expo-file-system';
 import i18n from '@/i18n';
@@ -21,8 +21,18 @@ import { setJustUploadedHash, setJustSetLocalHash } from './JustSetHash';
 
 export { isSameDownload };
 
+interface UploadProgress {
+  stage: 'history' | 'upload';
+  progress: ProgressInfo | null;
+}
+
 let uploadHasServer = false;
-const _uploadOp = new DedupedOperation<ClipboardContent, boolean, ProgressInfo>(isSameContent);
+let latestUploadProgress: UploadProgress | undefined;
+const _uploadOp = new DedupedOperation<ClipboardContent, boolean, UploadProgress>(isSameContent, {
+  onProgress: (event) => {
+    latestUploadProgress = event;
+  },
+});
 const _downloadOp = new DedupedOperation<ClipboardContent, ClipboardContent | null, ProgressDetail>(
   isSameDownload,
   { shareCancellation: true }
@@ -51,44 +61,75 @@ export function cancelClipboardTransfers(): void {
  * - 若不同，则取消正在进行的上传并重新开始。
  * @param content 已构建好的剪贴板内容（含 profileHash、fileUri 等）
  * @param signal 外部取消信号
- * @param onProgress 上传进度回调
+ * @param progress 现有回调只接收网络字节。首页菜单用分阶段回调开启可取消的历史保存。
  * @returns `true` 表示上传已完成
  * @throws 当被取消（AbortError）或发生其他错误时抛出
  */
 export async function setRemoteClipboard(
   content: ClipboardContent,
   signal: AbortSignal,
-  onProgress?: (info: ProgressInfo) => void
+  progress?:
+    | ((info: ProgressInfo) => void)
+    | {
+        onStage: (stage: UploadProgress['stage'], info: ProgressInfo | null) => void;
+      }
 ): Promise<boolean> {
-  if (signal.aborted) {
-    throw abortError();
-  }
-  return _uploadOp.execute(content, onProgress, signal, async (sig, notify) => {
+  throwIfAborted(signal);
+  const report = (event: UploadProgress) => {
+    if (signal.aborted) {
+      return;
+    }
+    if (typeof progress === 'function') {
+      if (event.stage === 'upload' && event.progress) {
+        progress(event.progress);
+      }
+    } else {
+      progress?.onStage(event.stage, event.progress);
+    }
+  };
+  const upload = _uploadOp.execute(content, report, signal, async (sig, notify) => {
+    latestUploadProgress = undefined;
     uploadHasServer = false;
     await waitAsync(networkAutoSwitchService.ensureCurrentServer(), sig);
-    if (sig.aborted) {
-      throw abortError();
-    }
+    throwIfAborted(sig);
     uploadHasServer = true;
     const profileHash = content.profileHash || content.text;
     if (profileHash) {
       setJustUploadedHash(profileHash);
     }
     // 即使策略选中了“不使用服务器”，分享的内容也保留在本地历史。
-    const savedItem = await historyService.addLocalContent(content);
+    // 由发起方决定保存方式。加入同一上传的调用共用任务信号和阶段通知。
+    const staged = typeof progress === 'object';
+    notify({ stage: 'history', progress: null });
+    throwIfAborted(sig);
+    let saving = true;
+    const reportSave = (info: ProgressInfo) => {
+      if (saving && !sig.aborted) {
+        notify({ stage: 'history', progress: info });
+      }
+    };
+    const savedItem = staged
+      ? await historyService.addLocalContent(content, sig, reportSave)
+      : await historyService.addLocalContent(content);
+    saving = false;
+    throwIfAborted(sig);
+    notify({ stage: 'upload', progress: null });
+    throwIfAborted(sig);
     const server = await waitAsync(configService.getActiveServer(), sig);
     if (!server) {
       throw new Error(i18n.t('common.serverNotConfigured'));
     }
-    if (sig.aborted) {
-      throw abortError();
-    }
+    throwIfAborted(sig);
     const historyUri = content.hasData ? savedItem?.fileUri : undefined;
     const expectedSize = historyUri && content.fileUri ? new File(content.fileUri).size : undefined;
-    await getClientService().setRemoteClipboard(content, notify, sig);
-    if (sig.aborted) {
-      throw abortError();
-    }
+    await getClientService().setRemoteClipboard(
+      content,
+      (info) => {
+        notify({ stage: 'upload', progress: info });
+      },
+      sig
+    );
+    throwIfAborted(sig);
     // 单条历史的附件可能已被删除，此时仍保留远端身份。
     if (historyUri) {
       const file = new File(historyUri);
@@ -99,6 +140,11 @@ export async function setRemoteClipboard(
     }
     return true;
   });
+  // execute 会同步启动新任务并清空快照。只有加入进行中的上传时才有进度可回放。
+  if (typeof progress === 'object' && latestUploadProgress) {
+    report(latestUploadProgress);
+  }
+  return upload;
 }
 
 /**

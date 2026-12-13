@@ -41,6 +41,14 @@ import type { ProgressInfo } from '@/types/progress';
 import { updateService } from '@/services/update';
 import { useUpdateDialog } from '@/hooks/useUpdateDialog';
 
+const uploadLabels = {
+  preparing: 'home.preparingUpload',
+  copy: 'home.copyingFile',
+  hash: 'history.hashingFile',
+  history: 'home.savingToHistory',
+  upload: 'home.uploadingFile',
+} as const;
+
 export function HomeScreen() {
   const covered = React.useContext(NavigationCoveredContext);
   const { theme } = useTheme();
@@ -89,7 +97,10 @@ export function HomeScreen() {
   const downloadProgress = useClipboardSyncServiceStore((s) => s.downloadProgress);
   const uploadingClipboard = useClipboardSyncServiceStore((s) => s.uploadingClipboard);
   const uploadProgress = useClipboardSyncServiceStore((s) => s.uploadProgress);
-  const [fileUploadProgress, setFileUploadProgress] = useState<ProgressInfo | null>(null);
+  const [fileUploadProgress, setFileUploadProgress] = useState<{
+    stage: keyof typeof uploadLabels;
+    progress: ProgressInfo | null;
+  } | null>(null);
   const syncError = useClipboardSyncServiceStore((s) => s.syncError);
 
   const { currentContent } = useLocalClipboardStore();
@@ -208,16 +219,22 @@ export function HomeScreen() {
       if (!uploadFile) {
         throw new Error(t('home.noFileToUpload'));
       }
-      setFileUploadProgress(null);
-      await uploadFile.use(signal, async (content) => {
+      const report = (stage: keyof typeof uploadLabels, progress: ProgressInfo | null) => {
         if (!signal.aborted) {
-          setUploadPreviewUri(content.fileUri);
+          setFileUploadProgress({ stage, progress });
         }
-        onCancel(() => cancelClipboardTransfer('upload', content));
-        await setRemoteClipboard(content, signal, (info) => {
-          setFileUploadProgress(info);
-        });
-      });
+      };
+      setFileUploadProgress(null);
+      await uploadFile.use(
+        signal,
+        async (content) => {
+          setUploadPreviewUri(content.fileUri);
+          onCancel(() => cancelClipboardTransfer('upload', content));
+          report('preparing', null);
+          await setRemoteClipboard(content, signal, { onStage: report });
+        },
+        report
+      );
     },
     [uploadFile, t]
   );
@@ -508,11 +525,11 @@ export function HomeScreen() {
             <QuickLoadingPage
               task={fileUploadTask}
               covered={covered}
-              loadingText={t('home.uploadingFile')}
+              loadingText={t(uploadLabels[fileUploadProgress?.stage ?? 'preparing'])}
               successText={t('home.uploadSuccess')}
               failureText={t('home.uploadFailed')}
               onComplete={handleFileUploadComplete}
-              progress={fileUploadProgress}
+              progress={fileUploadProgress?.progress ?? null}
               previewText={fileUploadPayload.fileName}
               previewImage={
                 fileUploadPayload.mimeType?.startsWith('image/')
