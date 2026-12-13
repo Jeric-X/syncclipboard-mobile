@@ -449,18 +449,11 @@ export class HistoryStorage {
           try {
             return await this.addItem(pending, signal);
           } catch (error) {
-            // 仍持有同一附件的写锁。事务回滚后重新读取，避免删除并发写入已登记的文件。
+            // 回滚后仍持有附件写锁。未删除的记录可以继续使用本次补回的完整文件。
             await this.withHistoryLock(() => {
-              const referenced = this.history.some((entry) => {
-                if (entry.fileUri !== attachment.createdUri) {
-                  return false;
-                }
-                // 旧记录可能指向已经丢失的文件，未变更的旧路径不能保留本次新副本。
-                if (!existing || entry.profileHash !== existing.profileHash) {
-                  return true;
-                }
-                return entry.fileUri !== existing.fileUri || !matchesSyncSnapshot(entry, existing);
-              });
+              const referenced = this.history.some(
+                (entry) => !entry.isDeleted && entry.fileUri === attachment.createdUri
+              );
               if (!referenced) {
                 getExistingFile(attachment.createdUri)?.delete();
               }
