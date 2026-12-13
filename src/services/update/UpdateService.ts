@@ -1,19 +1,20 @@
 /**
  * 应用更新服务。
- * 统一管理检查、APK 下载与安装，并通过发布订阅向 UI 暴露进度状态。
+ * 统一管理检查、安装包下载与 Android 安装，并通过发布订阅向 UI 暴露进度状态。
  */
 
+import { abortError } from '@/utils/async';
+import { openFile } from '@/utils/fileActions';
 import { APP_VERSION } from '@/constants';
 import { configService } from '@/services/ConfigService';
 import {
-  checkApkCache,
-  cleanOldApkCache,
-  downloadApk,
+  checkUpdateCache,
+  cleanOldUpdateCache,
+  downloadUpdatePackage,
   findAssetForAbi,
   getPreferredAbi,
-  installApk,
-  type ApkSource,
-} from '@/utils/apkDownload';
+  type UpdateSource,
+} from '@/services/update/updateDownload';
 import { checkForUpdate, type ReleaseAssetInfo, type UpdateCheckResult } from '@/utils/update';
 import i18n from '@/i18n';
 import { getSupportedAbis } from 'native-util';
@@ -33,11 +34,11 @@ export interface UpdateServiceDependencies {
   getConfig: () => Promise<AppConfig>;
   setLastCheckDate: (date: string) => Promise<void>;
   check: typeof checkForUpdate;
-  cleanCache: typeof cleanOldApkCache;
+  cleanCache: typeof cleanOldUpdateCache;
   getSupportedAbis: typeof getSupportedAbis;
-  checkCache: typeof checkApkCache;
-  download: typeof downloadApk;
-  install: typeof installApk;
+  checkCache: typeof checkUpdateCache;
+  download: typeof downloadUpdatePackage;
+  install: typeof openFile;
   getToday: () => string;
   platform: typeof Platform.OS;
 }
@@ -55,11 +56,11 @@ const defaultDependencies: UpdateServiceDependencies = {
     await configService.updateModule('updates', { lastUpdateCheckDate: date });
   },
   check: checkForUpdate,
-  cleanCache: cleanOldApkCache,
+  cleanCache: cleanOldUpdateCache,
   getSupportedAbis,
-  checkCache: checkApkCache,
-  download: downloadApk,
-  install: installApk,
+  checkCache: checkUpdateCache,
+  download: downloadUpdatePackage,
+  install: openFile,
   getToday: () => new Date().toISOString().slice(0, 10),
   platform: Platform.OS,
 };
@@ -129,12 +130,12 @@ export class UpdateService {
       );
       this.throwIfCancelled(abortController, this.checkAbortController);
 
-      // 仅 Android 保留可安装的更新。iOS 在弹窗关闭后允许重新查询发行页。
+      // iOS 允许每次手动检查时重新查询发行版。
       if (platform === 'android') {
         const cacheUpdate = result.hasUpdate && !result.isFallback;
         this.setState({ availableUpdate: cacheUpdate ? result : null });
-        this.dependencies.cleanCache(APP_VERSION);
       }
+      this.dependencies.cleanCache(APP_VERSION);
       return result;
     } finally {
       if (this.checkAbortController === abortController) {
@@ -167,26 +168,36 @@ export class UpdateService {
     return true;
   }
 
-  /** 下载指定版本并调用系统安装器；下载进度会持续发布给设置页。 */
-  async downloadAndInstall(
-    source: ApkSource,
+  /** 共享下载、缓存与取消逻辑。iOS 将文件交给界面等待分享，Android 直接启动安装器。 */
+  async downloadUpdate(
+    source: UpdateSource,
     version: string,
     assets: ReleaseAssetInfo[]
-  ): Promise<void> {
-    if (this.dependencies.platform !== 'android') {
+  ): Promise<{ uri: string; name: string } | undefined> {
+    const { platform } = this.dependencies;
+    if (platform !== 'ios' && platform !== 'android') {
       throw new Error(i18n.t('settings.updateNotSupportedMessage'));
     }
-    if (this.downloadAbortController) return;
+    if (this.downloadAbortController) {
+      return;
+    }
 
-    const asset = this.selectAsset(assets);
-    if (!asset) throw new Error(i18n.t('settings.noSuitableApk'));
+    const asset =
+      platform === 'ios'
+        ? assets.find((item) => item.name.toLowerCase().endsWith('.ipa'))
+        : this.selectAsset(assets);
+    if (!asset) {
+      throw new Error(
+        i18n.t(platform === 'ios' ? 'home.fileDownloadFailed' : 'settings.noSuitableApk')
+      );
+    }
 
     const abortController = new AbortController();
     this.downloadAbortController = abortController;
     this.setState({ isDownloading: true, downloadProgress: 0 });
 
     try {
-      const cached = await this.dependencies.checkCache(version, asset);
+      const cached = await this.dependencies.checkCache(version, asset, source);
       this.throwIfCancelled(abortController, this.downloadAbortController);
       const fileUri =
         cached ??
@@ -203,6 +214,9 @@ export class UpdateService {
         }));
       this.throwIfCancelled(abortController, this.downloadAbortController);
 
+      if (platform === 'ios') {
+        return { uri: fileUri, name: asset.name };
+      }
       await this.dependencies.install(fileUri);
       this.setState({ availableUpdate: null });
     } finally {
@@ -244,7 +258,7 @@ export class UpdateService {
     activeController: AbortController | null
   ): void {
     if (controller.signal.aborted || activeController !== controller) {
-      throw new DOMException('Aborted', 'AbortError');
+      throw abortError();
     }
   }
 }

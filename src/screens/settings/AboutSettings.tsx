@@ -118,7 +118,7 @@ export const AboutSettings = ({ showMessage }: SettingsModuleProps) => {
     showMessage(t('settings.updateCheckCancelled'), 'info');
   };
 
-  // Android 优先安装已缓存的 APK，iOS 继续展示发行页入口。
+  // Android 优先安装已缓存的 APK。
   const handleUpdateButtonPress = async () => {
     if (isDownloading || !availableUpdate) {
       return;
@@ -149,6 +149,11 @@ export const AboutSettings = ({ showMessage }: SettingsModuleProps) => {
       },
     ]);
   };
+  const downloadingLabel =
+    downloadProgress < 0
+      ? t('history.downloadingProgress', { progress: '…' })
+      : t('settings.downloadingUpdate', { percent: Math.round(downloadProgress * 100) });
+
   return (
     <SettingsSection title={t('settings.aboutSection')}>
       <SettingAction
@@ -157,9 +162,7 @@ export const AboutSettings = ({ showMessage }: SettingsModuleProps) => {
           isCheckingUpdate
             ? t('settings.checkingUpdate')
             : isDownloading
-              ? t('settings.downloadingUpdate', {
-                  percent: Math.round(downloadProgress * 100),
-                })
+              ? downloadingLabel
               : availableUpdate
                 ? t('settings.updateAvailable', { version: availableUpdate.latestVersion })
                 : t('settings.checkUpdate')

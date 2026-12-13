@@ -1,12 +1,22 @@
 import React from 'react';
 // @ts-expect-error React Native 的 Jest 依赖提供 renderer，但未附带类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
-import { Alert, Linking, Platform } from 'react-native';
+import { Alert, Platform } from 'react-native';
+import { File } from 'expo-file-system';
+import { nativeCalculateFileHash, nativeDownloadFile } from 'native-util';
+import { checkUpdateCache, downloadUpdatePackage } from '@/services/update/updateDownload';
+import { shareFile } from '@/utils/fileActions';
 import { useUpdateDialog } from '@/hooks/useUpdateDialog';
 import { UpdateService, updateService, type UpdateServiceDependencies } from '@/services/update';
 import { DEFAULT_APP_CONFIG } from '@/types/storage';
 import { checkForUpdate, type UpdateCheckResult } from '@/utils/update';
 
+jest.mock('native-util', () => ({
+  nativeCalculateFileHash: jest.fn(),
+  nativeDownloadFile: jest.fn(),
+  getSupportedAbis: jest.fn(),
+}));
+jest.mock('@/utils/fileActions', () => ({ shareFile: jest.fn(), openFile: jest.fn() }));
 jest.mock('expo-application', () => ({ nativeApplicationVersion: '1.0.0' }));
 
 const updateResult: UpdateCheckResult = {
@@ -25,6 +35,13 @@ const updateResult: UpdateCheckResult = {
   releaseNotes: 'notes',
 };
 
+const ipaAsset = {
+  name: 'SyncClipboard.ipa',
+  githubDownloadUrl: 'https://example.com/github.ipa',
+  giteeDownloadUrl: 'https://example.com/gitee.ipa',
+};
+const ipaFile = { uri: 'file:///cache/SyncClipboard.ipa', name: ipaAsset.name };
+
 function createDependencies(
   overrides: Partial<UpdateServiceDependencies> = {}
 ): UpdateServiceDependencies {
@@ -42,6 +59,89 @@ function createDependencies(
     ...overrides,
   };
 }
+
+describe('IPA 文件下载', () => {
+  // 含 Payload/Test.app/Info.plist 和 ZIP 注释的最小测试包。
+  const archive = [
+    ...Buffer.from(
+      'UEsDBBQAAAAAAFZxjV1VeTNJCAAAAAgAAAAbAAAAUGF5bG9hZC9UZXN0LmFwcC9JbmZvLnBsaXN0PHBsaXN0Lz5QSwECFAMUAAAAAABWcY1dVXkzSQgAAAAIAAAAGwAAAAAAAAAAAAAAgAEAAAAAUGF5bG9hZC9UZXN0LmFwcC9JbmZvLnBsaXN0UEsFBgAAAAABAAEASQAAAEEAAAAEAFRlc3Q=',
+      'base64'
+    ),
+  ];
+  function mockFile(contents = archive, exists = false) {
+    const remove = jest.fn();
+    const file = {
+      exists,
+      open: () => ({
+        size: contents.length,
+        offset: 0,
+        readBytes(length: number) {
+          const result = new Uint8Array(contents.slice(this.offset, this.offset + length));
+          this.offset += result.length;
+          return result;
+        },
+        close: jest.fn(),
+      }),
+      delete: remove,
+      uri: ipaFile.uri,
+      parentDirectory: { create: jest.fn() },
+    };
+    jest.mocked(File).mockImplementationOnce(() => file as unknown as File);
+    return remove;
+  }
+
+  afterEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it.each(['github', 'gitee'] as const)('使用 %s 直链及独立缓存目录', async (source) => {
+    mockFile();
+    const signal = new AbortController().signal;
+    const url = source === 'github' ? ipaAsset.githubDownloadUrl : ipaAsset.giteeDownloadUrl;
+    const uri = await downloadUpdatePackage({ source, asset: ipaAsset, version: '2.0.0', signal });
+    expect(File).toHaveBeenCalledWith(expect.anything(), source, ipaAsset.name);
+    expect(nativeDownloadFile).toHaveBeenCalledWith(url, {}, uri, signal, undefined);
+  });
+
+  it.each([
+    ['空响应', []],
+    ['截断的 IPA', archive.slice(0, -12)],
+    ['错误网页', [60, 104, 116, 109]],
+  ] as const)('没有哈希时拒绝分享并清理%s的下载和缓存', async (_, header) => {
+    const remove = mockFile([...header]);
+    await expect(
+      downloadUpdatePackage({
+        source: 'gitee',
+        asset: ipaAsset,
+        version: '2.0.0',
+      })
+    ).rejects.toThrow();
+    expect(remove).toHaveBeenCalledTimes(1);
+    const clearCache = mockFile([...header], true);
+    await expect(checkUpdateCache('2.0.0', ipaAsset, 'gitee')).resolves.toBeNull();
+    expect(clearCache).toHaveBeenCalledTimes(1);
+  });
+
+  it('同版本重新发布时只复用摘要匹配的 IPA', async () => {
+    mockFile(archive, true);
+    await expect(checkUpdateCache('2.0.0', ipaAsset, 'gitee')).resolves.toBeNull();
+    mockFile(archive, true);
+    jest.mocked(nativeCalculateFileHash).mockResolvedValueOnce('ABC');
+    await expect(checkUpdateCache('2.0.0', { ...ipaAsset, sha256: 'abc' }, 'github')).resolves.toBe(
+      ipaFile.uri
+    );
+  });
+
+  it('校验失败删除损坏的 IPA，不返回待分享文件', async () => {
+    const remove = mockFile();
+    jest.mocked(nativeCalculateFileHash).mockResolvedValueOnce('wrong');
+    const asset = { ...ipaAsset, sha256: 'expected' };
+    await expect(
+      downloadUpdatePackage({ source: 'github', asset, version: '2.0.0' })
+    ).rejects.toThrow();
+    expect(remove).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('UpdateService', () => {
   it('当天已经自动检查时不重复请求', async () => {
@@ -121,12 +221,37 @@ describe('UpdateService', () => {
       expect(service.getState().availableUpdate).toBeNull();
       await expect(service.checkAutomatically()).resolves.toBeNull();
       expect(global.fetch).toHaveBeenCalledTimes(1);
-      expect(dependencies.cleanCache).not.toHaveBeenCalled();
+      expect(dependencies.cleanCache).toHaveBeenCalledWith('1.0.0');
       await expect(service.installCachedUpdate('2.0.0', result!.assets)).resolves.toBe(false);
-      await expect(service.downloadAndInstall(channel, '2.0.0', result!.assets)).rejects.toThrow();
       expect(dependencies.checkCache).not.toHaveBeenCalled();
       expect(dependencies.download).not.toHaveBeenCalled();
       expect(dependencies.install).not.toHaveBeenCalled();
+    });
+
+    it('iOS 下载对应渠道的 IPA，发布进度后返回文件且不调用安装器', async () => {
+      const dependencies = createDependencies({
+        platform: 'ios',
+        download: jest.fn(async (options) => {
+          options.onProgress?.({ progress: 0.6, bytesReceived: 60, totalBytes: 100 });
+          return ipaFile.uri;
+        }),
+      });
+      const service = new UpdateService(dependencies);
+      const progress: number[] = [];
+      service.subscribe((state) => progress.push(state.downloadProgress));
+      const files = [...updateResult.assets, ipaAsset];
+      await expect(service.downloadUpdate(channel, '2.0.0', files)).resolves.toEqual(ipaFile);
+      expect(dependencies.download).toHaveBeenCalledWith(
+        expect.objectContaining({
+          asset: ipaAsset,
+          source: channel,
+          version: '2.0.0',
+        })
+      );
+      expect(progress).toContain(0.6);
+      expect(service.getState().isDownloading).toBe(false);
+      expect(dependencies.install).not.toHaveBeenCalled();
+      expect(dependencies.getSupportedAbis).not.toHaveBeenCalled();
     });
 
     if (channel === 'github') {
@@ -196,6 +321,46 @@ describe('UpdateService', () => {
     });
   });
 
+  it('iOS 仅有 APK 时拒绝下载，命中 IPA 缓存时直接返回文件', async () => {
+    const dependencies = createDependencies({
+      platform: 'ios',
+      checkCache: jest.fn(async () => ipaFile.uri),
+    });
+    const service = new UpdateService(dependencies);
+    await expect(service.downloadUpdate('github', '2.0.0', updateResult.assets)).rejects.toThrow();
+    await expect(service.downloadUpdate('github', '2.0.0', [ipaAsset])).resolves.toEqual(ipaFile);
+    expect(dependencies.download).not.toHaveBeenCalled();
+    expect(dependencies.install).not.toHaveBeenCalled();
+  });
+
+  it('取消 iOS 下载后即使下载迟到完成也不交付分享文件', async () => {
+    let finish!: (uri: string) => void;
+    const service = new UpdateService(
+      createDependencies({
+        platform: 'ios',
+        download: () =>
+          new Promise<string>((resolve) => {
+            finish = resolve;
+          }),
+      })
+    );
+    const pending = service.downloadUpdate('github', '2.0.0', [ipaAsset]);
+    await Promise.resolve();
+    await Promise.resolve();
+    service.cancelDownload();
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'DOMException');
+    try {
+      Reflect.deleteProperty(globalThis, 'DOMException');
+      finish(ipaFile.uri);
+      await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    } finally {
+      if (descriptor) {
+        Object.defineProperty(globalThis, 'DOMException', descriptor);
+      }
+    }
+    expect(service.getState().isDownloading).toBe(false);
+  });
+
   it('下载时持续发布进度并在完成后调用安装器', async () => {
     const dependencies = createDependencies({
       download: jest.fn(async (options) => {
@@ -207,7 +372,7 @@ describe('UpdateService', () => {
     const progressValues: number[] = [];
     service.subscribe((state) => progressValues.push(state.downloadProgress));
 
-    await service.downloadAndInstall('github', updateResult.latestVersion, updateResult.assets);
+    await service.downloadUpdate('github', updateResult.latestVersion, updateResult.assets);
 
     expect(progressValues).toContain(0.42);
     expect(dependencies.install).toHaveBeenCalledWith('file:///update.apk');
@@ -226,7 +391,7 @@ describe('UpdateService', () => {
       ),
     });
     const service = new UpdateService(dependencies);
-    const firstDownload = service.downloadAndInstall(
+    const firstDownload = service.downloadUpdate(
       'github',
       updateResult.latestVersion,
       updateResult.assets
@@ -235,11 +400,7 @@ describe('UpdateService', () => {
     await Promise.resolve();
 
     service.cancelDownload();
-    const retry = service.downloadAndInstall(
-      'github',
-      updateResult.latestVersion,
-      updateResult.assets
-    );
+    const retry = service.downloadUpdate('github', updateResult.latestVersion, updateResult.assets);
 
     expect(service.getState().isDownloading).toBe(true);
     expect(dependencies.download).toHaveBeenCalledTimes(1);
@@ -258,7 +419,7 @@ describe('UpdateService', () => {
     await service.checkForUpdates();
 
     await expect(
-      service.downloadAndInstall('github', updateResult.latestVersion, updateResult.assets)
+      service.downloadUpdate('github', updateResult.latestVersion, updateResult.assets)
     ).rejects.toThrow('installer unavailable');
     expect(service.getState()).toMatchObject({
       availableUpdate: updateResult,
@@ -303,8 +464,10 @@ describe('UpdateService', () => {
 it.each(['ios', 'android'] as const)('%s 确认更新后只执行本平台的操作', async (platform) => {
   const previousPlatform = Platform.OS;
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
-  const install = jest.spyOn(updateService, 'downloadAndInstall').mockResolvedValue(undefined);
+  const file = platform === 'ios' ? ipaFile : undefined;
+  const result = platform === 'ios' ? { ...updateResult, assets: [ipaAsset] } : updateResult;
+  const download = jest.spyOn(updateService, 'downloadUpdate').mockResolvedValue(file);
+  const share = jest.mocked(shareFile).mockResolvedValue(undefined);
   let root: ReturnType<typeof TestRenderer.create>;
   let show!: ReturnType<typeof useUpdateDialog>['showUpdateDialog'];
   function Dialog() {
@@ -317,27 +480,25 @@ it.each(['ios', 'android'] as const)('%s 确认更新后只执行本平台的操
     await act(async () => {
       root = TestRenderer.create(React.createElement(Dialog));
     });
-    show(updateResult);
-    expect(open).not.toHaveBeenCalled();
-    expect(install).not.toHaveBeenCalled();
-    const buttons = alert.mock.calls[0][2]!;
-    buttons[1].onPress?.();
+    show(result);
+    expect(download).not.toHaveBeenCalled();
+    await act(async () => alert.mock.calls[0][2]![1].onPress?.());
+    expect(download).toHaveBeenCalledWith(result.channel, result.latestVersion, result.assets);
+    expect(share).not.toHaveBeenCalled();
     if (platform === 'ios') {
-      expect(open).toHaveBeenCalledWith(updateResult.releaseUrl);
-      expect(install).not.toHaveBeenCalled();
+      expect(alert.mock.calls[1][1]).toContain(ipaFile.name);
+      const buttons = alert.mock.calls[1][2]!;
+      expect(buttons[0].style).toBe('cancel');
+      await act(async () => buttons[1].onPress?.());
+      expect(share).toHaveBeenCalledWith(ipaFile.uri, ipaFile.name);
     } else {
-      expect(open).not.toHaveBeenCalled();
-      expect(install).toHaveBeenCalledWith(
-        'github',
-        updateResult.latestVersion,
-        updateResult.assets
-      );
+      expect(alert).toHaveBeenCalledTimes(1);
     }
   } finally {
     Platform.OS = previousPlatform;
     alert.mockRestore();
-    open.mockRestore();
-    install.mockRestore();
+    share.mockReset();
+    download.mockRestore();
     await act(async () => root?.unmount());
   }
 });

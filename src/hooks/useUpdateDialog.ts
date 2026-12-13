@@ -1,20 +1,21 @@
 import { useCallback } from 'react';
-import { Alert, Linking, Platform } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { APP_VERSION } from '@/constants';
+import { shareFile } from '@/utils/fileActions';
 import { updateService } from '@/services/update';
 import type { UpdateCheckResult } from '@/utils/update';
 import type { MessageType } from '@/components/MessageToast';
 
 type ShowMessage = (text: string, type: MessageType) => void;
 
-/** iOS 打开本次检查对应的发行页，Android 使用应用内下载和安装。 */
+/** iOS 下载完成后由用户选择是否分享，Android 继续使用系统安装器。 */
 export function useUpdateDialog(showMessage: ShowMessage) {
   const { t } = useTranslation();
 
   const showUpdateDialog = useCallback(
     (result: UpdateCheckResult) => {
-      const { channel, latestVersion, releaseNotes, assets, releaseUrl } = result;
+      const { channel, latestVersion, releaseNotes, assets } = result;
       const message = releaseNotes
         ? 'settings.newVersionMessageWithChannel'
         : 'settings.newVersionMessageNoNotesWithChannel';
@@ -27,10 +28,19 @@ export function useUpdateDialog(showMessage: ShowMessage) {
 
       const openUpdate = async () => {
         try {
-          if (Platform.OS === 'ios') {
-            await Linking.openURL(releaseUrl);
-          } else {
-            await updateService.downloadAndInstall(channel, latestVersion, assets);
+          const file = await updateService.downloadUpdate(channel, latestVersion, assets);
+          if (file) {
+            Alert.alert(t('quickTile.fileDownloaded'), file.name, [
+              { text: t('common.cancel'), style: 'cancel' },
+              {
+                text: t('clipboard.share'),
+                onPress: () => {
+                  void shareFile(file.uri, file.name).catch(() =>
+                    showMessage(t('history.shareFailed'), 'error')
+                  );
+                },
+              },
+            ]);
           }
         } catch (error) {
           if (error instanceof Error && error.name === 'AbortError') {
@@ -46,7 +56,7 @@ export function useUpdateDialog(showMessage: ShowMessage) {
       Alert.alert(t('settings.newVersionTitle'), body, [
         { text: t('common.later'), style: 'cancel' },
         {
-          text: Platform.OS === 'ios' ? t('common.view') : t('settings.updateNow'),
+          text: Platform.OS === 'ios' ? t('clipboard.download') : t('settings.updateNow'),
           onPress: () => void openUpdate(),
         },
       ]);
