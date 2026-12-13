@@ -226,6 +226,20 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
     actionProgress != null &&
     actionProgress.progress >= 0 &&
     actionProgress.totalBytes > 0;
+  const getActionLabel = () => {
+    if (!acting) {
+      return isRemote ? t('clipboard.download') : t('clipboard.upload');
+    }
+    if (showActionProgress) {
+      const percent = (actionProgress.progress * 100).toFixed(0);
+      return `${percent}%  ${formatFileSize(actionProgress.bytesTransferred)} / ${formatFileSize(actionProgress.totalBytes)}`;
+    }
+    if (actionProgress && actionProgress.bytesTransferred > 0) {
+      return `${formatFileSize(actionProgress.bytesTransferred)} · ${t('common.cancel')}`;
+    }
+    return t('common.cancel');
+  };
+
   const canCopyText = clipboard.type === 'Text' && !needsDownload;
   const canCopyImage = clipboard.type === 'Image' && !!clipboard.fileUri;
   const canCopy = isRemote && (canCopyText || canCopyImage);
@@ -603,15 +617,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
               numberOfLines={1}
               adjustsFontSizeToFit
             >
-              {showActionProgress
-                ? `${(actionProgress.progress * 100).toFixed(0)}%  ${formatFileSize(
-                    actionProgress.bytesTransferred
-                  )} / ${formatFileSize(actionProgress.totalBytes)}`
-                : acting
-                  ? t('common.cancel')
-                  : isRemote
-                    ? t('clipboard.download')
-                    : t('clipboard.upload')}
+              {getActionLabel()}
             </Text>
           </TouchableOpacity>
         )}
