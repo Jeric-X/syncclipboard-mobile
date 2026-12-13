@@ -100,7 +100,7 @@ export function HomeScreen() {
       .checkAutomatically()
       .then((result) => {
         if (result?.hasUpdate) {
-          showUpdateDialog(result.latestVersion, result.assets, result.releaseNotes);
+          showUpdateDialog(result);
         }
       })
       .catch((error) => {

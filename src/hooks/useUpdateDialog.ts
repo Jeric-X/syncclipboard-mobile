@@ -2,71 +2,66 @@ import { useCallback } from 'react';
 import { Alert, Platform } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { APP_VERSION } from '@/constants';
+import { shareFile } from '@/utils/fileActions';
 import { updateService } from '@/services/update';
-import { useSettingsStore } from '@/stores/settingsStore';
-import type { ApkSource } from '@/utils/apkDownload';
-import type { ReleaseAssetInfo } from '@/utils/update';
+import type { UpdateCheckResult } from '@/utils/update';
 import type { MessageType } from '@/components/MessageToast';
 
 type ShowMessage = (text: string, type: MessageType) => void;
 
-/** 提供统一的新版本弹窗，并将下载任务交给 UpdateService。 */
-export function useUpdateDialog(showMessage: ShowMessage): {
-  showUpdateDialog: (version: string, assets: ReleaseAssetInfo[], releaseNotes?: string) => void;
-} {
+/** iOS 下载完成后由用户选择是否分享，Android 继续使用系统安装器。 */
+export function useUpdateDialog(showMessage: ShowMessage) {
   const { t } = useTranslation();
-  const channel = useSettingsStore((state) => state.config?.updateChannel ?? 'github');
 
-  const downloadUpdate = useCallback(
-    async (source: ApkSource, version: string, assets: ReleaseAssetInfo[]) => {
-      try {
-        await updateService.downloadAndInstall(source, version, assets);
-      } catch (error) {
-        if (!(error instanceof Error && error.name === 'AbortError')) {
+  const showUpdateDialog = useCallback(
+    (result: UpdateCheckResult) => {
+      const { channel, latestVersion, releaseNotes, assets } = result;
+      const message = releaseNotes
+        ? 'settings.newVersionMessageWithChannel'
+        : 'settings.newVersionMessageNoNotesWithChannel';
+      const body = t(message, {
+        newVersion: latestVersion,
+        currentVersion: APP_VERSION,
+        channel: channel === 'github' ? 'GitHub' : 'Gitee',
+        notes: releaseNotes,
+      });
+
+      const openUpdate = async () => {
+        try {
+          const file = await updateService.downloadUpdate(channel, latestVersion, assets);
+          if (file) {
+            Alert.alert(t('quickTile.fileDownloaded'), file.name, [
+              { text: t('common.cancel'), style: 'cancel' },
+              {
+                text: t('clipboard.share'),
+                onPress: () => {
+                  void shareFile(file.uri, file.name).catch(() =>
+                    showMessage(t('history.shareFailed'), 'error')
+                  );
+                },
+              },
+            ]);
+          }
+        } catch (error) {
+          if (error instanceof Error && error.name === 'AbortError') {
+            return;
+          }
           showMessage(
             error instanceof Error ? error.message : t('common.operationFailed'),
             'error'
           );
         }
-      }
-    },
-    [showMessage, t]
-  );
-
-  const showUpdateDialog = useCallback(
-    (version: string, assets: ReleaseAssetInfo[], releaseNotes?: string) => {
-      if (Platform.OS !== 'android') {
-        Alert.alert(
-          t('settings.updateNotSupportedTitle'),
-          t('settings.updateNotSupportedMessage'),
-          [{ text: t('common.confirm') }]
-        );
-        return;
-      }
-
-      const channelName = channel === 'github' ? 'GitHub' : 'Gitee';
-      const body = releaseNotes
-        ? t('settings.newVersionMessageWithChannel', {
-            newVersion: version,
-            currentVersion: APP_VERSION,
-            channel: channelName,
-            notes: releaseNotes,
-          })
-        : t('settings.newVersionMessageNoNotesWithChannel', {
-            newVersion: version,
-            currentVersion: APP_VERSION,
-            channel: channelName,
-          });
+      };
 
       Alert.alert(t('settings.newVersionTitle'), body, [
         { text: t('common.later'), style: 'cancel' },
         {
-          text: t('settings.updateNow'),
-          onPress: () => void downloadUpdate(channel, version, assets),
+          text: Platform.OS === 'ios' ? t('clipboard.download') : t('settings.updateNow'),
+          onPress: () => void openUpdate(),
         },
       ]);
     },
-    [channel, downloadUpdate, t]
+    [showMessage, t]
   );
 
   return { showUpdateDialog };

@@ -11,7 +11,6 @@ import { useUpdateDialog } from '@/hooks/useUpdateDialog';
 import { updateService } from '@/services/update';
 import { useUpdateServiceStore } from '@/serviceState/UpdateState';
 import { useSettingsStore } from '@/stores';
-import type { ReleaseAssetInfo } from '@/utils/update';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -42,10 +41,7 @@ export const AboutSettings = ({ showMessage }: SettingsModuleProps) => {
 
   const {
     isChecking: isCheckingUpdate,
-    updateAvailable,
-    latestVersion,
-    assets: latestAssets,
-    releaseNotes,
+    availableUpdate,
     isDownloading,
     downloadProgress,
   } = useUpdateServiceStore();
@@ -104,7 +100,7 @@ export const AboutSettings = ({ showMessage }: SettingsModuleProps) => {
     try {
       const result = await updateService.checkForUpdates(includeBeta);
       if (result.hasUpdate) {
-        showUpdateDialog(result.latestVersion, result.assets, result.releaseNotes);
+        showUpdateDialog(result);
       } else if (showNoUpdateToast) {
         showMessage(t('settings.alreadyLatest'), 'success');
       }
@@ -122,18 +118,18 @@ export const AboutSettings = ({ showMessage }: SettingsModuleProps) => {
     showMessage(t('settings.updateCheckCancelled'), 'info');
   };
 
-  // 点击"更新"按钮：先检查缓存，有则直接安装，否则弹渠道选择
-  const handleUpdateButtonPress = async (
-    version: string,
-    assets: ReleaseAssetInfo[],
-    releaseNotes?: string
-  ) => {
-    if (isDownloading) return;
+  // Android 优先安装已缓存的 APK。
+  const handleUpdateButtonPress = async () => {
+    if (isDownloading || !availableUpdate) {
+      return;
+    }
 
     try {
-      const installed = await updateService.installCachedUpdate(version, assets);
-      if (installed) return;
-      showUpdateDialog(version, assets, releaseNotes);
+      const { latestVersion, assets } = availableUpdate;
+      const installed = await updateService.installCachedUpdate(latestVersion, assets);
+      if (!installed) {
+        showUpdateDialog(availableUpdate);
+      }
     } catch (error) {
       showMessage(error instanceof Error ? error.message : t('common.operationFailed'), 'error');
     }
@@ -153,6 +149,11 @@ export const AboutSettings = ({ showMessage }: SettingsModuleProps) => {
       },
     ]);
   };
+  const downloadingLabel =
+    downloadProgress < 0
+      ? t('history.downloadingProgress', { progress: '…' })
+      : t('settings.downloadingUpdate', { percent: Math.round(downloadProgress * 100) });
+
   return (
     <SettingsSection title={t('settings.aboutSection')}>
       <SettingAction
@@ -161,21 +162,19 @@ export const AboutSettings = ({ showMessage }: SettingsModuleProps) => {
           isCheckingUpdate
             ? t('settings.checkingUpdate')
             : isDownloading
-              ? t('settings.downloadingUpdate', {
-                  percent: Math.round(downloadProgress * 100),
-                })
-              : updateAvailable
-                ? t('settings.updateAvailable', { version: latestVersion })
+              ? downloadingLabel
+              : availableUpdate
+                ? t('settings.updateAvailable', { version: availableUpdate.latestVersion })
                 : t('settings.checkUpdate')
         }
-        buttonStyle={isDownloading || updateAvailable ? 'primary' : 'secondary'}
+        buttonStyle={isDownloading || availableUpdate ? 'primary' : 'secondary'}
         onPress={() => {
           if (isCheckingUpdate) {
             handleCancelUpdateCheck();
           } else if (isDownloading) {
             handleCancelDownload();
-          } else if (updateAvailable) {
-            handleUpdateButtonPress(latestVersion ?? '', latestAssets, releaseNotes);
+          } else if (availableUpdate) {
+            void handleUpdateButtonPress();
           } else {
             runUpdateCheck(true, localUpdateToBetaEnabled);
           }
