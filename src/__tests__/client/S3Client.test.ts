@@ -17,6 +17,7 @@ const attachment = {
   fileUri: 'file:///local.txt',
   hasData: true,
   profileHash: 'ABC',
+  transferDataHash: 'D'.repeat(64),
 };
 
 function setup(
@@ -83,7 +84,11 @@ it.each([
     ['put', prefix + '/SyncClipboard.json'],
     ['get', prefix + '/SyncClipboard.json'],
   ]);
-  expect(JSON.parse(requests[3].data).dataName).toBe(fileName);
+  expect(JSON.parse(requests[3].data)).toMatchObject({
+    dataName: fileName,
+    hash: attachment.profileHash,
+    transferDataHash: attachment.transferDataHash,
+  });
   const url = prefix + '/file/a%20%23%3F%252F%2B%21%27%28%29%2A~.txt';
   expect(jest.mocked(nativeUploadFile).mock.calls[0][0]).toBe(url);
   await client.downloadFile(fileName, 'file:///download.txt');
