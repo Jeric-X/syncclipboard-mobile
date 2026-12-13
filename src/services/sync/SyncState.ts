@@ -55,11 +55,27 @@ class ClipboardSyncStateManager {
     return !!current && isSameDownload(current, content);
   }
 
+  /** 切服时一起撤下旧内容、进度和连接错误，避免旧附件仍可操作。 */
+  resetRemoteCard(loadingRemote: boolean): void {
+    this.setState({
+      remoteContent: null,
+      downloadingRemote: false,
+      downloadProgress: null,
+      syncError: null,
+      loadingRemote,
+    });
+  }
+
   setRemoteContent(content: ClipboardContent | null): void {
     if (content && this.matchesRemote(content)) {
       this.setState({ remoteContent: content });
     } else {
-      this.setState({ remoteContent: content, downloadingRemote: false, downloadProgress: null });
+      this.setState({
+        remoteContent: content,
+        loadingRemote: false,
+        downloadingRemote: false,
+        downloadProgress: null,
+      });
     }
   }
 

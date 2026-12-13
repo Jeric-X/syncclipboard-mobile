@@ -56,6 +56,8 @@ jest.mock('@/services/history/HistoryService', () => ({
 jest.mock('@/services/sync/SyncState', () => ({
   clipboardSyncState: {
     setRemoteContent: jest.fn(),
+    resetRemoteCard: jest.fn(),
+    getState: jest.fn(() => ({ remoteContent: null })),
     clearSyncError: jest.fn(),
     setSyncError: jest.fn(),
     clearDownloadState: jest.fn(),

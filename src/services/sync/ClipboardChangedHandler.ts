@@ -64,6 +64,7 @@ export class ClipboardChangedHandler {
 
   resetLastRemoteProfileHash(): void {
     this.remoteClipboardProcessingTask.cancel();
+    clearJustUploadedHash();
     this.lastRemoteProfileHash = null;
   }
 
@@ -113,6 +114,9 @@ export class ClipboardChangedHandler {
       content = { ...content, profileHash };
     }
 
+    if (signal.aborted) {
+      return;
+    }
     const currentHash = content.profileHash || content.text;
 
     // 如果匹配刚上传的 hash，跳过处理
@@ -150,6 +154,9 @@ export class ClipboardChangedHandler {
       content = downloadedContent;
     }
 
+    if (signal.aborted) {
+      return;
+    }
     clipboardSyncState.setRemoteContent(content);
 
     if (isStartupBaseline) return;
