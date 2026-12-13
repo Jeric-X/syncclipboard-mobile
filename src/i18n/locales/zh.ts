@@ -561,10 +561,6 @@ const zh = {
     forcePathStyleHint: '建议 S3 兼容服务器启用路径风格寻址',
     webdavPathInvalid: 'WebDAV 目录地址不能包含 ?、# 或其编码形式 %3F、%23。请更换目录。',
     deletePreviousFilesOnPush: '推送时删除旧附件',
-    deletePreviousFilesOnPushHint:
-      'SyncClipboard 使用服务器地址下的 file/ 目录储存同步的文件。开启此开关后，每次推送前都会自动清空 file/ 目录，包括所有子目录。请勿在此存放其他文件。',
-    s3DeletePreviousFilesOnPushHint:
-      'SyncClipboard 使用当前存储桶和对象前缀下的 file/ 目录储存同步的文件。开启此开关后，每次推送前都会自动清空 file/ 目录，包括所有子目录。请勿在此存放其他文件。',
     url: '服务器地址',
     username: '用户名',
     password: '密码',

@@ -58,11 +58,6 @@ const UNSIGNED_PAYLOAD = 'UNSIGNED-PAYLOAD';
 const PROFILE_FILENAME = 'SyncClipboard.json';
 const FILE_FOLDER = 'file';
 
-/** 让设置中的清理目标与实际对象前缀一致。 */
-export function normalizeS3Prefix(prefix = ''): string {
-  return prefix.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-}
-
 function isMissingDeleteMd5(error: unknown): boolean {
   if (!axios.isAxiosError(error)) {
     return false;
@@ -111,7 +106,7 @@ export class S3Client implements ISyncClipboardAPI {
     this.validateConfig(config);
 
     this.region = (config.region || 'us-east-1').trim();
-    this.objectPrefix = normalizeS3Prefix(config.objectPrefix);
+    this.objectPrefix = (config.objectPrefix || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
     this.bucketName = config.bucketName.trim();
     this.deletePreviousFilesOnPush = config.deletePreviousFilesOnPush === true;
     this.accessKeyId = config.accessKeyId.trim();
