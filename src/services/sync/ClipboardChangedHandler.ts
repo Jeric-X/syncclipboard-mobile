@@ -90,11 +90,7 @@ export class ClipboardChangedHandler {
       content.type === 'Text' && !content.hasData
         ? content.text
         : content.profileHash || content.text;
-    const { remoteContent: displayed, loadingRemote } = clipboardSyncState.getState();
-    // 切服后的首份内容已可展示，不必等待旧任务收尾或新文本计算哈希。
-    if (loadingRemote) {
-      clipboardSyncState.setRemoteContent(content);
-    }
+    const displayed = clipboardSyncState.getState().remoteContent;
     if (
       this.lastRemoteProfileHash === remoteHashOrText &&
       (!displayed || isSameDownload(content, displayed))

@@ -109,6 +109,10 @@ class ClipboardSyncService {
   private _subscribeToRemoteClipboard(): void {
     const callback: RemoteClipboardChangedCallback = async (content) => {
       try {
+        // 首份内容已可展示，不必等待旧任务收尾或新文本计算哈希。
+        if (clipboardSyncState.getState().loadingRemote) {
+          clipboardSyncState.setRemoteContent(content);
+        }
         await getClipboardChangedHandler().processRemoteClipboardContent(content);
       } catch (e) {
         console.error('[ClipboardSyncService] Remote change callback error:', e);
@@ -118,7 +122,14 @@ class ClipboardSyncService {
     if (!clipboardSyncState.getState().remoteContent) {
       remoteClipboardMonitor.setLastContentHash(null);
     }
-    remoteClipboardMonitor.addCallback(callback);
+    remoteClipboardMonitor.addCallback(callback, (error) => {
+      if (error instanceof Error && error.name === 'AbortError') {
+        clipboardSyncState.setLoadingRemote(false);
+        return;
+      }
+      console.error('[ClipboardSyncService] Failed to fetch latest:', error);
+      clipboardSyncState.setState({ loadingRemote: false, syncError: { title: '服务器连接断开' } });
+    });
     this._cleanups.push(() => remoteClipboardMonitor.removeCallback(callback));
   }
 

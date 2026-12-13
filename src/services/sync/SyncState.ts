@@ -122,12 +122,9 @@ class ClipboardSyncStateManager {
     this.setState({ remoteContent: { ...remoteContent, fileUri } });
   }
 
-  /** 仅在读取失败时结束加载，连接通知失败后仍可通过 HTTP 获取内容。 */
-  setSyncError(error: { title: string } | null, options?: { finishLoading: boolean }): void {
-    this.setState({
-      syncError: error,
-      loadingRemote: options?.finishLoading ? false : this._state.loadingRemote,
-    });
+  /** 设置同步错误 */
+  setSyncError(error: { title: string } | null): void {
+    this.setState({ syncError: error });
   }
 
   /** 清除同步错误 */
