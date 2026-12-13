@@ -427,20 +427,28 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
       throw new ValidationError('Profile ID is required');
     }
 
+    // PATCH 回执使用 isDelete，兼容返回完整历史记录的服务端。
+    type PatchResponse = HistoryRecordUpdateDto & Partial<HistoryRecordDto>;
+    const toRecord = ({ isDelete, ...record }: PatchResponse): HistoryRecordDto => ({
+      ...record,
+      type,
+      hash: profileId,
+      isDeleted: isDelete ?? record.isDeleted,
+    });
+
     try {
-      const record = await this.patch<HistoryRecordDto>(
+      const record = await this.patch<PatchResponse>(
         `${SyncClipboardClient.HISTORY_API_PREFIX}/${type}/${encodeURIComponent(profileId)}`,
         update,
         signal ? { signal } : undefined
       );
-      return record;
+      return toRecord(record);
     } catch (error) {
       if (error && typeof error === 'object') {
-        const apiError = error as { statusCode?: number; response?: unknown };
+        const apiError = error as { statusCode?: number; response?: PatchResponse };
 
         if (apiError.statusCode === 409 && apiError.response) {
-          const serverRecord = apiError.response as HistoryRecordDto;
-          throw new SyncConflictError('Version conflict', serverRecord);
+          throw new SyncConflictError('Version conflict', toRecord(apiError.response));
         }
 
         if (apiError.statusCode === 404) {
