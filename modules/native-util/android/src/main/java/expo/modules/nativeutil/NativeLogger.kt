@@ -2,6 +2,7 @@ package expo.modules.nativeutil
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.Build
 import android.util.Log
 import java.io.File
@@ -18,6 +19,13 @@ import java.util.concurrent.Executors
 object NativeLogger {
     private const val LOG_FOLDER = "logs"
 
+    private const val LEVEL_KEY = "minimumLevel"
+
+    // 顺序与 JS 的 LOG_LEVELS 一致。首次同步前只记录错误，避免升级时绕过已选等级。
+    private enum class Level { DEBUG, INFO, WARN, ERROR }
+    @Volatile private var minimumLevel = Level.ERROR
+    private lateinit var preferences: SharedPreferences
+
     private var logDir: File? = null
     private val executor = Executors.newSingleThreadExecutor()
     private val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -29,6 +37,8 @@ object NativeLogger {
      */
     fun init(context: Context) {
         if (logDir != null) return
+        preferences = context.getSharedPreferences("NativeLogger", Context.MODE_PRIVATE)
+        minimumLevel = Level.entries.getOrNull(preferences.getInt(LEVEL_KEY, Level.ERROR.ordinal)) ?: Level.ERROR
         logDir = File(context.filesDir, LOG_FOLDER).also { dir ->
             if (!dir.exists()) dir.mkdirs()
         }
@@ -40,6 +50,11 @@ object NativeLogger {
             }
         }
         logSystemInfo(context)
+    }
+
+    fun setLogLevel(severity: Int) {
+        minimumLevel = Level.entries[severity]
+        preferences.edit().putInt(LEVEL_KEY, severity).apply()
     }
 
     /** 等待此前提交到单线程队列的日志写完。 */
@@ -116,16 +131,25 @@ object NativeLogger {
     }
 
     fun d(tag: String, msg: String) {
+        if (Level.DEBUG < minimumLevel) {
+            return
+        }
         Log.d(tag, msg)
         writeToFile("DEBUG", tag, msg)
     }
 
     fun i(tag: String, msg: String) {
+        if (Level.INFO < minimumLevel) {
+            return
+        }
         Log.i(tag, msg)
         writeToFile("INFO", tag, msg)
     }
 
     fun w(tag: String, msg: String) {
+        if (Level.WARN < minimumLevel) {
+            return
+        }
         Log.w(tag, msg)
         writeToFile("WARN", tag, msg)
     }
