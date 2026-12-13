@@ -7,6 +7,9 @@ import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructStat
 import androidx.documentfile.provider.DocumentFile
 import java.io.File
 import java.io.IOException
@@ -61,7 +64,7 @@ class WritableLocation internal constructor(
      * 在此位置下创建文件并打开输出流。
      *
      * 内部策略：
-     * - 优先通过 SAF (DocumentFile) 创建文件并打开流
+     * - 本地路径按原名写入，SAF 目录通过 DocumentFile 创建文件并打开流
      * - 如果 SAF 失败且当前位置在 Downloads 目录树内，自动回退到 MediaStore API
      *
      * @param name      文件名
@@ -92,12 +95,13 @@ class WritableLocation internal constructor(
          *
          * @param context Android Context
          * @param uri     目标目录 URI
+         * @param source  本地写入时禁止覆盖正在读取的源文件
          * @return 创建成功返回 [WritableLocation]，失败返回 null
          */
-        fun fromUri(context: Context, uri: Uri): WritableLocation? {
+        fun fromUri(context: Context, uri: Uri, source: File? = null): WritableLocation? {
             return when (uri.scheme) {
                 "content" -> fromContentUri(context, uri)
-                else -> fromFilePath(context, uri)
+                else -> fromFilePath(context, uri, source)
             }
         }
 
@@ -109,12 +113,13 @@ class WritableLocation internal constructor(
             return WritableLocation(context, strategy)
         }
 
-        private fun fromFilePath(context: Context, uri: Uri): WritableLocation? {
+        private fun fromFilePath(context: Context, uri: Uri, source: File?): WritableLocation? {
             val path = uri.path ?: uri.toString().removePrefix("file://")
             val file = File(path)
             if (!file.exists() || !file.isDirectory) return null
             val doc = DocumentFile.fromFile(file)
-            val strategy = FileStrategy(doc, relativePath = "", baseDir = file)
+            val sourceStat = source?.let { Os.stat(it.path) }
+            val strategy = FileStrategy(doc, relativePath = "", baseDir = file, source = sourceStat)
             return WritableLocation(context, strategy)
         }
 
@@ -240,7 +245,8 @@ internal class SafTreeStrategy(
 internal class FileStrategy(
     private val doc: DocumentFile,
     private val relativePath: String,
-    private val baseDir: File
+    private val baseDir: File,
+    private val source: StructStat?
 ) : WriteStrategy {
 
     override val isDirectory: Boolean get() = doc.isDirectory
@@ -253,34 +259,49 @@ internal class FileStrategy(
             if (existing.isDirectory) {
                 val file = File(baseDir, "$relativePath$name")
                 if (file.exists() && file.isDirectory) {
-                    return FileStrategy(DocumentFile.fromFile(file), "$relativePath$name/", baseDir)
+                    return FileStrategy(DocumentFile.fromFile(file), "$relativePath$name/", baseDir, source)
                 }
             } else if (overwrite) {
+                checkOverwriteTarget(File(baseDir, "$relativePath$name"))
                 existing.delete()
             } else {
                 return null
             }
         }
         val newDir = doc.createDirectory(name) ?: return null
-        return FileStrategy(newDir, "$relativePath$name/", baseDir)
+        return FileStrategy(newDir, "$relativePath$name/", baseDir, source)
     }
 
     override fun findFile(context: Context, name: String): WriteStrategy? {
         val file = File(baseDir, "$relativePath$name")
         if (!file.exists()) return null
         val childPath = if (file.isDirectory) "$relativePath$name/" else "$relativePath$name"
-        return FileStrategy(DocumentFile.fromFile(file), childPath, baseDir)
+        return FileStrategy(DocumentFile.fromFile(file), childPath, baseDir, source)
     }
 
     @Throws(IOException::class)
-    override fun createFile(context: Context, name: String, mimeType: String, overwrite: Boolean): OutputStream? {
+    override fun createFile(context: Context, name: String, mimeType: String, overwrite: Boolean): OutputStream {
         val file = File(baseDir, "$relativePath$name")
-        if (file.exists()) {
-            if (!overwrite) throw IOException("File already exists: $name")
-            file.delete()
+        // 本地 DocumentFile.createFile 会按 MIME 追加后缀，直接使用完整文件名。
+        if (!file.createNewFile()) {
+            if (!overwrite) {
+                throw IOException("File already exists: $name")
+            }
+            checkOverwriteTarget(file)
         }
-        val newFile = doc.createFile(mimeType, name) ?: return null
-        return context.contentResolver.openOutputStream(newFile.uri)
+        return file.outputStream()
+    }
+
+    /** 截断文件或将文件替换为目录前，拒绝符号链接及正在读取的源文件。 */
+    private fun checkOverwriteTarget(file: File) {
+        val target = Os.lstat(file.path)
+        if (!OsConstants.S_ISREG(target.st_mode)) {
+            throw IOException("Not a regular file: ${file.name}")
+        }
+        val isSource = source != null && source.st_dev == target.st_dev && source.st_ino == target.st_ino
+        if (isSource) {
+            throw IOException("Cannot overwrite source file: ${file.name}")
+        }
     }
 
     override fun delete(): Boolean = doc.delete()
