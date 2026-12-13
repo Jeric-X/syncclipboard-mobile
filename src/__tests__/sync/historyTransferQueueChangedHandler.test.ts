@@ -7,7 +7,7 @@ import { historyService } from '@/services/history/HistoryService';
 import { networkAutoSwitchService } from '@/services/NetworkAutoSwitchService';
 import { createTransferQueueChangedHandler } from '@/services/sync/historyTransferQueueChangedHandler';
 import { clipboardSyncState } from '@/services/sync/SyncState';
-import type { TransferTask } from '@/services/history/HistoryTransferQueue';
+import { type TransferTask, type ProgressCallback } from '@/services/history/HistoryTransferQueue';
 import { historyStorage } from '@/storage/HistoryStorage';
 import { createHistoryItem, type ClipboardContent } from '@/types/clipboard';
 
@@ -38,7 +38,6 @@ const task: TransferTask = {
 
 beforeEach(() => {
   clipboardSyncState.setRemoteContent(image);
-  clipboardSyncState.beginDownload(task);
   jest
     .spyOn(historyStorage, 'getItem')
     .mockResolvedValue(createHistoryItem({ ...image, timestamp: 1, fileUri }));
@@ -130,30 +129,55 @@ it.each([
   });
 });
 
-it.each([false, true])(
-  '剪贴板加入历史下载后没有新进度，任务结束仍能清理（此前已加入：%s）',
-  async (joined) => {
-    const active: TransferTask = {
-      ...task,
-      status: 'running',
-      progress: 90,
-      externalProgressReporter: joined ? jest.fn() : undefined,
-    };
-    await handle(active);
-    const previous = active.externalProgressReporter;
-    active.externalProgressReporter = jest.fn();
-    if (previous) {
-      clipboardSyncState.clearDownloadState(previous);
-      expect(clipboardSyncState.getState().downloadingRemote).toBe(true);
-    }
-    active.status = 'completed';
-    await handle(active);
-    expect(clipboardSyncState.getState()).toMatchObject({
-      downloadingRemote: false,
-      downloadProgress: null,
-    });
-  }
-);
+it.each<[string, ClipboardContent | null]>([
+  ['换哈希', { ...image, profileHash: 'BB' }],
+  ['换类型', { ...image, type: 'File' }],
+  ['清空', null],
+])('卡片%s立即清理进度，旧下载不能重新显示', async (_, next) => {
+  await handle({ ...task, status: 'running', progress: 90 });
+  clipboardSyncState.setRemoteContent(next);
+  expect(clipboardSyncState.getState()).toMatchObject({
+    downloadingRemote: false,
+    downloadProgress: null,
+  });
+
+  clipboardSyncState.beginDownload(image);
+  clipboardSyncState.setDownloadProgress(image, {
+    progress: 0.9,
+    bytesTransferred: 9,
+    totalBytes: 10,
+  });
+  expect(clipboardSyncState.getState()).toMatchObject({
+    downloadingRemote: false,
+    downloadProgress: null,
+  });
+});
+
+it('刷新同一附件保留进度，只有匹配的类型和哈希能清理', async () => {
+  clipboardSyncState.beginDownload(image);
+  clipboardSyncState.setDownloadProgress(image, {
+    progress: 0.25,
+    bytesTransferred: 1,
+    totalBytes: 4,
+  });
+  clipboardSyncState.setRemoteContent({ ...image, timestamp: 2 });
+  clipboardSyncState.clearDownloadState({ ...image, type: 'File' });
+  expect(clipboardSyncState.getState().downloadProgress?.progress).toBe(0.25);
+  clipboardSyncState.clearDownloadState({ ...image });
+  expect(clipboardSyncState.getState().downloadingRemote).toBe(false);
+});
+
+it('无哈希附件切换文件名后，旧下载不影响新进度', () => {
+  const a = { ...image, profileHash: undefined };
+  const b = { ...a, fileName: 'b.png' };
+  clipboardSyncState.setRemoteContent(a);
+  clipboardSyncState.beginDownload(a);
+  clipboardSyncState.setRemoteContent(b);
+  clipboardSyncState.beginDownload(b);
+  clipboardSyncState.setDownloadProgress(b, { progress: 0.25, bytesTransferred: 1, totalBytes: 4 });
+  clipboardSyncState.clearDownloadState(a);
+  expect(clipboardSyncState.getState().downloadProgress?.progress).toBe(0.25);
+});
 
 it.each([false, true])(
   '卡片切换后历史下载结束只清理自己的进度（新任务接手：%s）',
@@ -177,14 +201,109 @@ it.each([false, true])(
 it('剪贴板下载结束等待时清理共用历史任务的进度', async () => {
   jest.spyOn(historyService, 'getItem').mockResolvedValue(null);
   jest.spyOn(networkAutoSwitchService, 'ensureCurrentServer').mockResolvedValue(undefined);
+  let lateProgress: ProgressCallback | undefined;
   jest.spyOn(getClientService(), 'downloadData').mockImplementationOnce(async (_, report) => {
+    lateProgress = report;
+    // 手动下载入队时，队列先取消此前安排的重试。
+    await handle({ ...task, status: 'cancelled', externalProgressReporter: jest.fn() });
     await handle({ ...task, status: 'waitForRetry', externalProgressReporter: report });
     throw new Error('download failed');
   });
 
   await expect(downloadRemoteClipboard(image)).rejects.toThrow('download failed');
+  lateProgress?.({ progress: 0.8, bytesTransferred: 8, totalBytes: 10 });
   expect(clipboardSyncState.getState()).toMatchObject({
     downloadingRemote: false,
     downloadProgress: null,
   });
+});
+
+it('快捷下载开始后卡片才切换到该附件，下一次上报即可显示进度', () => {
+  const next = { ...image, profileHash: 'BB' };
+  clipboardSyncState.beginDownload(next);
+  clipboardSyncState.setRemoteContent(next);
+  clipboardSyncState.setDownloadProgress(next, {
+    progress: 0.25,
+    bytesTransferred: 1,
+    totalBytes: 4,
+  });
+  expect(clipboardSyncState.getState()).toMatchObject({
+    downloadingRemote: true,
+    downloadProgress: { progress: 0.25 },
+  });
+});
+
+it.each([true, false])(
+  '历史页取消后重下同一附件，旧下载退出不清理新进度（取消时已切卡：%s）',
+  async (switched) => {
+    jest.spyOn(historyService, 'getItem').mockResolvedValue(null);
+    jest.spyOn(networkAutoSwitchService, 'ensureCurrentServer').mockResolvedValue(undefined);
+    jest.spyOn(getClientService(), 'downloadData').mockImplementationOnce(async (_, report) => {
+      const oldTask = { ...task, externalProgressReporter: report };
+      await handle({ ...oldTask, status: 'running', progress: 10 });
+      if (switched) {
+        clipboardSyncState.setRemoteContent({ ...image, profileHash: 'BB' });
+      }
+      const cancelled: TransferTask = { ...oldTask, status: 'cancelled' };
+      await handle(cancelled);
+      if (!switched) {
+        expect(clipboardSyncState.getState().downloadProgress).toBeNull();
+      }
+      clipboardSyncState.setRemoteContent(image);
+      await handle({ ...task, status: 'running', progress: 25 });
+      // 底层传输在取消后仍可能发出一次进度通知。
+      await handle(cancelled);
+      report?.({ progress: 0.8, bytesTransferred: 8, totalBytes: 10 });
+      throw Object.assign(new Error('cancelled'), { name: 'AbortError' });
+    });
+    await expect(downloadRemoteClipboard(image)).resolves.toBeNull();
+    expect(clipboardSyncState.getState()).toMatchObject({
+      downloadingRemote: true,
+      downloadProgress: { progress: 0.25 },
+    });
+  }
+);
+
+it.each(['running', 'pending', 'waitForRetry'] as const)(
+  '选服时历史页独立下载同一附件，取消剪贴板请求保留历史状态（%s）',
+  async (status) => {
+    jest.spyOn(historyService, 'getItem').mockResolvedValue(null);
+    const active: TransferTask = { ...task, status, progress: 25 };
+    jest.spyOn(networkAutoSwitchService, 'ensureCurrentServer').mockImplementationOnce(async () => {
+      await handle(active);
+      cancelRemoteClipboardDownload();
+    });
+    await downloadRemoteClipboard(image);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(clipboardSyncState.getState()).toMatchObject({
+      downloadingRemote: true,
+      downloadProgress: status === 'running' ? { progress: 0.25 } : null,
+    });
+  }
+);
+
+it('服务停止后旧下载上报不能恢复卡片进度', () => {
+  clipboardSyncState.beginDownload(image);
+  clipboardSyncState.clearDownloadState();
+  clipboardSyncState.setDownloadProgress(image, {
+    progress: 0.8,
+    bytesTransferred: 8,
+    totalBytes: 10,
+  });
+  expect(clipboardSyncState.getState()).toMatchObject({
+    downloadingRemote: false,
+    downloadProgress: null,
+  });
+});
+
+it('卡片切走又切回，立即恢复仍在下载的历史附件进度', async () => {
+  await handle({ ...task, status: 'running', progress: 25 });
+  clipboardSyncState.setRemoteContent({ ...image, profileHash: 'BB' });
+  clipboardSyncState.setRemoteContent(image);
+  expect(clipboardSyncState.getState().downloadProgress?.progress).toBe(0.25);
+});
+
+it('剪贴板已停止等待时，独立历史任务仍能显示排队状态', async () => {
+  await handle({ ...task, status: 'waitForRetry', externalProgressReporter: jest.fn() });
+  expect(clipboardSyncState.getState().downloadingRemote).toBe(true);
 });

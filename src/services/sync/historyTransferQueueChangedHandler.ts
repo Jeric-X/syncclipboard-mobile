@@ -1,8 +1,9 @@
-import { type TransferTask } from '../history/HistoryTransferQueue';
+import type { TransferTask } from '../history/HistoryTransferQueue';
 import { clipboardSyncState } from './SyncState';
 import { historyStorage, recordedAttachmentUri } from '@/storage/HistoryStorage';
 import { getProfileId } from '@/utils';
 import { useLocalClipboardStore } from '../../stores/localClipboardStore';
+import { activeClipboardDownloads } from './clipboardTransfer';
 
 export function createTransferQueueChangedHandler(): (task: TransferTask) => Promise<void> {
   return async (task: TransferTask) => {
@@ -39,32 +40,45 @@ async function handleUploadTask(task: TransferTask): Promise<void> {
   }
 }
 
+const cancelledTasks = new WeakSet<TransferTask>();
+
 async function handleDownloadTask(task: TransferTask): Promise<void> {
-  const active =
-    task.status === 'running' || task.status === 'pending' || task.status === 'waitForRetry';
-  if (!active) {
-    // 卡片可能已经切换，先按任务归属清理，再核对当前附件。
-    clipboardSyncState.clearDownloadState(task);
+  const { profileId, status, externalProgressReporter: report } = task;
+  const shared = report && activeClipboardDownloads.get(report);
+  if (status === 'cancelled') {
+    // 取消后底层仍可能报告进度，不能再次清理同一附件的新下载。
+    if (cancelledTasks.has(task)) {
+      return;
+    }
+    cancelledTasks.add(task);
+    if (report && shared) {
+      activeClipboardDownloads.delete(report);
+      clipboardSyncState.clearDownloadState(shared);
+    }
   }
 
-  const currentRemote = clipboardSyncState.getState().remoteContent;
-  if (!currentRemote?.profileHash) return;
-
-  const profileId = getProfileId(currentRemote.type, currentRemote.profileHash);
-  if (task.profileId !== profileId) return;
-
-  if (active) {
-    clipboardSyncState.beginDownload(task, () => task.externalProgressReporter);
-    if (task.status === 'running' && task.progress >= 0) {
-      clipboardSyncState.setDownloadProgress(task, {
-        progress: task.progress / 100,
-        bytesTransferred: task.bytesTransferred,
-        totalBytes: task.totalBytes || 0,
-      });
-    }
+  const waitingInHistory = status === 'waitForRetry' && !shared;
+  if (status === 'running' || status === 'pending' || waitingInHistory) {
+    const progress =
+      status === 'running' && task.progress >= 0
+        ? {
+            progress: task.progress / 100,
+            bytesTransferred: task.bytesTransferred,
+            totalBytes: task.totalBytes || 0,
+          }
+        : null;
+    clipboardSyncState.setHistoryDownloadProgress(profileId, progress);
     return;
   }
 
+  clipboardSyncState.setHistoryDownloadProgress(profileId, undefined);
+  const currentRemote = clipboardSyncState.getState().remoteContent;
+  if (
+    !currentRemote?.profileHash ||
+    profileId !== getProfileId(currentRemote.type, currentRemote.profileHash)
+  ) {
+    return;
+  }
   if (task.status !== 'completed' || !currentRemote.hasData || !currentRemote.fileName) {
     return;
   }
