@@ -19,7 +19,12 @@ const attachment = {
   profileHash: 'ABC',
 };
 
-function setup(config: Partial<S3ClientConfig>, markerStatus = 200, firstGetStatus = 200) {
+function setup(
+  config: Partial<S3ClientConfig>,
+  markerStatus = 200,
+  firstGetStatus = 200,
+  replies: (string | [number, string])[] = []
+) {
   const requests: InternalAxiosRequestConfig[] = [];
   const create = axios.create.bind(axios);
   jest.spyOn(axios, 'create').mockImplementationOnce((options) =>
@@ -31,7 +36,13 @@ function setup(config: Partial<S3ClientConfig>, markerStatus = 200, firstGetStat
         if (request.method === 'get' && requests.length === 1) {
           status = firstGetStatus;
         }
-        const data = JSON.stringify({ type: 'Text', text: 'hello', hasData: false });
+        const reply = replies.shift();
+        if (Array.isArray(reply)) {
+          status = reply[0];
+        }
+        const data =
+          (Array.isArray(reply) ? reply[1] : reply) ??
+          JSON.stringify({ type: 'Text', text: 'hello', hasData: false });
         const response = { config: request, status, data, headers: {}, statusText: '' };
         if (status >= 400) {
           throw new axios.AxiosError('HTTP error', undefined, request, undefined, response);
@@ -153,4 +164,111 @@ it('桌面列举前缀被拒绝时仍可测试只授权目录的账号', async (
     'team/clip',
     'team/clip/',
   ]);
+});
+
+const textProfile = { type: 'Text' as const, text: 'hello', hasData: false };
+const cleanup = { deletePreviousFilesOnPush: true };
+const emptyResult = '<DeleteResult/>';
+function listing(keys: string[], next = '') {
+  const contents = keys.map((key) => '<Contents><Key>' + key + '</Key></Contents>').join('');
+  return (
+    '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>demo</Name>' +
+    contents +
+    '<IsTruncated>' +
+    Boolean(next) +
+    '</IsTruncated><NextContinuationToken>' +
+    next +
+    '</NextContinuationToken></ListBucketResult>'
+  );
+}
+
+it('按页清空当前桶和前缀下的 file/，再上传同名附件，发布配置时不再清理', async () => {
+  const { client, requests } = setup(
+    { ...cleanup, forcePathStyle: true, objectPrefix: '\\中\\' },
+    404,
+    200,
+    [
+      listing(['中/file/', '中/file/sub/a&amp;b&lt;c'], 'a+/='),
+      emptyResult,
+      listing(['中/file/' + fileName]),
+      emptyResult,
+    ]
+  );
+  jest.mocked(nativeUploadFile).mockImplementationOnce(async () => {
+    expect(requests.map((r) => r.method)).toEqual(['get', 'post', 'get', 'post', 'head', 'put']);
+  });
+  await client.putContent(attachment);
+  expect(nativeUploadFile).toHaveBeenCalledTimes(1);
+  const base = 'https://storage.test:9000/s3%20path/demo/';
+  const query = 'list-type=2&max-keys=1000&prefix=%E4%B8%AD%2Ffile%2F';
+  expect(requests.map((r) => axios.getUri(r).slice(base.length))).toEqual([
+    '?' + query,
+    '?delete=',
+    '?continuation-token=a%2B%2F%3D&' + query,
+    '?delete=',
+    '%E4%B8%AD/file/',
+    '%E4%B8%AD/file/',
+    '%E4%B8%AD/SyncClipboard.json',
+  ]);
+  expect(requests.every((r) => axios.getUri(r).startsWith(base))).toBe(true);
+  expect(requests[1].headers['Content-MD5']).toBe('string-md5');
+  expect(requests[1].data).toContain('<Key>中/file/</Key>');
+  expect(requests[1].data).toContain('<Key>中/file/sub/a&amp;b&lt;c</Key>');
+  expect(requests[3].data).toContain('<Key>中/file/' + fileName + '</Key>');
+});
+
+it('旧账号默认关闭，开启后直接推送文本也清理，空目录不删除也不创建', async () => {
+  const { client, requests } = setup({}, 200, 200, ['', listing([])]);
+  await client.putClipboard(textProfile);
+  client.setDeletePreviousFilesOnPush(true);
+  await client.putClipboard(textProfile);
+  client.setDeletePreviousFilesOnPush(false);
+  await client.putContent({ ...textProfile, profileHash: 'ABC' });
+  expect(requests.map((r) => r.method)).toEqual(['put', 'get', 'put', 'put']);
+  expect(axios.getUri(requests[1])).toBe(
+    'https://demo.storage.test:9000/s3%20path/?list-type=2&max-keys=1000&prefix=file%2F'
+  );
+});
+
+it('批量删除提示缺少 Content-MD5 时按原始对象名逐个删除', async () => {
+  const { client, requests } = setup(cleanup, 200, 200, [
+    listing(['file/a #?%2F+']),
+    [
+      400,
+      '<Error><Message>Missing required header for this request: Content-MD5</Message></Error>',
+    ],
+  ]);
+  await client.putClipboard(textProfile);
+  expect(requests.map((r) => r.method)).toEqual(['get', 'post', 'delete', 'put']);
+  expect(axios.getUri(requests[2])).toMatch(/\/file\/a%20%23%3F%252F%2B$/);
+});
+
+it.each([
+  [listing(['file/old', 'file-other/old']), 1],
+  [listing(['file/old']).replace('demo', 'other'), 1],
+  [listing(['file/old']), 2],
+] as const)('拒绝越界列表或 HTTP 200 中的删除错误，停止推送 %#', async (page, count) => {
+  const { client, requests } = setup(cleanup, 200, 200, [
+    page,
+    '<DeleteResult><Error><Code>AccessDenied</Code></Error></DeleteResult>',
+  ]);
+  await expect(client.putContent(attachment)).rejects.toThrow();
+  expect(requests).toHaveLength(count);
+  expect(nativeUploadFile).not.toHaveBeenCalled();
+});
+
+it('仅对服务端标注 URL 编码的对象名解码一次', async () => {
+  const page = listing(['file%2Fa%252Fb%2B%26']).replace(
+    '<Name>',
+    '<EncodingType>url</EncodingType><Prefix>file%2F</Prefix><Name>'
+  );
+  const { client, requests } = setup(cleanup, 200, 200, [page, emptyResult]);
+  await client.putClipboard(textProfile);
+  expect(requests[1].data).toContain('<Key>file/a%2Fb+&amp;</Key>');
+});
+
+it('附件缺少本地路径时不清理远端', async () => {
+  const { client, requests } = setup(cleanup);
+  await expect(client.putContent({ ...attachment, fileUri: undefined })).rejects.toThrow();
+  expect(requests).toHaveLength(0);
 });

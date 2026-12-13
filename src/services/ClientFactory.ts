@@ -45,6 +45,7 @@ export function createClientFromConfig(config: ServerConfig): ISyncClipboardAPI 
       bucketName: config.bucketName,
       objectPrefix: config.objectPrefix,
       forcePathStyle: config.forcePathStyle,
+      deletePreviousFilesOnPush,
       accessKeyId: username,
       secretAccessKey: password,
     });
@@ -89,7 +90,7 @@ async function disposeClient(client: ISyncClipboardAPI): Promise<void> {
 function replaceActiveClient(server: ServerConfig | null): void {
   const serializedConfig = serializeClientConfig(server);
   if (serializedConfig === serializedActiveClientConfig) {
-    if (activeClient instanceof WebDAVClient) {
+    if (activeClient instanceof WebDAVClient || activeClient instanceof S3Client) {
       activeClient.setDeletePreviousFilesOnPush(server?.deletePreviousFilesOnPush === true);
     }
     return;

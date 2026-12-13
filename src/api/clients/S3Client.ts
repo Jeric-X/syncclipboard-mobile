@@ -5,6 +5,7 @@
  */
 
 import { contentToProfileDto } from '@/utils/clipboard/convert';
+import { DOMParser, onErrorStopParsing, type Element } from '@xmldom/xmldom';
 import axios, { AxiosInstance } from 'axios';
 import { sha256 } from 'js-sha256';
 import {
@@ -34,6 +35,7 @@ export interface S3ClientConfig {
   objectPrefix?: string;
   /** 是否使用路径风格寻址 */
   forcePathStyle?: boolean;
+  deletePreviousFilesOnPush?: boolean;
   /** Access Key ID */
   accessKeyId: string;
   /** Secret Access Key */
@@ -56,6 +58,36 @@ const UNSIGNED_PAYLOAD = 'UNSIGNED-PAYLOAD';
 const PROFILE_FILENAME = 'SyncClipboard.json';
 const FILE_FOLDER = 'file';
 
+function isMissingDeleteMd5(error: unknown): boolean {
+  if (!axios.isAxiosError(error)) {
+    return false;
+  }
+  const data = error.response?.data;
+  return (
+    typeof data === 'string' &&
+    /<Message>\s*Missing required header for this request: Content-MD5\s*<\/Message>/.test(data)
+  );
+}
+
+function childText(parent: Element, name: string): string | undefined {
+  return (
+    Array.from(parent.children).find((child) => child.localName === name)?.textContent ?? undefined
+  );
+}
+
+/** S3 批量删除使用 XML 文本，不能把对象名直接拼入请求体。 */
+function deleteBody(keys: string[]): string {
+  const objects = keys.map((key) => {
+    const escaped = key
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/\r/g, '&#13;');
+    return `<Object><Key>${escaped}</Key></Object>`;
+  });
+  return `<Delete xmlns="http://s3.amazonaws.com/doc/2006-03-01/">${objects.join('')}<Quiet>true</Quiet></Delete>`;
+}
+
 /**
  * S3 兼容对象存储客户端
  * 使用 AWS Signature V4 认证
@@ -65,6 +97,8 @@ export class S3Client implements ISyncClipboardAPI {
   private endpoint: ResolvedEndpoint;
   private region: string;
   private objectPrefix: string;
+  private bucketName: string;
+  private deletePreviousFilesOnPush: boolean;
   private accessKeyId: string;
   private secretAccessKey: string;
 
@@ -73,6 +107,8 @@ export class S3Client implements ISyncClipboardAPI {
 
     this.region = (config.region || 'us-east-1').trim();
     this.objectPrefix = (config.objectPrefix || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    this.bucketName = config.bucketName.trim();
+    this.deletePreviousFilesOnPush = config.deletePreviousFilesOnPush === true;
     this.accessKeyId = config.accessKeyId.trim();
     this.secretAccessKey = config.secretAccessKey;
 
@@ -86,6 +122,10 @@ export class S3Client implements ISyncClipboardAPI {
         'User-Agent': `${APP_NAME}/${APP_VERSION}`,
       },
     });
+  }
+
+  setDeletePreviousFilesOnPush(enabled: boolean): void {
+    this.deletePreviousFilesOnPush = enabled;
   }
 
   // ─── ISyncClipboardAPI 实现 ────────────────────────────────────
@@ -125,6 +165,10 @@ export class S3Client implements ISyncClipboardAPI {
 
     try {
       const contentMD5 = nativeCalculateStringMD5Base64(body);
+      // 附件已在 putFile 上传前清理过，不能再删除刚上传的对象。
+      if (!profile.hasData) {
+        await this.cleanupPreviousFiles(signal);
+      }
       const extraHeaders: Record<string, string> = {
         'Content-Type': 'application/json; charset=utf-8',
         'Content-MD5': contentMD5,
@@ -179,6 +223,8 @@ export class S3Client implements ISyncClipboardAPI {
 
     try {
       const contentMD5 = await nativeCalculateFileMD5Base64(fileUri, signal);
+      await this.cleanupPreviousFiles(signal);
+      await this.ensureFileFolderExists(signal);
       const extraHeaders: Record<string, string> = {
         'Content-Type': 'application/octet-stream',
         'Content-MD5': contentMD5,
@@ -206,10 +252,10 @@ export class S3Client implements ISyncClipboardAPI {
 
       const profile = await contentToProfileDto(content, { signal: options?.signal });
 
-      // 确保 file/ 目录标记存在
-      await this.ensureFileFolderExists(options?.signal);
-
-      if (profile.hasData && profile.dataName && content.fileUri) {
+      if (content.hasData || profile.hasData) {
+        if (!profile.hasData || !profile.dataName || !content.fileUri) {
+          throw new ValidationError('Attachment name and file URI are required');
+        }
         console.log(`[S3Client] Uploading data file: ${profile.dataName}`);
         await this.putFile(profile.dataName, content.fileUri, options?.signal, options?.onProgress);
       }
@@ -299,14 +345,96 @@ export class S3Client implements ISyncClipboardAPI {
     }
   }
 
-  private listPrefix(prefix: string, signal?: AbortSignal) {
+  private listPrefix(prefix: string, signal?: AbortSignal, maxKeys = 1, token?: string) {
     const query = this.buildCanonicalQueryString({
       'list-type': '2',
-      'max-keys': '1',
+      'max-keys': String(maxKeys),
       prefix,
+      ...(token && { 'continuation-token': token }),
     });
     const { url, headers } = this.signRequest('GET', '', {}, query);
-    return this.client.get(url, { headers, signal });
+    return this.client.get<string>(url, { headers, signal });
+  }
+
+  /** 按桌面端的顺序，逐页清空当前桶内专用的 file/ 前缀，包括子目录。 */
+  private async cleanupPreviousFiles(signal?: AbortSignal): Promise<void> {
+    if (!this.deletePreviousFilesOnPush) {
+      return;
+    }
+    const prefix = this.buildObjectKey(`${FILE_FOLDER}/`);
+    const tokens = new Set<string>();
+    let token: string | undefined;
+    do {
+      const { data } = await this.listPrefix(prefix, signal, 1000, token);
+      const parser = new DOMParser({ onError: onErrorStopParsing });
+      const root = parser.parseFromString(data, 'application/xml').documentElement;
+      if (root?.localName !== 'ListBucketResult') {
+        throw new ValidationError('Expected an S3 object listing');
+      }
+      const bucket = childText(root, 'Name');
+      const listedPrefix = childText(root, 'Prefix');
+      const decode = childText(root, 'EncodingType') === 'url' ? decodeURIComponent : String;
+      const wrongBucket = bucket !== undefined && bucket !== this.bucketName;
+      const wrongPrefix = listedPrefix !== undefined && decode(listedPrefix) !== prefix;
+      if (wrongBucket || wrongPrefix) {
+        throw new ValidationError('Unexpected S3 bucket or prefix');
+      }
+
+      const keys = Array.from(root.children)
+        .filter((entry) => entry.localName === 'Contents')
+        .map((entry) => decode(childText(entry, 'Key') ?? ''));
+      if (keys.some((key) => !key.startsWith(prefix))) {
+        throw new ValidationError('Unexpected object outside the S3 file prefix');
+      }
+      token = undefined;
+      if (childText(root, 'IsTruncated') === 'true') {
+        token = childText(root, 'NextContinuationToken');
+        if (!token || tokens.has(token)) {
+          throw new ValidationError('Invalid S3 continuation token');
+        }
+        tokens.add(token);
+      }
+      if (keys.length) {
+        await this.deleteObjects(keys, signal);
+      }
+    } while (token);
+  }
+
+  private async deleteObjects(keys: string[], signal?: AbortSignal): Promise<void> {
+    const body = deleteBody(keys);
+    const { url, headers } = this.signRequest(
+      'POST',
+      '',
+      {
+        'Content-Type': 'application/xml',
+        'Content-MD5': nativeCalculateStringMD5Base64(body),
+      },
+      'delete='
+    );
+    try {
+      const { data } = await this.client.post<string>(url, body, { headers, signal });
+      const parser = new DOMParser({ onError: onErrorStopParsing });
+      const result = parser.parseFromString(data, 'application/xml').documentElement;
+      // DeleteObjects 即使返回 HTTP 200，也可能只删除了部分对象。
+      if (
+        result?.localName !== 'DeleteResult' ||
+        result.getElementsByTagNameNS('*', 'Error').length
+      ) {
+        throw new ServerError(this.extractS3ErrorMessage(data), 200);
+      }
+    } catch (error) {
+      if (!isMissingDeleteMd5(error)) {
+        throw error;
+      }
+      // 与桌面端一致，仅在服务端报缺少 Content-MD5 时退回逐个删除。
+      for (const key of keys) {
+        if (key.split('/').some((part) => part === '.' || part === '..')) {
+          throw new ValidationError('Unsafe S3 object path for individual deletion');
+        }
+        const request = this.signRequest('DELETE', key);
+        await this.client.delete(request.url, { headers: request.headers, signal });
+      }
+    }
   }
 
   /** 与桌面端一样，仅在标记不存在时创建。目录初始化失败不阻止附件上传。 */

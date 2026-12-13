@@ -104,6 +104,8 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
   );
   const [forcePathStyle, setForcePathStyle] = useState(initialConfig?.forcePathStyle ?? false);
 
+  const supportsCleanup = type === 'webdav' || type === 's3';
+
   const fields = [
     type,
     serverName,
@@ -114,7 +116,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
     bucketName,
     objectPrefix,
     forcePathStyle,
-    type === 'webdav' && deletePreviousFilesOnPush,
+    supportsCleanup && deletePreviousFilesOnPush,
   ];
   const initialFields = useRef(fields);
   const hasChanges = fields.some((value, index) => value !== initialFields.current[index]);
@@ -176,7 +178,6 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
     }
   }, [covered, focused, navigation]);
 
-  const cleanupEnabled = type === 'webdav' && deletePreviousFilesOnPush;
   const validateWebDAVPath = () => {
     if (type === 'webdav' && hasUnsupportedWebDAVPath(url)) {
       Alert.alert(t('server.errorTitle'), t('server.webdavPathInvalid'));
@@ -296,31 +297,11 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
     }
   };
 
-  const handleSave = async (confirmed = false) => {
+  const handleSave = async () => {
     if (saving.current) {
       return;
     }
     if (!validateForm() || !validateWebDAVPath()) {
-      return;
-    }
-
-    const alreadyEnabled =
-      initialConfig?.type === 'webdav' &&
-      initialConfig.deletePreviousFilesOnPush === true &&
-      initialConfig.url === url.trim() &&
-      (initialConfig.username ?? '') === username.trim() &&
-      (initialConfig.password ?? '') === password.trim();
-    if (cleanupEnabled && !confirmed && !alreadyEnabled) {
-      const target = new URL(url.trim());
-      const directory = target.origin + target.pathname.replace(/\/+$/, '') + '/file/';
-      Alert.alert(
-        t('server.deletePreviousFilesOnPush'),
-        directory + '\n\n' + t('server.deletePreviousFilesOnPushHint'),
-        [
-          { text: t('common.cancel'), style: 'cancel' },
-          { text: t('common.save'), style: 'destructive', onPress: () => void handleSave(true) },
-        ]
-      );
       return;
     }
 
@@ -330,7 +311,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
       url: url.trim(),
       username: username.trim(),
       password: password.trim(),
-      ...(type === 'webdav' && { deletePreviousFilesOnPush }),
+      ...(supportsCleanup && { deletePreviousFilesOnPush }),
       ...(type === 's3' && {
         region: region.trim() || 'us-east-1',
         bucketName: bucketName.trim(),
@@ -804,25 +785,18 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
                 </View>
               </>
             )}
-            {type === 'webdav' && (
-              <>
-                <View style={styles.switchGroup}>
-                  <Text
-                    style={[styles.inputLabel, styles.switchLabel, { color: theme.colors.text }]}
-                  >
-                    {t('server.deletePreviousFilesOnPush')}
-                  </Text>
-                  <ThemedSwitch
-                    accessibilityLabel={t('server.deletePreviousFilesOnPush')}
-                    disabled={isSaving}
-                    value={deletePreviousFilesOnPush}
-                    onValueChange={setDeletePreviousFilesOnPush}
-                  />
-                </View>
-                <Text style={[styles.hintText, { color: theme.colors.textTertiary }]}>
-                  {t('server.deletePreviousFilesOnPushHint')}
+            {supportsCleanup && (
+              <View style={styles.switchGroup}>
+                <Text style={[styles.inputLabel, styles.switchLabel, { color: theme.colors.text }]}>
+                  {t('server.deletePreviousFilesOnPush')}
                 </Text>
-              </>
+                <ThemedSwitch
+                  accessibilityLabel={t('server.deletePreviousFilesOnPush')}
+                  disabled={isSaving}
+                  value={deletePreviousFilesOnPush}
+                  onValueChange={setDeletePreviousFilesOnPush}
+                />
+              </View>
             )}
           </View>
         </View>
