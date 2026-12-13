@@ -80,6 +80,7 @@ interface ClipboardImageFile {
 
 export interface NativeUtilModuleType {
   presentFilePreview(fileUri: string): Promise<boolean>;
+  setNativeLogLevel(severity: number): void;
   flushNativeLogs(): void;
   shareLogArchive(fileUri: string): Promise<void>;
   getLegacyHistoryDatabasePath(): string | null;
@@ -138,6 +139,11 @@ function getNativeUtilModule(): NativeUtilModuleType {
 }
 
 export const isNativeModuleAvailable = NativeUtilModule !== null;
+
+/** 同步 JS 的最低日志等级，供原生模块在下次 JS 启动前使用。 */
+export function setNativeLogLevel(severity: number): void {
+  NativeUtilModule?.setNativeLogLevel(severity);
+}
 
 /** 导出或清除前等待此前入队的原生日志写入完成。 */
 export function flushNativeLogs(): void {

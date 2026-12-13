@@ -34,6 +34,7 @@ class NativeUtilModule : Module() {
     override fun definition() = ModuleDefinition {
         Name("NativeUtilModule")
 
+        Function("setNativeLogLevel") { severity: Int -> NativeLogger.setLogLevel(severity) }
         Function("flushNativeLogs") { NativeLogger.flush() }
 
         View(PreviewStatusBarView::class) {

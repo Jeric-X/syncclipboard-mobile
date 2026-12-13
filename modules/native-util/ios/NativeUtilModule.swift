@@ -150,6 +150,7 @@ public final class NativeUtilModule: Module {
         try NativeFile.copy(file, to: destination, progress: report)
       }
     }
+    Function("setNativeLogLevel") { (severity: Int) in NativeLogger.setLogLevel(severity) }
     // 用户导出或清除日志时，先等待已经排队的写入。
     Function("flushNativeLogs") { NativeLogger.queue.sync {} }
     AsyncFunction("shareLogArchive") { (file: URL, promise: Promise) in
@@ -373,6 +374,13 @@ public final class NativeUtilModule: Module {
 
 /// 所有原生模块共用的文件日志。调用方只传可随诊断包分享的内容。
 @objc public final class NativeLogger: NSObject {
+  // NativeLogLevel 与 JS 的 LOG_LEVELS 顺序一致。首次同步前只记录错误。
+  private static let levelKey = "NativeLogger.minimumLevel"
+
+  fileprivate static func setLogLevel(_ severity: Int) {
+    UserDefaults.standard.set(severity, forKey: levelKey)
+  }
+
   fileprivate static let queue = DispatchQueue(label: "SyncClipboard.NativeLogger")
   private static let diagnostics = Logger(subsystem: "com.jericx.syncclipboardmobile", category: "NativeLogger")
   private static let formatter: DateFormatter = {
@@ -410,6 +418,8 @@ public final class NativeUtilModule: Module {
   }
 
   @objc public static func log(_ level: NativeLogLevel, tag: String, message: String) {
+    let minimum = UserDefaults.standard.object(forKey: levelKey) as? Int ?? NativeLogLevel.error.rawValue
+    guard level.rawValue >= minimum else { return }
     let date = Date()
     queue.async {
       do {
