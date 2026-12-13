@@ -630,11 +630,6 @@ it('仅当前历史图片分类播放动图，离开页面、被遮挡或打开�
   const image = { type: 'Image', profileHash: 'animated' };
   mockHistory.items = [image];
   mockSettings.config.needsHistoryReorganize = false;
-  const page = (covered = false) => (
-    <NavigationCoveredContext.Provider value={covered}>
-      <HistoryScreen />
-    </NavigationCoveredContext.Provider>
-  );
   let screen: ReturnType<typeof TestRenderer.create>;
   const grid = (active = true) => {
     const pager = screen.root.findByType('CategoryPager').props;
