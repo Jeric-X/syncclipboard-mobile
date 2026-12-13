@@ -1,0 +1,19 @@
+diff --git a/node_modules/expo-document-picker/ios/DocumentPickerModule.swift b/node_modules/expo-document-picker/ios/DocumentPickerModule.swift
+--- a/node_modules/expo-document-picker/ios/DocumentPickerModule.swift
++++ b/node_modules/expo-document-picker/ios/DocumentPickerModule.swift
+@@ -43,6 +43,14 @@
+         documentPickerVC.popoverPresentationController?.sourceView = currentVc.view
+         documentPickerVC.modalPresentationStyle = .pageSheet
+       }
+-      currentVc.present(documentPickerVC, animated: true)
++      Task { @MainActor in
++        do {
++          try await ModalPresentation.present(documentPickerVC, from: currentVc)
++        } catch {
++          guard self.pickingContext?.delegate === pickerDelegate else { return }
++          self.pickingContext = nil
++          promise.reject(error)
++        }
++      }
+     }.runOnQueue(.main)
+   }

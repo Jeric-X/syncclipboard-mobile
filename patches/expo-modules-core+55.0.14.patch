@@ -1,0 +1,196 @@
+diff --git a/node_modules/expo-modules-core/ios/Utilities/Utilities.swift b/node_modules/expo-modules-core/ios/Utilities/Utilities.swift
+--- a/node_modules/expo-modules-core/ios/Utilities/Utilities.swift
++++ b/node_modules/expo-modules-core/ios/Utilities/Utilities.swift
+@@ -102,6 +102,192 @@
+   return try DispatchQueue.main.sync(execute: closure)
+ }
+
++#if os(iOS)
++/// Reserve each presenter until UIKit attaches the requested controller.
++@MainActor
++public enum ModalPresentation {
++  /// One session per mutually exclusive flow. A second tap can recover a detached
++  /// controller even when UIKit still retains it and never called its delegate.
++  @MainActor
++  public final class Session {
++    private var monitor: Task<Void, Never>?
++    private var replacement: Task<Bool, Error>?
++    private var retainedObject: AnyObject?
++    private var starting = false
++    private weak var active: UIViewController?
++    private var onRelease: (() -> Void)?
++
++    nonisolated public init() {}
++
++    /// Enqueue synchronously on the main actor to preserve the caller's order.
++    /// Only the most recent request may replace this session's own controller.
++    /// A nil result from the factory means the latest request is unsupported.
++    public func replace(
++      _ makeController: @escaping @MainActor () throws -> (controller: UIViewController, dependency: AnyObject?)?
++    ) -> Task<Bool, Error> {
++      let previous = replacement
++      previous?.cancel()
++      let request = Task { @MainActor in
++        // The previous request must give up its presenter before we reserve it.
++        _ = await previous?.result
++        try Task.checkCancellation()
++        let host = active?.presentingViewController
++        if let current = active {
++          try await dismissForReplacement(current)
++        }
++        try Task.checkCancellation()
++        guard let (controller, dependency) = try makeController() else { return false }
++        guard let presenter = host ?? Utilities().currentViewController() else {
++          throw Exception(name: "PresentationUnavailable", description: "No presenter is available.")
++        }
++        guard try await present(controller, from: presenter, onRelease: {}, prepare: {}) else {
++          throw Exception(name: "PresentationBusy", description: "Another presentation is starting.")
++        }
++        // Some system controllers only keep a weak reference to their data source.
++        retainedObject = dependency
++        return true
++      }
++      replacement = request
++      return request
++    }
++
++    private func dismissForReplacement(_ controller: UIViewController) async throws {
++      let deadline = ProcessInfo.processInfo.systemUptime + 5
++      // An interactive dismissal can complete or be cancelled.
++      while controller.isBeingPresented || controller.isBeingDismissed || controller.transitionCoordinator != nil {
++        try await ModalPresentation.waitForUpdate(until: deadline)
++      }
++      if isDetached(controller) { return }
++      guard let host = controller.presentingViewController,
++            host.presentedViewController === controller,
++            controller.presentedViewController == nil,
++            controller === Utilities().currentViewController() else {
++        throw Exception(name: "PresentationUnavailable", description: "The current window cannot be replaced.")
++      }
++      try Task.checkCancellation()
++      controller.dismiss(animated: true)
++      // Check actual detachment. A missing completion must not block later requests.
++      while !isDetached(controller) {
++        try await ModalPresentation.waitForUpdate(until: deadline)
++      }
++    }
++
++    /// Returns false for a duplicate, without changing the active request.
++    public func present(
++      _ controller: UIViewController,
++      from presenter: UIViewController,
++      onRelease: @escaping () -> Void,
++      prepare: () -> Void
++    ) async throws -> Bool {
++      guard !starting else { return false }
++      starting = true
++      defer { starting = false }
++
++      if let previous = active {
++        let deadline = ProcessInfo.processInfo.systemUptime + 5
++        while previous.isBeingDismissed {
++          try await ModalPresentation.waitForUpdate(until: deadline)
++        }
++        guard isDetached(previous) else { return false }
++      }
++      end()
++      prepare()
++      try await ModalPresentation.present(controller, from: presenter)
++      active = controller
++      self.onRelease = onRelease
++      // Some clients disable all actions until the result arrives. Recover even
++      // without another tap if UIKit keeps a detached picker alive.
++      // Observe externally: UIKit owns the picker's view hierarchy. A weak
++      // reference covers deallocation as well as dismissal without a callback.
++      monitor = Task { @MainActor [weak self, weak controller] in
++        while !Task.isCancelled {
++          do {
++            try await Task.sleep(nanoseconds: 500_000_000)
++          } catch {
++            return
++          }
++          guard let self, self.active === controller else { return }
++          if let controller, !self.isDetached(controller) { continue }
++          self.end()
++          return
++        }
++      }
++      return true
++    }
++
++    private func isDetached(_ controller: UIViewController) -> Bool {
++      controller.presentingViewController == nil && controller.viewIfLoaded?.window == nil &&
++        !controller.isBeingPresented && !controller.isBeingDismissed && controller.transitionCoordinator == nil
++    }
++
++    private func end() {
++      monitor?.cancel()
++      monitor = nil
++      let release = onRelease
++      onRelease = nil
++      active = nil
++      retainedObject = nil
++      release?()
++    }
++  }
++
++  private static var pending = Set<ObjectIdentifier>()
++
++  public static func present(_ controller: UIViewController, from presenter: UIViewController) async throws {
++    let id = ObjectIdentifier(presenter)
++    guard pending.insert(id).inserted else {
++      throw Exception(name: "PresentationBusy", description: "Another presentation is starting.")
++    }
++    defer { pending.remove(id) }
++
++    // currentViewController skips dismissing children before UIKit detaches them.
++    // A cancelled swipe leaves the child attached. Never dismiss it on the user's behalf.
++    let deadline = ProcessInfo.processInfo.systemUptime + 5
++    while let child = presenter.presentedViewController, child.isBeingDismissed {
++      try await waitForUpdate(until: deadline)
++    }
++    try Task.checkCancellation()
++    guard presenter === Utilities().currentViewController(),
++          presenter.viewIfLoaded?.window != nil,
++          presenter.presentedViewController == nil,
++          !presenter.isBeingDismissed, !presenter.isBeingPresented else {
++      throw Exception(name: "PresentationUnavailable", description: "The presenting view is no longer available.")
++    }
++
++    // Document pickers may attach asynchronously. Keep the presenter reserved until
++    // attachment and reject if UIKit silently refused the presentation.
++    var appeared = false
++    var abandoned = false
++    presenter.present(controller, animated: true) { [weak controller] in
++      appeared = true
++      // UIKit may finish preparing a picker after cancellation or timeout.
++      if abandoned, let controller, controller.presentingViewController != nil {
++        controller.dismiss(animated: false)
++      }
++    }
++    let startDeadline = ProcessInfo.processInfo.systemUptime + 10
++    do {
++      while !appeared && controller.presentingViewController == nil {
++        try await waitForUpdate(until: startDeadline)
++      }
++    } catch {
++      abandoned = true
++      if appeared || controller.presentingViewController != nil {
++        controller.dismiss(animated: false)
++      }
++      throw error
++    }
++  }
++
++  private static func waitForUpdate(until deadline: TimeInterval) async throws {
++    guard ProcessInfo.processInfo.systemUptime < deadline else {
++      throw Exception(name: "PresentationTimeout", description: "The system window could not be presented.")
++    }
++    try await Task.sleep(nanoseconds: 16_000_000)
++  }
++}
++#endif
++
+ /**
+  A collection of utility functions for various Expo Modules common tasks.
+  */
