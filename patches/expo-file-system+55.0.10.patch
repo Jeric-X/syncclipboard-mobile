@@ -1,11 +1,28 @@
 diff --git a/node_modules/expo-file-system/ios/FilePickingHandler.swift b/node_modules/expo-file-system/ios/FilePickingHandler.swift
 --- a/node_modules/expo-file-system/ios/FilePickingHandler.swift
 +++ b/node_modules/expo-file-system/ios/FilePickingHandler.swift
-@@ -60,7 +60,15 @@
+@@ -45,7 +45,6 @@
+     )
+
+     picker.delegate = pickerDelegate
+-    picker.presentationController?.delegate = pickerDelegate
+     picker.allowsMultipleSelection = false
+
+     if UIDevice.current.userInterfaceIdiom == .pad {
+@@ -60,7 +59,24 @@
        picker.modalPresentationStyle = .pageSheet
      }
 
 -    currentVc.present(picker, animated: true)
++    picker.presentationController?.delegate = pickerDelegate
++    // UIKit can release the picker without either delegate receiving a dismissal.
++    // Only finish this request, even if a previous picker outlives its replacement.
++    let lifetime = PickerLifetime { [weak self, weak pickerDelegate] in
++      guard let self, let pickerDelegate, self.filePickingContext?.delegate === pickerDelegate else { return }
++      self.didCancelPicking()
++    }
++    objc_setAssociatedObject(picker, &PickerLifetime.key, lifetime, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
++
 +    Task { @MainActor in
 +      do {
 +        try await ModalPresentation.present(picker, from: currentVc)
@@ -18,3 +35,21 @@ diff --git a/node_modules/expo-file-system/ios/FilePickingHandler.swift b/node_m
    }
 
    func didPickFileAt(url: URL) {
+@@ -92,4 +108,17 @@
+     handler(context)
+   }
+ }
++
++private final class PickerLifetime {
++  static var key: UInt8 = 0
++  private let onRelease: @MainActor () -> Void
++
++  init(onRelease: @escaping @MainActor () -> Void) {
++    self.onRelease = onRelease
++  }
++
++  deinit {
++    Task { @MainActor [onRelease] in onRelease() }
++  }
++}
+ #endif
