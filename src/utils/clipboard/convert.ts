@@ -89,7 +89,6 @@ export function profileDtoToContent(profile: ProfileDto): ClipboardContent {
   };
 
   if (hasData) {
-    baseContent.transferDataHash = profile.transferDataHash;
     switch (type) {
       case 'Text':
         return { ...baseContent, fileName: dataName, fileSize: size || text?.length || 0 };

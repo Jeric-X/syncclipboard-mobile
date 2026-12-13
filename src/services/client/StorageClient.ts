@@ -1,13 +1,19 @@
 import type { ClipboardContent } from '@/types/clipboard';
 import { getAPIClient } from '../ClientFactory';
 import { WebDAVClient } from '@/api/clients/WebDAVClient';
-import { downloadVerifiedWebDAV } from './webDAVDownload';
+import { randomUUID } from 'expo-crypto';
+import { throwIfAborted } from '@/utils/async';
 import type { ProgressInfo } from 'native-util';
 import type { ProgressCallback } from '../history/HistoryTransferQueue';
 import { clipboardContentToItem } from '@/utils/clipboard/convert';
 import { historyService } from '../history/HistoryService';
 import { prepareTempFilePath } from '@/utils/fileStorage';
-import { calculateFileHash, calculateFileProfileHash } from '@/utils/hash';
+import {
+  calculateFileHash,
+  calculateFileProfileHash,
+  calculateFileHashes,
+  compareHash,
+} from '@/utils/hash';
 import { ISyncClipboardAPI, type DownloadProgressCallback } from '@/api/clients/APIClient';
 import { HistorySyncStatus } from '@/types/clipboard';
 import { getExistingFile } from '@/utils/fileActions';
@@ -37,22 +43,48 @@ async function downloadAndAddToHistory(
   }
 
   // 缓存未命中，流式下载到临时目录，避免加载进内存
-  if (apiClient instanceof WebDAVClient) {
-    const verified = await downloadVerifiedWebDAV(apiClient, content, fileName, signal, onProgress);
-    const stored = await saveDownloadedContent(verified);
-    // 补算哈希后可能复用已有历史附件，只清理本次未被移动的独立副本。
-    if (stored.fileUri !== verified.fileUri) {
+  if (!(apiClient instanceof WebDAVClient)) {
+    const destUri = prepareTempFilePath(fileName);
+    const fileUri = await apiClient.downloadFile(fileName, destUri, signal, onProgress);
+    return addDownloadedFileToHistory(content, fileUri, signal);
+  }
+
+  // 独立暂存，校验失败或历史复用已有附件时只清理本次副本。
+  const fileUri = prepareTempFilePath(randomUUID());
+  let keepTemporaryFile = false;
+  try {
+    await apiClient.downloadFile(fileName, fileUri, signal, onProgress);
+    const expected = content.transferDataHash;
+    let profileHash = content.profileHash;
+    let fileHash: string | undefined;
+    // 历史标识与传输校验独立。旧记录缺少标识时，长文本用全文，其他类型沿用原有文件键。
+    if (!profileHash && content.type !== 'Text') {
+      ({ fileHash, profileHash } = await calculateFileHashes(fileUri, fileName, signal));
+    } else if (expected != null || content.type === 'Image' || !profileHash) {
+      fileHash = await calculateFileHash(fileUri, signal);
+      profileHash ||= fileHash;
+    }
+    throwIfAborted(signal);
+    if (expected != null && !compareHash(expected, fileHash ?? '')) {
+      throw new Error('WebDAV attachment hash mismatch');
+    }
+    const stored = await saveDownloadedContent({
+      ...content,
+      fileUri,
+      profileHash,
+      localClipboardHash: content.type === 'Image' ? fileHash : content.localClipboardHash,
+    });
+    keepTemporaryFile = stored.fileUri === fileUri;
+    return stored;
+  } finally {
+    if (!keepTemporaryFile) {
       try {
-        getExistingFile(verified.fileUri)?.delete();
+        getExistingFile(fileUri)?.delete();
       } catch (error) {
         console.warn('[StorageClient] Failed to remove unused WebDAV download:', error);
       }
     }
-    return stored;
   }
-  const destUri = prepareTempFilePath(fileName);
-  const fileUri = await apiClient.downloadFile(fileName, destUri, signal, onProgress);
-  return addDownloadedFileToHistory(content, fileUri, signal);
 }
 
 async function addDownloadedFileToHistory(

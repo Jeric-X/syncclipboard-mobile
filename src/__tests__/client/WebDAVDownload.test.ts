@@ -1,14 +1,18 @@
 import { createHash } from 'node:crypto';
-import { Directory, File } from 'expo-file-system';
+import { File } from 'expo-file-system';
 import { nativeCalculateFileHash, nativeCalculateTextHash, nativeUnzipFile } from 'native-util';
 import { WebDAVClient } from '@/api/clients/WebDAVClient';
 import { getAPIClient } from '@/services/ClientFactory';
 import { downloadForStorage } from '@/services/client/StorageClient';
 import { historyService } from '@/services/history/HistoryService';
+import { remoteClipboardMonitor } from '@/services/sync/RemoteClipboardMonitor';
+import { clipboardSyncState } from '@/services/sync/SyncState';
+import { isSameDownload } from '@/services/sync/clipboardTransfer';
 import type { ProfileDto } from '@/types/api';
-import { profileDtoToContent } from '@/utils/clipboard/convert';
 
 jest.mock('@/services/ClientFactory', () => ({ getAPIClient: jest.fn() }));
+jest.mock('@/services/ConfigService', () => ({ configService: {} }));
+jest.mock('native-timer', () => ({}));
 jest.mock('@/services/history/HistoryService', () => ({
   historyService: { getItem: jest.fn(), addItem: jest.fn() },
 }));
@@ -25,15 +29,14 @@ function digest(text: string) {
 
 const name = '报告 甲.pdf';
 const bytes = digest('ABC');
-const profile = digest(name + '|' + bytes);
+const profile = digest('unrelated content');
 const client = new WebDAVClient({ baseURL: 'https://example.test/dav' });
+const getClipboard = jest.spyOn(client, 'getClipboard');
 const download = jest.spyOn(client, 'downloadFile');
 const removeFile = jest.fn();
-const removeDirectory = jest.fn();
-const entries = jest.fn();
 
-function receive(overrides: Partial<ProfileDto>, signal?: AbortSignal) {
-  const content = profileDtoToContent({
+async function fetchContent(overrides: Partial<ProfileDto>) {
+  getClipboard.mockResolvedValueOnce({
     type: 'File',
     dataName: name,
     hasData: true,
@@ -42,11 +45,17 @@ function receive(overrides: Partial<ProfileDto>, signal?: AbortSignal) {
     hash: profile,
     ...overrides,
   });
-  return downloadForStorage(content, undefined, signal);
+  return remoteClipboardMonitor.fetchLatest();
+}
+
+async function receive(overrides: Partial<ProfileDto>, signal?: AbortSignal) {
+  return downloadForStorage(await fetchContent(overrides), undefined, signal);
 }
 
 beforeEach(() => {
   jest.clearAllMocks();
+  remoteClipboardMonitor.setLastContentHash(null);
+  clipboardSyncState.setRemoteContent(null);
   jest.mocked(getAPIClient).mockResolvedValue(client);
   jest.mocked(historyService.getItem).mockResolvedValue(null);
   download.mockImplementation(async (_name, destination) => destination);
@@ -65,99 +74,57 @@ beforeEach(() => {
         },
       }) as unknown as File
   );
-  jest.mocked(Directory).mockImplementation(
-    () =>
-      ({
-        uri: 'file:///temporary',
-        exists: true,
-        create: jest.fn(),
-        list: entries,
-        delete: removeDirectory,
-      }) as unknown as Directory
-  );
 });
 
-it('同名等长文件被替换时拒绝写入旧历史，旧版未提供传输哈希也能重试', async () => {
+it.each(['File', 'Image', 'Text', 'Group'] as const)(
+  '%s 只校验传输字节，保留原有内容标识',
+  async (type) => {
+    const result = await receive({ type, transferDataHash: bytes.toLowerCase() });
+    expect(result.profileHash).toBe(profile);
+    if (type === 'Image') {
+      expect(result.localClipboardHash).toBe(bytes);
+    }
+    expect(nativeCalculateFileHash).toHaveBeenCalledTimes(1);
+    expect(nativeCalculateTextHash).not.toHaveBeenCalled();
+    expect(nativeUnzipFile).not.toHaveBeenCalled();
+    expect(historyService.addItem).toHaveBeenCalledTimes(1);
+  }
+);
+
+it.each(['File', 'Text', 'Group'] as const)('%s 未声明传输哈希时不读取附件做校验', async (type) => {
+  await expect(receive({ type })).resolves.toMatchObject({ profileHash: profile });
+  expect(nativeCalculateFileHash).not.toHaveBeenCalled();
+  expect(nativeUnzipFile).not.toHaveBeenCalled();
+});
+
+it('同名等长文件被替换时拒绝写入旧历史，清理副本后能重试', async () => {
   jest.mocked(nativeCalculateFileHash).mockResolvedValueOnce(digest('XYZ'));
-  await expect(receive({})).rejects.toThrow(/hash/i);
-  expect(removeFile).toHaveBeenCalledTimes(1);
+  await expect(receive({ transferDataHash: bytes })).rejects.toThrow(/hash/i);
+  expect(removeFile).toHaveBeenCalledWith(download.mock.calls[0][1]);
   expect(historyService.addItem).not.toHaveBeenCalled();
-  await expect(receive({})).resolves.toMatchObject({ profileHash: profile, fileName: name });
-  expect(download).toHaveBeenCalledTimes(2);
-  expect(download.mock.calls[0][0]).toBe(name);
+  await expect(receive({ transferDataHash: bytes })).resolves.toMatchObject({
+    profileHash: profile,
+    fileName: name,
+  });
   expect(download.mock.calls[0][1]).not.toBe(download.mock.calls[1][1]);
   expect(historyService.addItem).toHaveBeenCalledTimes(1);
 });
 
-it.each(['bad', '', digest('XYZ')])(
-  '协议哈希正确也拒绝错误的传输哈希 %s',
-  async (transferDataHash) => {
-    await expect(receive({ transferDataHash })).rejects.toThrow(/hash/i);
-    expect(historyService.addItem).not.toHaveBeenCalled();
-  }
-);
-
-it('字节校验通过仍需校验原名', async () => {
-  await expect(receive({ dataName: '乙.pdf', transferDataHash: bytes })).rejects.toThrow(/hash/i);
+it.each(['bad', '', digest('XYZ')])('错误的传输哈希 %s 不得入库', async (transferDataHash) => {
+  await expect(receive({ type: 'Group', transferDataHash })).rejects.toThrow(/hash/i);
   expect(historyService.addItem).not.toHaveBeenCalled();
 });
 
-it('图片只读一次，接受小写摘要并保留两种身份', async () => {
-  const hash = digest('甲.png|' + bytes);
-  await expect(
-    receive({
-      type: 'Image',
-      dataName: '甲.png',
-      hash: hash.toLowerCase(),
-      transferDataHash: bytes.toLowerCase(),
-    })
-  ).resolves.toMatchObject({ profileHash: hash, localClipboardHash: bytes });
-  expect(nativeCalculateFileHash).toHaveBeenCalledTimes(1);
-});
-
-it('长文本按全文字节校验和补算，忽略预览和文件名', async () => {
-  const text = { type: 'Text', dataName: 'Text_1.txt', text: '预览' } as const;
-  await expect(receive({ ...text, hash: profile })).rejects.toThrow(/hash/i);
-  await expect(receive({ ...text, hash: undefined })).resolves.toMatchObject({
-    profileHash: bytes,
-  });
-  await expect(receive({ ...text, hash: bytes })).resolves.toMatchObject({ profileHash: bytes });
-});
-
-it('文件组先验 ZIP，再验解包的中文路径、空目录和文件内容，始终清理解包目录', async () => {
-  const group = { type: 'Group', dataName: 'File_1.zip', transferDataHash: digest('ZIP') } as const;
-  jest
-    .mocked(nativeCalculateFileHash)
-    .mockImplementation(async (uri) => (uri === 'file:///entry' ? bytes : digest('ZIP')));
-  const hash = digest('D|目录/\0F|目录/甲.txt|3|' + bytes + '\0D|空/\0');
-  const folder = (name: string, children: unknown[]) =>
-    Object.assign(Object.create(Directory.prototype), {
-      name,
-      list: () => children,
-    });
-  entries.mockReturnValue([
-    folder('空', []),
-    folder('目录', [{ name: '甲.txt', size: 3, uri: 'file:///entry' }]),
-  ]);
-  await expect(receive({ ...group, hash, transferDataHash: digest('wrong') })).rejects.toThrow(
-    /hash/i
-  );
-  expect(nativeUnzipFile).not.toHaveBeenCalled();
-  await expect(receive({ ...group, hash: bytes })).rejects.toThrow(/hash/i);
-  expect(historyService.addItem).not.toHaveBeenCalled();
-  await expect(receive({ ...group, hash })).resolves.toMatchObject({ profileHash: hash });
-  await expect(receive({ ...group, hash: undefined })).resolves.toMatchObject({
-    profileHash: hash,
-  });
-  expect(removeDirectory).toHaveBeenCalledTimes(3);
-});
-
-it('解包失败时清理临时目录及 ZIP，不写入历史', async () => {
-  jest.mocked(nativeUnzipFile).mockRejectedValueOnce(new Error('Invalid ZIP'));
-  await expect(receive({ type: 'Group', dataName: 'bad.zip' })).rejects.toThrow('Invalid ZIP');
-  expect(removeDirectory).toHaveBeenCalledTimes(1);
-  expect(removeFile).toHaveBeenCalledTimes(1);
-  expect(historyService.addItem).not.toHaveBeenCalled();
+it('同一文件组重新打包后，未下载的卡片使用新摘要，不与旧下载合并', async () => {
+  const group = { type: 'Group', dataName: 'File_1.zip' } as const;
+  const original = await fetchContent({ ...group, transferDataHash: digest('old zip') });
+  clipboardSyncState.setRemoteContent(original);
+  const newer = await fetchContent({ ...group, transferDataHash: bytes });
+  expect(isSameDownload(original, newer)).toBe(false);
+  expect(clipboardSyncState.getState().remoteContent?.transferDataHash).toBe(bytes);
+  const legacy = await fetchContent(group);
+  expect(isSameDownload(newer, legacy)).toBe(false);
+  expect(clipboardSyncState.getState().remoteContent?.transferDataHash).toBeUndefined();
 });
 
 it('校验被取消时不写入历史', async () => {
@@ -166,20 +133,81 @@ it('校验被取消时不写入历史', async () => {
     controller.abort();
     return bytes;
   });
-  await expect(receive({ type: 'Text', hash: bytes }, controller.signal)).resolves.toMatchObject({
-    profileHash: bytes,
-  });
+  await expect(
+    receive({ type: 'Text', transferDataHash: bytes }, controller.signal)
+  ).resolves.toMatchObject({ profileHash: profile });
   expect(historyService.addItem).not.toHaveBeenCalled();
   expect(removeFile).toHaveBeenCalledTimes(1);
 });
 
-it('无哈希附件补算后命中已有历史，仅删除本次多余的下载副本', async () => {
+it('无内容哈希时补算历史标识，命中已有历史只删除本次多余的下载副本', async () => {
   const fileUri = 'file:///history/old.pdf';
   jest
     .mocked(historyService.addItem)
     .mockImplementationOnce(async (item) => ({ ...item, fileUri }));
-  await expect(receive({ hash: undefined })).resolves.toMatchObject({ fileUri });
+  await expect(receive({ hash: undefined, transferDataHash: bytes })).resolves.toMatchObject({
+    fileUri,
+  });
   expect(removeFile).toHaveBeenCalledTimes(1);
   expect(removeFile).toHaveBeenCalledWith(download.mock.calls[0][1]);
   expect(removeFile).not.toHaveBeenCalledWith(fileUri);
+});
+
+it('先让自动下载回调看到旧卡片，再替换 ZIP 的传输信息', async () => {
+  const original = await fetchContent({ type: 'Group', transferDataHash: digest('old zip') });
+  clipboardSyncState.setRemoteContent(original);
+  const listener = jest.fn(() => clipboardSyncState.getState().remoteContent);
+  remoteClipboardMonitor.addCallback(listener);
+  try {
+    const next = await fetchContent({ type: 'Group', transferDataHash: bytes });
+    expect(listener).toHaveReturnedWith(original);
+    expect(clipboardSyncState.getState().remoteContent).toEqual(next);
+  } finally {
+    remoteClipboardMonitor.removeCallback(listener);
+  }
+});
+
+it('恢复连接后同一记录也要更新未下载卡片上的传输摘要', async () => {
+  const original = await fetchContent({ type: 'Group', transferDataHash: digest('old zip') });
+  clipboardSyncState.setRemoteContent(original);
+  remoteClipboardMonitor.detachClient();
+  const next = await fetchContent({ type: 'Group', transferDataHash: bytes });
+  expect(clipboardSyncState.getState().remoteContent).toEqual(next);
+});
+
+it('缺少传输摘要时也隔离同名下载，取消后不写入历史', async () => {
+  const controller = new AbortController();
+  download.mockImplementationOnce(async (_name, uri) => {
+    controller.abort();
+    return uri;
+  });
+  await receive({}, controller.signal);
+  expect(historyService.addItem).not.toHaveBeenCalled();
+  expect(download.mock.calls[0][1]).not.toContain(name);
+  expect(removeFile).toHaveBeenCalledWith(download.mock.calls[0][1]);
+});
+
+it('缺少内容标识的长文本按全文生成本地历史标识', async () => {
+  await expect(receive({ type: 'Text', hash: undefined })).resolves.toMatchObject({
+    profileHash: bytes,
+  });
+  expect(nativeCalculateFileHash).toHaveBeenCalledTimes(1);
+});
+
+it.each(['Image', 'Text'] as const)('已缓存的 %s 补上传输摘要时不再触发自动复制', async (type) => {
+  const original = await fetchContent({ type });
+  const fileUri = 'file:///history/cached';
+  clipboardSyncState.setRemoteContent({ ...original, fileUri });
+  const listener = jest.fn();
+  remoteClipboardMonitor.addCallback(listener);
+  try {
+    await fetchContent({ type, transferDataHash: bytes });
+    expect(listener).not.toHaveBeenCalled();
+    expect(clipboardSyncState.getState().remoteContent).toMatchObject({
+      fileUri,
+      transferDataHash: bytes,
+    });
+  } finally {
+    remoteClipboardMonitor.removeCallback(listener);
+  }
 });
