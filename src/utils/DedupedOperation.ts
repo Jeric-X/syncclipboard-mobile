@@ -65,7 +65,8 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
         return;
       }
       if (externalSignal && wasCancelledByUser(externalSignal)) {
-        this.cancelByUser(content);
+        userCancellations.add(controller.signal);
+        this.abort();
       } else if (!existing || this.options.shareCancellation === true) {
         this.abort();
       }
@@ -145,13 +146,9 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
     this.abort();
   }
 
-  /** 手动取消时，向底层传递此次取消的来源。 */
-  cancelByUser(content: TContent): void {
-    if (!this._controller || this._content === null) {
-      return;
-    }
-    if (this.isSame(content, this._content)) {
-      userCancellations.add(this._controller.signal);
+  /** 仅结束匹配内容的当前操作，不向外重复发出手动取消。 */
+  abortIfSame(content: TContent): void {
+    if (this._content !== null && this.isSame(content, this._content)) {
       this.abort();
     }
   }

@@ -46,7 +46,11 @@ jest.mock('@/services/sync/RemoteClipboardMonitor', () => ({
   remoteClipboardMonitor: { addCallback: jest.fn() },
 }));
 jest.mock('@/services/clipboard/ClipboardMonitor', () => ({
-  clipboardMonitor: { getLastContent: () => mockDisplayed },
+  clipboardMonitor: {
+    getLastContent: () => mockDisplayed,
+    addCallback: (callback: () => void) => mockChanges.add(callback),
+    removeCallback: (callback: () => void) => mockChanges.delete(callback),
+  },
 }));
 jest.mock('@/services/clipboard/LocalClipboard', () => ({ localClipboard: {} }));
 
@@ -58,6 +62,7 @@ const mockFile: ClipboardContent = {
   hasData: true,
   fileUri: 'file:///A',
 };
+const mockChanges = new Set<() => void>();
 let mockDisplayed = mockFile;
 const mockStorage = {
   getLastSyncTime: async () => null,
@@ -208,6 +213,118 @@ it('本地 A 上传中切换到历史上传 B，首页取消只停止 B', async 
   finishB();
   await expect(second.awaiter).rejects.toMatchObject({ name: 'AbortError' });
   await expect(first).resolves.toBe(true);
+});
+
+it('快捷页在加入历史上传前主动取消也会停止同一附件', async () => {
+  const finish = holdUpload();
+  await enqueueHistory();
+  await nextTurn();
+  const [task] = getHistoryTransferQueue().getActiveTasks();
+  const caller = new AbortController();
+  const quick = setRemoteClipboard(mockFile, caller.signal).catch(captureError);
+  abortByUser(caller);
+  finish();
+  expect(await quick).toMatchObject({ name: 'AbortError' });
+  await expect(task.awaiter).rejects.toMatchObject({ name: 'AbortError' });
+});
+
+it('分享 B 取代剪贴板上传 A 后，首页仍可取消继续传输的历史 A', async () => {
+  const finishA = holdUpload();
+  const finishB = holdUpload();
+  await enqueueHistory();
+  const home = uploadLocalClipboard().catch(captureError);
+  await nextTurn();
+  const [task] = getHistoryTransferQueue().getActiveTasks();
+  const share = setRemoteClipboard(
+    { ...mockFile, profileHash: 'B', text: 'B' },
+    new AbortController().signal
+  ).catch(captureError);
+  expect(await home).toMatchObject({ name: 'AbortError' });
+  expect(clipboardSyncState.getState().uploadingClipboard).toBe(true);
+  cancelUploadLocalClipboard();
+  finishA();
+  finishB();
+  await expect(task.awaiter).rejects.toMatchObject({ name: 'AbortError' });
+  await expect(share).resolves.toBe(true);
+  expect(clipboardSyncState.getState().uploadingClipboard).toBe(false);
+});
+
+it('保留的历史 A 结束时不会清空当前历史 C 的上传状态', async () => {
+  const finishA = holdUpload();
+  await enqueueHistory();
+  const home = uploadLocalClipboard().catch(captureError);
+  await nextTurn();
+  await setRemoteClipboard({ ...mockFile, profileHash: 'B' }, new AbortController().signal);
+  await home;
+  const finishC = holdUpload();
+  mockDisplayed = { ...mockFile, profileHash: 'C' };
+  await getHistorySyncService().enqueueTransfer('upload', mockDisplayed);
+  await nextTurn();
+  clipboardSyncState.setUploadingClipboard(true);
+  finishA();
+  await nextTurn();
+  expect(clipboardSyncState.getState().uploadingClipboard).toBe(true);
+  finishC();
+  await nextTurn();
+});
+
+it('等待重试期间复制其他内容，首页立即释放旧上传状态', async () => {
+  upload.mockRejectedValueOnce(new Error('offline'));
+  await expect(uploadLocalClipboard()).rejects.toThrow('offline');
+  mockDisplayed = { ...mockFile, profileHash: 'C' };
+  mockChanges.forEach((callback) => callback());
+  expect(clipboardSyncState.getState().uploadingClipboard).toBe(false);
+  expect(mockChanges.size).toBe(0);
+});
+
+it('等待重试时首页可取消，同一附件不会再发起上传', async () => {
+  jest.useFakeTimers({ doNotFake: ['setImmediate'] });
+  upload.mockImplementationOnce(async (_dto, _uri, _signal, report) => {
+    report({ bytesTransferred: 10, totalBytes: 10, progress: 1 });
+    throw new Error('offline');
+  });
+  await expect(uploadLocalClipboard()).rejects.toThrow('offline');
+  expect(clipboardSyncState.getState().uploadingClipboard).toBe(true);
+  expect(clipboardSyncState.getState().uploadProgress).toBeNull();
+  cancelUploadLocalClipboard();
+  await jest.advanceTimersByTimeAsync(3100);
+  expect(upload).toHaveBeenCalledTimes(1);
+  expect(clipboardSyncState.getState().uploadingClipboard).toBe(false);
+});
+
+it('取消回调中立即重提相同附件，新任务不会被同一次取消误伤', async () => {
+  const finishOld = holdUpload();
+  const finishNew = holdUpload();
+  const first = uploadLocalClipboard().catch(captureError);
+  await nextTurn();
+  const queue = getHistoryTransferQueue();
+  const [old] = queue.getActiveTasks();
+  queue.onTaskStatusChanged((task) => {
+    if (task === old && task.status === 'cancelled') {
+      queue.enqueue('File-A', 'upload', 'A', {});
+    }
+  });
+  cancelUploadLocalClipboard();
+  finishOld();
+  await nextTurn();
+  expect(await first).toMatchObject({ name: 'AbortError' });
+  expect(queue.getActiveCount()).toBe(1);
+  const [replacement] = queue.getActiveTasks();
+  finishNew();
+  await expect(replacement.awaiter).resolves.toMatchObject({ profileHash: 'A' });
+});
+
+it('剪贴板换成未上传的 B，首页取消仍能停止共享中的 A', async () => {
+  const finish = holdUpload();
+  await enqueueHistory();
+  const home = uploadLocalClipboard().catch(captureError);
+  await nextTurn();
+  const [task] = getHistoryTransferQueue().getActiveTasks();
+  mockDisplayed = { ...mockFile, profileHash: 'B' };
+  cancelUploadLocalClipboard();
+  finish();
+  expect(await home).toMatchObject({ name: 'AbortError' });
+  await expect(task.awaiter).rejects.toMatchObject({ name: 'AbortError' });
 });
 
 it('首页仅显示历史上传时也能取消', async () => {

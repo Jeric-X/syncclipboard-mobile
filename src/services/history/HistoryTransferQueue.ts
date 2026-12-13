@@ -286,6 +286,20 @@ export class HistoryTransferQueue {
     return true;
   }
 
+  /** 排队、传输和等待重试期间，首页都需要保留取消入口。 */
+  getUploadTask(profileId: string): TransferTask | undefined {
+    const current = this.findTask(profileId, 'upload');
+    if (current) {
+      return current;
+    }
+    for (const task of this.retryTimers.keys()) {
+      if (task.type === 'upload' && task.profileId === profileId) {
+        return task;
+      }
+    }
+    return undefined;
+  }
+
   /**
    * 获取所有活动任务
    */
