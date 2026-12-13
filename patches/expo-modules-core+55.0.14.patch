@@ -1,7 +1,7 @@
 diff --git a/node_modules/expo-modules-core/ios/Utilities/Utilities.swift b/node_modules/expo-modules-core/ios/Utilities/Utilities.swift
 --- a/node_modules/expo-modules-core/ios/Utilities/Utilities.swift
 +++ b/node_modules/expo-modules-core/ios/Utilities/Utilities.swift
-@@ -102,6 +102,136 @@
+@@ -102,6 +102,192 @@
    return try DispatchQueue.main.sync(execute: closure)
  }
 
@@ -14,11 +14,66 @@ diff --git a/node_modules/expo-modules-core/ios/Utilities/Utilities.swift b/node
 +  @MainActor
 +  public final class Session {
 +    private var monitor: Task<Void, Never>?
++    private var replacement: Task<Bool, Error>?
++    private var retainedObject: AnyObject?
 +    private var starting = false
 +    private weak var active: UIViewController?
 +    private var onRelease: (() -> Void)?
 +
 +    nonisolated public init() {}
++
++    /// Enqueue synchronously on the main actor to preserve the caller's order.
++    /// Only the most recent request may replace this session's own controller.
++    /// A nil result from the factory means the latest request is unsupported.
++    public func replace(
++      _ makeController: @escaping @MainActor () throws -> (controller: UIViewController, dependency: AnyObject?)?
++    ) -> Task<Bool, Error> {
++      let previous = replacement
++      previous?.cancel()
++      let request = Task { @MainActor in
++        // The previous request must give up its presenter before we reserve it.
++        _ = await previous?.result
++        try Task.checkCancellation()
++        let host = active?.presentingViewController
++        if let current = active {
++          try await dismissForReplacement(current)
++        }
++        try Task.checkCancellation()
++        guard let (controller, dependency) = try makeController() else { return false }
++        guard let presenter = host ?? Utilities().currentViewController() else {
++          throw Exception(name: "PresentationUnavailable", description: "No presenter is available.")
++        }
++        guard try await present(controller, from: presenter, onRelease: {}, prepare: {}) else {
++          throw Exception(name: "PresentationBusy", description: "Another presentation is starting.")
++        }
++        // Some system controllers only keep a weak reference to their data source.
++        retainedObject = dependency
++        return true
++      }
++      replacement = request
++      return request
++    }
++
++    private func dismissForReplacement(_ controller: UIViewController) async throws {
++      let deadline = ProcessInfo.processInfo.systemUptime + 5
++      // An interactive dismissal can complete or be cancelled.
++      while controller.isBeingPresented || controller.isBeingDismissed || controller.transitionCoordinator != nil {
++        try await ModalPresentation.waitForUpdate(until: deadline)
++      }
++      if isDetached(controller) { return }
++      guard let host = controller.presentingViewController,
++            host.presentedViewController === controller,
++            controller.presentedViewController == nil,
++            controller === Utilities().currentViewController() else {
++        throw Exception(name: "PresentationUnavailable", description: "The current window cannot be replaced.")
++      }
++      try Task.checkCancellation()
++      controller.dismiss(animated: true)
++      // Check actual detachment. A missing completion must not block later requests.
++      while !isDetached(controller) {
++        try await ModalPresentation.waitForUpdate(until: deadline)
++      }
++    }
 +
 +    /// Returns false for a duplicate, without changing the active request.
 +    public func present(
@@ -74,6 +129,7 @@ diff --git a/node_modules/expo-modules-core/ios/Utilities/Utilities.swift b/node
 +      let release = onRelease
 +      onRelease = nil
 +      active = nil
++      retainedObject = nil
 +      release?()
 +    }
 +  }

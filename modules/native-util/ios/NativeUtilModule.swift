@@ -32,10 +32,7 @@ public final class NativeUtilModule: Module {
 
   private let jobQueue = DispatchQueue(label: "syncclipboard.native-jobs")
   private var jobs: [String: Job] = [:]
-  // QLPreviewController keeps a weak reference to its data source.
-  private var previewSource: FilePreviewSource?
-  private weak var filePreview: QLPreviewController?
-  private var previewRequest: Task<Void, Never>?
+  private let previewSession = ModalPresentation.Session()
   let hashProgress = HashProgressObserver()
 
   // 每次启动都标记父目录，覆盖升级前的文件和日后重建的数据库、附件及日志。
@@ -189,24 +186,30 @@ public final class NativeUtilModule: Module {
       }
     }.runOnQueue(.main)
     AsyncFunction("presentFilePreview") { (file: URL, promise: Promise) in
-      // The main queue receives requests in bridge order. Only the most recent may present.
-      let previousRequest = self.previewRequest
-      previousRequest?.cancel()
-      self.previewRequest = Task { @MainActor in
-        // A cancelled task must release its presenter before its replacement starts.
-        await previousRequest?.value
-        do {
-          let supported = try await self.replaceFilePreview(with: file)
-          NativeLogger.log(supported ? .debug : .warning, tag: "FilePreview",
-                           message: supported ? "Presented" : "Unsupported format")
-          promise.resolve(supported)
-        } catch is CancellationError {
-          // A later Open superseded this request; there is no error to display.
-          NativeLogger.log(.debug, tag: "FilePreview", message: "Replaced by newer request")
-          promise.resolve(true)
-        } catch {
-          NativeLogger.failure(error, tag: "FilePreview")
-          promise.reject(error)
+      MainActor.assumeIsolated {
+        let request = self.previewSession.replace {
+          guard file.isFileURL, FileManager.default.isReadableFile(atPath: file.path) else {
+            throw CocoaError(.fileReadNoSuchFile)
+          }
+          guard QLPreviewController.canPreview(file as NSURL) else { return nil }
+          let source = FilePreviewSource(file: file)
+          let preview = QLPreviewController()
+          preview.dataSource = source
+          return (preview, source)
+        }
+        Task { @MainActor in
+          do {
+            let supported = try await request.value
+            NativeLogger.log(supported ? .debug : .warning, tag: "FilePreview",
+                             message: supported ? "Presented" : "Unsupported format")
+            promise.resolve(supported)
+          } catch is CancellationError {
+            NativeLogger.log(.debug, tag: "FilePreview", message: "Replaced by newer request")
+            promise.resolve(true)
+          } catch {
+            NativeLogger.failure(error, tag: "FilePreview")
+            promise.reject(error)
+          }
         }
       }
     }.runOnQueue(.main)
@@ -258,40 +261,6 @@ public final class NativeUtilModule: Module {
         throw error
       }
     }
-  }
-
-  @MainActor
-  private func replaceFilePreview(with file: URL) async throws -> Bool {
-    try Task.checkCancellation()
-    if let previous = filePreview {
-      while let host = previous.presentingViewController, host.presentedViewController === previous {
-        // A swipe can finish or cancel. Recheck UIKit's actual state before dismissing.
-        if previous.isBeingPresented || previous.isBeingDismissed || previous.transitionCoordinator != nil {
-          try await Task.sleep(nanoseconds: 16_000_000)
-          continue
-        }
-        await withCheckedContinuation { continuation in
-          host.dismiss(animated: true) { continuation.resume() }
-        }
-        break
-      }
-    }
-    try Task.checkCancellation()
-    guard file.isFileURL, FileManager.default.isReadableFile(atPath: file.path) else {
-      throw CocoaError(.fileReadNoSuchFile)
-    }
-    guard QLPreviewController.canPreview(file as NSURL) else { return false }
-    guard let presenter = appContext?.utilities?.currentViewController(),
-          !presenter.isBeingDismissed, !(presenter is QLPreviewController) else {
-      throw Exception(name: "MissingViewController", description: "No active view to present the file preview.")
-    }
-    let source = FilePreviewSource(file: file)
-    let preview = QLPreviewController()
-    previewSource = source
-    filePreview = preview
-    preview.dataSource = source
-    try await ModalPresentation.present(preview, from: presenter)
-    return true
   }
 
   private func startCopyJob(_ operation: String, _ work: @escaping ((Int64, Int64) -> Void) async throws -> Void) -> String {
