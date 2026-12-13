@@ -578,7 +578,7 @@ const en: DeepString<typeof zh> = {
     forcePathStyleHint: 'Recommended for S3-compatible servers',
     deletePreviousFilesOnPush: 'Delete old files on push',
     deletePreviousFilesOnPushHint:
-      'Clears the remote file/ directory and all subfolders before each push. Old files cannot be restored if the push fails. Keep this directory for SyncClipboard only.',
+      'SyncClipboard stores synced files in the file/ folder under the server URL. When this option is on, SyncClipboard automatically clears that folder and all its subfolders before each push. Do not store other files there.',
     url: 'Server URL',
     username: 'Username',
     password: 'Password',

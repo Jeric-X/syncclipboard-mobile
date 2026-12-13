@@ -561,7 +561,7 @@ const zh = {
     forcePathStyleHint: '建议 S3 兼容服务器启用路径风格寻址',
     deletePreviousFilesOnPush: '推送时删除旧附件',
     deletePreviousFilesOnPushHint:
-      '推送前会清空远端 file/ 目录，包括所有子目录。即使推送失败也无法恢复旧附件。请勿在此存放其他文件。',
+      'SyncClipboard 使用服务器地址下的 file/ 目录储存同步的文件。开启此开关后，每次推送前都会自动清空 file/ 目录，包括所有子目录。请勿在此存放其他文件。',
     url: '服务器地址',
     username: '用户名',
     password: '密码',
