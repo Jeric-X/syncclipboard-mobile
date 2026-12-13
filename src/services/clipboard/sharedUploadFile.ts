@@ -1,10 +1,12 @@
 import { randomUUID } from 'expo-crypto';
 import { Directory, File } from 'expo-file-system';
-import { nativeCopyFile } from 'native-util';
+import { nativeCopyFile, type ProgressInfo } from 'native-util';
 import type { ClipboardContent } from '@/types/clipboard';
-import { AsyncSemaphore } from '@/utils/async';
+import { AsyncSemaphore, throwIfAborted } from '@/utils/async';
 import { contentFromCopiedFile } from '@/utils/clipboard/clipboardContentUtils';
 import { CLIPBOARD_TEMP_DIR } from '@/utils/fileStorage';
+
+type PreparationStage = 'copy' | 'hash';
 
 /** 管理一次单文件上传的临时副本，直到最后一个使用者退出。 */
 export class SharedUploadFile {
@@ -16,15 +18,42 @@ export class SharedUploadFile {
     readonly fileName: string
   ) {}
 
-  async use<T>(signal: AbortSignal, read: (content: ClipboardContent) => Promise<T>): Promise<T> {
+  async use<T>(
+    signal: AbortSignal,
+    read: (content: ClipboardContent) => Promise<T>,
+    onStage?: (stage: PreparationStage, progress: ProgressInfo | null) => void
+  ): Promise<T> {
     await this.lock.acquire(signal);
+    let active: PreparationStage | undefined;
+    const begin = (stage: PreparationStage) => {
+      throwIfAborted(signal);
+      if (!onStage) {
+        return undefined;
+      }
+      active = stage;
+      onStage(stage, null);
+      return (info: ProgressInfo) => {
+        if (active === stage && !signal.aborted) {
+          onStage(stage, info);
+        }
+      };
+    };
     try {
       if (!this.file?.exists) {
-        this.file = await this.copy(signal);
+        this.file = await this.copy(signal, begin('copy'));
       }
-      const content = await contentFromCopiedFile(this.file.uri, this.fileName, signal);
+      const content = await contentFromCopiedFile(
+        this.file.uri,
+        this.fileName,
+        signal,
+        undefined,
+        begin('hash')
+      );
+      active = undefined;
+      throwIfAborted(signal);
       return await read(content);
     } finally {
+      active = undefined;
       this.lock.release();
     }
   }
@@ -44,7 +73,10 @@ export class SharedUploadFile {
     }
   }
 
-  private async copy(signal: AbortSignal): Promise<File> {
+  private async copy(
+    signal: AbortSignal,
+    onProgress?: (info: ProgressInfo) => void
+  ): Promise<File> {
     const name = this.fileName;
     const invalidName = !name || name === '.' || name === '..' || name.includes('/');
     if (invalidName) {
@@ -54,7 +86,8 @@ export class SharedUploadFile {
     directory.create({ intermediates: true });
     try {
       const file = new File(directory, name);
-      await nativeCopyFile(this.sourceUri, file.uri, signal);
+      await nativeCopyFile(this.sourceUri, file.uri, signal, onProgress);
+      throwIfAborted(signal);
       return file;
     } catch (error) {
       if (directory.exists) {
