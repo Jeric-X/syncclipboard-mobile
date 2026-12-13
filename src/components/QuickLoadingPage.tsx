@@ -45,7 +45,7 @@ export type QuickTask = (
 
 export interface QuickLoadingPageProps {
   task: QuickTask;
-  /** 主 App 用新卡片替换当前卡片时，同时取消关联传输，不执行关闭回调。 */
+  /** 主 App 替换卡片时中止旧任务，不执行关闭回调。 */
   replacementSignal?: AbortSignal;
   loadingText: string;
   successText: string;
@@ -126,7 +126,9 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
       controller.abort();
     };
     cancelRef.current = cancel;
-    replacementSignal?.addEventListener('abort', cancel);
+    // 仅手动取消才按内容取消传输。替换时由队列根据任务信号保留历史页也请求过的传输。
+    const abortTask = () => controller.abort();
+    replacementSignal?.addEventListener('abort', abortTask);
     try {
       await taskRef.current(signal, (handler) => {
         cancelTransfer = handler;
@@ -141,7 +143,7 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
       setErrorMessage(err instanceof Error ? err.message : t('common.defaultError'));
       setState('error');
     } finally {
-      replacementSignal?.removeEventListener('abort', cancel);
+      replacementSignal?.removeEventListener('abort', abortTask);
       if (cancelRef.current === cancel) {
         cancelRef.current = undefined;
       }

@@ -153,7 +153,7 @@ function buttonLayout(node: { props: { style: unknown } }) {
   return { width, minWidth, flexBasis, flexGrow, flexDirection };
 }
 
-it('分享被同内容快捷上传替换，旧任务完成不取消新上传', async () => {
+it('分享被同内容快捷上传替换，仅中止旧任务，保留新上传和历史传输', async () => {
   Platform.OS = 'ios';
   const replacement = new AbortController();
   const content: ClipboardContent = { type: 'Text', text: 'same', timestamp: 1, hasData: false };
@@ -191,12 +191,11 @@ it('分享被同内容快捷上传替换，旧任务完成不取消新上传', a
   const [oldUpload, newUpload] = jest.mocked(setRemoteClipboard).mock.calls;
   expect(oldUpload[1].aborted).toBe(true);
   expect(newUpload[1].aborted).toBe(false);
-  expect(cancelClipboardTransfer).toHaveBeenCalledTimes(1);
-  expect(cancelClipboardTransfer).toHaveBeenCalledWith('upload', content);
+  expect(cancelClipboardTransfer).not.toHaveBeenCalled();
   expect(complete).not.toHaveBeenCalled();
 });
 
-it('替换下载时只取消当前传输一次，迟到的完成不触发关闭', async () => {
+it('替换下载时中止卡片信号，保留独立历史下载，迟到的完成不触发关闭', async () => {
   Platform.OS = 'ios';
   const replacement = new AbortController();
   let finish!: (content: ClipboardContent) => void;
@@ -209,12 +208,11 @@ it('替换下载时只取消当前传输一次，迟到的完成不触发关闭'
   const taskSignal = jest.mocked(setLocalClipboardFromRemote).mock.calls[0][1];
   await act(async () => replacement.abort());
   expect(taskSignal?.aborted).toBe(true);
-  expect(cancelClipboardTransfer).toHaveBeenCalledWith('download', imageContent);
   await act(async () => finish(imageContent));
   expect(complete).not.toHaveBeenCalled();
   expect(JSON.stringify(root.toJSON())).not.toContain('quickTile.imageDownloaded');
   await act(async () => root.unmount());
-  expect(cancelClipboardTransfer).toHaveBeenCalledTimes(1);
+  expect(cancelClipboardTransfer).not.toHaveBeenCalled();
 });
 
 it.each(['完成', '失败'])('传输%s后被替换不会再取消同内容的其他传输', async (outcome) => {
@@ -260,6 +258,7 @@ it('手动取消后再被替换不会重复取消传输', async () => {
   });
   expect(complete).toHaveBeenCalledTimes(1);
   expect(cancelClipboardTransfer).toHaveBeenCalledTimes(1);
+  expect(cancelClipboardTransfer).toHaveBeenCalledWith('download', imageContent);
 });
 
 it('独立入口普通卸载只中止自己的信号，不触发手动取消', async () => {
