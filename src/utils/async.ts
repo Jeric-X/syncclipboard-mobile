@@ -4,6 +4,13 @@ export function abortError(message = 'Operation was aborted'): Error {
   return error;
 }
 
+/** 在可取消操作的边界统一抛出 AbortError。 */
+export function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw abortError();
+  }
+}
+
 /** 注册取消监听，已取消的信号不能再用于启动任务。 */
 export function subscribeToAbort(
   signals: readonly (AbortSignal | null | undefined)[],

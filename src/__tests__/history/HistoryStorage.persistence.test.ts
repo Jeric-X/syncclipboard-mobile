@@ -518,3 +518,84 @@ test('软删除全部处理后在最终写盘期间取消，返回成功', async
   await expect(storage.softDeleteItems(['done'], controller.signal)).resolves.toBeUndefined();
   expect(await restart().getItem('done')).toMatchObject({ isDeleted: true, version: 1 });
 });
+
+function cancelAfterFirstWrite(controller: AbortController) {
+  const run = connection.runAsync.bind(connection);
+  return jest.spyOn(connection, 'runAsync').mockImplementationOnce(async (...args) => {
+    await run(...args);
+    controller.abort();
+  });
+}
+
+test('远端合并中途取消会回滚写入，不通知列表，重试可提交整批记录', async () => {
+  const storage = restart();
+  await storage.addItem(item('old'));
+  const notify = jest.fn();
+  storage.setOnChangeCallback(notify);
+  const records = [item('a'), item('b')];
+  const controller = new AbortController();
+  const writes = cancelAfterFirstWrite(controller);
+
+  await expect(storage.mergeRemoteHistory(records, controller.signal)).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  expect(writes).toHaveBeenCalledTimes(1);
+  expect(notify).not.toHaveBeenCalled();
+  expect(await storage.getCount()).toBe(1);
+  expect(await restart().getItem('old')).not.toBeNull();
+
+  await storage.mergeRemoteHistory(records, new AbortController().signal);
+  expect(notify).toHaveBeenCalledTimes(1);
+  expect(await restart().getCount()).toBe(3);
+});
+
+test('最终游标写入后、提交前取消保留原游标和已合并的历史', async () => {
+  const storage = restart();
+  await storage.setLastSyncTime(100);
+  await storage.mergeRemoteHistory([item('merged')], new AbortController().signal);
+  const controller = new AbortController();
+  cancelAfterFirstWrite(controller);
+
+  await expect(storage.setLastSyncTime(200, controller.signal)).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  const saved = restart();
+  expect(await saved.getLastSyncTime()).toBe(100);
+  expect(await saved.getItem('merged')).not.toBeNull();
+});
+
+test('远端合并提交后才取消仍发布已保存的记录', async () => {
+  const storage = restart();
+  await storage.initialize();
+  const notify = jest.fn();
+  storage.setOnChangeCallback(notify);
+  const controller = new AbortController();
+  const transact = connection.withTransactionAsync.bind(connection);
+  jest.spyOn(connection, 'withTransactionAsync').mockImplementationOnce(async (task) => {
+    await transact(task);
+    controller.abort();
+  });
+
+  await storage.mergeRemoteHistory([item('committed')], controller.signal);
+  expect(notify).toHaveBeenCalledTimes(1);
+  expect(await restart().getItem('committed')).not.toBeNull();
+});
+
+test('事务中取消删除后停止后续写入，重试仍能删除已回滚的记录', async () => {
+  const database = new HistoryDatabase(async () => connection);
+  await database.load();
+  await database.save([item('a'), item('b')], 100);
+  const controller = new AbortController();
+  const writes = cancelAfterFirstWrite(controller);
+
+  await expect(database.save([], 200, controller.signal)).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  expect(writes).toHaveBeenCalledTimes(1);
+  expect(await restart().getCount()).toBe(2);
+  expect(await database.getLastSyncTime()).toBe(100);
+
+  await database.save([], 200);
+  expect(await restart().getCount()).toBe(0);
+  expect(await database.getLastSyncTime()).toBe(200);
+});

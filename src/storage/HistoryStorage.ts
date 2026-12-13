@@ -5,7 +5,7 @@
 
 import { nativeSleep } from 'native-timer';
 import { getExistingFile } from '@/utils/fileActions';
-import { abortError, AsyncSemaphore } from '../utils/async';
+import { abortError, AsyncSemaphore, throwIfAborted } from '../utils/async';
 import { HistoryItem, HistorySyncStatus, isLocalFileReady } from '../types/clipboard';
 import { HistoryFilter, HistorySort } from '../types/storage';
 import {
@@ -69,12 +69,6 @@ function compareHistoryVersions(
     return timeDifference;
   }
   return (local.version || 0) - remoteVersion;
-}
-
-function throwIfAborted(signal?: AbortSignal): void {
-  if (signal?.aborted) {
-    throw abortError();
-  }
 }
 
 /** 带取消信号的大批操作定期让出 JS 线程，让前台和后台的取消事件都有机会运行。 */
@@ -413,18 +407,21 @@ export class HistoryStorage {
 
   /** 将当前历史和同步游标原子提交；null 表示下次重新全量拉取。 */
   public async setLastSyncTime(time: number | null, signal?: AbortSignal): Promise<void> {
-    return this.withHistoryLock(() => this.saveHistory(time), signal);
+    return this.withHistoryLock(() => this.saveHistory(time, signal), signal);
   }
 
   /**
    * 保存历史记录
    */
-  private async saveHistory(lastSyncTime?: number | null): Promise<void> {
+  private async saveHistory(lastSyncTime?: number | null, signal?: AbortSignal): Promise<void> {
     try {
-      await this.database.save(this.history, lastSyncTime);
+      await this.database.save(this.history, lastSyncTime, signal);
       this.hasPendingEdits = false;
     } catch (error) {
-      console.error('[HistoryStorage] Failed to save history:', error);
+      const cancelled = error instanceof Error && error.name === 'AbortError';
+      if (!cancelled) {
+        console.error('[HistoryStorage] Failed to save history:', error);
+      }
       this.initialized = false;
       throw error;
     }
@@ -975,7 +972,7 @@ export class HistoryStorage {
       }
       const removed = added.size ? await this.takeExcessItems(this.maxHistorySize, signal) : [];
       throwIfAborted(signal);
-      await this.saveHistory();
+      await this.saveHistory(undefined, signal);
       this.flushPendingChanges();
       this.notifyRemoved(removed);
       const newItems: HistoryItem[] = [];
