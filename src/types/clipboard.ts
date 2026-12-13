@@ -146,6 +146,9 @@ export interface ClipboardContent {
   /** Profile hash（用于服务器上传，遵循服务器规则） */
   profileHash?: string;
 
+  /** 远端附件本身的 SHA-256，文件组对应 ZIP 字节。 */
+  transferDataHash?: string;
+
   /** 本地剪贴板 hash（文本内容或图片文件字节的 SHA-256，不含文件名） */
   localClipboardHash?: string;
 

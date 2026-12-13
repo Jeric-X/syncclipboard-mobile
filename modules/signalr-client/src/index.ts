@@ -25,6 +25,7 @@ interface ProfileDto {
   text: string;
   hasData: boolean;
   dataName?: string;
+  transferDataHash?: string;
   size?: number;
 }
 
@@ -36,6 +37,7 @@ export interface ProfileChangedEvent {
   text: string;
   hasData: boolean;
   dataName?: string;
+  transferDataHash?: string;
   size: number;
 }
 
@@ -270,6 +272,7 @@ class JSSignalRClient {
           text: profile.text,
           hasData: profile.hasData,
           dataName: profile.dataName,
+          transferDataHash: profile.transferDataHash,
           size: profile.size || 0,
         };
         this.profileCallbacks.forEach((cb) => {

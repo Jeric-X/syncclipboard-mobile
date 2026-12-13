@@ -1,11 +1,13 @@
+import { randomUUID } from 'expo-crypto';
 import type { ClipboardContent } from '@/types/clipboard';
 import { getAPIClient } from '../ClientFactory';
 import type { ProgressInfo } from 'native-util';
 import type { ProgressCallback } from '../history/HistoryTransferQueue';
 import { clipboardContentToItem } from '@/utils/clipboard/convert';
 import { historyService } from '../history/HistoryService';
-import { prepareTempFilePath } from '@/utils/fileStorage';
-import { calculateFileHash, calculateFileProfileHash } from '@/utils/hash';
+import { getFileExtension, prepareTempFilePath } from '@/utils/fileStorage';
+import { calculateFileHash, calculateFileHashes, compareHash } from '@/utils/hash';
+import { throwIfAborted } from '@/utils/async';
 import { ISyncClipboardAPI, type DownloadProgressCallback } from '@/api/clients/APIClient';
 import { HistorySyncStatus } from '@/types/clipboard';
 import { getExistingFile } from '@/utils/fileActions';
@@ -38,21 +40,49 @@ async function downloadAndAddToHistory(
 
   // 缓存未命中，流式下载到临时目录，避免加载进内存
   const fileName = content.fileName || 'data';
-  const destUri = prepareTempFilePath(fileName);
-  const fileUri = await apiClient.downloadFile(fileName, destUri, signal, onProgress);
-  return addDownloadedFileToHistory(content, fileUri, hasData, signal);
+  const { transferDataHash } = content;
+  // 待校验的副本独立暂存，失败时不能删除同名文件。
+  const tempName = transferDataHash != null ? randomUUID() + getFileExtension(fileName) : fileName;
+  const destUri = prepareTempFilePath(tempName);
+  let result: ClipboardContent | undefined;
+  try {
+    const fileUri = await apiClient.downloadFile(fileName, destUri, signal, onProgress);
+    result = await addDownloadedFileToHistory(content, fileUri, hasData, signal, transferDataHash);
+    return result;
+  } finally {
+    if (transferDataHash != null && result?.fileUri !== destUri) {
+      try {
+        getExistingFile(destUri)?.delete();
+      } catch (error) {
+        console.warn('[StorageClient] Failed to remove temporary download:', error);
+      }
+    }
+  }
 }
 
 async function addDownloadedFileToHistory(
   content: ClipboardContent,
   fileUri: string,
   hasData: boolean,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  transferDataHash?: string
 ): Promise<ClipboardContent> {
-  // 如果 profileHash 为空，下载完成后重新计算
+  let fileHash: string | undefined;
   let profileHash = content.profileHash;
   if (!profileHash) {
-    profileHash = await calculateFileProfileHash(fileUri, content.fileName || 'data');
+    ({ profileHash, fileHash } = await calculateFileHashes(
+      fileUri,
+      content.fileName || 'data',
+      signal
+    ));
+  }
+
+  if (transferDataHash != null) {
+    fileHash ??= await calculateFileHash(fileUri, signal);
+    throwIfAborted(signal);
+    if (!compareHash(fileHash, transferDataHash)) {
+      throw new Error('Attachment hash mismatch');
+    }
   }
 
   const updatedContent: ClipboardContent = {
@@ -61,7 +91,7 @@ async function addDownloadedFileToHistory(
     profileHash,
     localClipboardHash:
       content.type === 'Image'
-        ? await calculateFileHash(fileUri, signal)
+        ? (fileHash ?? (await calculateFileHash(fileUri, signal)))
         : content.localClipboardHash,
   };
 
