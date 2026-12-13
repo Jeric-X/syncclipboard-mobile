@@ -5,7 +5,8 @@
 
 import type { ClipboardContent } from '../../types/clipboard';
 import type { ProgressDetail } from '../../types/progress';
-import { isSameDownload } from './clipboardTransfer';
+import { useLocalClipboardStore } from '../../stores/localClipboardStore';
+import { isSameContent, isSameDownload } from './clipboardTransfer';
 
 /** ClipboardSyncService 向外暴露的同步状态 */
 export interface ClipboardSyncState {
@@ -66,15 +67,21 @@ class ClipboardSyncStateManager {
     this.setState({ loadingRemote: loading });
   }
 
-  setUploadingClipboard(uploading: boolean): void {
-    this.setState({ uploadingClipboard: uploading });
+  private matchesLocal(content: ClipboardContent): boolean {
+    const current = useLocalClipboardStore.getState().currentContent;
+    return !!current && isSameContent(current, content);
   }
 
-  setUploadProgress(progress: ProgressDetail | null): void {
-    this.setState({ uploadProgress: progress });
+  setUploadProgress(content: ClipboardContent, progress: ProgressDetail | null): void {
+    if (this.matchesLocal(content)) {
+      this.setState({ uploadingClipboard: true, uploadProgress: progress });
+    }
   }
 
-  clearUploadState(): void {
+  clearUploadState(content?: ClipboardContent): void {
+    if (content && !this.matchesLocal(content)) {
+      return;
+    }
     this.setState({ uploadingClipboard: false, uploadProgress: null });
   }
 
@@ -111,3 +118,18 @@ class ClipboardSyncStateManager {
 }
 
 export const clipboardSyncState = new ClipboardSyncStateManager();
+
+// 本地卡片切换后立即移除旧进度，同一内容刷新时保留进度。
+useLocalClipboardStore.subscribe(({ currentContent }, previous) => {
+  if (!clipboardSyncState.getState().uploadingClipboard) {
+    return;
+  }
+  if (
+    currentContent &&
+    previous.currentContent &&
+    isSameContent(currentContent, previous.currentContent)
+  ) {
+    return;
+  }
+  clipboardSyncState.clearUploadState();
+});

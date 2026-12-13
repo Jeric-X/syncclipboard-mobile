@@ -40,7 +40,9 @@ jest.mock('@/services/NetworkAutoSwitchService', () => ({
 jest.mock('@/services/sync/RemoteClipboardMonitor', () => ({
   remoteClipboardMonitor: { addCallback: jest.fn() },
 }));
-jest.mock('@/services/clipboard/ClipboardMonitor', () => ({ clipboardMonitor: {} }));
+jest.mock('@/services/clipboard/ClipboardMonitor', () => ({
+  clipboardMonitor: { addCallback: jest.fn() },
+}));
 jest.mock('@/services/clipboard/LocalClipboard', () => ({ localClipboard: {} }));
 jest.mock('@/utils/fileStorage', () => ({
   getHistoryFileDir: () => ({ uri: 'file:///history', exists: true }),

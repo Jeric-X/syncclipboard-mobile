@@ -1,5 +1,7 @@
 import {
   cancelRemoteClipboardDownload,
+  cancelUploadLocalClipboard,
+  uploadLocalClipboard,
   downloadRemoteClipboard,
 } from '@/services/sync/ClipboardSyncActions';
 import { getClientService } from '@/services/client/ClientService';
@@ -10,8 +12,8 @@ import { clipboardSyncState } from '@/services/sync/SyncState';
 import type { TransferTask } from '@/services/history/HistoryTransferQueue';
 import { historyStorage } from '@/storage/HistoryStorage';
 import { createHistoryItem, type ClipboardContent } from '@/types/clipboard';
+import { useLocalClipboardStore } from '@/stores/localClipboardStore';
 
-jest.mock('@/stores/localClipboardStore', () => ({}));
 jest.mock('@/utils/fileActions', () => ({ getExistingFile: (uri: string) => ({ uri }) }));
 
 const handle = createTransferQueueChangedHandler();
@@ -46,6 +48,8 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.restoreAllMocks();
+  clipboardSyncState.clearUploadState();
+  useLocalClipboardStore.setState({ currentContent: null });
   clipboardSyncState.setRemoteContent(null);
   clipboardSyncState.clearDownloadState();
 });
@@ -127,4 +131,46 @@ it('切换附件即清空旧进度，A 的迟到上报不会覆盖 B', async () 
   clipboardSyncState.setDownloadProgress(image, progress);
   clipboardSyncState.clearDownloadState(image);
   expect(clipboardSyncState.getState().downloadProgress?.progress).toBe(0.25);
+});
+
+it.each([true, false])('上传 A 取消后迟退，只清理自己的进度（B 接手：%s）', async (takeOver) => {
+  const { setCurrentContentDisplay } = useLocalClipboardStore.getState();
+  setCurrentContentDisplay(image);
+  jest.spyOn(networkAutoSwitchService, 'ensureCurrentServer').mockResolvedValue(undefined);
+  const upload = uploadLocalClipboard(image);
+  expect(clipboardSyncState.getState().uploadingClipboard).toBe(true);
+  cancelUploadLocalClipboard();
+  if (takeOver) {
+    setCurrentContentDisplay({ ...image, profileHash: 'BB' });
+    await handle({
+      ...task,
+      type: 'upload',
+      profileId: 'Image-BB',
+      status: 'running',
+      progress: 25,
+    });
+  }
+  await expect(upload).rejects.toMatchObject({ name: 'AbortError' });
+  expect(clipboardSyncState.getState()).toMatchObject({
+    uploadingClipboard: takeOver,
+    uploadProgress: takeOver ? { progress: 0.25 } : null,
+  });
+});
+
+it('本地卡片换类型时清空旧进度，A 的迟到上报不会覆盖 B', async () => {
+  const { setCurrentContentDisplay } = useLocalClipboardStore.getState();
+  setCurrentContentDisplay(image);
+  const progress = { progress: 0.1, bytesTransferred: 1, totalBytes: 10 };
+  clipboardSyncState.setUploadProgress(image, progress);
+  setCurrentContentDisplay({ ...image, timestamp: 2 });
+  expect(clipboardSyncState.getState().uploadProgress).toEqual(progress);
+
+  setCurrentContentDisplay({ ...image, type: 'File' });
+  expect(clipboardSyncState.getState()).toMatchObject({
+    uploadingClipboard: false,
+    uploadProgress: null,
+  });
+  await handle({ ...task, type: 'upload', profileId: 'File-AA', status: 'running', progress: 25 });
+  clipboardSyncState.setUploadProgress(image, progress);
+  expect(clipboardSyncState.getState().uploadProgress?.progress).toBe(0.25);
 });

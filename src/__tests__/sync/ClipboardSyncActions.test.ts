@@ -46,7 +46,7 @@ jest.mock('../../services/sync/SyncState', () => ({
     setDownloadProgress: jest.fn(),
     clearDownloadState: jest.fn(),
     clearSyncError: jest.fn(),
-    setUploadingClipboard: jest.fn(),
+    clearUploadState: jest.fn(),
     setUploadProgress: jest.fn(),
     setRemoteContent: jest.fn(),
   },
