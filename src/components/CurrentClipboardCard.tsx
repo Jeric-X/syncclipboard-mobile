@@ -291,6 +291,8 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   };
 
   const canCancelSave = !!saveAbortControllerRef.current;
+  const showSaveProgress =
+    isSaving && saveProgress != null && saveProgress.totalBytes > 0 && saveProgress.progress >= 0;
 
   // 保存文件到用户选择的目录（图片类型保存到相册）
   const handleSaveFile = async () => {
@@ -520,7 +522,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
             onPress={isSaving && canCancelSave ? handleCancelSave : handleSaveFile}
             disabled={isSaving && !canCancelSave}
           >
-            {isSaving && saveProgress && (
+            {showSaveProgress && (
               <View
                 style={[
                   styles.progressFill,
@@ -536,7 +538,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
               numberOfLines={1}
               adjustsFontSizeToFit
             >
-              {isSaving && saveProgress && saveProgress.totalBytes > 0
+              {showSaveProgress
                 ? `${(saveProgress.progress * 100).toFixed(0)}% ${formatFileSize(
                     saveProgress.bytesTransferred
                   )} / ${formatFileSize(saveProgress.totalBytes)}`

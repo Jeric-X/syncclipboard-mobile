@@ -157,12 +157,7 @@ internal object FileArchive {
                                 val currentTime = System.currentTimeMillis()
                                 if (currentTime - lastReportTime >= 500) {
                                     lastReportTime = currentTime
-                                    val progress = if (totalBytes > 0) {
-                                        minOf(1.0, bytesRead.toDouble() / totalBytes.toDouble())
-                                    } else {
-                                        -1.0
-                                    }
-                                    job.report(progress, bytesRead, totalBytes)
+                                    job.report(unzipProgress(bytesRead, totalBytes), bytesRead, totalBytes)
                                 }
                             }
                         }
@@ -173,7 +168,7 @@ internal object FileArchive {
 
             job.checkCancelled()
             job.stopAcceptingCancellation()
-            job.report(1.0, bytesRead, bytesRead)
+            job.report(unzipProgress(bytesRead, totalBytes), bytesRead, totalBytes)
             return "success"
         } catch (e: CodedException) {
             throw e
@@ -181,6 +176,14 @@ internal object FileArchive {
             NativeLogger.e("NativeUnzip", "Unzip failed", e)
             throw ZipErrorException(e.message ?: "Unknown error", e)
         }
+    }
+
+    /** 总量为零或未知时没有可用的百分比，任务是否完成由返回结果决定。 */
+    internal fun unzipProgress(bytesRead: Long, totalBytes: Long): Double {
+        if (totalBytes <= 0) {
+            return -1.0
+        }
+        return minOf(1.0, bytesRead.toDouble() / totalBytes.toDouble())
     }
 
     /** 重用当前压缩包内已创建的目录，避免反复查询 SAF。 */
