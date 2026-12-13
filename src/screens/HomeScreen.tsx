@@ -6,6 +6,7 @@
 import React, { useState, useLayoutEffect, useRef, useMemo, useCallback, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, RefreshControl, TouchableOpacity } from 'react-native';
 import { useTranslation } from 'react-i18next';
+import { TabBarSafeArea } from '@/navigation/TabBarSafeArea';
 import { useNavigation } from '@react-navigation/native';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import * as DocumentPicker from 'expo-document-picker';
@@ -65,6 +66,8 @@ export function HomeScreen() {
   const [wordPickerText, setWordPickerText] = useState<string | null>(null);
   const { error, setError, clearError } = useErrorStore();
   const { message, showMessage, clearMessage } = useMessageStore();
+  // 分词浮层独立避让底栏，避免消息消失时面板跟着移动。
+  const insetForToast = !!message && !wordPickerText;
 
   const scrollView = useRef<ScrollView>(null);
   const previewSession = useRef(0);
@@ -356,7 +359,10 @@ export function HomeScreen() {
   }, [remoteContent]);
 
   return (
-    <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
+    <TabBarSafeArea
+      bottom={insetForToast}
+      style={[styles.container, { backgroundColor: theme.colors.background }]}
+    >
       {syncError && (
         <View style={[styles.syncErrorBanner, { backgroundColor: theme.colors.errorBackground }]}>
           <View style={styles.syncErrorContent}>
@@ -502,7 +508,7 @@ export function HomeScreen() {
           </View>
         )}
 
-        <View style={styles.bottomPadding} />
+        <TabBarSafeArea bottom={!insetForToast} style={styles.bottomPadding} />
       </ScrollView>
 
       {/* 消息提示 */}
@@ -542,11 +548,11 @@ export function HomeScreen() {
       )}
 
       {wordPickerText && (
-        <View style={styles.fullScreenOverlay}>
+        <TabBarSafeArea style={styles.fullScreenOverlay}>
           <WordPickerScreen text={wordPickerText} onComplete={() => setWordPickerText(null)} />
-        </View>
+        </TabBarSafeArea>
       )}
-    </View>
+    </TabBarSafeArea>
   );
 }
 
@@ -633,7 +639,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   bottomPadding: {
-    height: 100,
+    flex: 0,
   },
   errorCard: {
     marginTop: 16,

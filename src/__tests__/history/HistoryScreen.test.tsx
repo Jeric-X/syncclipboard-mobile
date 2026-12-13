@@ -14,6 +14,7 @@ import { NavigationOverlay, NavigationOverlayHost } from '@/components/Navigatio
 import * as DocumentPicker from 'expo-document-picker';
 import { pickClipboardImage } from '@/screens/pickClipboardImage';
 import { QuickLoadingPage } from '@/components/QuickLoadingPage';
+import { useMessageStore } from '@/stores/messageStore';
 import { HistoryScreen } from '@/screens/HistoryScreen';
 import { historyService } from '@/services/history/HistoryService';
 import { pickSaveDirectory } from '@/utils/fileActions';
@@ -150,6 +151,7 @@ jest.mock('expo-image-picker', () => ({}));
 jest.mock('expo-file-system/legacy', () => ({}));
 jest.mock('@/components/HistoryImageTile', () => ({ HistoryImageTile: 'TransitionTile' }));
 jest.mock('@/components/HistoryImageViewer', () => ({ HistoryImageViewer: 'ImagePreview' }));
+jest.mock('react-native-screens/experimental', () => ({ SafeAreaView: 'NativeSafeArea' }));
 jest.mock('@/components/HistoryImageGrid', () => ({}));
 jest.mock('@/components/HistoryListItem', () => ({ HistoryListItem: 'HistoryRow' }));
 jest.mock('@/components/TransferQueueModal', () => ({ TransferQueueModal: () => null }));
@@ -763,6 +765,54 @@ it('新增记录由列表保持浏览位置，只有再次点击历史标签才�
     env.IS_REACT_ACT_ENVIRONMENT = previous;
   }
 });
+
+it.each(['ios', 'android'] as const)(
+  '%s 历史列表和图片网格可滚到底栏下，多选操作留在栏上方',
+  async (os) => {
+    const platform = jest.replaceProperty(Platform, 'OS', os);
+    const { clearMessage, showMessage } = useMessageStore.getState();
+    clearMessage();
+    const item = { type: 'Text', profileHash: 'sample' };
+    mockHistory.items = [item];
+    mockSettings.config.needsHistoryReorganize = false;
+    let screen: ReturnType<typeof TestRenderer.create>;
+    const list = (key: string) => {
+      const pager = screen.root.findByType('CategoryPager').props;
+      return pager.renderScene({ route: { key }, active: true }).props.children.props;
+    };
+    const bottomInsets = () =>
+      screen.root
+        .findAllByType('NativeSafeArea')
+        .filter((view: { props: { edges: { bottom: boolean } } }) => view.props.edges.bottom);
+    try {
+      await act(async () => {
+        screen = TestRenderer.create(page());
+      });
+      expect(bottomInsets()).toHaveLength(0);
+      for (const key of ['all', 'Image']) {
+        expect(list(key).contentInsetAdjustmentBehavior).toBe(
+          os === 'ios' ? 'automatic' : undefined
+        );
+      }
+      const expected = os === 'ios' ? 1 : 0;
+      await act(async () => showMessage('测试提示'));
+      expect(bottomInsets()).toHaveLength(expected);
+      await act(async () => clearMessage());
+      expect(bottomInsets()).toHaveLength(0);
+      await act(async () => list('all').renderItem({ item }).props.onLongPress(item));
+      expect(bottomInsets()).toHaveLength(expected);
+      expect(list('Image').contentInsetAdjustmentBehavior).toBeUndefined();
+      await act(async () => list('all').renderItem({ item }).props.onWordPick('分词'));
+      expect(bottomInsets()).toHaveLength(expected);
+    } finally {
+      await act(async () => screen?.unmount());
+      mockHistory.items = [];
+      mockHistory.clearSelection();
+      clearMessage();
+      platform.restore();
+    }
+  }
+);
 
 it('仅当前历史图片分类播放动图，离开页面、被遮挡或打开预览时暂停，返回后恢复', async () => {
   const image = { type: 'Image', profileHash: 'animated' };

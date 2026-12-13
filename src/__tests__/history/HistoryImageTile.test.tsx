@@ -88,6 +88,7 @@ jest.mock('react-native-reanimated', () => ({
   useAnimatedReaction: jest.fn(),
 }));
 
+jest.mock('react-native-screens/experimental', () => ({ SafeAreaView: 'NativeSafeArea' }));
 jest.mock('expo-file-system', () => ({}));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Icon' }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -651,6 +652,51 @@ test('两指同向上下移动只传递指距，松开一指后重新判定纵�
   touch.handlers.onTouchesMove!(event([pts(465)[0]]), manager);
   expect(actions.scrollBy).toHaveBeenCalledWith(35);
   act(() => view.unmount());
+});
+
+test('iOS 网格在底栏上方露出末行后，原列数松手仍停留在末行', () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  const animationFrame = jest.spyOn(global, 'requestAnimationFrame').mockImplementation(() => 1);
+  const records = Array.from({ length: 30 }, (_, i) => ({ ...item, profileHash: String(i) }));
+  let view: ReturnType<typeof TestRenderer.create>;
+  try {
+    act(() => {
+      view = TestRenderer.create(
+        <HistoryImageGrid
+          data={records}
+          initialColumns={3}
+          contentInsetAdjustmentBehavior="automatic"
+          playAnimations
+          refreshing={false}
+          renderItem={() => null}
+          ListEmptyComponent={() => null}
+          onColumnsChange={jest.fn()}
+          onPressItem={jest.fn()}
+          onLongPressItem={jest.fn()}
+        />
+      );
+    });
+    const scroll = view.root.findByType('NativeGridScroll');
+    const frame = view.root.findByType(View);
+    frame.props.onLayout({ nativeEvent: { layout: { width: 300, height: 500 } } });
+    scroll.props.onContentSizeChange(300, 1000);
+    const safeArea = view.root.findByType('NativeSafeArea');
+    expect(StyleSheet.flatten(safeArea.props.style)).toMatchObject(StyleSheet.absoluteFillObject);
+    safeArea.props.onLayout({ nativeEvent: { layout: { height: 420 } } });
+    const actions = jest.mocked(useHistoryGridTouch).mock.lastCall![0];
+    scroll.props.onScroll({ contentOffset: { y: 580 } });
+    act(() => {
+      actions.beginPinch(60, 180, 100);
+      actions.endPinch();
+    });
+    const finish = jest.mocked(withTiming).mock.lastCall![2]!;
+    act(() => finish(true));
+    expect(scroll.props.animatedProps.contentOffset.y).toBe(580);
+  } finally {
+    animationFrame.mockRestore();
+    act(() => view?.unmount());
+    platform.restore();
+  }
 });
 
 test('双指移动和吸附期间不驱动原生滚动，吸附结束只对齐一次', () => {

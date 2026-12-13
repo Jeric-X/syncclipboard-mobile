@@ -28,8 +28,9 @@ import {
   NavigationCoveredContext,
   NavigationOverlayActiveContext,
 } from '@/components/NavigationOverlay';
+import { TabBarSafeArea, usesNativeTabs } from '@/navigation/TabBarSafeArea';
 import { HistoryRecordList } from '@/components/HistoryRecordList';
-import type { BottomTabNavigationOptions } from '@react-navigation/bottom-tabs';
+import type { NativeBottomTabNavigationOptions } from '@react-navigation/bottom-tabs/unstable';
 import { useNavigation, useFocusEffect, useIsFocused } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
 import { pickClipboardImage } from '@/screens/pickClipboardImage';
@@ -1171,6 +1172,8 @@ export function HistoryScreen() {
   }, [tabRoutes, tabIndex, filteredItemsByTab]);
 
   // 渲染每个 Tab 的内容
+  const insetForControls = !wordPickerText && (isMultiSelectMode || (!!message && !gallery));
+  const insetForList = usesNativeTabs() && !insetForControls;
   const gridVisible = focused && !covered && !gallery && !showTransferQueue && !pendingImport;
   const renderScene = useCallback(
     ({
@@ -1184,6 +1187,8 @@ export function HistoryScreen() {
       const activeListRef = active ? listRef : undefined;
       const sharedProps = {
         data: tabItems,
+        // 由滚动视图按实际可见区域避让原生底栏，让内容可以从底栏下方经过。
+        contentInsetAdjustmentBehavior: insetForList ? ('automatic' as const) : undefined,
         onEndReached: active ? handleEndReached : undefined,
         onEndReachedThreshold: 0.5,
         ListEmptyComponent: renderEmptyComponent,
@@ -1227,6 +1232,7 @@ export function HistoryScreen() {
     },
     [
       gridVisible,
+      insetForList,
       isMultiSelectMode,
       handleMultiSelectPress,
       openGallery,
@@ -1328,16 +1334,15 @@ export function HistoryScreen() {
   ]);
 
   const renderHistoryTitle = useCallback<
-    Exclude<BottomTabNavigationOptions['headerTitle'], string | undefined>
+    Exclude<NativeBottomTabNavigationOptions['headerTitle'], string | undefined>
   >(
-    ({ children, tintColor, style, ...props }) => (
+    ({ children, tintColor }) => (
       <Animated.Text
-        {...props}
         ref={historyHeading}
         role="heading"
         aria-level={1}
         numberOfLines={1}
-        style={[styles.headerTitle, { color: tintColor }, style]}
+        style={[styles.headerTitle, { color: tintColor }]}
       >
         {children}
       </Animated.Text>
@@ -1349,13 +1354,6 @@ export function HistoryScreen() {
   useLayoutEffect(() => {
     navigation.setOptions({
       headerTitle: renderHistoryTitle,
-      headerShadowVisible: false,
-      headerStyle: {
-        backgroundColor: theme.colors.surface,
-        elevation: 0,
-        shadowOpacity: 0,
-        borderBottomWidth: 0,
-      },
       headerRight: () =>
         isReorganizing ? null : (
           <View style={styles.headerRightContainer}>
@@ -1390,9 +1388,7 @@ export function HistoryScreen() {
     });
   }, [
     navigation,
-    theme.colors.surface,
     theme.colors.primary,
-    theme.colors.textSecondary,
     menuItems,
     isSyncing,
     syncRotationInterpolate,
@@ -1416,7 +1412,10 @@ export function HistoryScreen() {
   }
 
   return (
-    <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
+    <TabBarSafeArea
+      bottom={insetForControls}
+      style={[styles.container, { backgroundColor: theme.colors.background }]}
+    >
       {/* 搜索栏 */}
       <View style={[styles.searchContainer, { backgroundColor: theme.colors.surface }]}>
         <TextInput
@@ -1573,11 +1572,11 @@ export function HistoryScreen() {
 
       {/* 分词选择页面 */}
       {wordPickerText && (
-        <View style={StyleSheet.absoluteFill}>
+        <TabBarSafeArea style={StyleSheet.absoluteFill}>
           <WordPickerScreen text={wordPickerText} onComplete={closeWordPicker} />
-        </View>
+        </TabBarSafeArea>
       )}
-    </View>
+    </TabBarSafeArea>
   );
 }
 
@@ -1596,6 +1595,7 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     fontSize: Platform.OS === 'ios' ? 17 : 20,
+    fontWeight: '600',
     fontFamily: Platform.OS === 'ios' ? 'System' : 'sans-serif-medium',
   },
   headerRightContainer: {

@@ -11,7 +11,8 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import type { StackScreenProps } from '@react-navigation/stack';
+import { usePreventRemove } from '@react-navigation/native';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
@@ -28,7 +29,7 @@ import { ServerSelect } from '@/components';
 import { wifiPermissionHint, wifiSettingsAction } from './wifiPermission';
 import { ThemedSwitch } from '@/components/settings';
 
-type Props = StackScreenProps<SettingsStackParamList, 'NetworkRuleEditor'>;
+type Props = NativeStackScreenProps<SettingsStackParamList, 'NetworkRuleEditor'>;
 
 interface FormErrors {
   name?: string;
@@ -110,7 +111,7 @@ export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
   const showWifiVersionWarning = Platform.OS === 'ios';
   const [informationWarning, setInformationWarning] = useState(false);
   const [saving, setSaving] = useState(false);
-  const allowExit = useRef(false);
+  const [saved, setSaved] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
   const saveRef = useRef<() => Promise<void>>(async () => {});
   const triggerSave = useCallback(() => {
@@ -144,27 +145,30 @@ export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
     })
   );
 
+  const hasChanges = currentValue !== initialValue.current;
+  usePreventRemove(!saved && (hasChanges || saving), ({ data }) => {
+    if (saving) {
+      return;
+    }
+    Alert.alert(t('networkAutoSwitch.unsavedTitle'), t('networkAutoSwitch.unsavedMessage'), [
+      { text: t('common.cancel'), style: 'cancel' },
+      {
+        text: t('networkAutoSwitch.discard'),
+        style: 'destructive',
+        onPress: () => navigation.dispatch(data.action),
+      },
+      {
+        text: t('networkAutoSwitch.saveRule'),
+        onPress: triggerSave,
+      },
+    ]);
+  });
+
   useEffect(() => {
-    return navigation.addListener('beforeRemove', (event) => {
-      if (allowExit.current || currentValue === initialValue.current) return;
-      event.preventDefault();
-      Alert.alert(t('networkAutoSwitch.unsavedTitle'), t('networkAutoSwitch.unsavedMessage'), [
-        { text: t('common.cancel'), style: 'cancel' },
-        {
-          text: t('networkAutoSwitch.discard'),
-          style: 'destructive',
-          onPress: () => {
-            allowExit.current = true;
-            navigation.dispatch(event.data.action);
-          },
-        },
-        {
-          text: t('networkAutoSwitch.saveRule'),
-          onPress: triggerSave,
-        },
-      ]);
-    });
-  }, [currentValue, navigation, t, triggerSave]);
+    if (saved) {
+      navigation.goBack();
+    }
+  }, [navigation, saved]);
 
   const typeLabel = (type: MobileNetworkType): string => {
     const labels: Record<MobileNetworkType, string> = {
@@ -390,8 +394,7 @@ export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
     setSaving(true);
     try {
       await saveNetworkAutoSwitchRule(result.rule);
-      allowExit.current = true;
-      navigation.goBack();
+      setSaved(true);
     } finally {
       setSaving(false);
     }

@@ -2,67 +2,70 @@
  * App Navigation
  */
 
-import React from 'react';
-import { Animated, Platform } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { NavigationContainer, DefaultTheme, DarkTheme } from '@react-navigation/native';
 import {
-  BottomTabBar,
-  createBottomTabNavigator,
-  type BottomTabBarProps,
-} from '@react-navigation/bottom-tabs';
+  createNativeBottomTabNavigator,
+  type NativeBottomTabIcon,
+} from '@react-navigation/bottom-tabs/unstable';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { TabBarSafeArea, usesNativeTabs } from './TabBarSafeArea';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from 'react-i18next';
 import { HomeScreen } from '@/screens/HomeScreen';
 import { HistoryScreen } from '@/screens/HistoryScreen';
 import { SettingsScreen } from '@/screens/settings/SettingsScreen';
-import { createStackNavigator, type StackCardStyleInterpolator } from '@react-navigation/stack';
 import { NetworkAutoSwitchScreen } from '@/screens/settings/NetworkAutoSwitchScreen';
 import { ServerEditorScreen } from '@/screens/settings/ServerEditorScreen';
 import { NetworkRuleEditorScreen } from '@/screens/settings/NetworkRuleEditorScreen';
 import { CurrentNetworkScreen } from '@/screens/settings/CurrentNetworkScreen';
 import type { SettingsStackParamList } from './types';
 
-const Tab = createBottomTabNavigator();
-const SettingsStack = createStackNavigator<SettingsStackParamList>();
+type Tabs = { Home: undefined; History: undefined; Settings: undefined };
+const Tab = createBottomTabNavigator<Tabs>();
+const tabIcons = { Home: 'home', History: 'time', Settings: 'settings' } as const;
+const SettingsStack = createNativeStackNavigator<SettingsStackParamList>();
 
-function renderIOSTabBar({ insets, ...props }: BottomTabBarProps) {
-  return <BottomTabBar {...props} insets={{ ...insets, bottom: Math.min(insets.bottom, 20) }} />;
+/** 原生标签栏接收图像资源，复用已有图标字体。 */
+function useTabIcons() {
+  const [icons, setIcons] = useState<Partial<Record<keyof Tabs, NativeBottomTabIcon>>>({});
+  useEffect(() => {
+    let active = true;
+    async function loadIcon(
+      name: (typeof tabIcons)[keyof Tabs]
+    ): Promise<NativeBottomTabIcon | undefined> {
+      const source = await Ionicons.getImageSource(name, 24, 'black');
+      return source ? { type: 'image', source } : undefined;
+    }
+    Promise.all([loadIcon(tabIcons.Home), loadIcon(tabIcons.History), loadIcon(tabIcons.Settings)])
+      .then(([Home, History, Settings]) => {
+        if (active) {
+          setIcons({ Home, History, Settings });
+        }
+      })
+      .catch((error) => console.warn('加载导航图标失败', error));
+    return () => {
+      active = false;
+    };
+  }, []);
+  return icons;
 }
-
-/** 仅做水平位移，页面和遮罩透明度始终保持不变。 */
-const forHorizontalSlide: StackCardStyleInterpolator = ({ current, inverted, layouts }) => ({
-  cardStyle: {
-    transform: [
-      {
-        translateX: Animated.multiply(
-          current.progress.interpolate({
-            inputRange: [0, 1],
-            outputRange: [layouts.screen.width, 0],
-            extrapolate: 'clamp',
-          }),
-          inverted
-        ),
-      },
-    ],
-  },
-});
 
 const SettingsStackNavigator = () => {
   const { t } = useTranslation();
   const { theme } = useTheme();
   return (
     <SettingsStack.Navigator
-      screenOptions={{
-        headerStyle: { backgroundColor: theme.colors.surface },
+      screenOptions={({ route }) => ({
+        headerTitleAlign: route.name === 'SettingsMain' ? undefined : 'center',
+        headerBackButtonDisplayMode: 'minimal',
         headerShadowVisible: false,
         headerTintColor: theme.colors.text,
-        cardStyle: { backgroundColor: theme.colors.background },
-        cardStyleInterpolator: forHorizontalSlide,
-        cardOverlayEnabled: false,
-        headerMode: 'screen',
-        gestureDirection: 'horizontal',
-      }}
+        contentStyle: { backgroundColor: theme.colors.background },
+      })}
     >
       <SettingsStack.Screen
         name="SettingsMain"
@@ -74,114 +77,130 @@ const SettingsStackNavigator = () => {
         component={SettingsScreen}
         options={({ route }) => ({ title: t(`settings.${route.params.section}`) })}
       />
-      <SettingsStack.Screen
-        name="NetworkAutoSwitch"
-        component={NetworkAutoSwitchScreen}
-        options={{ title: t('networkAutoSwitch.title') }}
-      />
-      <SettingsStack.Screen
-        name="NetworkRuleEditor"
-        component={NetworkRuleEditorScreen}
-        options={{ title: t('networkAutoSwitch.ruleEditorTitle') }}
-      />
-      <SettingsStack.Screen
-        name="ServerEditor"
-        component={ServerEditorScreen}
-        options={({ route }) => ({
-          title: t(route.params ? 'server.editTitle' : 'server.addTitle'),
-        })}
-      />
-      <SettingsStack.Screen
-        name="CurrentNetwork"
-        component={CurrentNetworkScreen}
-        options={{ title: t('networkAutoSwitch.currentNetwork') }}
-      />
+      <SettingsStack.Group
+        screenLayout={({ children }) => <TabBarSafeArea>{children}</TabBarSafeArea>}
+      >
+        <SettingsStack.Screen
+          name="NetworkAutoSwitch"
+          component={NetworkAutoSwitchScreen}
+          options={{ title: t('networkAutoSwitch.title') }}
+        />
+        <SettingsStack.Screen
+          name="NetworkRuleEditor"
+          component={NetworkRuleEditorScreen}
+          options={{ title: t('networkAutoSwitch.ruleEditorTitle') }}
+        />
+        <SettingsStack.Screen
+          name="ServerEditor"
+          component={ServerEditorScreen}
+          options={({ route }) => ({
+            title: t(route.params ? 'server.editTitle' : 'server.addTitle'),
+          })}
+        />
+        <SettingsStack.Screen
+          name="CurrentNetwork"
+          component={CurrentNetworkScreen}
+          options={{ title: t('networkAutoSwitch.currentNetwork') }}
+        />
+      </SettingsStack.Group>
     </SettingsStack.Navigator>
   );
 };
 
-export const AppNavigator = () => {
+function NativeTabs() {
+  const [NativeTab] = useState(() => createNativeBottomTabNavigator<Tabs>());
+  const { theme } = useTheme();
+  const { t } = useTranslation();
+  const icons = useTabIcons();
+
+  return (
+    <NativeTab.Navigator
+      screenLayout={({ children }) => (
+        <View style={[styles.scene, { backgroundColor: theme.colors.background }]}>{children}</View>
+      )}
+      screenOptions={({ route }) => ({
+        headerShown: true,
+        headerShadowVisible: false,
+        // 旧版 iOS 使用系统默认材质时，切换主题后要重新选中标签才会更新背景。
+        tabBarBlurEffect: theme.isDark ? 'systemMaterialDark' : 'systemMaterialLight',
+        headerTintColor: theme.colors.text,
+        tabBarActiveTintColor: theme.colors.tabBarActive,
+        tabBarInactiveTintColor: theme.colors.textSecondary,
+        tabBarIcon: icons[route.name],
+        overrideScrollViewContentInsetAdjustmentBehavior: false,
+      })}
+    >
+      <NativeTab.Screen name="Home" component={HomeScreen} options={{ title: t('nav.home') }} />
+      <NativeTab.Screen
+        name="History"
+        component={HistoryScreen}
+        options={{ title: t('nav.history') }}
+      />
+      <NativeTab.Screen
+        name="Settings"
+        component={SettingsStackNavigator}
+        options={{ title: t('nav.settings'), headerShown: false }}
+      />
+    </NativeTab.Navigator>
+  );
+}
+
+function AndroidTabs() {
   const { theme } = useTheme();
   const { t } = useTranslation();
 
-  // 创建适应主题的导航主题
-  const navigationTheme = theme.isDark
-    ? {
-        ...DarkTheme,
-        colors: {
-          ...DarkTheme.colors,
-          primary: theme.colors.primary,
-          background: theme.colors.background,
-          card: theme.colors.surface,
-          text: theme.colors.text,
-          border: theme.colors.border,
+  return (
+    <Tab.Navigator
+      screenOptions={({ route }) => ({
+        headerStyle: { backgroundColor: theme.colors.surface },
+        headerShadowVisible: false,
+        headerTintColor: theme.colors.text,
+        headerTitleStyle: { fontWeight: 'bold' },
+        tabBarStyle: {
+          backgroundColor: theme.colors.tabBarBackground,
+          borderTopColor: theme.colors.tabBarBorder,
+          borderTopWidth: 1,
+          elevation: 0,
+          shadowOpacity: 0,
         },
-      }
-    : {
-        ...DefaultTheme,
-        colors: {
-          ...DefaultTheme.colors,
-          primary: theme.colors.primary,
-          background: theme.colors.background,
-          card: theme.colors.surface,
-          text: theme.colors.text,
-          border: theme.colors.border,
-        },
-      };
+        tabBarActiveTintColor: theme.colors.tabBarActive,
+        tabBarInactiveTintColor: theme.colors.tabBarInactive,
+        tabBarIcon: ({ color, size }) => (
+          <Ionicons name={tabIcons[route.name]} size={size} color={color} />
+        ),
+      })}
+    >
+      <Tab.Screen name="Home" component={HomeScreen} options={{ title: t('nav.home') }} />
+      <Tab.Screen name="History" component={HistoryScreen} options={{ title: t('nav.history') }} />
+      <Tab.Screen
+        name="Settings"
+        component={SettingsStackNavigator}
+        options={{ title: t('nav.settings'), headerShown: false }}
+      />
+    </Tab.Navigator>
+  );
+}
+
+export const AppNavigator = () => {
+  const { theme } = useTheme();
+  const baseTheme = theme.isDark ? DarkTheme : DefaultTheme;
+  const navigationTheme = {
+    ...baseTheme,
+    colors: {
+      ...baseTheme.colors,
+      primary: theme.colors.primary,
+      background: theme.colors.background,
+      card: theme.colors.surface,
+      text: theme.colors.text,
+      border: theme.colors.border,
+    },
+  };
 
   return (
     <NavigationContainer theme={navigationTheme}>
-      <Tab.Navigator
-        tabBar={Platform.OS === 'ios' ? renderIOSTabBar : undefined}
-        screenOptions={({ route }) => ({
-          headerStyle: {
-            backgroundColor: theme.colors.surface,
-            elevation: 0,
-            shadowOpacity: 0,
-            borderBottomWidth: 0,
-          },
-          headerTintColor: theme.colors.text,
-          headerTitleStyle: {
-            fontWeight: 'bold',
-          },
-          tabBarStyle: {
-            backgroundColor: theme.colors.tabBarBackground,
-            borderTopColor: theme.colors.tabBarBorder,
-            borderTopWidth: 1,
-            elevation: 0,
-            shadowOpacity: 0,
-          },
-          tabBarActiveTintColor: theme.colors.tabBarActive,
-          tabBarInactiveTintColor: theme.colors.tabBarInactive,
-          tabBarIcon: ({ color, size }) => {
-            let iconName = 'home';
-            if (route.name === 'History') {
-              iconName = 'time';
-            } else if (route.name === 'Settings') {
-              iconName = 'settings';
-            }
-            return (
-              <Ionicons
-                name={iconName as keyof typeof Ionicons.glyphMap}
-                size={size}
-                color={color}
-              />
-            );
-          },
-        })}
-      >
-        <Tab.Screen name="Home" component={HomeScreen} options={{ title: t('nav.home') }} />
-        <Tab.Screen
-          name="History"
-          component={HistoryScreen}
-          options={{ title: t('nav.history') }}
-        />
-        <Tab.Screen
-          name="Settings"
-          component={SettingsStackNavigator}
-          options={{ title: t('nav.settings'), headerShown: false }}
-        />
-      </Tab.Navigator>
+      {usesNativeTabs() ? <NativeTabs /> : <AndroidTabs />}
     </NavigationContainer>
   );
 };
+
+const styles = StyleSheet.create({ scene: { flex: 1 } });

@@ -8,7 +8,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import type { StackScreenProps } from '@react-navigation/stack';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ChevronDown, ChevronRight, ChevronUp, Edit3, Plus, Trash2 } from 'react-native-feather';
 import { useTranslation } from 'react-i18next';
@@ -26,7 +26,7 @@ import { requestNotificationPermission } from '@/utils/notificationPermission';
 import { ServerSelect } from '@/components';
 import { SettingDropdown, SettingItem, SettingSwitch, ThemedSwitch } from '@/components/settings';
 
-type Props = StackScreenProps<SettingsStackParamList, 'NetworkAutoSwitch'>;
+type Props = NativeStackScreenProps<SettingsStackParamList, 'NetworkAutoSwitch'>;
 
 export const NetworkAutoSwitchScreen = ({ navigation }: Props) => {
   const { theme } = useTheme();
