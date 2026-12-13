@@ -281,8 +281,6 @@ const en: DeepString<typeof zh> = {
     // Permissions
     permissionsSection: 'Permissions',
     pasteSettingsTitle: 'Allow pasting from other apps',
-    pasteSettingsPath: 'Settings → Apps → SyncClipboard → Paste from Other Apps',
-    pasteSettingsLegacyPath: 'Settings → SyncClipboard → Paste from Other Apps',
     permissionNotification: 'Notification permission',
     permissionWifiLocation: 'Precise location permission',
     permissionWifiLocationDesc: 'Read the current Wi-Fi name',
@@ -293,6 +291,9 @@ const en: DeepString<typeof zh> = {
       'Allow location access all the time. On Android 11 and later, set Location to “Allow all the time” in the app permission settings.',
     locationServices: 'System location services',
     locationServicesDesc: 'Android hides the current Wi-Fi name when location is turned off',
+    iosLocationServices: 'System Location Services',
+    iosLocationServicesDesc: 'Turning this off hides the current Wi-Fi name',
+    locationServicesHint: 'Change Location Services in Settings.',
     permissionWifiBlockedTitle: 'Cannot request Wi-Fi permission',
     permissionWifiBlockedMessage:
       'The permission is blocked by the system. Allow it manually in app settings.',
@@ -489,13 +490,16 @@ const en: DeepString<typeof zh> = {
     ssidsPlaceholder: 'One per line, for example Home-5G',
     ssidsHint: 'Exact, case-sensitive match; only the connected Wi-Fi is read',
     useCurrentWifi: 'Use current Wi-Fi',
-    wifiLocationBlocked:
-      'Allow location access while using the app and turn on Precise Location in Settings to read the Wi-Fi name.',
-    wifiLocationRestricted:
-      'Location access is restricted for this app, so the Wi-Fi name is unavailable.',
-    wifiLocationLimited: 'Turn on Precise Location in Settings to read the Wi-Fi name.',
-    wifiLocationDisabled:
-      'Turn on Location Services in Settings → Privacy & Security → Location Services.',
+    wifiNameUnsupported: 'This version cannot read the Wi-Fi name.',
+    wifiNameDetails: 'View details',
+    wifiLocationBlocked: 'Allow location access while using the app',
+    wifiLocationRestricted: 'Location access is restricted',
+    wifiLocationLimited: 'Turn on Precise Location',
+    wifiLocationDisabled: 'Turn on Location Services',
+    locationSettingsGuide: 'About this setting',
+    locationRestrictionsGuide: 'How to check restrictions',
+    locationRestrictionsHelp:
+      'Check location restrictions in Screen Time or contact your device administrator.',
     wifiPermissionTitle: 'Allow current Wi-Fi access?',
     wifiPermissionMessage:
       'Only the connected Wi-Fi name is read to choose a sync server on this device. Nearby networks are not scanned and network data is not uploaded.',

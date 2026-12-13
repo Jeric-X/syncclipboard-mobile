@@ -16,6 +16,20 @@ private final class WifiLocationPermission: NSObject, CLLocationManagerDelegate 
 
   // CLLocationManager 和代理均在主队列上使用。
   func check(request: Bool, completion: @escaping (String) -> Void) {
+    // 总开关独立于 App 授权。在后台查询，关闭时不发起授权请求。
+    DispatchQueue.global(qos: .userInitiated).async {
+      let enabled = CLLocationManager.locationServicesEnabled()
+      DispatchQueue.main.async {
+        guard enabled else {
+          completion("disabled")
+          return
+        }
+        self.checkAppPermission(request: request, completion: completion)
+      }
+    }
+  }
+
+  private func checkAppPermission(request: Bool, completion: @escaping (String) -> Void) {
     guard request, manager.authorizationStatus == .notDetermined else {
       resolve(completion)
       return
@@ -42,7 +56,7 @@ private final class WifiLocationPermission: NSObject, CLLocationManagerDelegate 
     guard !pending.isEmpty else { return }
     let callbacks = pending
     pending.removeAll()
-    resolve { state in callbacks.forEach { $0(state) } }
+    check(request: false) { state in callbacks.forEach { $0(state) } }
   }
 
   private func resolve(_ completion: @escaping (String) -> Void) {
@@ -54,11 +68,7 @@ private final class WifiLocationPermission: NSObject, CLLocationManagerDelegate 
     case .restricted:
       completion("restricted")
     case .denied:
-      // 系统定位总开关关闭也会返回 denied。避免在主线程同步查询系统服务。
-      DispatchQueue.global(qos: .userInitiated).async {
-        let enabled = CLLocationManager.locationServicesEnabled()
-        DispatchQueue.main.async { completion(enabled ? "blocked" : "disabled") }
-      }
+      completion("blocked")
     @unknown default:
       completion("unavailable")
     }
