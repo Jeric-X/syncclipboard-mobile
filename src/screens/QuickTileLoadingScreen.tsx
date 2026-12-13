@@ -6,13 +6,18 @@ import { SyncDirection } from '@/types/sync';
 import { ClipboardContent } from '@/types/clipboard';
 import {
   setRemoteClipboard,
+  cancelClipboardTransfer,
   fetchRemoteClipboard,
   setLocalClipboardFromRemote,
 } from '@/services/sync/ClipboardSyncActions';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { openFile, shareFile, saveToGallery, pickSaveDirectory } from '@/utils/fileActions';
 import { isTextInvalid, formatFileSize } from '@/utils/index';
-import { QuickLoadingPage, SuccessButtonConfig } from '@/components/QuickLoadingPage';
+import {
+  type QuickTask,
+  QuickLoadingPage,
+  SuccessButtonConfig,
+} from '@/components/QuickLoadingPage';
 import { saveContentDataToDirectory } from '@/utils/clipboard/clipboardContentUtils';
 import { saveSyncFileToUserPath } from '@/services/sync/SyncFileSaveService';
 import type { ProgressInfo } from 'native-util';
@@ -58,8 +63,8 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
     };
   }, []);
 
-  const task = useCallback(
-    async (signal: AbortSignal) => {
+  const task = useCallback<QuickTask>(
+    async (signal, onCancel) => {
       setFileContent(null);
       setProgress(null);
       setPreviewText(undefined);
@@ -79,13 +84,17 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
         }
         if (signal.aborted) return;
         if (!content) throw new Error(t('quickTile.clipboardEmpty'));
+        const upload = content;
+        onCancel(() => cancelClipboardTransfer('upload', upload));
         await setRemoteClipboard(content, signal, (info) => setProgress(info));
       } else {
-        content = await fetchRemoteClipboard(signal);
-        if (content.hasData) {
-          setPreviewText(content.text);
+        const remote = await fetchRemoteClipboard(signal);
+        if (remote.hasData) {
+          setPreviewText(remote.text);
+          onCancel(() => cancelClipboardTransfer('download', remote));
         }
-        content = await setLocalClipboardFromRemote((info) => setProgress(info), signal, content);
+        content = await setLocalClipboardFromRemote((info) => setProgress(info), signal, remote);
+        onCancel();
 
         if (content) {
           setLoadingText(t('quickTile.savingFile'));

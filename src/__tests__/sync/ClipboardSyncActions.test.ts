@@ -66,7 +66,7 @@ jest.mock('../../services/clipboard/LocalClipboard', () => ({
 }));
 
 import {
-  cancelUploadLocalClipboard,
+  cancelClipboardTransfer,
   uploadLocalClipboard,
   downloadRemoteClipboard,
   fetchRemoteClipboard,
@@ -209,7 +209,7 @@ describe('setRemoteClipboard', () => {
     const pending = deferred<void>();
     jest.mocked(networkAutoSwitchService.ensureCurrentServer).mockReturnValueOnce(pending.promise);
     const upload = uploadLocalClipboard(localContent);
-    cancelUploadLocalClipboard();
+    cancelClipboardTransfer('upload', localContent);
     await expect(upload).rejects.toMatchObject({ name: 'AbortError' });
     pending.resolve();
     expect(mockSetRemoteClipboard).not.toHaveBeenCalled();

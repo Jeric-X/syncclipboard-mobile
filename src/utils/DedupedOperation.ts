@@ -100,6 +100,13 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
     return this._promise;
   }
 
+  /** 只取消指定内容，避免旧页面误停新任务。 */
+  abortIfSame(content: TContent): void {
+    if (this._content !== null && this.isSame(content, this._content)) {
+      this.abort();
+    }
+  }
+
   /** 同一项可补全内容信息，不同项取消当前操作。 */
   abortIfDifferent(content: TContent): void {
     if (this._content === null) {

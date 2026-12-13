@@ -1,6 +1,8 @@
 import type { ClipboardContent } from '@/types/clipboard';
 import type { ProgressInfo } from '@/types/progress';
 import type { ProgressDetail } from '@/types/progress';
+import { getHistoryTransferQueue, type TransferType } from '../history/HistoryTransferQueue';
+import { getProfileId } from '@/utils/clipboard/profileId';
 import { historyService } from '../history/HistoryService';
 import { getClientService } from '../client/ClientService';
 import { subscribeActiveClientChange } from '../ClientFactory';
@@ -34,7 +36,7 @@ subscribeActiveClientChange(() => {
   if (uploadHasServer) {
     _uploadOp.abort();
   }
-  cancelRemoteClipboardDownload();
+  _downloadOp.abort();
 });
 
 /**
@@ -112,9 +114,13 @@ export async function uploadLocalClipboard(content?: ClipboardContent | null): P
   }
 }
 
-/** 取消当前正在进行的本地上传（如有） */
-export function cancelUploadLocalClipboard(): void {
-  _uploadOp.abort();
+/** 手动取消本次内容及其在历史队列中共享的同向传输。 */
+export function cancelClipboardTransfer(type: TransferType, content: ClipboardContent): void {
+  const operation = type === 'upload' ? _uploadOp : _downloadOp;
+  operation.abortIfSame(content);
+  if (content.profileHash) {
+    getHistoryTransferQueue().cancelTask(getProfileId(content.type, content.profileHash), type);
+  }
 }
 
 /** 共享下载期间，远端剪贴板已换成其他内容。 */
@@ -239,13 +245,6 @@ async function downloadCurrentContent(
     }
   );
   return waitAsync(download, signal);
-}
-
-/**
- * 取消正在进行的远程剪贴板文件下载。
- */
-export function cancelRemoteClipboardDownload(): void {
-  _downloadOp.abort();
 }
 
 /**

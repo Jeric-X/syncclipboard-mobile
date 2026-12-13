@@ -10,8 +10,8 @@ import {
   createContentFromMultipleFiles,
 } from '@/utils/clipboard/clipboardContentUtils';
 import { SharedUploadFile } from '@/services/clipboard/sharedUploadFile';
-import { setRemoteClipboard } from '@/services/sync/ClipboardSyncActions';
-import { QuickLoadingPage } from '@/components/QuickLoadingPage';
+import { setRemoteClipboard, cancelClipboardTransfer } from '@/services/sync/ClipboardSyncActions';
+import { type QuickTask, QuickLoadingPage } from '@/components/QuickLoadingPage';
 import type { ProgressInfo } from 'native-util';
 import type { ShareData } from '@/QuickActionApp';
 
@@ -47,13 +47,14 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
     [sharedFile]
   );
 
-  const task = useCallback(
-    async (signal: AbortSignal) => {
+  const task = useCallback<QuickTask>(
+    async (signal, onCancel) => {
       // Handle text share
       if (shareData.type === 'text' && shareData.text) {
         setLoadingText(t('shareReceive.uploadingText'));
         setPreviewText(shareData.text.slice(0, 100));
         const textContent = await createContentFromText(shareData.text, { signal });
+        onCancel(() => cancelClipboardTransfer('upload', textContent));
         await setRemoteClipboard(textContent, signal);
         return;
       }
@@ -74,6 +75,7 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
           if (mimeType.startsWith('image/')) {
             setPreviewImage(content.fileUri);
           }
+          onCancel(() => cancelClipboardTransfer('upload', content));
           await setRemoteClipboard(content, signal, (info) => {
             setProgress(info ?? null);
           });
@@ -106,6 +108,7 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
 
         setLoadingText(t('shareReceive.uploadingFile'));
         setProgress(null);
+        onCancel(() => cancelClipboardTransfer('upload', content));
         await setRemoteClipboard(content, signal, (info) => {
           setProgress(info ?? null);
         });

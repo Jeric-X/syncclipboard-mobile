@@ -41,7 +41,7 @@ export interface TransferTask {
   failureCount: number;
   abortController: AbortController;
   userCancelled?: boolean;
-  isImmediateTask?: boolean;
+  requestedByHistory?: boolean;
   externalProgressReporter?: ProgressCallback;
   awaiter: Promise<ClipboardContent>;
 }
@@ -189,32 +189,36 @@ export class HistoryTransferQueue {
     displayName: string,
     immediate?: { progress?: ProgressCallback; signal?: AbortSignal }
   ): { task: TransferTask; reused: boolean } {
-    const join = (task: TransferTask) => {
-      if (immediate) {
-        task.isImmediateTask = true;
-        if (immediate.progress) {
-          task.externalProgressReporter = immediate.progress;
-        }
-      }
-      return task;
-    };
     const signal = immediate?.signal;
-    const existing = this.findTask(profileId, type);
     if (signal?.aborted) {
       throw abortError();
     }
+    const existing = this.findTask(profileId, type);
+    const task = existing ?? this.createTask(profileId, type, displayName);
+    if (!immediate) {
+      task.requestedByHistory = true;
+    } else if (immediate.progress) {
+      task.externalProgressReporter = immediate.progress;
+    }
+    // 替换剪贴板时保留历史页也请求过的传输。手动取消直接走 cancelTask。
+    if (signal) {
+      const cancel = () => {
+        if (!task.requestedByHistory && this.findTask(profileId, type) === task) {
+          this.cancelTask(profileId, type);
+        }
+      };
+      signal.addEventListener('abort', cancel, { once: true });
+    }
     if (existing) {
-      return { task: join(existing), reused: true };
+      return { task, reused: true };
     }
 
     for (const retry of this.takeScheduledRetries(profileId, type)) {
+      task.requestedByHistory ||= retry.requestedByHistory;
       retry.status = 'cancelled';
       this.notifyStatusChanged(retry);
     }
-    const task = this.createTask(profileId, type, displayName);
     if (immediate) {
-      signal?.addEventListener('abort', () => task.abortController.abort(), { once: true });
-      join(task);
       this.activeTasks.set(this.getTaskKey(profileId, type), task);
       this.notifyStatusChanged(task);
       void this.runTask(task).catch(() => {});
@@ -246,22 +250,19 @@ export class HistoryTransferQueue {
       return false;
     }
 
+    // 先移除再通知，允许取消后立即重试。
+    this.activeTasks.delete(this.getTaskKey(profileId, type));
+    const pendingIndex = this.pendingTasks.indexOf(task);
+    if (pendingIndex >= 0) {
+      this.pendingTasks.splice(pendingIndex, 1);
+    }
+    this.taskCompletionResolvers.get(task)?.reject(abortError());
+    this.taskCompletionResolvers.delete(task);
+
     task.abortController.abort();
     task.status = 'cancelled';
     task.userCancelled = true;
     this.notifyStatusChanged(task);
-
-    // 从待处理队列移除
-    const pendingIndex = this.pendingTasks.indexOf(task);
-    if (pendingIndex >= 0) {
-      this.pendingTasks.splice(pendingIndex, 1);
-      this.taskCompletionResolvers.get(task)?.reject(abortError());
-      this.taskCompletionResolvers.delete(task);
-    }
-
-    // 从活动任务移除
-    const key = this.getTaskKey(profileId, type);
-    this.activeTasks.delete(key);
 
     return true;
   }
@@ -419,9 +420,12 @@ export class HistoryTransferQueue {
           const timer = setTimeout(() => {
             this.retryTimers.delete(task);
             if (task.status === 'waitForRetry') {
-              task.status = 'pending';
-              task.abortController = new AbortController();
-              this.pendingTasks.push(task);
+              // 上一次的等待结果已经失败，重试需要自己的 Promise。
+              const retry = this.createTask(task.profileId, task.type, task.displayName);
+              retry.failureCount = task.failureCount;
+              retry.requestedByHistory = task.requestedByHistory;
+              this.pendingTasks.push(retry);
+              this.notifyStatusChanged(retry);
               this.signalQueue();
             }
           }, this.config.retryDelayMs);
@@ -472,6 +476,9 @@ export class HistoryTransferQueue {
     console.log(`[HistoryTransferQueue] Destination file: ${destinationUri}`);
 
     await api.downloadData(task.profileId, destinationUri, signal, (info) => {
+      if (signal.aborted) {
+        return;
+      }
       task.bytesTransferred = info.bytesTransferred;
       // Group 记录的是原文件总大小，不能用来估算 ZIP 传输进度。
       const fallbackSize = item.type === 'Group' ? 0 : (item.size ?? 0);
@@ -493,6 +500,9 @@ export class HistoryTransferQueue {
       }
     });
 
+    if (signal.aborted) {
+      throw abortError();
+    }
     const localClipboardHash =
       item.type === 'Image'
         ? await calculateFileHash(destinationUri, signal)
@@ -575,6 +585,9 @@ export class HistoryTransferQueue {
     const dto = historyItemToDto(item);
 
     await api.uploadRecord(dto, item.fileUri, signal, (info) => {
+      if (signal.aborted) {
+        return;
+      }
       task.bytesTransferred = info.bytesTransferred;
       task.totalBytes = info.totalBytes;
       if (info.progress >= 0) {
