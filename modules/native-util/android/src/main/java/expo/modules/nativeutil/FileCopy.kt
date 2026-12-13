@@ -24,7 +24,7 @@ internal object FileCopy {
             }
             val resolvedName = fileName.ifEmpty { src.name }
             context ?: throw CodedException("Context not available")
-            val root = WritableLocation.fromUri(context, Uri.parse(directoryUri))
+            val root = WritableLocation.fromUri(context, Uri.parse(directoryUri), src)
                 ?: throw CodedException("Destination directory does not exist: $directoryUri")
 
             // createFile 内部自动处理 SAF → MediaStore 回退

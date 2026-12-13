@@ -107,7 +107,7 @@ internal object FileArchive {
             // 使用 WritableLocation 统一处理 SAF 和 MediaStore 写入路径
             // 内部自动检测 Downloads 根目录并在 SAF 失败时回退到 MediaStore
             val destUri = Uri.parse(destDirUri)
-            val root = WritableLocation.fromUri(context, destUri)
+            val root = WritableLocation.fromUri(context, destUri, zipFile)
 
             if (root == null || !root.exists()) {
                 throw ZipErrorException("Destination directory does not exist")
