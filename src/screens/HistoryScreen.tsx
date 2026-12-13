@@ -23,7 +23,10 @@ import {
 } from 'react-native';
 import { Check, RefreshCw, List } from 'react-native-feather';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { NavigationCoveredContext } from '@/components/NavigationOverlay';
+import {
+  NavigationCoveredContext,
+  NavigationOverlayActiveContext,
+} from '@/components/NavigationOverlay';
 import { HistoryRecordList } from '@/components/HistoryRecordList';
 import type { BottomTabNavigationOptions } from '@react-navigation/bottom-tabs';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
@@ -148,6 +151,8 @@ export function HistoryScreen() {
   const [importingFile, setImportingFile] = useState(false);
   const [isReorganizing, setIsReorganizing] = useState(false);
   const [wordPickerText, setWordPickerText] = useState<string | null>(null);
+  // 保持回调稳定，避免上层菜单打开时分词面板重新注册返回监听。
+  const closeWordPicker = useCallback(() => setWordPickerText(null), []);
 
   // 不同历史记录可以同时保存，同一记录用控制器区分每次保存。
   interface ActiveSaveState {
@@ -433,16 +438,23 @@ export function HistoryScreen() {
     clearSelection();
   }, [clearSelection]);
 
-  // 多选模式下拦截系统返回键，退出多选而不是返回上一页
-  useEffect(() => {
-    if (!isMultiSelectMode) return;
+  // 切页或被浮层覆盖时保留多选，让当前可交互的界面处理返回键。
+  const overlayActive = React.useContext(NavigationOverlayActiveContext);
+  const handlesBack =
+    Platform.OS === 'android' && isMultiSelectMode && !covered && !overlayActive && !wordPickerText;
+  useFocusEffect(
+    useCallback(() => {
+      if (!handlesBack) {
+        return;
+      }
 
-    const handler = BackHandler.addEventListener('hardwareBackPress', () => {
-      exitMultiSelectMode();
-      return true;
-    });
-    return () => handler.remove();
-  }, [isMultiSelectMode, exitMultiSelectMode]);
+      const handler = BackHandler.addEventListener('hardwareBackPress', () => {
+        exitMultiSelectMode();
+        return true;
+      });
+      return () => handler.remove();
+    }, [handlesBack, exitMultiSelectMode])
+  );
 
   const confirmDelete = (count: number, onConfirm: () => Promise<void>) => {
     Alert.alert(t('history.confirmDeleteTitle'), t('history.confirmDeleteMessage', { count }), [
@@ -1521,7 +1533,7 @@ export function HistoryScreen() {
       {/* 分词选择页面 */}
       {wordPickerText && (
         <View style={StyleSheet.absoluteFill}>
-          <WordPickerScreen text={wordPickerText} onComplete={() => setWordPickerText(null)} />
+          <WordPickerScreen text={wordPickerText} onComplete={closeWordPicker} />
         </View>
       )}
     </View>

@@ -13,6 +13,9 @@ interface Layer {
 /** 导航内容被快捷卡片等上层界面覆盖时，编辑页暂停接收输入。 */
 export const NavigationCoveredContext = createContext(false);
 
+/** 业务浮层接管返回键时，底层页面暂停监听，页面同步仍按原有焦点规则执行。 */
+export const NavigationOverlayActiveContext = createContext(false);
+
 const NavigationOverlayContext = createContext<React.Dispatch<
   React.SetStateAction<Layer | null>
 > | null>(null);
@@ -82,7 +85,9 @@ export function NavigationOverlayHost({
           importantForAccessibility={navigationHidden ? 'no-hide-descendants' : 'auto'}
         >
           <NavigationCoveredContext.Provider value={covered}>
-            {children}
+            <NavigationOverlayActiveContext.Provider value={active}>
+              {children}
+            </NavigationOverlayActiveContext.Provider>
           </NavigationCoveredContext.Provider>
         </View>
         {layer && (
