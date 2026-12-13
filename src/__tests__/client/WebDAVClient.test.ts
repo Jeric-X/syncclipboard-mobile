@@ -32,7 +32,8 @@ function setup(
   url = baseURL,
   responseURL?: string,
   deletePreviousFilesOnPush = false,
-  probeStatus = 404
+  probeStatus = 404,
+  createStatus = 201
 ) {
   const requests: InternalAxiosRequestConfig[] = [];
   class TestClient extends WebDAVClient {
@@ -40,11 +41,14 @@ function setup(
       super({ baseURL: url, username: 'user', password: 'password', deletePreviousFilesOnPush });
       this.client.defaults.adapter = async (config) => {
         requests.push(config);
-        const cleanupResponses: Record<string, number> = { mkcol: 201, propfind: probeStatus };
-        const fallback = deletePreviousFilesOnPush
-          ? cleanupResponses[config.method ?? '']
-          : undefined;
-        const code = config.method === 'put' ? 201 : (fallback ?? status);
+        let code = status;
+        if (config.method === 'put') {
+          code = 201;
+        } else if (config.method === 'propfind' && config.url === '/file/') {
+          code = probeStatus;
+        } else if (config.url === '/file') {
+          code = createStatus;
+        }
         const response = {
           config,
           request: { responseURL },
@@ -119,18 +123,19 @@ describe('WebDAV 连接测试', () => {
 
 describe('WebDAV 上传', () => {
   it.each([403, 405, 409, 500])(
-    'MKCOL 返回 %i 时记录警告，按顺序上传附件和记录',
+    '工作目录 MKCOL 返回 %i 时记录警告，缺少 file/ 则先创建再上传',
     async (status) => {
       const { client, requests } = setup(status);
       const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
       jest.mocked(nativeUploadFile).mockImplementationOnce(async () => {
         expect(requests.map((r) => [r.method, axios.getUri(r)])).toEqual([
           ['mkcol', baseURL],
+          ['propfind', baseURL + 'file/'],
           ['mkcol', baseURL + 'file'],
         ]);
       });
       await client.putContent(attachment);
-      expect(warn).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenCalledTimes(1);
       expect(nativeUploadFile).toHaveBeenCalledWith(
         baseURL + 'file/' + encodeURIComponent(attachment.text),
         expect.objectContaining({ Authorization: 'Basic dXNlcjpwYXNzd29yZA==' }),
@@ -138,9 +143,9 @@ describe('WebDAV 上传', () => {
         undefined,
         undefined
       );
-      expect(requests).toHaveLength(3);
-      expect(axios.getUri(requests[2])).toBe(baseURL + 'SyncClipboard.json');
-      expect(JSON.parse(requests[2].data)).toMatchObject({
+      expect(requests).toHaveLength(4);
+      expect(axios.getUri(requests[3])).toBe(baseURL + 'SyncClipboard.json');
+      expect(JSON.parse(requests[3].data)).toMatchObject({
         dataName: attachment.fileName,
         hasData: true,
       });
@@ -185,14 +190,12 @@ describe('WebDAV 上传', () => {
 describe('WebDAV 推送前清空专用 file/ 目录', () => {
   const text = { type: 'Text' as const, text: 'hello', hasData: false };
 
-  it.each([204, 404])('短文本删除目录返回 %i，目录不存在时重建再发布', async (status) => {
+  it.each([204, 404])('短文本删除目录返回 %i，直接发布且不重建 file/', async (status) => {
     const { client, requests } = setup(status, '', baseURL, undefined, true);
     await client.putClipboard(text);
     expect(requests.map((r) => [r.method, axios.getUri(r)])).toEqual([
       ['mkcol', baseURL],
       ['delete', baseURL + 'file/'],
-      ['propfind', baseURL + 'file/'],
-      ['mkcol', baseURL + 'file'],
       ['put', baseURL + 'SyncClipboard.json'],
     ]);
     expect(requests[1].headers.get('Authorization')).toBe('Basic dXNlcjpwYXNzd29yZA==');
@@ -211,11 +214,23 @@ describe('WebDAV 推送前清空专用 file/ 目录', () => {
     }
   );
 
-  it('查询目录失败则停止推送', async () => {
-    const { client, requests } = setup(204, '', baseURL, undefined, true, 403);
-    await expect(client.putContent(attachment)).rejects.toThrow();
-    expect(nativeUploadFile).not.toHaveBeenCalled();
-    expect(requests.map((r) => r.method)).toEqual(['mkcol', 'delete', 'propfind']);
+  it('清理关闭时目录已存在则直接上传，不重复创建', async () => {
+    const { client, requests } = setup(405, '', baseURL, undefined, false, 207);
+    await client.putContent(attachment);
+    expect(requests.map((r) => r.method)).toEqual(['mkcol', 'propfind', 'put']);
+    expect(nativeUploadFile).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])('清理为 %s 时查询或创建目录失败均停止上传', async (enabled) => {
+    for (const [probe, create] of [
+      [403, 201],
+      [404, 500],
+    ]) {
+      const { client, requests } = setup(204, '', baseURL, undefined, enabled, probe, create);
+      await expect(client.putContent(attachment)).rejects.toThrow();
+      expect(nativeUploadFile).not.toHaveBeenCalled();
+      expect(requests.some((r) => r.method === 'put')).toBe(false);
+    }
   });
 
   it('无法构造认证头时禁止匿名删除', async () => {
@@ -226,28 +241,21 @@ describe('WebDAV 推送前清空专用 file/ 目录', () => {
     await expect(client.putClipboard(text)).rejects.toThrow('Invalid credentials');
     expect(requests.some((r) => r.method === 'delete')).toBe(false);
   });
+});
 
-  it.each(['a?b#c', 'a%3Fb%23c'])('目录 %s 中的问号和井号只转义一次', async (dir) => {
-    const { client, requests } = setup(204, '', baseURL + dir + '/nested/', undefined, true);
-    const target = baseURL + 'a%3Fb%23c/nested/';
-    await client.putContent(attachment);
-    expect(requests.map((r) => axios.getUri(r))).toEqual([
-      target,
-      target + 'file/',
-      target + 'file/',
-      target + 'file',
-      target + 'SyncClipboard.json',
-    ]);
-    expect(jest.mocked(nativeUploadFile).mock.calls[0][0]).toBe(
-      target + 'file/' + encodeURIComponent(attachment.text)
-    );
+describe('WebDAV 工作目录地址', () => {
+  it.each(['?', '#', '%3F', '%3f', '%23'])('拒绝含 %s 的路径，不受清理开关影响', (character) => {
+    const url = baseURL + 'a' + character + 'b/nested/';
+    for (const enabled of [true, false]) {
+      expect(() => setup(204, '', url, undefined, enabled)).toThrow('WebDAV');
+    }
+    const { client } = setup(204);
+    expect(() => client.setBaseURL(url)).toThrow('WebDAV');
+    expect(client.getBaseURL()).toBe(baseURL.slice(0, -1));
   });
 
-  it('关闭清理时连接测试也使用转义后的目录', async () => {
-    const path = '/team/clip/a%23b%3Fc/';
-    const xml = multistatus('<d:collection/>', 200, path);
-    const { client, requests } = setup(207, xml, baseURL + 'a#b?c/');
-    await client.testConnection();
-    expect(axios.getUri(requests[0])).toBe('https://dav.example.com' + path);
+  it('允许中文、空格和普通百分号编码', () => {
+    const url = baseURL + '同步 文件%20A';
+    expect(setup(204, '', url).client.getBaseURL()).toBe(url);
   });
 });

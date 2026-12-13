@@ -30,7 +30,7 @@ import type { SettingsStackParamList } from '@/navigation/types';
 import { useSettingsStore } from '@/stores';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from 'react-i18next';
-import { encodeWebDAVURL } from '@/api/clients/WebDAVClient';
+import { hasUnsupportedWebDAVPath } from '@/api/clients/WebDAVClient';
 import { ServerConfig } from '@/types/api';
 import { createClientFromConfig } from '@/services';
 import { configService } from '@/services/ConfigService';
@@ -177,7 +177,13 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
   }, [covered, focused, navigation]);
 
   const cleanupEnabled = type === 'webdav' && deletePreviousFilesOnPush;
-  const serverURL = type === 'webdav' ? encodeWebDAVURL(url.trim()) : url.trim();
+  const validateWebDAVPath = () => {
+    if (type === 'webdav' && hasUnsupportedWebDAVPath(url)) {
+      Alert.alert(t('server.errorTitle'), t('server.webdavPathInvalid'));
+      return false;
+    }
+    return true;
+  };
 
   const validateForm = (): boolean => {
     if (type === 's3') {
@@ -196,7 +202,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
       }
       if (url.trim()) {
         try {
-          new URL(serverURL);
+          new URL(url);
         } catch {
           Alert.alert(t('server.errorTitle'), t('server.endpointInvalid'));
           return false;
@@ -211,7 +217,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
     }
 
     try {
-      new URL(serverURL);
+      new URL(url);
     } catch {
       Alert.alert(t('server.errorTitle'), t('server.urlInvalid'));
       return false;
@@ -232,6 +238,9 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
       return;
     }
 
+    if (!validateWebDAVPath()) {
+      return;
+    }
     const connectionFieldsError = validateServerConnectionTestFields({
       type,
       url,
@@ -251,7 +260,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
     try {
       const testConfig: ServerConfig = {
         type,
-        url: serverURL,
+        url: url.trim(),
         username: username.trim(),
         password: password.trim(),
         ...(type === 's3' && {
@@ -291,18 +300,18 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
     if (saving.current) {
       return;
     }
-    if (!validateForm()) {
+    if (!validateForm() || !validateWebDAVPath()) {
       return;
     }
 
     const alreadyEnabled =
       initialConfig?.type === 'webdav' &&
       initialConfig.deletePreviousFilesOnPush === true &&
-      encodeWebDAVURL(initialConfig.url) === serverURL &&
+      initialConfig.url === url.trim() &&
       (initialConfig.username ?? '') === username.trim() &&
       (initialConfig.password ?? '') === password.trim();
     if (cleanupEnabled && !confirmed && !alreadyEnabled) {
-      const target = new URL(serverURL);
+      const target = new URL(url.trim());
       const directory = target.origin + target.pathname.replace(/\/+$/, '') + '/file/';
       Alert.alert(
         t('server.deletePreviousFilesOnPush'),
@@ -318,7 +327,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
     const config: ServerConfig = {
       type,
       name: serverName.trim() || undefined,
-      url: serverURL,
+      url: url.trim(),
       username: username.trim(),
       password: password.trim(),
       ...(type === 'webdav' && { deletePreviousFilesOnPush }),

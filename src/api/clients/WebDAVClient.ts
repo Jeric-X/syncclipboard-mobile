@@ -24,9 +24,16 @@ export interface WebDAVConfig {
   deletePreviousFilesOnPush?: boolean;
 }
 
-/** WebDAV 地址表示目录，问号和井号按字面字符处理，保留已有的百分号编码。 */
-export function encodeWebDAVURL(url: string): string {
-  return url.replace(/[?#]/g, encodeURIComponent);
+/** 部分 WebDAV 服务会把编码后的问号或井号也当作 URL 分隔符。 */
+export function hasUnsupportedWebDAVPath(url: string): boolean {
+  return /[?#]|%3f|%23/i.test(url);
+}
+
+function checkedWebDAVURL(url: string): string {
+  if (hasUnsupportedWebDAVPath(url)) {
+    throw new ValidationError('WebDAV directory URL cannot contain ? or #, even when encoded');
+  }
+  return url;
 }
 
 function davChildren(parent: Element, name: string): Element[] {
@@ -94,7 +101,7 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
     authService?.setCredentials(rawUsername, rawPassword);
 
     super({
-      baseURL: encodeWebDAVURL(baseURL),
+      baseURL: checkedWebDAVURL(baseURL),
       timeout,
       authService,
       headers: {
@@ -107,7 +114,7 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
   }
 
   override setBaseURL(baseURL: string): void {
-    super.setBaseURL(encodeWebDAVURL(baseURL));
+    super.setBaseURL(checkedWebDAVURL(baseURL));
   }
 
   /** 更新当前账号的清理策略，无需重启监听。 */
@@ -273,16 +280,29 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
     }
   }
 
-  /** 与桌面端一致，推送前清理专用目录，附件上传后发布记录时不再清理。 */
+  /** 开关只控制清理。仅上传附件时检查并按需创建 file/。 */
   private async prepareUpload(hasAttachment: boolean, signal?: AbortSignal): Promise<void> {
     await this.tryCreateDirectory('/', signal);
-    if (!this.deletePreviousFilesOnPush) {
-      if (hasAttachment) {
-        await this.tryCreateDirectory('/file', signal);
-      }
+    if (this.deletePreviousFilesOnPush) {
+      await this.tryDeleteFileDirectory(signal);
+    }
+    if (!hasAttachment) {
       return;
     }
 
+    const { status } = await this.client.request({
+      method: 'PROPFIND',
+      url: '/file/',
+      headers: { Depth: '1' },
+      signal,
+      validateStatus: (code) => code === 404 || (code >= 200 && code < 300),
+    });
+    if (status === 404) {
+      await this.client.request({ method: 'MKCOL', url: '/file', signal });
+    }
+  }
+
+  private async tryDeleteFileDirectory(signal?: AbortSignal): Promise<void> {
     // 通用拦截器会忽略认证头生成错误，禁止以匿名身份清理已配置凭据的目录。
     const headers = this.authService
       ? { Authorization: this.authService.getAuthHeader() }
@@ -293,17 +313,7 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
       if (signal?.aborted) {
         throw error;
       }
-      // 目录可能不存在或禁止删除，继续检查目录是否可用。
-    }
-    const { status } = await this.client.request({
-      method: 'PROPFIND',
-      url: '/file/',
-      headers: { Depth: '1' },
-      signal,
-      validateStatus: (code) => code === 404 || (code >= 200 && code < 300),
-    });
-    if (status === 404) {
-      await this.client.request({ method: 'MKCOL', url: '/file', signal });
+      // 目录可能不存在或禁止删除，继续推送。
     }
   }
 

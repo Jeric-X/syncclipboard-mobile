@@ -576,6 +576,8 @@ const en: DeepString<typeof zh> = {
     objectPrefix: 'Object Prefix',
     forcePathStyle: 'Path-style addressing',
     forcePathStyleHint: 'Recommended for S3-compatible servers',
+    webdavPathInvalid:
+      'The WebDAV directory URL cannot contain ? or #, including their encoded forms %3F and %23. Choose a different directory.',
     deletePreviousFilesOnPush: 'Delete old files on push',
     deletePreviousFilesOnPushHint:
       'SyncClipboard stores synced files in the file/ folder under the server URL. When this option is on, SyncClipboard automatically clears that folder and all its subfolders before each push. Do not store other files there.',
