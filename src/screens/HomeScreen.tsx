@@ -193,6 +193,7 @@ export function HomeScreen() {
       if (!uploadFile) {
         throw new Error(t('home.noFileToUpload'));
       }
+      setFileUploadProgress(null);
       await uploadFile.use(signal, async (content) => {
         if (!signal.aborted) {
           setUploadPreviewUri(content.fileUri);
