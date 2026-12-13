@@ -8,7 +8,7 @@ jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } 
 jest.mock('@/stores', () => ({ useSettingsStore: () => ({}) }));
 jest.mock('@/stores/messageStore', () => ({ useMessageStore: () => ({}) }));
 jest.mock('@/components/ClipboardTypeIcon', () => ({ ClipboardTypeIcon: 'Icon' }));
-jest.mock('@/utils', () => ({}));
+jest.mock('@/utils', () => ({ formatFileSize: (bytes: number) => String(bytes) }));
 jest.mock('@/utils/fileActions', () => ({}));
 jest.mock('@/utils/clipboard/clipboardContentUtils', () => ({}));
 
@@ -33,3 +33,40 @@ it('limits a multiline attachment preview even when omitting an emoji leaves onl
     env.IS_REACT_ACT_ENVIRONMENT = previous;
   }
 });
+
+it.each([
+  [-1, 0, 'common.cancel'],
+  [0.5, 264, '50%  132 / 264'],
+] as const)(
+  'renders the Group download control for progress %s',
+  async (progress, totalBytes, label) => {
+    const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const previous = env.IS_REACT_ACT_ENVIRONMENT;
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+    let screen: ReturnType<typeof TestRenderer.create>;
+    try {
+      await act(async () => {
+        screen = TestRenderer.create(
+          <CurrentClipboardCard
+            clipboard={{
+              type: 'Group',
+              text: '甲.txt\n乙.txt',
+              fileName: 'group.zip',
+              hasData: true,
+            }}
+            isRemote
+            acting
+            actionProgress={{ progress, bytesTransferred: 132, totalBytes }}
+            onAction={jest.fn()}
+            onCancelAction={jest.fn()}
+            onPreviewImage={jest.fn()}
+          />
+        );
+      });
+      expect(screen.root.findByProps({ children: label })).toBeDefined();
+    } finally {
+      await act(async () => screen?.unmount());
+      env.IS_REACT_ACT_ENVIRONMENT = previous;
+    }
+  }
+);

@@ -221,6 +221,11 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
 
   const needsDownload = needsFileDownload();
   const showActionButton = !!onAction && (!isRemote || needsDownload);
+  const showActionProgress =
+    acting &&
+    actionProgress != null &&
+    actionProgress.progress >= 0 &&
+    actionProgress.totalBytes > 0;
   const canCopyText = clipboard.type === 'Text' && !needsDownload;
   const canCopyImage = clipboard.type === 'Image' && !!clipboard.fileUri;
   const canCopy = isRemote && (canCopyText || canCopyImage);
@@ -578,7 +583,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
             ]}
             onPress={acting ? onCancelAction : onAction}
           >
-            {acting && actionProgress && (
+            {showActionProgress && (
               <View
                 style={[
                   styles.progressFill,
@@ -598,7 +603,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
               numberOfLines={1}
               adjustsFontSizeToFit
             >
-              {acting && actionProgress
+              {showActionProgress
                 ? `${(actionProgress.progress * 100).toFixed(0)}%  ${formatFileSize(
                     actionProgress.bytesTransferred
                   )} / ${formatFileSize(actionProgress.totalBytes)}`

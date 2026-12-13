@@ -521,9 +521,15 @@ export class HistoryStorage {
         // 如果记录之前是软删除状态，需要恢复并触发同步
         const wasDeleted = existing.isDeleted === true;
 
+        // 旧版曾将 ZIP 长度存入 size。本地重新分享同组文件时，复用附件并更正协议大小。
+        const isLocalGroup =
+          processedItem.type === 'Group' &&
+          processedItem.syncStatus === HistorySyncStatus.LocalOnly;
+
         resultItem = {
           ...existing,
           text,
+          size: isLocalGroup ? (processedItem.size ?? existing.size) : existing.size,
           fileUri: processedItem.fileUri ?? existing.fileUri,
           localClipboardHash: processedItem.localClipboardHash ?? existing.localClipboardHash,
           isDeleted: false,
