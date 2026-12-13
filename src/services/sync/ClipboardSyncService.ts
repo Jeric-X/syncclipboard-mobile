@@ -24,7 +24,7 @@ import { historyService } from '../history/HistoryService';
 import { getHistoryTransferQueue } from '../history/HistoryTransferQueue';
 import { getClipboardChangedHandler } from './ClipboardChangedHandler';
 import { createHistoryChangedHandler } from './historyChangedHandler';
-import { handleDownloadTask, handleUploadTask } from './historyTransferQueueChangedHandler';
+import { createTransferQueueChangedHandler } from './historyTransferQueueChangedHandler';
 
 class ClipboardSyncService {
   private static instance: ClipboardSyncService | null = null;
@@ -35,8 +35,9 @@ class ClipboardSyncService {
   private readonly _cleanups: Array<() => void> = [];
 
   private constructor() {
-    // 历史队列独立于自动同步运行，上传进度只随单例订阅一次。
-    getHistoryTransferQueue().onTaskStatusChanged(handleUploadTask);
+    // 暂停自动同步时历史传输仍可继续，附件也可能被删除。两种通知都只订阅一次。
+    historyService.addChangeCallback(createHistoryChangedHandler());
+    getHistoryTransferQueue().onTaskStatusChanged(createTransferQueueChangedHandler());
     // 远端复制可能在监听暂停后才完成，恢复监听时仍需识别其来源。
     localClipboard.registerRemoteCopiedCallback((content) => {
       const hash = content.profileHash || content.text;
@@ -69,8 +70,6 @@ class ClipboardSyncService {
     this._registerBgDownloadChecker();
     this._subscribeToRemoteClipboard();
     this._subscribeToClipboardChanges();
-    this._subscribeToHistoryChanges();
-    this._subscribeToHistoryDownloads();
   }
 
   async stop(): Promise<void> {
@@ -122,21 +121,6 @@ class ClipboardSyncService {
     };
     clipboardMonitor.addCallback(callback);
     this._cleanups.push(() => clipboardMonitor.removeCallback(callback));
-  }
-
-  private _subscribeToHistoryChanges(): void {
-    const handler = createHistoryChangedHandler();
-    historyService.addChangeCallback(handler);
-    this._cleanups.push(() => historyService.removeChangeCallback(handler));
-  }
-
-  private _subscribeToHistoryDownloads(): void {
-    const queue = getHistoryTransferQueue();
-    queue.onTaskStatusChanged(handleDownloadTask);
-    this._cleanups.push(() => {
-      queue.offTaskStatusChanged(handleDownloadTask);
-      clipboardSyncState.clearDownloadState();
-    });
   }
 }
 

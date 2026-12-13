@@ -91,7 +91,7 @@ class ClipboardSyncStateManager {
     }
   }
 
-  /** 仅清理当前卡片的下载进度，服务停止时可无条件清理。 */
+  /** 传输结束时仅清理匹配当前卡片的下载进度。 */
   clearDownloadState(content?: ClipboardContent): void {
     if (content && !this.matchesRemote(content)) {
       return;
