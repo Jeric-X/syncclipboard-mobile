@@ -360,6 +360,87 @@ test('整理在更新落盘时被取消，保留尚未按数量清理的记录',
   expect(await restart().getCount()).toBe(12);
 });
 
+test.each(['数量', '过期'])('%s清理即使无需删除也能在扫描中接受取消', async (kind) => {
+  jest.useRealTimers();
+  const database = new HistoryDatabase(async () => connection);
+  const storage = new HistoryStorage(database);
+  await storage.addItems(Array.from({ length: 512 }, (_, i) => item(String(i))));
+  const save = jest.spyOn(database, 'save');
+  const controller = new AbortController();
+  const cleaning =
+    kind === '数量'
+      ? storage.cleanupByCount(10, controller.signal)
+      : storage.cleanupExpiredSoftDeletes(controller.signal);
+  setTimeout(() => controller.abort(), 0);
+  await expect(cleaning).rejects.toMatchObject({ name: 'AbortError' });
+  expect(save).not.toHaveBeenCalled();
+  expect(await storage.getCount()).toBe(512);
+});
+
+test('超限清理取消后可重试，跨批次同时间按原顺序淘汰，保留收藏和置顶', async () => {
+  jest.useRealTimers();
+  const database = new HistoryDatabase(async () => connection);
+  const storage = new HistoryStorage(database);
+  storage.setSortConfig({ field: 'lastAccessed', order: 'asc' });
+  const rows = Array.from({ length: 513 }, (_, i) => ({
+    ...item(String(i)),
+    syncStatus: HistorySyncStatus.LocalOnly,
+    timestamp: ((i * 7) % 13) + 1,
+    lastAccessed: i + 1,
+    starred: i === 0,
+    pinned: i === 1,
+  }));
+  await storage.addItems(rows);
+  const save = jest.spyOn(database, 'save');
+  const deleteFile = jest.spyOn(HistoryStorage, 'deleteHistoryFile').mockResolvedValue(true);
+  const controller = new AbortController();
+  const limit = 97;
+  const cleaning = storage.cleanupByCount(limit, controller.signal);
+  setTimeout(() => controller.abort(), 0);
+  await expect(cleaning).rejects.toMatchObject({ name: 'AbortError' });
+  expect(save).not.toHaveBeenCalled();
+  expect(deleteFile).not.toHaveBeenCalled();
+  expect(await storage.getCount()).toBe(rows.length);
+
+  const expected = rows
+    .slice(2)
+    .sort((a, b) => a.timestamp - b.timestamp)
+    .slice(-limit);
+  const retry = storage.cleanupByCount(limit, new AbortController().signal);
+  await expect(retry).resolves.toBe(rows.length - limit - 2);
+  const saved = await restart().getAllItems();
+  expect(new Set(saved.map((row) => row.profileHash))).toEqual(
+    new Set(['0', '1', ...expected.map((row) => row.profileHash)])
+  );
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
+test('过期清理取消后保留原记录，重试只删除过期记录', async () => {
+  jest.useRealTimers();
+  const database = new HistoryDatabase(async () => connection);
+  const storage = new HistoryStorage(database);
+  const expired = Array.from({ length: 257 }, (_, i) => ({
+    ...item('OLD-' + i),
+    isDeleted: true,
+    lastModified: 100,
+  }));
+  await storage.addItems([...expired, { ...item('recent'), isDeleted: true }]);
+  const save = jest.spyOn(database, 'save');
+  const deleteFile = jest.spyOn(HistoryStorage, 'deleteHistoryFile').mockResolvedValue(true);
+  const controller = new AbortController();
+  const cleaning = storage.cleanupExpiredSoftDeletes(controller.signal);
+  setTimeout(() => controller.abort(), 0);
+  await expect(cleaning).rejects.toMatchObject({ name: 'AbortError' });
+  expect(save).not.toHaveBeenCalled();
+  expect(deleteFile).not.toHaveBeenCalled();
+  expect(await storage.getSoftDeletedItems()).toHaveLength(expired.length + 1);
+
+  const retry = storage.cleanupExpiredSoftDeletes(new AbortController().signal);
+  await expect(retry).resolves.toBe(expired.length);
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(await restart().getSoftDeletedItems()).toMatchObject([{ profileHash: 'recent' }]);
+});
+
 test('多条过期软删除在同一次写盘中清理', async () => {
   const database = new HistoryDatabase(async () => connection);
   const storage = new HistoryStorage(database);

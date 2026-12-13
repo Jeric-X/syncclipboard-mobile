@@ -1178,6 +1178,13 @@ export class HistoryStorage {
         return h.toLowerCase();
       })
     );
+    return this.physicalDeleteHashesLocked(hashSet, signal);
+  }
+
+  private async physicalDeleteHashesLocked(
+    hashSet: Set<string>,
+    signal?: AbortSignal
+  ): Promise<HistoryItem[]> {
     const deletedItems = await this.takeMatchingItems(hashSet, signal);
     throwIfAborted(signal);
 
@@ -1200,29 +1207,21 @@ export class HistoryStorage {
       const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
       const cutoffTime = Date.now() - THIRTY_DAYS_MS;
 
-      const expiredItems = this.history.filter((item) => {
-        throwIfAborted(signal);
+      const expired = new Set<string>();
+      await forEachInBatches(this.history, signal, (item) => {
         const retentionStart = item.lastModified || item.lastAccessed;
-        return item.isDeleted && retentionStart && retentionStart < cutoffTime;
+        const expiredDeletion = item.isDeleted && retentionStart && retentionStart < cutoffTime;
+        if (expiredDeletion) {
+          expired.add(item.profileHash.toLowerCase());
+        }
       });
 
-      if (expiredItems.length === 0) {
+      if (!expired.size) {
         return 0;
       }
-
-      console.log(
-        `[HistoryStorage] Cleaning up ${expiredItems.length} expired soft-deleted records`
-      );
-
-      await this.physicalDeleteItemsLocked(
-        expiredItems.map((item) => {
-          throwIfAborted(signal);
-          return item.profileHash;
-        }),
-        signal
-      );
-
-      return expiredItems.length;
+      console.log(`[HistoryStorage] Cleaning up ${expired.size} expired soft-deleted records`);
+      const deleted = await this.physicalDeleteHashesLocked(expired, signal);
+      return deleted.length;
     }, signal);
   }
 
@@ -1569,21 +1568,19 @@ export class HistoryStorage {
     console.log(
       `[HistoryStorage] cleanupByCount called: maxCount=${maxCount}, current maxHistorySize=${this.maxHistorySize}`
     );
-
-    if (maxCount === 0) {
-      console.log('[HistoryStorage] cleanupByCount skipped: maxCount is 0');
+    const needsCleanup = maxCount > 0 && this.history.length > maxCount;
+    if (!needsCleanup) {
       return [];
     }
 
-    const localOnlyItems = this.history.filter((item) => {
-      throwIfAborted(signal);
+    const localOnlyItems = await this.filterHistory((item) => {
       return (
         (item.syncStatus === HistorySyncStatus.LocalOnly || item.syncStatus === undefined) &&
         !item.isDeleted &&
         !item.starred &&
         !item.pinned
       );
-    });
+    }, signal);
 
     console.log(
       `[HistoryStorage] cleanupByCount: total items=${this.history.length}, localOnly items=${localOnlyItems.length}, maxCount=${maxCount}`
@@ -1600,12 +1597,10 @@ export class HistoryStorage {
     });
 
     const toDeleteCount = localOnlyItems.length - maxCount;
-    const toDeleteHashes = new Set(
-      localOnlyItems.slice(0, toDeleteCount).map((item) => {
-        throwIfAborted(signal);
-        return item.profileHash.toLowerCase();
-      })
-    );
+    const toDeleteHashes = new Set<string>();
+    await forEachInBatches(localOnlyItems.slice(0, toDeleteCount), signal, (item) => {
+      toDeleteHashes.add(item.profileHash.toLowerCase());
+    });
 
     return this.takeMatchingItems(toDeleteHashes, signal);
   }
