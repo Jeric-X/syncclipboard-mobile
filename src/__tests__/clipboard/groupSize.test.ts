@@ -8,7 +8,9 @@ import { clipboardContentToItem, contentToProfileDto } from '@/utils/clipboard/c
 
 jest.mock('@/services/clipboard/LocalClipboard', () => ({}));
 jest.mock('@/utils/fileActions', () => ({}));
-jest.mock('@/stores/localClipboardStore', () => ({}));
+jest.mock('@/stores/localClipboardStore', () => ({
+  useLocalClipboardStore: { subscribe: jest.fn() },
+}));
 jest.mock('@/utils', () => ({ getProfileId: (type: string, hash: string) => type + '-' + hash }));
 jest.mock('@/storage/HistoryStorage', () => ({
   HistoryStorage: { getInstance: () => mockStorage },

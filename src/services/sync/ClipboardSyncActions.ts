@@ -102,15 +102,13 @@ export async function uploadLocalClipboard(content?: ClipboardContent | null): P
   const actualContent = content ?? clipboardMonitor.getLastContent();
   if (!actualContent) return false;
   const controller = new AbortController();
-  clipboardSyncState.setUploadingClipboard(true);
-  clipboardSyncState.setUploadProgress(null);
+  clipboardSyncState.setUploadProgress(actualContent, null);
   try {
     return await setRemoteClipboard(actualContent, controller.signal, (info) => {
-      clipboardSyncState.setUploadProgress(info);
+      clipboardSyncState.setUploadProgress(actualContent, info);
     });
   } finally {
-    clipboardSyncState.setUploadingClipboard(false);
-    clipboardSyncState.setUploadProgress(null);
+    clipboardSyncState.clearUploadState(actualContent);
   }
 }
 

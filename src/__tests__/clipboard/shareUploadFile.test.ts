@@ -19,7 +19,9 @@ jest.mock('@/services/sync/RemoteClipboardMonitor', () => ({
   remoteClipboardMonitor: { addCallback: jest.fn() },
 }));
 jest.mock('@/services/ClientFactory', () => ({ subscribeActiveClientChange: jest.fn() }));
-jest.mock('@/services/clipboard/ClipboardMonitor', () => ({}));
+jest.mock('@/services/clipboard/ClipboardMonitor', () => ({
+  clipboardMonitor: { addCallback: jest.fn() },
+}));
 jest.mock('@/services/NetworkAutoSwitchService', () => ({
   networkAutoSwitchService: { ensureCurrentServer: async () => {} },
 }));
