@@ -45,8 +45,6 @@ interface HistoryListItemProps {
   isSelected?: boolean;
   isMultiSelectMode?: boolean;
   showImageCopyButton?: boolean;
-  /** 当前正在保存的项的 profileHash */
-  activeSaveHash?: string;
   /** 保存进度 */
   saveProgress?: ProgressInfo | null;
   /** 取消保存回调 */
@@ -77,7 +75,6 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
       isSelected = false,
       isMultiSelectMode = false,
       showImageCopyButton = false,
-      activeSaveHash,
       saveProgress,
       onCancelSave,
     },
@@ -152,7 +149,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
 
     const canDownload = item.type === 'Image' ? !hasAttachment : !localFileReady;
     const showDownload = enableHistorySync && !isTransferring && canDownload;
-    const isSavingItem = activeSaveHash === item.profileHash;
+    const isSavingItem = !!saveProgress;
 
     const handleCancelTransfer = () => {
       if (activeTask) {

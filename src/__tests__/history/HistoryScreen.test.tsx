@@ -5,6 +5,9 @@ import { Alert, AppState, Text, TextInput } from 'react-native';
 import { NavigationCoveredContext } from '@/components/NavigationOverlay';
 import { HistoryScreen } from '@/screens/HistoryScreen';
 import { historyService } from '@/services/history/HistoryService';
+import { pickSaveDirectory } from '@/utils/fileActions';
+import { saveContentDataToDirectory } from '@/utils/clipboard/clipboardContentUtils';
+import type { ProgressInfo } from '@/types/progress';
 import type { AppConfig } from '@/types/storage';
 import type { HistoryChangeCallback } from '@/storage/HistoryStorage';
 
@@ -80,10 +83,12 @@ jest.mock('@/services/history/HistorySyncService', () => ({
 }));
 jest.mock('@/services/history/HistoryTransferQueue', () => ({}));
 jest.mock('@/utils/index', () => ({}));
-jest.mock('@/utils/fileActions', () => ({}));
+jest.mock('@/utils/fileActions', () => ({ pickSaveDirectory: jest.fn() }));
 jest.mock('@/utils/fileStorage', () => ({}));
-jest.mock('@/utils/clipboard/clipboardContentUtils', () => ({}));
-jest.mock('@/utils/clipboard/convert', () => ({}));
+jest.mock('@/utils/clipboard/clipboardContentUtils', () => ({
+  saveContentDataToDirectory: jest.fn(),
+}));
+jest.mock('@/utils/clipboard/convert', () => ({ historyItemToContent: (item: unknown) => item }));
 jest.mock('@/components/HistoryCategoryPager', () => ({ HistoryCategoryPager: 'CategoryPager' }));
 const mockTiming = jest.fn((value: number, _config: { duration: number }) => value);
 const mockDelay = jest.fn((_ms: number, value: number) => value);
@@ -120,7 +125,7 @@ jest.mock('expo-file-system/legacy', () => ({}));
 jest.mock('@/components/HistoryImageTile', () => ({ HistoryImageTile: 'TransitionTile' }));
 jest.mock('@/components/HistoryImageViewer', () => ({ HistoryImageViewer: 'ImagePreview' }));
 jest.mock('@/components/HistoryImageGrid', () => ({}));
-jest.mock('@/components/HistoryListItem', () => ({}));
+jest.mock('@/components/HistoryListItem', () => ({ HistoryListItem: 'HistoryRow' }));
 jest.mock('@/components/TransferQueueModal', () => ({ TransferQueueModal: () => null }));
 jest.mock('@/components/MessageToast', () => ({ MessageToast: () => null }));
 jest.mock('@/screens/WordPickerScreen', () => ({}));
@@ -556,4 +561,103 @@ it('图片分类立即显示新增图片并保留滚动位置', async () => {
     jest.useRealTimers();
     env.IS_REACT_ACT_ENVIRONMENT = previous;
   }
+});
+
+describe('文件组保存进度', () => {
+  const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previous = env.IS_REACT_ACT_ENVIRONMENT;
+  const a = { type: 'Group', profileHash: 'A', fileUri: 'file:///A.zip' };
+  const b = { type: 'Group', profileHash: 'B', fileUri: 'file:///B.zip' };
+  let screen: ReturnType<typeof TestRenderer.create>;
+
+  beforeEach(async () => {
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+    mockSettings.config.needsHistoryReorganize = false;
+    mockHistory.items = [a, b];
+    jest.mocked(pickSaveDirectory).mockResolvedValue('file:///dest');
+    await act(async () => {
+      screen = TestRenderer.create(<HistoryScreen />);
+    });
+  });
+
+  afterEach(async () => {
+    await act(async () => screen.unmount());
+    mockHistory.items = [];
+    env.IS_REACT_ACT_ENVIRONMENT = previous;
+  });
+
+  function row(item: typeof a) {
+    const tab = screen.root.findByType('CategoryPager');
+    const route = tab.props.navigationState.routes[0];
+    const scene = tab.props.renderScene({ route, active: true });
+    return scene.props.children.props.renderItem({ item }).props;
+  }
+
+  async function start(item: typeof a) {
+    let finish!: () => void;
+    let signal!: AbortSignal;
+    let report!: (info: ProgressInfo) => void;
+    jest.mocked(saveContentDataToDirectory).mockImplementationOnce(
+      (_content, _uri, abortSignal, onProgress) =>
+        new Promise<void>((resolve, reject) => {
+          signal = abortSignal!;
+          report = onProgress!;
+          finish = resolve;
+          signal.addEventListener('abort', () =>
+            reject(Object.assign(new Error(), { name: 'AbortError' }))
+          );
+        })
+    );
+    await act(async () => {
+      void row(item).onSave(item);
+    });
+    const progress = (bytes: number) =>
+      report({ progress: bytes / 100, bytesTransferred: bytes, totalBytes: 100 });
+    return { signal, progress, finish };
+  }
+
+  it('两项进度交错时各自显示，取消第一项不影响第二项', async () => {
+    const first = await start(a);
+    const second = await start(b);
+    await act(async () => {
+      second.progress(25);
+      first.progress(80);
+    });
+    expect(row(b).saveProgress.progress).toBe(0.25);
+    expect(row(a).saveProgress.progress).toBe(0.8);
+    await act(async () => row(a).onCancelSave());
+    expect(first.signal.aborted).toBe(true);
+    expect(second.signal.aborted).toBe(false);
+    expect(row(a).saveProgress).toBeUndefined();
+    expect(row(b).saveProgress.progress).toBe(0.25);
+    await act(async () => second.finish());
+    expect(row(b).saveProgress).toBeUndefined();
+  });
+
+  it('先完成的任务和取消选目录都不能清掉另一项的进度', async () => {
+    const first = await start(a);
+    const second = await start(b);
+    await act(async () => {
+      second.progress(45);
+      first.finish();
+    });
+    expect(row(b).saveProgress?.progress).toBe(0.45);
+    jest.mocked(pickSaveDirectory).mockResolvedValueOnce(null);
+    await act(async () => row(a).onSave(a));
+    expect(row(b).saveProgress?.progress).toBe(0.45);
+    await act(async () => row(b).onCancelSave());
+    expect(second.signal.aborted).toBe(true);
+  });
+
+  it('重试后忽略同一项前次保存的迟到进度', async () => {
+    const first = await start(a);
+    await act(async () => row(a).onCancelSave());
+    const retry = await start(a);
+    await act(async () => {
+      retry.progress(10);
+      first.progress(90);
+    });
+    expect(row(a).saveProgress.progress).toBe(0.1);
+    await act(async () => retry.finish());
+  });
 });
