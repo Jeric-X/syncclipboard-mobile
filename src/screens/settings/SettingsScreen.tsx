@@ -11,12 +11,12 @@ import type { SettingsDetailSection, SettingsStackParamList } from '@/navigation
 import { networkAutoSwitchService } from '@/services/NetworkAutoSwitchService';
 import { useSettingsStore } from '@/stores';
 import { useIsFocused } from '@react-navigation/native';
-import type { StackScreenProps } from '@react-navigation/stack';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { ChevronRight } from 'react-native-feather';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { TabBarSafeArea } from '@/navigation/TabBarSafeArea';
 import { AboutSettings } from './AboutSettings';
 import { AppearanceSettings } from './AppearanceSettings';
 import { BackgroundSettings } from './BackgroundSettings';
@@ -39,7 +39,7 @@ const detailSections: { section: SettingsDetailSection; isVisible?: () => boolea
   { section: 'logsAndDebugSection' },
 ];
 
-type Props = StackScreenProps<SettingsStackParamList, 'SettingsMain' | 'SettingsDetail'>;
+type Props = NativeStackScreenProps<SettingsStackParamList, 'SettingsMain' | 'SettingsDetail'>;
 
 /** 根据路由挂载对应设置模块，避免后台页面执行无关模块的初始化。 */
 export const SettingsScreen = ({ navigation, route }: Props) => {
@@ -70,9 +70,9 @@ export const SettingsScreen = ({ navigation, route }: Props) => {
   }, [focused, navigation, saved, showMessage, t]);
 
   return (
-    <SafeAreaView
+    <TabBarSafeArea
       style={[styles.container, { backgroundColor: theme.colors.background }]}
-      edges={[]}
+      bottom={!!message}
     >
       <ScrollView style={styles.container} contentContainerStyle={styles.content}>
         {isMainPage && (
@@ -109,9 +109,10 @@ export const SettingsScreen = ({ navigation, route }: Props) => {
         {section === 'permissionsSection' && <PermissionsSettings />}
         {section === 'storageSection' && <StorageSettings showMessage={showMessage} />}
         {section === 'logsAndDebugSection' && <LogsAndDebugSettings showMessage={showMessage} />}
+        <TabBarSafeArea bottom={!message} style={styles.bottomPadding} />
       </ScrollView>
       <MessageToast message={message} onMessageShown={handleMessageShown} />
-    </SafeAreaView>
+    </TabBarSafeArea>
   );
 };
 
@@ -158,7 +159,8 @@ function NetworkAutoSwitchItem({ onPress }: { onPress: () => void }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  content: { paddingBottom: 40 },
+  content: { paddingBottom: 24 },
+  bottomPadding: { flex: 0 },
   autoSwitchControls: {
     flexDirection: 'row',
     alignItems: 'center',

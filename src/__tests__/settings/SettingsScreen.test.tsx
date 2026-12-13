@@ -13,7 +13,7 @@ jest.mock('@/components/settings', () => ({
   SettingsSection: 'SettingsSection',
   ThemedSwitch: 'ThemedSwitch',
 }));
-jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView' }));
+jest.mock('react-native-screens/experimental', () => ({ SafeAreaView: 'SafeAreaView' }));
 jest.mock('react-native-feather', () => ({ ChevronRight: 'ChevronRight' }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } }) }));
@@ -103,6 +103,27 @@ it('一级页面只挂载常用模块，入口位于服务器之后并跳转到�
   expect(content[1].props.title).toBe('settings.generalSection');
   expect(content[1].children[0].props.label).toBe('settings.syncAndHistorySection');
 });
+
+it.each(['ios', 'android'] as const)(
+  '%s 仅原生底栏需要在提示条与列表之间切换安全区',
+  async (platform) => {
+    Platform.OS = platform;
+    await act(async () => {
+      root = TestRenderer.create(screen());
+    });
+    const bottomEdges = () =>
+      root.root
+        .findAllByType('SafeAreaView')
+        .map((view: { props: { edges: { bottom: boolean } } }) => view.props.edges.bottom);
+    expect(bottomEdges()).toEqual(platform === 'ios' ? [false, true] : []);
+    await act(async () =>
+      root.root.findByType('ServerSettings').props.showMessage('已保存', 'success')
+    );
+    expect(bottomEdges()).toEqual(platform === 'ios' ? [true, false] : []);
+    await act(async () => root.root.findByType('MessageToast').props.onMessageShown());
+    expect(bottomEdges()).toEqual(platform === 'ios' ? [false, true] : []);
+  }
+);
 
 it.each(details)('%s 只挂载所属模块，消息由页面统一展示', async (section, expected) => {
   await act(async () => {

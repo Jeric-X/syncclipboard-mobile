@@ -5,7 +5,14 @@ import { Alert, TextInput, TouchableOpacity } from 'react-native';
 import { ServerEditorScreen } from '@/screens/settings/ServerEditorScreen';
 
 let mockFocused = true;
-jest.mock('@react-navigation/native', () => ({ useIsFocused: () => mockFocused }));
+type RemoveCallback = (event: { data: { action: typeof action } }) => void;
+let mockPreventRemove: RemoveCallback | undefined;
+jest.mock('@react-navigation/native', () => ({
+  useIsFocused: () => mockFocused,
+  usePreventRemove: (enabled: boolean, callback: RemoveCallback) => {
+    mockPreventRemove = enabled ? callback : undefined;
+  },
+}));
 jest.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => 44 }));
 jest.mock('@/services/ConfigService', () => ({
   get configService() {
@@ -34,28 +41,17 @@ const navigation = {
   isFocused: () => true,
   setOptions: jest.fn(),
   getState: () => ({ routes: [{ key: 'editor' }] }),
-  addListener: jest.fn(),
   dispatch: jest.fn(),
   popTo: jest.fn(),
 };
 let root: ReturnType<typeof TestRenderer.create>;
-let beforeRemove:
-  | ((event: { preventDefault: () => void; data: { action: typeof action } }) => void)
-  | undefined;
 
 function attemptExit() {
-  const preventDefault = jest.fn();
-  beforeRemove?.({ preventDefault, data: { action } });
-  return preventDefault.mock.calls.length > 0;
+  mockPreventRemove?.({ data: { action } });
+  return !!mockPreventRemove;
 }
 
 async function mountEditor(editing: boolean) {
-  navigation.addListener.mockImplementation((_name, listener) => {
-    beforeRemove = listener;
-    return () => {
-      beforeRemove = undefined;
-    };
-  });
   const props = {
     navigation,
     route: {
@@ -134,6 +130,9 @@ it('保存等待期间锁定输入，失败后允许继续编辑', async () => {
   );
   await act(async () => navigation.setOptions.mock.lastCall?.[0].headerRight().props.onPress());
   expect(nameField().props.editable).toBe(false);
+  expect(attemptExit()).toBe(true);
+  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(navigation.dispatch).not.toHaveBeenCalled();
   await act(async () => rejectSave(new Error('offline')));
   expect(nameField().props.editable).toBe(true);
 });

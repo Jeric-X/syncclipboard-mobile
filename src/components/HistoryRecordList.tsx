@@ -15,7 +15,12 @@ import type { HistoryItem } from '@/types/clipboard';
 type HistoryListRow = HistoryItem | null;
 type HistoryRecordListProps = Pick<
   FlashListProps<HistoryListRow>,
-  'onEndReached' | 'onEndReachedThreshold' | 'ListEmptyComponent' | 'refreshing' | 'onRefresh'
+  | 'contentInsetAdjustmentBehavior'
+  | 'onEndReached'
+  | 'onEndReachedThreshold'
+  | 'ListEmptyComponent'
+  | 'refreshing'
+  | 'onRefresh'
 > & {
   data: HistoryItem[];
   renderItem: (info: { item: HistoryItem }) => React.ReactElement;

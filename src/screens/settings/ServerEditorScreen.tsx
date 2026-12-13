@@ -22,9 +22,9 @@ import {
 import axios from 'axios';
 import { NetworkError, TimeoutError } from '@/errors';
 import { ThemedSwitch } from '@/components/settings/ThemedSwitch';
-import type { StackScreenProps } from '@react-navigation/stack';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { NavigationCoveredContext } from '@/components/NavigationOverlay';
-import { useIsFocused } from '@react-navigation/native';
+import { useIsFocused, usePreventRemove } from '@react-navigation/native';
 import { useHeaderHeight } from '@react-navigation/elements';
 import type { SettingsStackParamList } from '@/navigation/types';
 import { useSettingsStore } from '@/stores';
@@ -58,7 +58,7 @@ function getConnectionTestErrorMessage(error: unknown): string | undefined {
   return error instanceof Error ? error.message : undefined;
 }
 
-type Props = StackScreenProps<SettingsStackParamList, 'ServerEditor'>;
+type Props = NativeStackScreenProps<SettingsStackParamList, 'ServerEditor'>;
 
 /** 新增和编辑服务器共用的设置页，草稿只在进入页面时初始化。 */
 export const ServerEditorScreen = ({ navigation, route }: Props) => {
@@ -74,7 +74,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
   const focused = useIsFocused();
   const saving = useRef(false);
   const [isSaving, setIsSaving] = useState(false);
-  const saved = useRef(false);
+  const [saved, setSaved] = useState(false);
   const { theme } = useTheme();
   const { t } = useTranslation();
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -121,28 +121,26 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
   const initialFields = useRef(fields);
   const hasChanges = fields.some((value, index) => value !== initialFields.current[index]);
 
-  useEffect(() => {
-    if (!hasChanges) {
+  usePreventRemove(!saved && (hasChanges || isSaving), ({ data }) => {
+    if (saving.current) {
       return;
     }
-    return navigation.addListener('beforeRemove', (event) => {
-      if (saved.current) {
-        return;
-      }
-      event.preventDefault();
-      if (saving.current) {
-        return;
-      }
-      Alert.alert(t('networkAutoSwitch.unsavedTitle'), t('networkAutoSwitch.unsavedMessage'), [
-        { text: t('server.keepEditing'), style: 'cancel' },
-        {
-          text: t('networkAutoSwitch.discard'),
-          style: 'destructive',
-          onPress: () => navigation.dispatch(event.data.action),
-        },
-      ]);
-    });
-  }, [hasChanges, navigation, t]);
+    Alert.alert(t('networkAutoSwitch.unsavedTitle'), t('networkAutoSwitch.unsavedMessage'), [
+      { text: t('server.keepEditing'), style: 'cancel' },
+      {
+        text: t('networkAutoSwitch.discard'),
+        style: 'destructive',
+        onPress: () => navigation.dispatch(data.action),
+      },
+    ]);
+  });
+
+  // 等原生栈解除返回拦截后再离开，避免保存成功时再次询问。
+  useEffect(() => {
+    if (saved) {
+      navigation.popTo('SettingsMain', { serverSaved: serverId ? 'updated' : 'added' });
+    }
+  }, [navigation, saved, serverId]);
 
   const bucketNameRef = useRef<TextInput>(null);
   const regionRef = useRef<TextInput>(null);
@@ -339,8 +337,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
       if (!navigation.getState().routes.some((entry) => entry.key === route.key)) {
         return;
       }
-      saved.current = true;
-      navigation.popTo('SettingsMain', { serverSaved: serverId ? 'updated' : 'added' });
+      setSaved(true);
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : t('common.operationFailed'));
     } finally {

@@ -31,6 +31,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { MIN_GRID_COLUMNS, MAX_GRID_COLUMNS } from '@/hooks/useHistoryDisplaySettings';
+import { TabBarSafeArea } from '@/navigation/TabBarSafeArea';
 import type { HistoryItem } from '@/types/clipboard';
 import {
   anchoredOffset,
@@ -80,6 +81,9 @@ interface Props {
   onLongPressItem: (item: HistoryItem) => void;
   activeListRef?: React.RefObject<HistoryGridScrollRef | null>;
   renderItem: GridRenderer;
+  contentInsetAdjustmentBehavior?: React.ComponentProps<
+    typeof ScrollView
+  >['contentInsetAdjustmentBehavior'];
   ListEmptyComponent: () => React.ReactNode;
   refreshing: boolean;
   onRefresh?: () => void;
@@ -103,12 +107,20 @@ export function HistoryImageGrid({
   activeListRef,
   renderItem,
   ListEmptyComponent,
+  contentInsetAdjustmentBehavior,
   refreshing,
   onRefresh,
 }: Props) {
   const appActive = React.useSyncExternalStore(subscribeToAppState, isAppActive);
   const { width, height } = useWindowDimensions();
-  const viewport = useSharedValue({ width, height });
+  const frame = useSharedValue({ width, height });
+  const safeHeight = useSharedValue(height);
+  const adjustForTabs = contentInsetAdjustmentBehavior === 'automatic';
+  // 原生滚动范围包含底栏。捏合、吸附和滚动交接也要按底栏上方的可见高度计算。
+  const viewport = useDerivedValue(() => ({
+    width: frame.value.width,
+    height: adjustForTabs ? Math.min(frame.value.height, safeHeight.value) : frame.value.height,
+  }));
   const density = useSharedValue(initialColumns);
   const pinchActive = useSharedValue(false);
   const pivot = useSharedValue(0);
@@ -202,7 +214,7 @@ export function HistoryImageGrid({
   });
   const viewWindow = useDerivedValue(() => ({
     offset: viewportOffset.value,
-    height: viewport.value.height,
+    height: frame.value.height,
     lead: preloadLead.value,
     correction: scrollCorrection.value,
   }));
@@ -288,7 +300,7 @@ export function HistoryImageGrid({
   );
   useAnimatedReaction(
     () => {
-      const buffer = viewport.value.height;
+      const buffer = frame.value.height;
       const hit = hitLayout.value;
       const hitTop = scrollY.value - hit.shiftY;
       const firstHit = Math.max(0, Math.floor((hitTop - buffer) / hit.size) * hit.columns);
@@ -526,6 +538,7 @@ export function HistoryImageGrid({
   // Android 的刷新控件包在外层，让位置属性和滚动事件都绑定到真正的 ScrollView。
   const scrollView = (
     <Animated.ScrollView
+      contentInsetAdjustmentBehavior={contentInsetAdjustmentBehavior}
       pinchGestureEnabled={false}
       ref={attachScroll}
       animatedProps={scrollProps}
@@ -587,10 +600,21 @@ export function HistoryImageGrid({
       onLayout={(event) => {
         const { width, height } = event.nativeEvent.layout;
         if (width > 0 && height > 0) {
-          viewport.value = { width, height };
+          frame.value = { width, height };
         }
       }}
     >
+      {adjustForTabs && (
+        <TabBarSafeArea
+          style={StyleSheet.absoluteFill}
+          onLayout={(event) => {
+            const visibleHeight = event.nativeEvent.layout.height;
+            if (visibleHeight > 0) {
+              safeHeight.value = visibleHeight;
+            }
+          }}
+        />
+      )}
       <GestureDetector gesture={native}>
         {Platform.OS === 'android' && refreshControl
           ? React.cloneElement(
