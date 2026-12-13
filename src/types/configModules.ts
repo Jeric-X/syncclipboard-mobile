@@ -31,7 +31,6 @@ export const CONFIG_MODULE_FIELDS = {
   history: [
     'maxHistoryItems',
     'enableHistorySync',
-    'needsHistoryReorganize',
     'historyImageAutoDownload',
     'showImageCopyButton',
   ],

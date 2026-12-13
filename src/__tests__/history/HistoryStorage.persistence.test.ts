@@ -1,12 +1,15 @@
+import { configService } from '../../services/ConfigService';
+import { configStorage } from '../../storage/ConfigStorage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { HistoryDatabase, type HistorySqlConnection } from '../storage/HistoryDatabase';
-import { createHistorySqlite } from '../../test/helpers/historySqlite';
-import { HistoryStorage } from '../storage/HistoryStorage';
-import { createHistoryItem, HistorySyncStatus } from '../types/clipboard';
-import { STORAGE_KEYS } from '../types/storage';
-import { loadLegacyHistory, readLegacyHistoryChunks } from '../storage/legacyHistory';
+import { HistoryDatabase, type HistorySqlConnection } from '../../storage/HistoryDatabase';
+import { createHistorySqlite } from '../../../test/helpers/historySqlite';
+import { HistoryStorage } from '../../storage/HistoryStorage';
+import { createHistoryItem, HistorySyncStatus } from '../../types/clipboard';
+import { STORAGE_KEYS } from '../../types/storage';
+import { loadLegacyHistory, readLegacyHistoryChunks } from '../../storage/legacyHistory';
 
 let connection: HistorySqlConnection;
+let mockMaxHistoryItems = 0;
 const mockValues = new Map<string, string>();
 jest.mock('expo-modules-core', () => ({ requireNativeModule: jest.fn() }));
 jest.mock('@react-native-async-storage/async-storage', () => ({
@@ -24,13 +27,20 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
     mockValues.delete(key);
   }),
 }));
-jest.mock('../utils/fileStorage', () => ({
+jest.mock('../../utils/fileStorage', () => ({
   getHistoryFileDir: jest.fn(),
   initFileStorage: jest.fn().mockResolvedValue(undefined),
   HISTORY_BASE_DIR: { exists: false },
 }));
-jest.mock('../storage/ConfigStorage', () => ({
-  configStorage: { getConfig: async () => ({ maxHistoryItems: 0 }) },
+jest.mock('../../storage/ConfigStorage', () => ({
+  configStorage: {
+    getConfig: async () => ({
+      servers: [],
+      activeServerIndex: -1,
+      maxHistoryItems: mockMaxHistoryItems,
+    }),
+    updateConfig: jest.fn(),
+  },
 }));
 
 function restart() {
@@ -55,6 +65,7 @@ function item(hash: string, text = hash) {
 beforeEach(async () => {
   connection = (await createHistorySqlite()).connection;
   mockValues.clear();
+  mockMaxHistoryItems = 0;
   jest.clearAllMocks();
   jest.useFakeTimers();
   jest.spyOn(console, 'log').mockImplementation(() => {});
@@ -271,6 +282,26 @@ test.each([
   });
 });
 
+test('调高保留上限尚在保存时，整理等待提交并按新上限保留本地记录', async () => {
+  mockMaxHistoryItems = 10;
+  const storage = restart();
+  await storage.addItems(Array.from({ length: 12 }, (_, i) => item(String(i))));
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  jest.mocked(configStorage.updateConfig).mockImplementationOnce(async () => {
+    await pending;
+    mockMaxHistoryItems = 12;
+  });
+  const saving = configService.updateModule('history', { maxHistoryItems: 12 });
+  const organizing = storage.convertToLocalRecords();
+  await jest.advanceTimersByTimeAsync(0);
+  finish();
+  await Promise.all([saving, organizing]);
+  expect(await restart().getCount()).toBe(12);
+});
+
 test('整理跳过已同步的软删除记录，保留收藏并清理未下载和超限记录', async () => {
   const storage = restart();
   const records = Array.from({ length: 12 }, (_, i) => ({ ...item(String(i)), timestamp: i + 1 }));
@@ -280,7 +311,7 @@ test('整理跳过已同步的软删除记录，保留收藏并清理未下载�
     { ...item('deleted'), isDeleted: true },
     { ...item('remote'), type: 'File', hasData: true },
   ]);
-  storage.setMaxHistorySize(10);
+  mockMaxHistoryItems = 10;
   await storage.convertToLocalRecords();
   const saved = restart();
   expect(await saved.getCount()).toBe(11);

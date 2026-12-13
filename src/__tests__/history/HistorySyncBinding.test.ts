@@ -31,8 +31,8 @@ jest.mock('@/services/history/HistoryTransferQueue', () => ({
 jest.mock('@/storage/ConfigStorage', () => ({
   configStorage: {
     getConfig: () => mockGetConfig(),
-    updateConfig: jest.fn(),
-    updateModule: jest.fn(async (_module, updates) => {
+    updateModule: jest.fn(),
+    updateConfig: jest.fn(async (updates) => {
       mockEnabled = updates.enableHistorySync ?? mockEnabled;
     }),
     replaceConfig: jest.fn(async (saved) => {
@@ -591,6 +591,8 @@ test('only committed history changes reach the module listener and the running s
 
     await configService.importConfig(JSON.stringify({ ...config(), enableHistorySync: false }));
     expect(service.isInitialized()).toBe(false);
+    const reorganizing = new AbortController();
+    service.setReorganizeAbortController(reorganizing);
     expect(notify).toHaveBeenCalledTimes(1);
     const [history] = notify.mock.calls[0];
     expect(history.enableHistorySync).toBe(false);
@@ -600,6 +602,7 @@ test('only committed history changes reach the module listener and the running s
     mockSetHistoryAPI.mockImplementationOnce(() => rebound.resolve());
     await configService.importConfig(JSON.stringify({ ...config(), enableHistorySync: true }));
     await rebound.promise;
+    expect(reorganizing.signal.aborted).toBe(true);
     expect(service.isInitialized()).toBe(true);
   } finally {
     unsubscribe();
