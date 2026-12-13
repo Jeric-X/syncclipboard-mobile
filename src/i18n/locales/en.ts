@@ -489,6 +489,8 @@ const en: DeepString<typeof zh> = {
     ssidsPlaceholder: 'One per line, for example Home-5G',
     ssidsHint: 'Exact, case-sensitive match; only the connected Wi-Fi is read',
     useCurrentWifi: 'Use current Wi-Fi',
+    wifiNameUnsupported: 'This version cannot read the Wi-Fi name.',
+    wifiNameDetails: 'View details',
     wifiLocationBlocked: 'Allow location access while using the app',
     wifiLocationRestricted: 'Location access is restricted',
     wifiLocationLimited: 'Turn on Precise Location',

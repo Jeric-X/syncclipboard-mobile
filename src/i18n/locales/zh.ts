@@ -472,6 +472,8 @@ const zh = {
     ssidsPlaceholder: '每行一个，例如 Home-5G',
     ssidsHint: '精确匹配并区分大小写，只读取当前连接的 Wi-Fi',
     useCurrentWifi: '填入当前 Wi-Fi',
+    wifiNameUnsupported: '当前版本不支持获取 Wi-Fi 名称',
+    wifiNameDetails: '查看详情',
     wifiLocationBlocked: '请允许使用 App 期间访问位置',
     wifiLocationRestricted: '位置访问受系统限制',
     wifiLocationLimited: '请开启精确位置',

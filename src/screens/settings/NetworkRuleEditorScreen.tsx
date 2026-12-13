@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import {
   Alert,
   AppState,
+  Linking,
   Platform,
   ScrollView,
   StyleSheet,
@@ -49,7 +50,7 @@ function splitLines(value: string): string[] {
 
 export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
   const { theme } = useTheme();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { config, saveNetworkAutoSwitchRule } = useSettingsStore();
 
   const ipRuleErrorMessage = (reason: unknown): string => {
@@ -106,6 +107,7 @@ export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
   const [errors, setErrors] = useState<FormErrors>({});
   const [wifiIssue, setWifiIssue] = useState<WifiPermissionState | null>(null);
   const wifiAction = wifiSettingsAction(wifiIssue, t);
+  const showWifiVersionWarning = Platform.OS === 'ios';
   const [informationWarning, setInformationWarning] = useState(false);
   const [saving, setSaving] = useState(false);
   const allowExit = useRef(false);
@@ -269,6 +271,15 @@ export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
     });
   };
 
+  const openWifiDetails = () => {
+    const language = i18n.resolvedLanguage || i18n.language;
+    const url =
+      language === 'zh'
+        ? 'https://developer.apple.com/cn/help/account/reference/supported-capabilities-ios/'
+        : 'https://developer.apple.com/help/account/reference/supported-capabilities-ios/';
+    Linking.openURL(url).catch(() => Alert.alert(t('common.operationFailed')));
+  };
+
   const useCurrentWifi = async () => {
     try {
       const permission = await requestWifiPermission();
@@ -278,7 +289,7 @@ export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
       }
       const { ssid } = await currentNetworkService.getSnapshot(true);
       if (!ssid) {
-        setWifiIssue('unavailable');
+        setWifiIssue(showWifiVersionWarning ? null : 'unavailable');
         return;
       }
       setSsidsText((text) => {
@@ -626,20 +637,38 @@ export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
                   {t('networkAutoSwitch.useCurrentWifi')}
                 </Text>
               </TouchableOpacity>
+              {showWifiVersionWarning && (
+                <View style={styles.wifiWarning}>
+                  <Text style={[styles.error, { color: theme.colors.warning }]}>
+                    {t('networkAutoSwitch.wifiNameUnsupported')}
+                  </Text>
+                  <TouchableOpacity accessibilityRole="link" onPress={openWifiDetails} hitSlop={6}>
+                    <Text style={[styles.link, { color: theme.colors.primary }]}>
+                      {t('networkAutoSwitch.wifiNameDetails')}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              )}
               {errors.ssids && (
                 <Text style={[styles.error, { color: theme.colors.error }]}>{errors.ssids}</Text>
               )}
               {wifiIssue && (
-                <Text style={[styles.error, { color: theme.colors.warning }]}>
-                  {t(wifiPermissionHint(wifiIssue) ?? 'networkAutoSwitch.wifiPermissionDenied')}
-                </Text>
-              )}
-              {wifiAction && (
-                <TouchableOpacity accessibilityRole="button" onPress={wifiAction.onPress}>
-                  <Text style={[styles.link, { color: theme.colors.primary }]}>
-                    {wifiAction.label}
+                <View style={Platform.OS === 'ios' ? styles.wifiWarning : styles.wifiWarningStack}>
+                  <Text style={[styles.error, { color: theme.colors.warning }]}>
+                    {t(wifiPermissionHint(wifiIssue) ?? 'networkAutoSwitch.wifiPermissionDenied')}
                   </Text>
-                </TouchableOpacity>
+                  {wifiAction && (
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      onPress={wifiAction.onPress}
+                      hitSlop={6}
+                    >
+                      <Text style={[styles.link, { color: theme.colors.primary }]}>
+                        {wifiAction.label}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
               )}
             </View>
           )}
@@ -879,6 +908,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   radioDot: { width: 12, height: 12, borderRadius: 6 },
+  wifiWarningStack: { gap: 10 },
+  wifiWarning: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
   error: { fontSize: 13, lineHeight: 18 },
   link: { fontSize: 14, fontWeight: '600' },
   previewCard: { borderWidth: 1, borderRadius: 12, padding: 14, gap: 10 },
