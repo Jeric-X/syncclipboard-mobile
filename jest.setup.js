@@ -4,8 +4,6 @@ jest.mock('@react-native-community/netinfo', () =>
 
 jest.mock('expo-modules-core', () => ({ requireNativeModule: jest.fn() }));
 
-jest.mock('expo/fetch', () => ({ fetch: jest.fn() }));
-
 jest.mock('expo-crypto', () => ({
   digestStringAsync: jest.fn(),
   CryptoDigestAlgorithm: {
