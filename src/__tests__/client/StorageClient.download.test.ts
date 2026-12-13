@@ -9,13 +9,21 @@ jest.mock('@/services/ClientFactory', () => ({ getAPIClient: jest.fn() }));
 jest.mock('@/services/history/HistoryService', () => ({
   historyService: { getItem: jest.fn(), addItem: jest.fn() },
 }));
-jest.mock('@/utils/fileStorage', () => ({ prepareTempFilePath: () => 'file:///temp/data' }));
+jest.mock('expo-crypto', () => ({ randomUUID: () => 'unique' }));
+jest.mock('@/utils/fileStorage', () => ({
+  ...jest.requireActual('@/utils/fileStorage'),
+  prepareTempFilePath: (name: string) => 'file:///temp/' + name,
+}));
+const mockDelete = jest.fn();
+jest.mock('@/utils/fileActions', () => ({
+  getExistingFile: (uri: string) => ({ delete: () => mockDelete(uri) }),
+}));
 jest.mock('native-util', () => ({ nativeCalculateFileHash: jest.fn() }));
 
 const profile: ProfileDto = {
   type: 'File',
   text: 'data',
-  dataName: 'data',
+  dataName: 'data.pdf',
   hasData: true,
   hash: 'B'.repeat(64),
 };
@@ -23,7 +31,7 @@ const fileHash = 'A'.repeat(64);
 
 beforeEach(() => {
   jest.clearAllMocks();
-  const downloadFile = jest.fn().mockResolvedValue('file:///temp/data');
+  const downloadFile = jest.fn(async (_name: string, dest: string) => dest);
   jest
     .mocked(getAPIClient)
     .mockResolvedValue({ downloadFile } as unknown as Awaited<ReturnType<typeof getAPIClient>>);
@@ -40,6 +48,7 @@ it.each(['File', 'Image', 'Text', 'Group'] as const)(
     });
     const result = await downloadForStorage(content);
     expect(result.profileHash).toBe(profile.hash);
+    expect(mockDelete).not.toHaveBeenCalled();
     expect(nativeCalculateFileHash).toHaveBeenCalledTimes(1);
     expect(historyService.addItem).toHaveBeenCalledTimes(1);
   }
@@ -53,6 +62,7 @@ it('传输哈希不符时抛错，文件不入库', async () => {
   });
   await expect(downloadForStorage(content)).rejects.toThrow(/hash/i);
   expect(historyService.addItem).not.toHaveBeenCalled();
+  expect(mockDelete).toHaveBeenCalledWith('file:///temp/unique.pdf');
 });
 
 it('缺少传输哈希时跳过校验', async () => {

@@ -1,10 +1,11 @@
+import { randomUUID } from 'expo-crypto';
 import type { ClipboardContent } from '@/types/clipboard';
 import { getAPIClient } from '../ClientFactory';
 import type { ProgressInfo } from 'native-util';
 import type { ProgressCallback } from '../history/HistoryTransferQueue';
 import { clipboardContentToItem } from '@/utils/clipboard/convert';
 import { historyService } from '../history/HistoryService';
-import { prepareTempFilePath } from '@/utils/fileStorage';
+import { getFileExtension, prepareTempFilePath } from '@/utils/fileStorage';
 import { calculateFileHash, calculateFileHashes, compareHash } from '@/utils/hash';
 import { throwIfAborted } from '@/utils/async';
 import { ISyncClipboardAPI, type DownloadProgressCallback } from '@/api/clients/APIClient';
@@ -39,9 +40,24 @@ async function downloadAndAddToHistory(
 
   // 缓存未命中，流式下载到临时目录，避免加载进内存
   const fileName = content.fileName || 'data';
-  const destUri = prepareTempFilePath(fileName);
-  const fileUri = await apiClient.downloadFile(fileName, destUri, signal, onProgress);
-  return addDownloadedFileToHistory(content, fileUri, hasData, signal, content.transferDataHash);
+  const { transferDataHash } = content;
+  // 待校验的副本独立暂存，失败时不能删除同名文件。
+  const tempName = transferDataHash != null ? randomUUID() + getFileExtension(fileName) : fileName;
+  const destUri = prepareTempFilePath(tempName);
+  let result: ClipboardContent | undefined;
+  try {
+    const fileUri = await apiClient.downloadFile(fileName, destUri, signal, onProgress);
+    result = await addDownloadedFileToHistory(content, fileUri, hasData, signal, transferDataHash);
+    return result;
+  } finally {
+    if (transferDataHash != null && result?.fileUri !== destUri) {
+      try {
+        getExistingFile(destUri)?.delete();
+      } catch (error) {
+        console.warn('[StorageClient] Failed to remove temporary download:', error);
+      }
+    }
+  }
 }
 
 async function addDownloadedFileToHistory(
