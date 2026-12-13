@@ -94,6 +94,10 @@ jest.mock('native-util', () => ({
   requestIgnoreBatteryOptimizations: jest.fn(() => true),
   setExcludeFromRecents: jest.fn(() => true),
   getSupportedAbis: jest.fn(() => []),
+  nativeCalculateTextHash: jest.fn(async (text) => ({
+    hash: jest.requireActual('node:crypto').createHash('sha256').update(text).digest('hex').toUpperCase(),
+    byteLength: Buffer.byteLength(text),
+  })),
   nativeCalculateFileHash: jest.fn(),
   nativeCopyFile: jest.fn().mockResolvedValue(undefined),
 }));

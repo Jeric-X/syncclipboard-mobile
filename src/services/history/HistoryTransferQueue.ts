@@ -473,11 +473,10 @@ export class HistoryTransferQueue {
 
     await api.downloadData(task.profileId, destinationUri, signal, (info) => {
       task.bytesTransferred = info.bytesTransferred;
-      // 优先使用响应长度；未提供有效长度时，用历史记录的文件大小兜底。
+      // Group 记录的是原文件总大小，不能用来估算 ZIP 传输进度。
+      const fallbackSize = item.type === 'Group' ? 0 : (item.size ?? 0);
       const totalBytes =
-        Number.isFinite(info.totalBytes) && info.totalBytes > 0
-          ? info.totalBytes
-          : (item.size ?? 0);
+        Number.isFinite(info.totalBytes) && info.totalBytes > 0 ? info.totalBytes : fallbackSize;
       task.totalBytes = Number.isFinite(totalBytes) && totalBytes > 0 ? totalBytes : 0;
       task.progress =
         task.totalBytes > 0

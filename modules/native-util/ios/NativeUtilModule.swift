@@ -87,6 +87,7 @@ public final class NativeUtilModule: Module {
     OnStopObserving("onHashProgress") { self.hashProgress.setObserved(false) }
     Function("calculateStringMD5Base64", NativeHash.stringMD5)
     Function("startCalculateFileMD5Base64", startFileMD5)
+    Function("startCalculateTextHash", startTextSHA256)
     Function("startCalculateFileHash", startFileSHA256)
     Function("startZipFiles") { (files: [URL], destination: URL) -> String in
       self.startZipJob("Zip") { report in try NativeZip.write(files, to: destination, progress: report) }

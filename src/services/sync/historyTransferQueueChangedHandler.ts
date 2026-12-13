@@ -60,9 +60,9 @@ async function handleDownloadTask(task: TransferTask): Promise<void> {
   const waitingInHistory = status === 'waitForRetry' && !shared;
   if (status === 'running' || status === 'pending' || waitingInHistory) {
     const progress =
-      status === 'running' && task.progress >= 0
+      status === 'running'
         ? {
-            progress: task.progress / 100,
+            progress: task.progress < 0 ? -1 : task.progress / 100,
             bytesTransferred: task.bytesTransferred,
             totalBytes: task.totalBytes || 0,
           }
