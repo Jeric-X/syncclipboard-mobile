@@ -23,7 +23,10 @@ import {
 } from 'react-native';
 import { Check, RefreshCw, List } from 'react-native-feather';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { NavigationCoveredContext } from '@/components/NavigationOverlay';
+import {
+  NavigationCoveredContext,
+  NavigationOverlayActiveContext,
+} from '@/components/NavigationOverlay';
 import { HistoryRecordList } from '@/components/HistoryRecordList';
 import type { BottomTabNavigationOptions } from '@react-navigation/bottom-tabs';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
@@ -433,10 +436,11 @@ export function HistoryScreen() {
     clearSelection();
   }, [clearSelection]);
 
-  // 切页或被快捷卡片覆盖时保留多选，让当前页面处理返回键。
+  // 切页或被浮层覆盖时保留多选，让当前可交互的界面处理返回键。
+  const overlayActive = React.useContext(NavigationOverlayActiveContext);
+  const handlesBack = Platform.OS === 'android' && isMultiSelectMode && !covered && !overlayActive;
   useFocusEffect(
     useCallback(() => {
-      const handlesBack = Platform.OS === 'android' && isMultiSelectMode && !covered;
       if (!handlesBack) {
         return;
       }
@@ -446,7 +450,7 @@ export function HistoryScreen() {
         return true;
       });
       return () => handler.remove();
-    }, [covered, isMultiSelectMode, exitMultiSelectMode])
+    }, [handlesBack, exitMultiSelectMode])
   );
 
   const confirmDelete = (count: number, onConfirm: () => Promise<void>) => {

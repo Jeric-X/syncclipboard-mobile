@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 // @ts-expect-error React Native 提供了 renderer，但未提供类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
 import { Alert, AppState, BackHandler, Platform, Text, TextInput } from 'react-native';
-import { NavigationCoveredContext } from '@/components/NavigationOverlay';
+import { NavigationOverlay, NavigationOverlayHost } from '@/components/NavigationOverlay';
 import { HistoryScreen } from '@/screens/HistoryScreen';
 import { historyService } from '@/services/history/HistoryService';
 import { pickSaveDirectory } from '@/utils/fileActions';
@@ -144,20 +144,26 @@ beforeEach(() => {
   jest.mocked(AppState.addEventListener).mockReturnValue({ remove: jest.fn() });
 });
 
-function page(covered = false) {
+function page(covered = false, closeOverlay?: () => void) {
   return (
-    <NavigationCoveredContext.Provider value={covered}>
+    <NavigationOverlayHost covered={covered}>
       <HistoryScreen />
-    </NavigationCoveredContext.Provider>
+      {closeOverlay && (
+        <NavigationOverlay onRequestClose={closeOverlay}>
+          <Text>传输队列</Text>
+        </NavigationOverlay>
+      )}
+    </NavigationOverlayHost>
   );
 }
 
 it.each([
-  { scenario: '切到其他页面', focused: false, covered: false },
-  { scenario: '被快捷卡片覆盖', focused: true, covered: true },
+  { scenario: '切到其他页面', focused: false, covered: false, overlay: false },
+  { scenario: '被快捷卡片覆盖', focused: true, covered: true, overlay: false },
+  { scenario: '传输队列被快捷卡片覆盖', focused: true, covered: true, overlay: true },
 ])(
   'Android 历史多选在$scenario时让出返回键，恢复后按返回退出多选',
-  async ({ focused, covered }) => {
+  async ({ focused, covered, overlay }) => {
     const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const previous = env.IS_REACT_ACT_ENVIRONMENT;
     env.IS_REACT_ACT_ENVIRONMENT = true;
@@ -185,12 +191,23 @@ it.each([
       await act(async () => row().onLongPress(item));
       expect(handlers.size).toBe(1);
 
+      const closeOverlay = overlay ? jest.fn() : undefined;
+      if (closeOverlay) {
+        await act(async () => screen.update(page(false, closeOverlay)));
+      }
       mockFocused = focused;
-      await act(async () => screen.update(page(covered)));
+      await act(async () => screen.update(page(covered, closeOverlay)));
       expect(handlers.size).toBe(0);
 
       mockFocused = true;
-      await act(async () => screen.update(page()));
+      await act(async () => screen.update(page(false, closeOverlay)));
+      if (closeOverlay) {
+        await act(async () => {
+          [...handlers].reverse().some((handler) => handler());
+        });
+        expect(closeOverlay).toHaveBeenCalledTimes(1);
+        await act(async () => screen.update(page()));
+      }
       expect(row()).toMatchObject({ isMultiSelectMode: true, isSelected: true });
       expect(handlers.size).toBe(1);
       const [pressBack] = handlers;
