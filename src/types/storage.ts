@@ -24,6 +24,9 @@ export interface AppConfig {
   /** 同步间隔（毫秒） */
   syncInterval: number;
 
+  /** 进入前台时等待两侧文本的时间，单位毫秒。 */
+  conflictWindowMs: number;
+
   /** 冲突解决策略 */
   conflictResolution: ConflictResolution;
 
@@ -325,7 +328,8 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   activeServerIndex: -1,
   networkAutoSwitch: DEFAULT_NETWORK_AUTO_SWITCH_CONFIG,
   syncInterval: 5000,
-  conflictResolution: 'newest' as ConflictResolution,
+  conflictWindowMs: 1000,
+  conflictResolution: ConflictResolution.Skip,
   syncLargeFiles: true,
   largeFileThreshold: 10 * 1024 * 1024, // 10MB
   theme: 'auto',

@@ -40,10 +40,15 @@ export enum ConflictResolution {
   UseLocal = 'local',
   /** 使用远程版本 */
   UseRemote = 'remote',
-  /** 使用最新版本（基于时间戳） */
-  UseNewest = 'newest',
-  /** 询问用户 */
-  Ask = 'ask',
+  /** 保留双方内容 */
+  Skip = 'skip',
+}
+
+/** 冲突窗口使用 JS 定时器，0 表示关闭。 */
+export function isConflictWindowMs(value: unknown): value is number {
+  return (
+    typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 2_147_483_647
+  );
 }
 
 /**

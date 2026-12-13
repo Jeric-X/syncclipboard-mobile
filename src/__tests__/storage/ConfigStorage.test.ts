@@ -1,6 +1,7 @@
 import { configService } from '@/services/ConfigService';
 import { ConfigStorage } from '@/storage/ConfigStorage';
 import { AppConfig, DEFAULT_APP_CONFIG, STORAGE_KEYS } from '@/types/storage';
+import { ConflictResolution } from '@/types/sync';
 import { ServerConfig } from '@/types/api';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
@@ -41,6 +42,34 @@ describe('ConfigStorage', () => {
   });
 
   describe('initialize', () => {
+    it.each([undefined, 'newest', 'ask', 'invalid'])(
+      '旧策略 %s 使用一秒窗口且不自动覆盖',
+      async (conflictResolution) => {
+        mockGetItem.mockResolvedValue(JSON.stringify({ conflictResolution, conflictWindowMs: -1 }));
+        expect(await configStorage.getConfig()).toMatchObject({
+          conflictResolution: 'skip',
+          conflictWindowMs: 1000,
+        });
+      }
+    );
+
+    it.each([
+      [ConflictResolution.UseLocal, 0],
+      [ConflictResolution.UseRemote, 3000],
+      [ConflictResolution.Skip, 1000],
+    ] as const)(
+      '重新加载后保留 %s 和窗口 %i 毫秒',
+      async (conflictResolution, conflictWindowMs) => {
+        mockGetItem.mockResolvedValue(null);
+        const settings = { conflictResolution, conflictWindowMs };
+        await configStorage.updateModule('sync', settings);
+        mockGetItem.mockResolvedValue(mockSetItem.mock.calls.at(-1)![1]);
+        getPrivate(configStorage).initialized = false;
+        getPrivate(configStorage).config = null;
+        expect(await configStorage.getConfig()).toMatchObject(settings);
+      }
+    );
+
     it('旧配置缺少仅自动复制文字字段时默认允许复制图片', async () => {
       mockGetItem.mockResolvedValue(JSON.stringify({ autoSync: true }));
 

@@ -1,3 +1,4 @@
+import { ConflictResolution, isConflictWindowMs } from '@/types/sync';
 import type { ServerConfig } from '@/types/api';
 import type { AppConfig } from '@/types/storage';
 import {
@@ -105,6 +106,15 @@ export function migrateAppConfig(value: unknown, defaults: AppConfig): AppConfig
   return {
     ...defaults,
     ...raw,
+    // 旧版 newest、ask 没有可用的自动判定依据，迁移后保留双方内容。
+    conflictResolution: Object.values(ConflictResolution).includes(
+      raw.conflictResolution as ConflictResolution
+    )
+      ? raw.conflictResolution
+      : ConflictResolution.Skip,
+    conflictWindowMs: isConflictWindowMs(raw.conflictWindowMs)
+      ? raw.conflictWindowMs
+      : defaults.conflictWindowMs,
     servers,
     activeServerIndex,
     networkAutoSwitch: migrateAutoSwitch(raw.networkAutoSwitch),
