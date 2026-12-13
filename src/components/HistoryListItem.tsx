@@ -150,6 +150,9 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
     const canDownload = item.type === 'Image' ? !hasAttachment : !localFileReady;
     const showDownload = enableHistorySync && !isTransferring && canDownload;
     const isSavingItem = !!saveProgress;
+    const showSavePercentage =
+      saveProgress != null && saveProgress.totalBytes > 0 && saveProgress.progress >= 0;
+    const saveLabel = showSavePercentage ? `${Math.round(saveProgress.progress * 100)}%` : '…';
 
     const handleCancelTransfer = () => {
       if (activeTask) {
@@ -531,7 +534,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                             style={[styles.saveProgressText, { color: theme.colors.primary }]}
                             numberOfLines={1}
                           >
-                            {`${Math.round((saveProgress?.progress ?? 0) * 100)}%`}
+                            {saveLabel}
                           </Text>
                         ) : (
                           <Download width={15} height={15} color={theme.colors.primary} />
@@ -588,7 +591,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                             style={[styles.saveProgressText, { color: theme.colors.primary }]}
                             numberOfLines={1}
                           >
-                            {`${Math.round((saveProgress?.progress ?? 0) * 100)}%`}
+                            {saveLabel}
                           </Text>
                         ) : (
                           <Download width={15} height={15} color={theme.colors.primary} />
@@ -619,7 +622,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                             style={[styles.saveProgressText, { color: theme.colors.primary }]}
                             numberOfLines={1}
                           >
-                            {`${Math.round((saveProgress?.progress ?? 0) * 100)}%`}
+                            {saveLabel}
                           </Text>
                         ) : (
                           <Download width={15} height={15} color={theme.colors.primary} />
