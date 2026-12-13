@@ -22,10 +22,7 @@ import type { AppConfig } from '@/types/storage';
 
 export interface UpdateServiceState {
   isChecking: boolean;
-  updateAvailable: boolean;
-  latestVersion: string | null;
-  assets: ReleaseAssetInfo[];
-  releaseNotes?: string;
+  availableUpdate: UpdateCheckResult | null;
   isDownloading: boolean;
   downloadProgress: number;
 }
@@ -42,15 +39,12 @@ export interface UpdateServiceDependencies {
   download: typeof downloadApk;
   install: typeof installApk;
   getToday: () => string;
-  isAndroid: () => boolean;
+  platform: typeof Platform.OS;
 }
 
 const initialState: UpdateServiceState = {
   isChecking: false,
-  updateAvailable: false,
-  latestVersion: null,
-  assets: [],
-  releaseNotes: undefined,
+  availableUpdate: null,
   isDownloading: false,
   downloadProgress: 0,
 };
@@ -67,7 +61,7 @@ const defaultDependencies: UpdateServiceDependencies = {
   download: downloadApk,
   install: installApk,
   getToday: () => new Date().toISOString().slice(0, 10),
-  isAndroid: () => Platform.OS === 'android',
+  platform: Platform.OS,
 };
 
 export class UpdateService {
@@ -97,7 +91,10 @@ export class UpdateService {
   async checkAutomatically(): Promise<UpdateCheckResult | null> {
     if (this.autoCheckStarted) return null;
     this.autoCheckStarted = true;
-    if (!this.dependencies.isAndroid()) return null;
+    const { platform } = this.dependencies;
+    if (platform !== 'android' && platform !== 'ios') {
+      return null;
+    }
 
     const config = await this.dependencies.getConfig();
     if (!config.autoCheckUpdate) return null;
@@ -110,6 +107,10 @@ export class UpdateService {
 
   /** 执行一次更新检查，并将结果写入全局更新状态。 */
   async checkForUpdates(includeBeta?: boolean): Promise<UpdateCheckResult> {
+    const { platform } = this.dependencies;
+    if (platform !== 'android' && platform !== 'ios') {
+      throw new Error(i18n.t('settings.updateNotSupportedMessage'));
+    }
     this.cancelCheck();
     const abortController = new AbortController();
     this.checkAbortController = abortController;
@@ -120,19 +121,17 @@ export class UpdateService {
       await this.dependencies.setLastCheckDate(this.dependencies.getToday());
       const result = await this.dependencies.check(
         APP_VERSION,
+        platform,
         includeBeta ?? config.updateToBeta,
         config.updateChannel,
         abortController.signal
       );
       this.throwIfCancelled(abortController, this.checkAbortController);
 
-      this.setState({
-        updateAvailable: result.hasUpdate,
-        latestVersion: result.hasUpdate ? result.latestVersion : null,
-        assets: result.hasUpdate ? result.assets : [],
-        releaseNotes: result.hasUpdate ? result.releaseNotes : undefined,
-      });
-      this.dependencies.cleanCache(APP_VERSION);
+      this.setState({ availableUpdate: result.hasUpdate ? result : null });
+      if (platform === 'android') {
+        this.dependencies.cleanCache(APP_VERSION);
+      }
       return result;
     } finally {
       if (this.checkAbortController === abortController) {
@@ -150,7 +149,9 @@ export class UpdateService {
 
   /** 若目标版本已有有效缓存则直接安装，返回是否命中缓存。 */
   async installCachedUpdate(version: string, assets: ReleaseAssetInfo[]): Promise<boolean> {
-    if (!this.dependencies.isAndroid()) return false;
+    if (this.dependencies.platform !== 'android') {
+      return false;
+    }
 
     const asset = this.selectAsset(assets);
     if (!asset) return false;
@@ -159,7 +160,7 @@ export class UpdateService {
     if (!cached) return false;
 
     await this.dependencies.install(cached);
-    this.clearAvailableUpdate();
+    this.setState({ availableUpdate: null });
     return true;
   }
 
@@ -169,7 +170,7 @@ export class UpdateService {
     version: string,
     assets: ReleaseAssetInfo[]
   ): Promise<void> {
-    if (!this.dependencies.isAndroid()) {
+    if (this.dependencies.platform !== 'android') {
       throw new Error(i18n.t('settings.updateNotSupportedMessage'));
     }
     if (this.downloadAbortController) return;
@@ -200,7 +201,7 @@ export class UpdateService {
       this.throwIfCancelled(abortController, this.downloadAbortController);
 
       await this.dependencies.install(fileUri);
-      this.clearAvailableUpdate();
+      this.setState({ availableUpdate: null });
     } finally {
       if (this.downloadAbortController === abortController) {
         this.downloadAbortController = null;
@@ -233,15 +234,6 @@ export class UpdateService {
       console.warn('[UpdateService] getSupportedAbis failed:', error);
     }
     return findAssetForAbi(assets, preferredAbi);
-  }
-
-  private clearAvailableUpdate(): void {
-    this.setState({
-      updateAvailable: false,
-      latestVersion: null,
-      assets: [],
-      releaseNotes: undefined,
-    });
   }
 
   private throwIfCancelled(

@@ -10,7 +10,6 @@ const GITEE_RELEASES_API =
   'https://gitee.com/api/v5/repos/JericX/syncclipboard-mobile/releases?page=1&per_page=20&direction=desc';
 const RELEASES_PAGE_URL = 'https://github.com/Jeric-X/syncclipboard-mobile/releases';
 const GITEE_RELEASES_PAGE_URL = 'https://gitee.com/JericX/syncclipboard-mobile/releases';
-const GITEE_DOWNLOAD_BASE = 'https://gitee.com/JericX/syncclipboard-mobile/releases/download';
 
 export interface ParsedVersion {
   major: number;
@@ -21,7 +20,7 @@ export interface ParsedVersion {
 }
 
 export interface ReleaseAssetInfo {
-  /** APK 文件名，如 SyncClipboard-1.0.11-arm64-v8a.apk */
+  /** 当前平台的 APK 或 IPA 文件名 */
   name: string;
   /** GitHub 直接下载 URL */
   githubDownloadUrl: string;
@@ -88,237 +87,98 @@ export interface UpdateCheckResult {
   hasUpdate: boolean;
   latestVersion: string;
   tagName: string;
+  channel: 'github' | 'gitee';
+  /** 本次检查所用渠道的发行页。 */
   releaseUrl: string;
-  giteeReleaseUrl: string;
-  /** APK 资源列表（含各 ABI 的下载 URL 和哈希值） */
   assets: ReleaseAssetInfo[];
-  /** GitHub Release 更新说明 */
   releaseNotes?: string;
 }
 
-/**
- * 从 GitHub API 获取最新版本
- */
-async function checkForUpdateFromGitHub(
-  currentVersionStr: string,
-  includeBeta: boolean,
-  abortSignal?: AbortSignal
-): Promise<UpdateCheckResult> {
-  console.log(
-    `[UpdateCheck] GitHub: 开始检查更新, 当前版本=${currentVersionStr}, 包含Beta=${includeBeta}`
-  );
-
-  const response = await fetch(GITHUB_RELEASES_API, {
-    headers: { Accept: 'application/vnd.github+json' },
-    signal: abortSignal,
-  });
-
-  if (!response.ok) {
-    console.log(`[UpdateCheck] GitHub: API 请求失败, status=${response.status}`);
-    throw new Error(i18n.t('error.githubApiFailed', { status: response.status }));
-  }
-
-  console.log('[UpdateCheck] GitHub: API 请求成功');
-
-  const releases: Array<{
-    tag_name: string;
-    prerelease: boolean;
-    draft: boolean;
-    html_url: string;
-    body?: string;
-    assets: Array<{
-      name: string;
-      browser_download_url: string;
-      digest?: string;
-    }>;
-  }> = await response.json();
-
-  console.log(`[UpdateCheck] GitHub: 获取到 ${releases.length} 个 Release`);
-  console.log(`[UpdateCheck] GitHub: Release 列表: ${releases.map((r) => r.tag_name).join(', ')}`);
-
-  const candidates = releases.filter((r) => {
-    if (r.draft) return false;
-    if (!includeBeta && r.prerelease) return false;
-    return true;
-  });
-
-  const latest = candidates[0];
-  if (!latest) {
-    console.log('[UpdateCheck] GitHub: 未找到可用的 Release');
-    return {
-      hasUpdate: false,
-      latestVersion: currentVersionStr,
-      tagName: '',
-      releaseUrl: RELEASES_PAGE_URL,
-      giteeReleaseUrl: GITEE_RELEASES_PAGE_URL,
-      assets: [],
-      releaseNotes: undefined,
-    };
-  }
-
-  console.log(`[UpdateCheck] GitHub: 最新版本=${latest.tag_name}`);
-
-  const latestParsed = parseVersion(latest.tag_name);
-  const currentParsed = parseVersion(currentVersionStr);
-
-  const apkAssets: ReleaseAssetInfo[] = latest.assets
-    .filter((a) => a.name.endsWith('.apk'))
-    .map((a) => ({
-      name: a.name,
-      githubDownloadUrl: a.browser_download_url,
-      giteeDownloadUrl: `${GITEE_DOWNLOAD_BASE}/${latest.tag_name}/${a.name}`,
-      sha256: a.digest?.startsWith('sha256:') ? a.digest.slice(7).toLowerCase() : undefined,
-    }));
-
-  console.log(`[UpdateCheck] GitHub: 找到 ${apkAssets.length} 个 APK 资源`);
-
-  if (!currentParsed || !latestParsed) {
-    console.log('[UpdateCheck] GitHub: 版本解析失败，无法比较');
-    return {
-      hasUpdate: false,
-      latestVersion: latest.tag_name,
-      tagName: latest.tag_name,
-      releaseUrl: latest.html_url,
-      giteeReleaseUrl: `https://gitee.com/JericX/syncclipboard-mobile/releases/tag/${latest.tag_name}`,
-      assets: apkAssets,
-      releaseNotes: latest.body,
-    };
-  }
-
-  const hasUpdate = compareVersions(latestParsed, currentParsed) > 0;
-  console.log(`[UpdateCheck] GitHub: 检查结果=${hasUpdate ? '有更新' : '已是最新'}`);
-
-  return {
-    hasUpdate,
-    latestVersion: versionToStr(latestParsed),
-    tagName: latest.tag_name,
-    releaseUrl: latest.html_url,
-    giteeReleaseUrl: `https://gitee.com/JericX/syncclipboard-mobile/releases/tag/${latest.tag_name}`,
-    assets: apkAssets,
-    releaseNotes: latest.body,
-  };
+interface Release {
+  tag_name: string;
+  name?: string;
+  prerelease: boolean;
+  draft: boolean;
+  body?: string;
+  assets: Array<{
+    name: string;
+    browser_download_url: string;
+    digest?: string;
+  }>;
 }
 
-/**
- * 从 Gitee API 获取最新版本
- */
-async function checkForUpdateFromGitee(
-  currentVersionStr: string,
-  includeBeta: boolean,
-  abortSignal?: AbortSignal
-): Promise<UpdateCheckResult> {
-  console.log(
-    `[UpdateCheck] Gitee: 开始检查更新, 当前版本=${currentVersionStr}, 包含Beta=${includeBeta}`
-  );
-
-  const response = await fetch(GITEE_RELEASES_API, { signal: abortSignal });
-
-  if (!response.ok) {
-    console.log(`[UpdateCheck] Gitee: API 请求失败, status=${response.status}`);
-    throw new Error(i18n.t('error.giteeApiFailed', { status: response.status }));
-  }
-
-  console.log('[UpdateCheck] Gitee: API 请求成功');
-
-  const releases: Array<{
-    tag_name: string;
-    name?: string;
-    prerelease: boolean;
-    draft: boolean;
-    html_url: string;
-    body?: string;
-    assets: Array<{
-      name: string;
-      browser_download_url: string;
-    }>;
-  }> = await response.json();
-
-  console.log(`[UpdateCheck] Gitee: 获取到 ${releases.length} 个 Release`);
-  console.log(`[UpdateCheck] Gitee: Release 列表: ${releases.map((r) => r.tag_name).join(', ')}`);
-
-  const candidates = releases.filter((r) => {
-    if (r.draft) return false;
-    if (!includeBeta && r.prerelease) return false;
-    if (r.name && r.name.startsWith('WIP:')) {
-      console.log(`[UpdateCheck] Gitee: 跳过 WIP 版本: ${r.tag_name} (${r.name})`);
-      return false;
-    }
-    return true;
-  });
-
-  if (candidates.length === 0) {
-    console.log('[UpdateCheck] Gitee: 未找到可用的 Release');
-    return {
-      hasUpdate: false,
-      latestVersion: currentVersionStr,
-      tagName: '',
-      releaseUrl: RELEASES_PAGE_URL,
-      giteeReleaseUrl: GITEE_RELEASES_PAGE_URL,
-      assets: [],
-      releaseNotes: undefined,
-    };
-  }
-
-  const latest = candidates[0];
-
-  console.log(`[UpdateCheck] Gitee: 最新版本=${latest.tag_name}`);
-
-  const latestParsed = parseVersion(latest.tag_name);
-  const currentParsed = parseVersion(currentVersionStr);
-
-  const apkAssets: ReleaseAssetInfo[] = latest.assets
-    .filter((a) => a.name.endsWith('.apk'))
-    .map((a) => ({
-      name: a.name,
-      githubDownloadUrl: `https://github.com/Jeric-X/syncclipboard-mobile/releases/download/${latest.tag_name}/${a.name}`,
-      giteeDownloadUrl: a.browser_download_url,
-      sha256: undefined,
-    }));
-
-  console.log(`[UpdateCheck] Gitee: 找到 ${apkAssets.length} 个 APK 资源`);
-
-  if (!currentParsed || !latestParsed) {
-    console.log('[UpdateCheck] Gitee: 版本解析失败，无法比较');
-    return {
-      hasUpdate: false,
-      latestVersion: latest.tag_name,
-      tagName: latest.tag_name,
-      releaseUrl: `https://github.com/Jeric-X/syncclipboard-mobile/releases/tag/${latest.tag_name}`,
-      giteeReleaseUrl: latest.html_url,
-      assets: apkAssets,
-      releaseNotes: latest.body,
-    };
-  }
-
-  const hasUpdate = compareVersions(latestParsed, currentParsed) > 0;
-  console.log(`[UpdateCheck] Gitee: 检查结果=${hasUpdate ? '有更新' : '已是最新'}`);
-
-  return {
-    hasUpdate,
-    latestVersion: versionToStr(latestParsed),
-    tagName: latest.tag_name,
-    releaseUrl: `https://github.com/Jeric-X/syncclipboard-mobile/releases/tag/${latest.tag_name}`,
-    giteeReleaseUrl: latest.html_url,
-    assets: apkAssets,
-    releaseNotes: latest.body,
-  };
-}
-
-/**
- * 检查更新
- * @param currentVersionStr 当前版本字符串
- * @param includeBeta 是否包含 beta 版本，默认 false
- * @param channel 更新通道，默认 'github'
- * @param abortSignal 可选的 AbortSignal，用于取消请求
- */
+/** 两个渠道共用筛选逻辑，跳过尚未上传当前平台安装包的发行版。 */
 export async function checkForUpdate(
   currentVersionStr: string,
+  platform: 'android' | 'ios',
   includeBeta = false,
   channel: 'github' | 'gitee' = 'github',
   abortSignal?: AbortSignal
 ): Promise<UpdateCheckResult> {
-  if (channel === 'github') {
-    return checkForUpdateFromGitHub(currentVersionStr, includeBeta, abortSignal);
+  const github = channel === 'github';
+  const releasesUrl = github ? RELEASES_PAGE_URL : GITEE_RELEASES_PAGE_URL;
+  const response = await fetch(github ? GITHUB_RELEASES_API : GITEE_RELEASES_API, {
+    headers: github ? { Accept: 'application/vnd.github+json' } : undefined,
+    signal: abortSignal,
+  });
+  if (!response.ok) {
+    const key = github ? 'error.githubApiFailed' : 'error.giteeApiFailed';
+    throw new Error(i18n.t(key, { status: response.status }));
   }
-  return checkForUpdateFromGitee(currentVersionStr, includeBeta, abortSignal);
+
+  const releases: Release[] = await response.json();
+  const extension = platform === 'ios' ? '.ipa' : '.apk';
+  const matchesPlatform = (asset: Release['assets'][number]) =>
+    asset.name.toLowerCase().endsWith(extension);
+  const latest = releases.find((release) => {
+    if (release.draft || (!includeBeta && release.prerelease)) {
+      return false;
+    }
+    if (!github && release.name?.startsWith('WIP:')) {
+      return false;
+    }
+    return !!parseVersion(release.tag_name) && release.assets.some(matchesPlatform);
+  });
+
+  if (!latest) {
+    return {
+      hasUpdate: false,
+      latestVersion: currentVersionStr,
+      tagName: '',
+      channel,
+      releaseUrl: releasesUrl,
+      assets: [],
+    };
+  }
+
+  const tag = latest.tag_name;
+  const latestParsed = parseVersion(tag);
+  const currentParsed = parseVersion(currentVersionStr);
+  const hasUpdate =
+    !!latestParsed && !!currentParsed && compareVersions(latestParsed, currentParsed) > 0;
+  const assets = latest.assets.filter(matchesPlatform).map((asset) => ({
+    name: asset.name,
+    githubDownloadUrl: github
+      ? asset.browser_download_url
+      : `${RELEASES_PAGE_URL}/download/${tag}/${asset.name}`,
+    giteeDownloadUrl: github
+      ? `${GITEE_RELEASES_PAGE_URL}/download/${tag}/${asset.name}`
+      : asset.browser_download_url,
+    sha256:
+      github && asset.digest?.startsWith('sha256:')
+        ? asset.digest.slice(7).toLowerCase()
+        : undefined,
+  }));
+  console.log(
+    `[UpdateCheck] ${channel}: ${tag}, ${assets.length} ${extension}, hasUpdate=${hasUpdate}`
+  );
+  return {
+    hasUpdate,
+    latestVersion: latestParsed ? versionToStr(latestParsed) : tag,
+    tagName: tag,
+    channel,
+    releaseUrl: `${releasesUrl}/tag/${encodeURIComponent(tag)}`,
+    assets,
+    releaseNotes: latest.body,
+  };
 }
