@@ -1,4 +1,5 @@
 import { openDatabaseAsync } from 'expo-sqlite';
+import { throwIfAborted } from '../utils/async';
 import type { HistoryItem } from '../types/clipboard';
 import {
   deserializeHistoryItem,
@@ -79,15 +80,18 @@ export class HistoryDatabase {
   }
 
   /** 最终历史快照和同步游标同事务提交，失败时继续沿用旧游标。 */
-  save(items: HistoryItem[], lastSyncTime?: number | null): Promise<void> {
+  save(items: HistoryItem[], lastSyncTime?: number | null, signal?: AbortSignal): Promise<void> {
     // 在排队前固定快照，避免后续内存修改改变本次写入内容。
     const root = historyDirectoryUri();
     const snapshot = new Map(
       items.map((item) => [item.profileHash.toLowerCase(), serializeHistoryItem(item, root)])
     );
     return this.enqueue(async () => {
+      throwIfAborted(signal);
       const db = this.requireConnection();
       await db.withTransactionAsync(async () => {
+        // 只在事务内中断写入。提交后即使收到取消也要更新快照并通知列表。
+        throwIfAborted(signal);
         for (const [hash, payload] of snapshot) {
           if (this.persisted.get(hash) === payload) continue;
           await db.runAsync(
@@ -95,10 +99,13 @@ export class HistoryDatabase {
             hash,
             payload
           );
+          throwIfAborted(signal);
         }
         for (const hash of this.persisted.keys()) {
-          if (!snapshot.has(hash))
+          if (!snapshot.has(hash)) {
             await db.runAsync('DELETE FROM history_records WHERE profile_hash = ?', hash);
+            throwIfAborted(signal);
+          }
         }
         if (lastSyncTime === null) {
           await db.runAsync("DELETE FROM history_meta WHERE key = 'last_sync_time'");
@@ -108,6 +115,7 @@ export class HistoryDatabase {
             String(lastSyncTime)
           );
         }
+        throwIfAborted(signal);
       });
       this.persisted = snapshot;
     });
