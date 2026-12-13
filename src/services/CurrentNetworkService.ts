@@ -25,7 +25,7 @@ export type WifiPermissionState = WifiLocationState | 'denied';
 
 // configure 会清空已有订阅，只在加载服务时配置一次。系统授权由用户主动触发。
 if (Platform.OS === 'ios') {
-  NetInfo.configure({ shouldFetchWiFiSSID: true });
+  // NetInfo.configure({ shouldFetchWiFiSSID: true });
 }
 
 function mapNetworkType(type: NetInfoStateType | string): MobileNetworkSnapshot['type'] {
