@@ -433,16 +433,21 @@ export function HistoryScreen() {
     clearSelection();
   }, [clearSelection]);
 
-  // 多选模式下拦截系统返回键，退出多选而不是返回上一页
-  useEffect(() => {
-    if (!isMultiSelectMode) return;
+  // 切页或被快捷卡片覆盖时保留多选，让当前页面处理返回键。
+  useFocusEffect(
+    useCallback(() => {
+      const handlesBack = Platform.OS === 'android' && isMultiSelectMode && !covered;
+      if (!handlesBack) {
+        return;
+      }
 
-    const handler = BackHandler.addEventListener('hardwareBackPress', () => {
-      exitMultiSelectMode();
-      return true;
-    });
-    return () => handler.remove();
-  }, [isMultiSelectMode, exitMultiSelectMode]);
+      const handler = BackHandler.addEventListener('hardwareBackPress', () => {
+        exitMultiSelectMode();
+        return true;
+      });
+      return () => handler.remove();
+    }, [covered, isMultiSelectMode, exitMultiSelectMode])
+  );
 
   const confirmDelete = (count: number, onConfirm: () => Promise<void>) => {
     Alert.alert(t('history.confirmDeleteTitle'), t('history.confirmDeleteMessage', { count }), [

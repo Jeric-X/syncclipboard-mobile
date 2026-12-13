@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 // @ts-expect-error React Native 提供了 renderer，但未提供类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
-import { Alert, AppState, Text, TextInput } from 'react-native';
+import { Alert, AppState, BackHandler, Platform, Text, TextInput } from 'react-native';
 import { NavigationCoveredContext } from '@/components/NavigationOverlay';
 import { HistoryScreen } from '@/screens/HistoryScreen';
 import { historyService } from '@/services/history/HistoryService';
@@ -21,6 +21,12 @@ const mockSubscribeQueue = () => () => {};
 const mockHistory = {
   items: [] as { type: string; profileHash: string }[],
   selectedIds: new Set<string>(),
+  clearSelection: () => mockHistory.selectedIds.clear(),
+  toggleSelection: (id: string) => {
+    if (!mockHistory.selectedIds.delete(id)) {
+      mockHistory.selectedIds.add(id);
+    }
+  },
   lastAddedTimestamp: 0,
   handleStorageChange: jest.fn(),
   refresh: jest.fn(),
@@ -138,6 +144,73 @@ beforeEach(() => {
   jest.mocked(AppState.addEventListener).mockReturnValue({ remove: jest.fn() });
 });
 
+function page(covered = false) {
+  return (
+    <NavigationCoveredContext.Provider value={covered}>
+      <HistoryScreen />
+    </NavigationCoveredContext.Provider>
+  );
+}
+
+it.each([
+  { scenario: '切到其他页面', focused: false, covered: false },
+  { scenario: '被快捷卡片覆盖', focused: true, covered: true },
+])(
+  'Android 历史多选在$scenario时让出返回键，恢复后按返回退出多选',
+  async ({ focused, covered }) => {
+    const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const previous = env.IS_REACT_ACT_ENVIRONMENT;
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+    const platform = jest.replaceProperty(Platform, 'OS', 'android');
+    const handlers = new Set<Parameters<typeof BackHandler.addEventListener>[1]>();
+    const back = jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_, handler) => {
+      handlers.add(handler);
+      return { remove: () => handlers.delete(handler) };
+    });
+    const item = { type: 'Text', profileHash: 'A' };
+    mockHistory.items = [item];
+    mockSettings.config.needsHistoryReorganize = false;
+    let screen: ReturnType<typeof TestRenderer.create>;
+    function row() {
+      const tab = screen.root.findByType('CategoryPager');
+      const route = tab.props.navigationState.routes[0];
+      const scene = tab.props.renderScene({ route, active: true });
+      return scene.props.children.props.renderItem({ item }).props;
+    }
+    try {
+      await act(async () => {
+        screen = TestRenderer.create(page());
+      });
+      expect(handlers.size).toBe(0);
+      await act(async () => row().onLongPress(item));
+      expect(handlers.size).toBe(1);
+
+      mockFocused = focused;
+      await act(async () => screen.update(page(covered)));
+      expect(handlers.size).toBe(0);
+
+      mockFocused = true;
+      await act(async () => screen.update(page()));
+      expect(row()).toMatchObject({ isMultiSelectMode: true, isSelected: true });
+      expect(handlers.size).toBe(1);
+      const [pressBack] = handlers;
+      await act(async () => {
+        expect(pressBack()).toBe(true);
+      });
+      expect(row()).toMatchObject({ isMultiSelectMode: false, isSelected: false });
+      expect(handlers.size).toBe(0);
+    } finally {
+      await act(async () => screen?.unmount());
+      mockFocused = true;
+      mockHistory.items = [];
+      mockHistory.clearSelection();
+      back.mockRestore();
+      platform.restore();
+      env.IS_REACT_ACT_ENVIRONMENT = previous;
+    }
+  }
+);
+
 it('历史页打开时切服会请求新服务器，离开后切服只在返回时请求', async () => {
   const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
   const previous = env.IS_REACT_ACT_ENVIRONMENT;
@@ -155,11 +228,6 @@ it('历史页打开时切服会请求新服务器，离开后切服只在返回�
       new Promise<void>((resolve) => {
         finish = resolve;
       })
-  );
-  const page = (covered = false) => (
-    <NavigationCoveredContext.Provider value={covered}>
-      <HistoryScreen />
-    </NavigationCoveredContext.Provider>
   );
   let screen: ReturnType<typeof TestRenderer.create>;
   try {
