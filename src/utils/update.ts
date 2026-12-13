@@ -85,6 +85,8 @@ export function compareVersions(a: ParsedVersion, b: ParsedVersion): number {
 
 export interface UpdateCheckResult {
   hasUpdate: boolean;
+  /** 跳过缺少可用安装包的发行版后，应允许手动刷新。 */
+  isFallback?: boolean;
   latestVersion: string;
   tagName: string;
   channel: 'github' | 'gitee';
@@ -104,6 +106,7 @@ interface Release {
     name: string;
     browser_download_url: string;
     digest?: string;
+    state?: string;
   }>;
 }
 
@@ -113,7 +116,8 @@ export async function checkForUpdate(
   platform: 'android' | 'ios',
   includeBeta = false,
   channel: 'github' | 'gitee' = 'github',
-  abortSignal?: AbortSignal
+  abortSignal?: AbortSignal,
+  canInstall?: (assets: ReleaseAssetInfo[]) => boolean
 ): Promise<UpdateCheckResult> {
   const github = channel === 'github';
   const releasesUrl = github ? RELEASES_PAGE_URL : GITEE_RELEASES_PAGE_URL;
@@ -128,57 +132,67 @@ export async function checkForUpdate(
 
   const releases: Release[] = await response.json();
   const extension = platform === 'ios' ? '.ipa' : '.apk';
-  const matchesPlatform = (asset: Release['assets'][number]) =>
-    asset.name.toLowerCase().endsWith(extension);
-  const latest = releases.find((release) => {
-    if (release.draft || (!includeBeta && release.prerelease)) {
+  const matchesPlatform = (asset: Release['assets'][number]) => {
+    if (github && asset.state !== 'uploaded') {
       return false;
+    }
+    return asset.name.toLowerCase().endsWith(extension);
+  };
+  const currentParsed = parseVersion(currentVersionStr);
+  let isFallback = false;
+  for (const release of releases) {
+    if (release.draft || (!includeBeta && release.prerelease)) {
+      continue;
     }
     if (!github && release.name?.startsWith('WIP:')) {
-      return false;
+      continue;
     }
-    return !!parseVersion(release.tag_name) && release.assets.some(matchesPlatform);
-  });
-
-  if (!latest) {
+    const tag = release.tag_name;
+    const version = parseVersion(tag);
+    if (!version) {
+      continue;
+    }
+    const assets = release.assets.filter(matchesPlatform).map((asset) => ({
+      name: asset.name,
+      githubDownloadUrl: github
+        ? asset.browser_download_url
+        : `${RELEASES_PAGE_URL}/download/${tag}/${asset.name}`,
+      giteeDownloadUrl: github
+        ? `${GITEE_RELEASES_PAGE_URL}/download/${tag}/${asset.name}`
+        : asset.browser_download_url,
+      sha256:
+        github && asset.digest?.startsWith('sha256:')
+          ? asset.digest.slice(7).toLowerCase()
+          : undefined,
+    }));
+    // 同一版本的各架构 APK 可能仍在分批上传，继续查找设备能安装的版本。
+    const compatible = assets.length > 0 && (canInstall?.(assets) ?? true);
+    if (!compatible) {
+      isFallback = true;
+      continue;
+    }
+    const hasUpdate = !!currentParsed && compareVersions(version, currentParsed) > 0;
+    console.log(
+      `[UpdateCheck] ${channel}: ${tag}, ${assets.length} ${extension}, hasUpdate=${hasUpdate}`
+    );
     return {
-      hasUpdate: false,
-      latestVersion: currentVersionStr,
-      tagName: '',
+      hasUpdate,
+      isFallback,
+      latestVersion: versionToStr(version),
+      tagName: tag,
       channel,
-      releaseUrl: releasesUrl,
-      assets: [],
+      releaseUrl: `${releasesUrl}/tag/${encodeURIComponent(tag)}`,
+      assets,
+      releaseNotes: release.body,
     };
   }
 
-  const tag = latest.tag_name;
-  const latestParsed = parseVersion(tag);
-  const currentParsed = parseVersion(currentVersionStr);
-  const hasUpdate =
-    !!latestParsed && !!currentParsed && compareVersions(latestParsed, currentParsed) > 0;
-  const assets = latest.assets.filter(matchesPlatform).map((asset) => ({
-    name: asset.name,
-    githubDownloadUrl: github
-      ? asset.browser_download_url
-      : `${RELEASES_PAGE_URL}/download/${tag}/${asset.name}`,
-    giteeDownloadUrl: github
-      ? `${GITEE_RELEASES_PAGE_URL}/download/${tag}/${asset.name}`
-      : asset.browser_download_url,
-    sha256:
-      github && asset.digest?.startsWith('sha256:')
-        ? asset.digest.slice(7).toLowerCase()
-        : undefined,
-  }));
-  console.log(
-    `[UpdateCheck] ${channel}: ${tag}, ${assets.length} ${extension}, hasUpdate=${hasUpdate}`
-  );
   return {
-    hasUpdate,
-    latestVersion: latestParsed ? versionToStr(latestParsed) : tag,
-    tagName: tag,
+    hasUpdate: false,
+    latestVersion: currentVersionStr,
+    tagName: '',
     channel,
-    releaseUrl: `${releasesUrl}/tag/${encodeURIComponent(tag)}`,
-    assets,
-    releaseNotes: latest.body,
+    releaseUrl: releasesUrl,
+    assets: [],
   };
 }

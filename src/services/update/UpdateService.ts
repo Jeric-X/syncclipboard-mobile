@@ -124,12 +124,15 @@ export class UpdateService {
         platform,
         includeBeta ?? config.updateToBeta,
         config.updateChannel,
-        abortController.signal
+        abortController.signal,
+        platform === 'android' ? (assets) => !!this.selectAsset(assets) : undefined
       );
       this.throwIfCancelled(abortController, this.checkAbortController);
 
-      this.setState({ availableUpdate: result.hasUpdate ? result : null });
+      // 仅 Android 保留可安装的更新。iOS 在弹窗关闭后允许重新查询发行页。
       if (platform === 'android') {
+        const cacheUpdate = result.hasUpdate && !result.isFallback;
+        this.setState({ availableUpdate: cacheUpdate ? result : null });
         this.dependencies.cleanCache(APP_VERSION);
       }
       return result;

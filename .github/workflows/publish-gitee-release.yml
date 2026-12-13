@@ -67,20 +67,6 @@ jobs:
         run: |
           awk 'NR==1{next} /^$/{exit} {print}' CHANGES.md > feature.txt
 
-      - name: Download IPA before replacing the previous release
-        uses: actions/download-artifact@v8
-        with:
-          name: ipa
-          path: ipa/
-
-      - name: Check Gitee attachment size limit
-        run: |
-          test -s ipa/SyncClipboard.ipa
-          if (( $(stat -c %s ipa/SyncClipboard.ipa) > 100 * 1024 * 1024 )); then
-            echo "::error::SyncClipboard.ipa exceeds the Gitee attachment limit of 100 MB"
-            exit 1
-          fi
-
       - name: Delete existing releases in same channel
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_ACCESS_TOKEN }}

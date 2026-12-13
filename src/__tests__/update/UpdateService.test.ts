@@ -78,6 +78,7 @@ describe('UpdateService', () => {
         name,
         browser_download_url: `https://example.com/${name}`,
         digest: 'sha256:ABC',
+        state: channel === 'github' ? 'uploaded' : undefined,
       })),
     });
     const apk = 'SyncClipboard-universal.apk';
@@ -117,7 +118,7 @@ describe('UpdateService', () => {
         latestVersion: '2.0.0',
         assets: [{ name: ipa }],
       });
-      expect(service.getState().availableUpdate).toEqual(result);
+      expect(service.getState().availableUpdate).toBeNull();
       await expect(service.checkAutomatically()).resolves.toBeNull();
       expect(global.fetch).toHaveBeenCalledTimes(1);
       expect(dependencies.cleanCache).not.toHaveBeenCalled();
@@ -127,6 +128,39 @@ describe('UpdateService', () => {
       expect(dependencies.download).not.toHaveBeenCalled();
       expect(dependencies.install).not.toHaveBeenCalled();
     });
+
+    if (channel === 'github') {
+      it('Android 不缓存只有其他架构可用的附件列表，允许重新检查', async () => {
+        const { service } = createService('android');
+        const partial = release('v2.0.0', ['SyncClipboard-x86_64.apk', apk]);
+        partial.assets[1].state = 'starter';
+        mockReleases([partial]);
+        await expect(service.checkForUpdates()).resolves.toMatchObject({ hasUpdate: false });
+        expect(service.getState().availableUpdate).toBeNull();
+        mockReleases([partial, release('v1.5.0', [apk])]);
+        await expect(service.checkForUpdates()).resolves.toMatchObject({
+          hasUpdate: true,
+          latestVersion: '1.5.0',
+        });
+        expect(service.getState().availableUpdate).toBeNull();
+        mockReleases([release('v2.0.0', [apk])]);
+        await service.checkForUpdates();
+        expect(service.getState().availableUpdate?.assets).toMatchObject([{ name: apk }]);
+      });
+
+      it('忽略未上传完成的 GitHub 附件，回退到有可用 IPA 的发行版', async () => {
+        const { service } = createService('ios');
+        const pending = release('v3.0.0', [ipa]);
+        pending.assets[0].state = 'starter';
+        const previous = release('v2.0.0', ['pending.ipa', ipa]);
+        previous.assets[0].state = 'starter';
+        mockReleases([pending, previous]);
+        await expect(service.checkForUpdates()).resolves.toMatchObject({
+          latestVersion: '2.0.0',
+          assets: [{ name: ipa }],
+        });
+      });
+    }
 
     it('手动检查不将无 IPA 或同版本识别为 iOS 更新', async () => {
       const { service } = createService('ios');
