@@ -471,6 +471,11 @@ const zh = {
     ssidsPlaceholder: '每行一个，例如 Home-5G',
     ssidsHint: '精确匹配并区分大小写，只读取当前连接的 Wi-Fi',
     useCurrentWifi: '填入当前 Wi-Fi',
+    wifiLocationBlocked:
+      '请在系统设置中允许使用 App 期间访问位置，并打开「精确位置」以读取 Wi-Fi 名称。',
+    wifiLocationRestricted: '系统限制了此 App 的位置访问权限，无法读取 Wi-Fi 名称。',
+    wifiLocationLimited: '请在系统设置中打开「精确位置」以读取 Wi-Fi 名称。',
+    wifiLocationDisabled: '请在「设置 → 隐私与安全性 → 定位服务」中开启定位服务。',
     wifiPermissionTitle: '允许读取当前 Wi-Fi？',
     wifiPermissionMessage:
       '只读取当前连接的 Wi-Fi 名称，用于在本机选择同步服务器；不会扫描附近网络或上传网络信息。',

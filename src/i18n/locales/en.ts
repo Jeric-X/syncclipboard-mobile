@@ -488,6 +488,13 @@ const en: DeepString<typeof zh> = {
     ssidsPlaceholder: 'One per line, for example Home-5G',
     ssidsHint: 'Exact, case-sensitive match; only the connected Wi-Fi is read',
     useCurrentWifi: 'Use current Wi-Fi',
+    wifiLocationBlocked:
+      'Allow location access while using the app and turn on Precise Location in Settings to read the Wi-Fi name.',
+    wifiLocationRestricted:
+      'Location access is restricted for this app, so the Wi-Fi name is unavailable.',
+    wifiLocationLimited: 'Turn on Precise Location in Settings to read the Wi-Fi name.',
+    wifiLocationDisabled:
+      'Turn on Location Services in Settings → Privacy & Security → Location Services.',
     wifiPermissionTitle: 'Allow current Wi-Fi access?',
     wifiPermissionMessage:
       'Only the connected Wi-Fi name is read to choose a sync server on this device. Nearby networks are not scanned and network data is not uploaded.',
