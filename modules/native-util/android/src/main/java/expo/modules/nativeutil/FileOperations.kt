@@ -283,16 +283,31 @@ internal class FileStrategy(
     override fun createFile(context: Context, name: String, mimeType: String, overwrite: Boolean): OutputStream {
         val file = File(baseDir, "$relativePath$name")
         // 本地 DocumentFile.createFile 会按 MIME 追加后缀，直接使用完整文件名。
-        if (!file.createNewFile()) {
-            if (!overwrite) {
-                throw IOException("File already exists: $name")
-            }
-            checkOverwriteTarget(file)
+        if (file.createNewFile()) {
+            return file.outputStream()
         }
-        return file.outputStream()
+        if (!overwrite) {
+            throw IOException("File already exists: $name")
+        }
+        checkOverwriteTarget(file)
+
+        // 只替换目标目录项，避免截断其他硬链接指向的内容。
+        val replacement = File.createTempFile(".copy-", ".tmp", file.parentFile)
+        try {
+            val output = replacement.outputStream()
+            try {
+                Os.rename(replacement.path, file.path)
+                return output
+            } catch (e: Exception) {
+                output.close()
+                throw e
+            }
+        } finally {
+            replacement.delete()
+        }
     }
 
-    /** 截断文件或将文件替换为目录前，拒绝符号链接及正在读取的源文件。 */
+    /** 替换同名文件前，拒绝符号链接及正在读取的源文件。 */
     private fun checkOverwriteTarget(file: File) {
         val target = Os.lstat(file.path)
         if (!OsConstants.S_ISREG(target.st_mode)) {

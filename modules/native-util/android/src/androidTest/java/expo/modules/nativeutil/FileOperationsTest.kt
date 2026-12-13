@@ -51,6 +51,20 @@ class FileOperationsTest {
     }
 
     @Test
+    fun overwriteReplacesOnlyTheDestinationDirectoryEntry() {
+        val source = File(root, "source").apply { writeText("new") }
+        val destination = File(target, "out.txt").apply { writeText("original") }
+
+        // 用打开的句柄观察旧文件，避免依赖应用创建硬链接的权限。
+        destination.inputStream().use { original ->
+            FileCopy.toDirectory(context, source.path, target.path, destination.name, true, job)
+
+            assertEquals("original", original.bufferedReader().readText())
+            assertEquals("new", destination.readText())
+        }
+    }
+
+    @Test
     fun copyCannotTruncateItsOwnSource() {
         val source = File(target, "out.txt").apply { writeText("original") }
         val error = runCatching {
