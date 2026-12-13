@@ -581,6 +581,8 @@ const en: DeepString<typeof zh> = {
     deletePreviousFilesOnPush: 'Delete old files on push',
     deletePreviousFilesOnPushHint:
       'SyncClipboard stores synced files in the file/ folder under the server URL. When this option is on, SyncClipboard automatically clears that folder and all its subfolders before each push. Do not store other files there.',
+    s3DeletePreviousFilesOnPushHint:
+      'SyncClipboard stores synced files in the file/ folder under the configured bucket and object prefix. When this option is on, SyncClipboard automatically clears that folder and all its subfolders before each push. Do not store other files there.',
     url: 'Server URL',
     username: 'Username',
     password: 'Password',

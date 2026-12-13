@@ -30,6 +30,7 @@ import type { SettingsStackParamList } from '@/navigation/types';
 import { useSettingsStore } from '@/stores';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from 'react-i18next';
+import { normalizeS3Prefix } from '@/api/clients/S3Client';
 import { hasUnsupportedWebDAVPath } from '@/api/clients/WebDAVClient';
 import { ServerConfig } from '@/types/api';
 import { createClientFromConfig } from '@/services';
@@ -104,6 +105,13 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
   );
   const [forcePathStyle, setForcePathStyle] = useState(initialConfig?.forcePathStyle ?? false);
 
+  const supportsCleanup = type === 'webdav' || type === 's3';
+  const cleanupEnabled = supportsCleanup && deletePreviousFilesOnPush;
+  const cleanupHint =
+    type === 's3'
+      ? t('server.s3DeletePreviousFilesOnPushHint')
+      : t('server.deletePreviousFilesOnPushHint');
+
   const fields = [
     type,
     serverName,
@@ -114,7 +122,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
     bucketName,
     objectPrefix,
     forcePathStyle,
-    type === 'webdav' && deletePreviousFilesOnPush,
+    cleanupEnabled,
   ];
   const initialFields = useRef(fields);
   const hasChanges = fields.some((value, index) => value !== initialFields.current[index]);
@@ -176,7 +184,6 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
     }
   }, [covered, focused, navigation]);
 
-  const cleanupEnabled = type === 'webdav' && deletePreviousFilesOnPush;
   const validateWebDAVPath = () => {
     if (type === 'webdav' && hasUnsupportedWebDAVPath(url)) {
       Alert.alert(t('server.errorTitle'), t('server.webdavPathInvalid'));
@@ -304,23 +311,32 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
       return;
     }
 
+    const sameS3Target =
+      type !== 's3' ||
+      (initialConfig?.bucketName === bucketName.trim() &&
+        (initialConfig.objectPrefix ?? '') === objectPrefix.trim() &&
+        (initialConfig.region || 'us-east-1') === (region.trim() || 'us-east-1') &&
+        (initialConfig.forcePathStyle ?? false) === forcePathStyle);
     const alreadyEnabled =
-      initialConfig?.type === 'webdav' &&
+      initialConfig?.type === type &&
+      sameS3Target &&
       initialConfig.deletePreviousFilesOnPush === true &&
       initialConfig.url === url.trim() &&
       (initialConfig.username ?? '') === username.trim() &&
       (initialConfig.password ?? '') === password.trim();
     if (cleanupEnabled && !confirmed && !alreadyEnabled) {
-      const target = new URL(url.trim());
-      const directory = target.origin + target.pathname.replace(/\/+$/, '') + '/file/';
-      Alert.alert(
-        t('server.deletePreviousFilesOnPush'),
-        directory + '\n\n' + t('server.deletePreviousFilesOnPushHint'),
-        [
-          { text: t('common.cancel'), style: 'cancel' },
-          { text: t('common.save'), style: 'destructive', onPress: () => void handleSave(true) },
-        ]
-      );
+      let directory: string;
+      if (type === 's3') {
+        const prefix = normalizeS3Prefix(objectPrefix.trim());
+        directory = 's3://' + bucketName.trim() + '/' + (prefix ? prefix + '/' : '') + 'file/';
+      } else {
+        const target = new URL(url.trim());
+        directory = target.origin + target.pathname.replace(/\/+$/, '') + '/file/';
+      }
+      Alert.alert(t('server.deletePreviousFilesOnPush'), directory + '\n\n' + cleanupHint, [
+        { text: t('common.cancel'), style: 'cancel' },
+        { text: t('common.save'), style: 'destructive', onPress: () => void handleSave(true) },
+      ]);
       return;
     }
 
@@ -330,7 +346,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
       url: url.trim(),
       username: username.trim(),
       password: password.trim(),
-      ...(type === 'webdav' && { deletePreviousFilesOnPush }),
+      ...(supportsCleanup && { deletePreviousFilesOnPush }),
       ...(type === 's3' && {
         region: region.trim() || 'us-east-1',
         bucketName: bucketName.trim(),
@@ -804,7 +820,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
                 </View>
               </>
             )}
-            {type === 'webdav' && (
+            {supportsCleanup && (
               <>
                 <View style={styles.switchGroup}>
                   <Text
@@ -820,7 +836,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
                   />
                 </View>
                 <Text style={[styles.hintText, { color: theme.colors.textTertiary }]}>
-                  {t('server.deletePreviousFilesOnPushHint')}
+                  {cleanupHint}
                 </Text>
               </>
             )}
