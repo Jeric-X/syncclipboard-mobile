@@ -1,0 +1,20 @@
+diff --git a/node_modules/expo-file-system/ios/FilePickingHandler.swift b/node_modules/expo-file-system/ios/FilePickingHandler.swift
+--- a/node_modules/expo-file-system/ios/FilePickingHandler.swift
++++ b/node_modules/expo-file-system/ios/FilePickingHandler.swift
+@@ -60,7 +60,15 @@
+       picker.modalPresentationStyle = .pageSheet
+     }
+
+-    currentVc.present(picker, animated: true)
++    Task { @MainActor in
++      do {
++        try await ModalPresentation.present(picker, from: currentVc)
++      } catch {
++        guard self.filePickingContext?.delegate === pickerDelegate else { return }
++        self.filePickingContext = nil
++        promise.reject(error)
++      }
++    }
+   }
+
+   func didPickFileAt(url: URL) {

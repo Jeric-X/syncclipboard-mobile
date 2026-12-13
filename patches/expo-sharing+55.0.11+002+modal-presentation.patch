@@ -1,0 +1,18 @@
+diff --git a/node_modules/expo-sharing/ios/SharingModule.swift b/node_modules/expo-sharing/ios/SharingModule.swift
+--- a/node_modules/expo-sharing/ios/SharingModule.swift
++++ b/node_modules/expo-sharing/ios/SharingModule.swift
+@@ -49,6 +49,13 @@
+         activityController.modalPresentationStyle = .pageSheet
+       }
+
+-      currentViewcontroller.present(activityController, animated: true)
++      Task { @MainActor in
++        do {
++          try await ModalPresentation.present(activityController, from: currentViewcontroller)
++        } catch {
++          activityController.completionWithItemsHandler = nil
++          promise.reject(error)
++        }
++      }
+     }
+     .runOnQueue(.main)

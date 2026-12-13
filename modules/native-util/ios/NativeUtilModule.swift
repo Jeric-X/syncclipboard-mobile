@@ -158,7 +158,6 @@ public final class NativeUtilModule: Module {
         throw CocoaError(.fileReadNoSuchFile)
       }
       guard let presenter = self.appContext?.utilities?.currentViewController(),
-            presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
             !presenter.isBeingDismissed else {
         NativeLogger.log(.warning, tag: "ShareLogs", message: "No available presenter")
         throw Exception(name: "MissingViewController", description: "No active view to share the log archive.")
@@ -179,12 +178,23 @@ public final class NativeUtilModule: Module {
         popover.sourceRect = CGRect(x: bounds.midX, y: bounds.midY, width: 1, height: 1)
         popover.permittedArrowDirections = []
       }
-      presenter.present(sheet, animated: true)
+      Task { @MainActor in
+        do {
+          try await ModalPresentation.present(sheet, from: presenter)
+        } catch {
+          sheet.completionWithItemsHandler = nil
+          NativeLogger.failure(error, tag: "ShareLogs")
+          promise.reject(error)
+        }
+      }
     }.runOnQueue(.main)
     AsyncFunction("presentFilePreview") { (file: URL, promise: Promise) in
       // The main queue receives requests in bridge order. Only the most recent may present.
-      self.previewRequest?.cancel()
+      let previousRequest = self.previewRequest
+      previousRequest?.cancel()
       self.previewRequest = Task { @MainActor in
+        // A cancelled task must release its presenter before its replacement starts.
+        await previousRequest?.value
         do {
           let supported = try await self.replaceFilePreview(with: file)
           NativeLogger.log(supported ? .debug : .warning, tag: "FilePreview",
@@ -272,7 +282,6 @@ public final class NativeUtilModule: Module {
     }
     guard QLPreviewController.canPreview(file as NSURL) else { return false }
     guard let presenter = appContext?.utilities?.currentViewController(),
-          presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
           !presenter.isBeingDismissed, !(presenter is QLPreviewController) else {
       throw Exception(name: "MissingViewController", description: "No active view to present the file preview.")
     }
@@ -281,7 +290,7 @@ public final class NativeUtilModule: Module {
     previewSource = source
     filePreview = preview
     preview.dataSource = source
-    presenter.present(preview, animated: true)
+    try await ModalPresentation.present(preview, from: presenter)
     return true
   }
 

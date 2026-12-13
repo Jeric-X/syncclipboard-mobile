@@ -1,0 +1,30 @@
+diff --git a/node_modules/expo-image-picker/ios/ImagePickerModule.swift b/node_modules/expo-image-picker/ios/ImagePickerModule.swift
+--- a/node_modules/expo-image-picker/ios/ImagePickerModule.swift
++++ b/node_modules/expo-image-picker/ios/ImagePickerModule.swift
+@@ -167,7 +167,8 @@
+   }
+
+   private func presentPickerUI(_ picker: PickerUIController, pickingContext context: PickingContext) {
+-    guard let currentViewController = self.appContext?.utilities?.currentViewController() else {
++    guard currentPickingContext == nil,
++          let currentViewController = self.appContext?.utilities?.currentViewController() else {
+       return context.promise.reject(MissingCurrentViewControllerException())
+     }
+
+@@ -188,7 +189,15 @@
+
+     // Store picking context as we're navigating to the different view controller (starting asynchronous flow)
+     self.currentPickingContext = context
+-    currentViewController.present(picker, animated: true, completion: nil)
++    Task { @MainActor in
++      do {
++        try await ModalPresentation.present(picker, from: currentViewController)
++      } catch {
++        guard self.currentPickingContext?.imagePickerHandler === context.imagePickerHandler else { return }
++        self.currentPickingContext = nil
++        context.promise.reject(error)
++      }
++    }
+   }
+
+   // MARK: - OnMediaPickingResultHandler

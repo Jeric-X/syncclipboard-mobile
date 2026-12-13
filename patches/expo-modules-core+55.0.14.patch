@@ -1,0 +1,71 @@
+diff --git a/node_modules/expo-modules-core/ios/Utilities/Utilities.swift b/node_modules/expo-modules-core/ios/Utilities/Utilities.swift
+--- a/node_modules/expo-modules-core/ios/Utilities/Utilities.swift
++++ b/node_modules/expo-modules-core/ios/Utilities/Utilities.swift
+@@ -102,6 +102,67 @@
+   return try DispatchQueue.main.sync(execute: closure)
+ }
+
++#if os(iOS)
++/// Reserve each presenter until UIKit attaches the requested controller.
++@MainActor
++public enum ModalPresentation {
++  private static var pending = Set<ObjectIdentifier>()
++
++  public static func present(_ controller: UIViewController, from presenter: UIViewController) async throws {
++    let id = ObjectIdentifier(presenter)
++    guard pending.insert(id).inserted else {
++      throw Exception(name: "PresentationBusy", description: "Another presentation is starting.")
++    }
++    defer { pending.remove(id) }
++
++    // currentViewController skips dismissing children before UIKit detaches them.
++    // A cancelled swipe leaves the child attached. Never dismiss it on the user's behalf.
++    let deadline = ProcessInfo.processInfo.systemUptime + 5
++    while let child = presenter.presentedViewController, child.isBeingDismissed {
++      try await waitForUpdate(until: deadline)
++    }
++    try Task.checkCancellation()
++    guard presenter === Utilities().currentViewController(),
++          presenter.viewIfLoaded?.window != nil,
++          presenter.presentedViewController == nil,
++          !presenter.isBeingDismissed, !presenter.isBeingPresented else {
++      throw Exception(name: "PresentationUnavailable", description: "The presenting view is no longer available.")
++    }
++
++    // Document pickers may attach asynchronously. Keep the presenter reserved until
++    // attachment and reject if UIKit silently refused the presentation.
++    var appeared = false
++    var abandoned = false
++    presenter.present(controller, animated: true) { [weak controller] in
++      appeared = true
++      // UIKit may finish preparing a picker after cancellation or timeout.
++      if abandoned, let controller, controller.presentingViewController != nil {
++        controller.dismiss(animated: false)
++      }
++    }
++    let startDeadline = ProcessInfo.processInfo.systemUptime + 10
++    do {
++      while !appeared && controller.presentingViewController == nil {
++        try await waitForUpdate(until: startDeadline)
++      }
++    } catch {
++      abandoned = true
++      if appeared || controller.presentingViewController != nil {
++        controller.dismiss(animated: false)
++      }
++      throw error
++    }
++  }
++
++  private static func waitForUpdate(until deadline: TimeInterval) async throws {
++    guard ProcessInfo.processInfo.systemUptime < deadline else {
++      throw Exception(name: "PresentationTimeout", description: "The system window could not be presented.")
++    }
++    try await Task.sleep(nanoseconds: 16_000_000)
++  }
++}
++#endif
++
+ /**
+  A collection of utility functions for various Expo Modules common tasks.
+  */
