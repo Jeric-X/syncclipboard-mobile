@@ -2,39 +2,31 @@ import Darwin
 import Foundation
 
 enum NativeFile {
-  static func copy(_ source: URL, to destination: URL, cancellable: Bool = false) throws {
-    guard source.isFileURL, destination.isFileURL else {
-      throw CocoaError(.fileReadUnsupportedScheme)
-    }
-    let sourceFile = source.resolvingSymlinksInPath()
-    guard try sourceFile.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
-      throw POSIXError(.EINVAL)
-    }
-
-    let files = FileManager.default
+  static func copy(_ source: URL, to destination: URL, progress: (Int64, Int64) -> Void = { _, _ in }) throws {
+    guard source.isFileURL, destination.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
     let temporary = destination.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
-    defer { try? files.removeItem(at: temporary) }
+    defer { try? FileManager.default.removeItem(at: temporary) }
 
-    if cancellable {
-      try Task.checkCancellation()
-      if !cloneWritableFile(sourceFile, to: temporary) {
-        _ = try stage(sourceFile, at: temporary) { _, _ in }
-      }
-    } else {
-      try files.copyItem(at: sourceFile, to: temporary)
+    let copied = try stage(source, at: temporary, progress: progress)
+    try publish(temporary, to: destination, overwrite: true)
+    progress(copied, copied)
+  }
+
+  private static func publish(_ temporary: URL, to destination: URL, overwrite: Bool) throws {
+    try Task.checkCancellation()
+    if !overwrite {
+      try FileManager.default.moveItem(at: temporary, to: destination)
+      return
     }
-    // Photos can supply a read-only original. The app opens its own copy for hashing.
-    try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temporary.path)
-    if cancellable { try Task.checkCancellation() }
     guard rename(temporary.path, destination.path) == 0 else {
       throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
     }
   }
 
   private static func cloneWritableFile(_ source: URL, to temporary: URL) -> Bool {
-    // A clone inherits flags that can prevent chmod, rename, or cleanup of the temporary file.
+    // 克隆会继承隐藏标记，也可能继承阻止改权限、替换或清理的标记。
     var info = stat()
-    let restricted = UInt32(UF_IMMUTABLE | SF_IMMUTABLE | UF_APPEND | SF_APPEND | SF_NOUNLINK)
+    let restricted = UInt32(UF_HIDDEN | UF_IMMUTABLE | SF_IMMUTABLE | UF_APPEND | SF_APPEND | SF_NOUNLINK)
     guard stat(source.path, &info) == 0, info.st_flags & restricted == 0 else { return false }
     return clonefile(source.path, temporary.path, 0) == 0
   }
@@ -67,14 +59,7 @@ enum NativeFile {
       let options: NSFileCoordinator.WritingOptions = overwrite ? .forReplacing : []
       coordinator.coordinate(writingItemAt: destination, options: options, error: &coordinationError) { target in
         result = Result {
-          try Task.checkCancellation()
-          if !overwrite {
-            try files.moveItem(at: temporary, to: target)
-            return
-          }
-          guard rename(temporary.path, target.path) == 0 else {
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-          }
+          try publish(temporary, to: target, overwrite: overwrite)
         }
       }
       if let coordinationError {
@@ -88,15 +73,26 @@ enum NativeFile {
   }
 
   private static func stage(_ source: URL, at temporary: URL, progress: (Int64, Int64) -> Void) throws -> Int64 {
+    try Task.checkCancellation()
     let sourceFile = source.resolvingSymlinksInPath()
     let info = try sourceFile.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
     guard info.isRegularFile == true else { throw POSIXError(.EINVAL) }
+    if cloneWritableFile(sourceFile, to: temporary) {
+      // Photos may supply a read-only file. Measure the clone, not a source that can still change.
+      let files = FileManager.default
+      try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temporary.path)
+      let attributes = try files.attributesOfItem(atPath: temporary.path)
+      guard let size = attributes[.size] as? NSNumber else { throw CocoaError(.fileReadUnknown) }
+      return size.int64Value
+    }
+
     // The source can grow or shrink during the copy. Its initial size only estimates progress.
     let estimatedSize = Int64(info.fileSize ?? 0)
     let reader = try FileHandle(forReadingFrom: sourceFile)
     defer { try? reader.close() }
-    try Data().write(to: temporary, options: .withoutOverwriting)
-    let writer = try FileHandle(forWritingTo: temporary)
+    let fd = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+    guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    let writer = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     defer { try? writer.close() }
 
     var copied: Int64 = 0

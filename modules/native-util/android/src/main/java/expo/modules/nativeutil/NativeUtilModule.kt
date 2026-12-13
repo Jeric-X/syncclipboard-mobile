@@ -142,21 +142,8 @@ class NativeUtilModule : Module() {
             }
         }
 
-        AsyncFunction("copyFile") { srcUri: String, destUri: String, promise: Promise ->
-            executor.submit {
-                try {
-                    FileCopy.toUri(appContext.reactContext, srcUri, destUri)
-                    promise.resolve(null)
-                } catch (e: CodedException) {
-                    promise.reject(e)
-                } catch (e: Exception) {
-                    promise.reject(CopyErrorException(e.message ?: "Unknown error", e))
-                }
-            }
-        }
-
         Function("startCopyFile") { srcUri: String, destUri: String ->
-            startJob { FileCopy.local(srcUri, destUri, it) }
+            startJob(EVENT_COPY_PROGRESS) { FileCopy.local(srcUri, destUri, it) }
         }
 
         val startZipFiles = { fileUris: List<String>, destUri: String ->

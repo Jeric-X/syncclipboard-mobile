@@ -100,7 +100,7 @@ public final class NativeUtilModule: Module {
         defer { try? FileManager.default.removeItem(at: snapshots) }
         let inputs = try files.map { file in
           let snapshot = snapshots.appendingPathComponent(file.lastPathComponent)
-          try NativeFile.copy(file, to: snapshot, cancellable: true)
+          try NativeFile.copy(file, to: snapshot)
           return snapshot
         }
         try NativeZip.write(inputs, to: destination, progress: report)
@@ -149,29 +149,13 @@ public final class NativeUtilModule: Module {
     }
 
     Function("startCopyFileToDirectory") { (file: URL, directory: URL, name: String, overwrite: Bool) -> String in
-      self.startFileJob("CopyToDirectory") { jobId in
-        try await NativeFile.copyToDirectory(file, directory: directory, name: name, overwrite: overwrite) { bytes, total in
-          self.sendEvent("onCopyProgress", [
-            "jobId": jobId, "progress": total > 0 ? Double(bytes) / Double(total) : 1,
-            "bytesCopied": bytes, "totalBytes": total
-          ])
-        }
-        return "success"
-      }
-    }
-    AsyncFunction("copyFile") { (file: URL, destination: URL) in
-      do {
-        try NativeFile.copy(file, to: destination)
-        NativeLogger.log(.debug, tag: "CopyFile", message: "Completed")
-      } catch {
-        NativeLogger.failure(error, tag: "CopyFile")
-        throw error
+      self.startCopyJob("CopyToDirectory") { report in
+        try await NativeFile.copyToDirectory(file, directory: directory, name: name, overwrite: overwrite, progress: report)
       }
     }
     Function("startCopyFile") { (file: URL, destination: URL) -> String in
-      self.startFileJob("CopyFile") { _ in
-        try NativeFile.copy(file, to: destination, cancellable: true)
-        return "success"
+      self.startCopyJob("CopyFile") { report in
+        try NativeFile.copy(file, to: destination, progress: report)
       }
     }
     // 用户导出或清除日志时，先等待已经排队的写入。
@@ -307,6 +291,18 @@ public final class NativeUtilModule: Module {
     preview.dataSource = source
     presenter.present(preview, animated: true)
     return true
+  }
+
+  private func startCopyJob(_ operation: String, _ work: @escaping ((Int64, Int64) -> Void) async throws -> Void) -> String {
+    startFileJob(operation) { jobId in
+      try await work { bytes, total in
+        self.sendEvent("onCopyProgress", [
+          "jobId": jobId, "progress": total > 0 ? Double(bytes) / Double(total) : 1,
+          "bytesCopied": bytes, "totalBytes": total
+        ])
+      }
+      return "success"
+    }
   }
 
   private func startZipJob(_ operation: String, _ work: @escaping ((Int64, Int64) -> Void) async throws -> Void) -> String {
