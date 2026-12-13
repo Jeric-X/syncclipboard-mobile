@@ -9,7 +9,7 @@ import java.security.MessageDigest
 import java.util.Base64
 import org.json.JSONTokener
 
-/** 文件按块读取，只有 SHA-256 向 JS 报告进度。 */
+/** 文件按块读取，SHA-256 和 MD5 共用取消检查和字节进度。 */
 internal object FileHash {
     fun stringMD5Base64(data: String): String {
         val digest = MessageDigest.getInstance("MD5")
@@ -54,18 +54,20 @@ internal object FileHash {
 
     private fun calculate(uri: String, algorithm: String, job: NativeJob, encode: (ByteArray) -> String): String {
         try {
+            job.checkCancelled()
             val path = resolveFilePath(uri)
             val file = File(path)
             if (!file.exists()) {
                 throw FileNotFoundException(path)
             }
 
-            val total = if (algorithm == "SHA-256") file.length() else 0L
+            val total = file.length()
             val digest = MessageDigest.getInstance(algorithm)
             val buffer = ByteArray(CHUNK_SIZE)
             var bytesRead = 0L
             FileInputStream(file).use { stream ->
                 while (true) {
+                    job.checkCancelled()
                     val read = stream.read(buffer)
                     if (read == -1) {
                         break
@@ -73,14 +75,18 @@ internal object FileHash {
                     job.checkCancelled()
                     digest.update(buffer, 0, read)
                     bytesRead += read
-                    if (total > 0) {
+                    if (total == 0L) {
+                        job.report(0.0, bytesRead, 0L)
+                    } else if (bytesRead < total) {
                         job.report(bytesRead.toDouble() / total, bytesRead, total)
                     }
                 }
             }
-            job.stopAcceptingCancellation()
             job.checkCancelled()
-            return encode(digest.digest())
+            val result = encode(digest.digest())
+            job.checkCancelled()
+            job.report(1.0, bytesRead, bytesRead)
+            return result
         } catch (e: CodedException) {
             throw e
         } catch (e: Exception) {

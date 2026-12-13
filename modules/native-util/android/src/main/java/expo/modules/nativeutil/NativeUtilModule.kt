@@ -98,7 +98,7 @@ class NativeUtilModule : Module() {
         }
 
         Function("startCalculateFileMD5Base64") { fileUri: String ->
-            startJob { FileHash.md5Base64(fileUri, it) }
+            startJob(EVENT_HASH_PROGRESS) { FileHash.md5Base64(fileUri, it) }
         }
 
         Function("startCalculateTextHash") { value: String, escaped: Boolean ->

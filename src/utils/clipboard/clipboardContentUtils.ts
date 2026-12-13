@@ -1,5 +1,6 @@
 import { File, Directory } from 'expo-file-system';
 import { nativeCopyFile, nativeUnzipFile, nativeZipFiles } from 'native-util';
+import { throwIfAborted } from '@/utils/async';
 import { calculateFileHash, calculateFileHashes, calculateGroupHash } from '@/utils/hash';
 import type { GroupEntry } from '@/utils/hash';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
@@ -102,9 +103,11 @@ export async function createContentFromMultipleFiles(
 
     // 计算文件内容 hash（支持取消）
     const contentHash = await calculateFileHash(entry.uri, signal);
+    throwIfAborted(signal);
 
     // 上报文件级别进度
     options?.onProgress?.({ current: i + 1, total: entries.length });
+    throwIfAborted(signal);
 
     const sourceFile = new File(entry.uri);
     const fileInfo = sourceFile.info();
