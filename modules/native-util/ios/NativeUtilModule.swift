@@ -59,14 +59,6 @@ public final class NativeUtilModule: Module {
     for directory in files.urls(for: .libraryDirectory, in: .userDomainMask) {
       exclude(directory, tag: "Backup.Library")
     }
-
-    // 分享扩展与主应用使用同一个独立的 App Group 容器。
-    guard let id = Bundle.main.object(forInfoDictionaryKey: "ExpoShareIntoAppGroupId") as? String else { return }
-    guard let group = files.containerURL(forSecurityApplicationGroupIdentifier: id) else {
-      NativeLogger.log(.error, tag: "Backup.AppGroup", message: "Container unavailable")
-      return
-    }
-    exclude(group, tag: "Backup.AppGroup")
   }
 
   public func definition() -> ModuleDefinition {
