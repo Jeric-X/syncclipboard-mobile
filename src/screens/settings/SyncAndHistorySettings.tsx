@@ -288,12 +288,7 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
 
   const handleToggleHistorySync = async (enabled: boolean) => {
     try {
-      const syncService = getHistorySyncService();
-      syncService.cancelAll();
-
-      if (!enabled) {
-        await syncService.resetSyncCursor();
-      }
+      getHistorySyncService().cancelAll();
     } catch {
       // ignore
     }
@@ -301,12 +296,8 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
     setLocalHistorySyncEnabled(enabled);
     try {
       await setEnableHistorySync(enabled);
-
-      if (!enabled) {
-        await updateModule('history', { needsHistoryReorganize: true });
-      }
     } catch (error: unknown) {
-      setLocalHistorySyncEnabled(!enabled);
+      setLocalHistorySyncEnabled(useSettingsStore.getState().config?.enableHistorySync ?? false);
       showMessage(error instanceof Error ? error.message : t('common.setFailed'), 'error');
     }
   };

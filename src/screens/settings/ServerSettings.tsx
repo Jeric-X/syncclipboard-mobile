@@ -19,7 +19,7 @@ export const ServerSettings = ({ showMessage, onAdd, onEdit }: Props) => {
 
   const { t } = useTranslation();
 
-  const { config, deleteServer, setActiveServer, updateModule } = useSettingsStore();
+  const { config, deleteServer, setActiveServer } = useSettingsStore();
 
   const [serversCollapsed, setServersCollapsed] = useState(true);
 
@@ -67,7 +67,6 @@ export const ServerSettings = ({ showMessage, onAdd, onEdit }: Props) => {
 
     try {
       await setActiveServer(index);
-      await updateModule('history', { needsHistoryReorganize: true });
       showMessage(t('settings.serverSwitched'), 'success');
     } catch (error: unknown) {
       showMessage(error instanceof Error ? error.message : t('common.operationFailed'), 'error');

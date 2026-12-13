@@ -26,8 +26,15 @@ const mockHistory = {
 };
 const mockSettings = {
   config: { needsHistoryReorganize: true } as Partial<AppConfig>,
-  updateModule: jest.fn(),
 };
+const mockCommittedConfig = jest.fn(async () => mockSettings.config);
+const mockCompleteReorganization = jest.fn();
+jest.mock('@/services/ConfigService', () => ({
+  configService: {
+    getConfig: () => mockCommittedConfig(),
+    completeHistoryReorganization: (signal?: AbortSignal) => mockCompleteReorganization(signal),
+  },
+}));
 const mockSync = {
   waitUntilReady: jest.fn(async () => true),
   syncIncremental: jest.fn(async () => {}),
@@ -226,10 +233,41 @@ it('原服务器不支持历史同步时，等待当前网络选服后再判断�
     });
     expect(mockEnsureCurrentServer).toHaveBeenCalledTimes(1);
     expect(mockConvert).not.toHaveBeenCalled();
-    expect(mockSettings.updateModule).toHaveBeenCalledWith('history', {
-      needsHistoryReorganize: false,
-    });
+    expect(mockCompleteReorganization).toHaveBeenCalledWith(undefined);
   } finally {
+    await act(async () => screen?.unmount());
+    env.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+it('重新开启同步尚在保存时，历史页等待提交后跳过整理', async () => {
+  const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previous = env.IS_REACT_ACT_ENVIRONMENT;
+  env.IS_REACT_ACT_ENVIRONMENT = true;
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  mockCommittedConfig.mockImplementationOnce(async () => {
+    await pending;
+    return {
+      servers: [{ type: 'syncclipboard', url: 'https://a' }],
+      activeServerIndex: 0,
+      enableHistorySync: true,
+      needsHistoryReorganize: true,
+    };
+  });
+  let screen: ReturnType<typeof TestRenderer.create>;
+  try {
+    await act(async () => {
+      screen = TestRenderer.create(<HistoryScreen />);
+    });
+    expect(mockConvert).not.toHaveBeenCalled();
+    await act(async () => finish());
+    expect(mockConvert).not.toHaveBeenCalled();
+    expect(mockCompleteReorganization).toHaveBeenCalledTimes(1);
+  } finally {
+    finish();
     await act(async () => screen?.unmount());
     env.IS_REACT_ACT_ENVIRONMENT = previous;
   }
@@ -280,7 +318,7 @@ it.each(['success', 'failure', 'cancel', 'unmount'])(
         expect(listener).toHaveBeenCalledTimes(2);
         expect(mockHistory.handleStorageChange).not.toHaveBeenCalled();
         expect(mockHistory.refresh).not.toHaveBeenCalled();
-        expect(mockSettings.updateModule).not.toHaveBeenCalled();
+        expect(mockCompleteReorganization).not.toHaveBeenCalled();
         return;
       }
       if (outcome === 'cancel') {
@@ -289,11 +327,9 @@ it.each(['success', 'failure', 'cancel', 'unmount'])(
       await act(async () => {
         finish();
       });
-      expect(mockSettings.updateModule).toHaveBeenCalledTimes(outcome === 'success' ? 1 : 0);
+      expect(mockCompleteReorganization).toHaveBeenCalledTimes(outcome === 'success' ? 1 : 0);
       if (outcome === 'success') {
-        expect(mockSettings.updateModule).toHaveBeenCalledWith('history', {
-          needsHistoryReorganize: false,
-        });
+        expect(mockCompleteReorganization).toHaveBeenCalledWith(mockConvert.mock.calls[0][0]);
       }
       expect(mockHistory.refresh).toHaveBeenCalledTimes(1);
       expect(screen.root.findAllByType(TextInput)).toHaveLength(1);
@@ -339,7 +375,7 @@ it.each([true, false])(
         finish();
       });
       expect(mockConvert).toHaveBeenCalledTimes(stillNeeded ? 2 : 1);
-      expect(mockSettings.updateModule).toHaveBeenCalledTimes(stillNeeded ? 1 : 0);
+      expect(mockCompleteReorganization).toHaveBeenCalledTimes(stillNeeded ? 1 : 0);
     } finally {
       finish();
       mockSettings.config = { needsHistoryReorganize: true };

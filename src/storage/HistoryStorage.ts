@@ -16,7 +16,7 @@ import {
 } from '../utils/fileStorage';
 import { getProfileId } from '../utils/clipboard/profileId';
 import { historyCleanupRoot, referencedAttachmentDirectory } from './historyAttachmentPath';
-import { configStorage } from './ConfigStorage';
+import { configService } from '../services/ConfigService';
 import { HistoryDatabase } from './HistoryDatabase';
 import { File, Directory } from 'expo-file-system';
 
@@ -381,10 +381,16 @@ export class HistoryStorage {
     }
   }
 
+  private async refreshHistoryLimit(): Promise<void> {
+    const { maxHistoryItems } = await configService.getConfig();
+    if (maxHistoryItems === 0 || maxHistoryItems >= 10) {
+      this.maxHistorySize = maxHistoryItems;
+    }
+  }
+
   private async initializeStorage(signal?: AbortSignal): Promise<void> {
     try {
-      const config = await configStorage.getConfig();
-      if (config?.maxHistoryItems !== undefined) this.maxHistorySize = config.maxHistoryItems;
+      await this.refreshHistoryLimit();
       throwIfAborted(signal);
       this.history = await this.database.load();
       throwIfAborted(signal);
@@ -1673,6 +1679,9 @@ export class HistoryStorage {
         await this.saveHistory();
         this.notifyChangeBatch(updated, 'update');
       }
+      throwIfAborted(signal);
+      // 导入配置可能在关闭同步的同时修改保留上限，不能使用初始化时的旧值。
+      await this.refreshHistoryLimit();
       throwIfAborted(signal);
       await this.cleanupByCountLocked(this.maxHistorySize, signal);
     }, signal);
