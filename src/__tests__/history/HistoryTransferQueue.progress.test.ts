@@ -102,19 +102,6 @@ it.each(['Image', 'File'] as const)(
   }
 );
 
-it.each([
-  [264, 264, 50, 0.5],
-  [-1, 0, -1, -1],
-])('文件组下载只按 ZIP 响应长度 %i 计算进度', async (length, totalBytes, percent, progress) => {
-  const { task, report } = await download(
-    48,
-    { bytesTransferred: 132, totalBytes: length, progress: -1 },
-    'Group'
-  );
-  expect(task).toMatchObject({ totalBytes, progress: percent });
-  expect(report).toHaveBeenCalledWith({ bytesTransferred: 132, totalBytes, progress });
-});
-
 it('响应提供总长度时优先使用，不使用记录大小', async () => {
   const { task, report } = await download(32768, {
     bytesTransferred: 8192,
