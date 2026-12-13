@@ -151,6 +151,8 @@ export function HistoryScreen() {
   const [importingFile, setImportingFile] = useState(false);
   const [isReorganizing, setIsReorganizing] = useState(false);
   const [wordPickerText, setWordPickerText] = useState<string | null>(null);
+  // 保持回调稳定，避免上层菜单打开时分词面板重新注册返回监听。
+  const closeWordPicker = useCallback(() => setWordPickerText(null), []);
 
   // 不同历史记录可以同时保存，同一记录用控制器区分每次保存。
   interface ActiveSaveState {
@@ -1531,7 +1533,7 @@ export function HistoryScreen() {
       {/* 分词选择页面 */}
       {wordPickerText && (
         <View style={StyleSheet.absoluteFill}>
-          <WordPickerScreen text={wordPickerText} onComplete={() => setWordPickerText(null)} />
+          <WordPickerScreen text={wordPickerText} onComplete={closeWordPicker} />
         </View>
       )}
     </View>

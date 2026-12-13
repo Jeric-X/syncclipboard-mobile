@@ -207,7 +207,12 @@ it.each([
       await act(async () => screen.update(page(false, closeOverlay)));
       if (overlay === 'picker') {
         expect(handlers.size).toBe(0);
-        await act(async () => screen.root.findByType('WordPicker').props.onComplete());
+        // 分词面板按 onComplete 的变化重新注册返回监听，不能抢在新浮层前面。
+        const closePicker = screen.root.findByType('WordPicker').props.onComplete;
+        await act(async () => screen.update(page(false, jest.fn())));
+        expect(screen.root.findByType('WordPicker').props.onComplete).toBe(closePicker);
+        await act(async () => screen.update(page()));
+        await act(async () => closePicker());
       }
       if (closeOverlay) {
         await act(async () => {
