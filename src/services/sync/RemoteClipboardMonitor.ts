@@ -13,7 +13,9 @@ import { setTimer, clearTimer } from 'native-timer';
 import { getAPIClient } from '../ClientFactory';
 import { profileDtoToContent } from '../../utils/clipboard/convert';
 import { clipboardSyncState } from './SyncState';
+import { isSameDownload } from './clipboardTransfer';
 import { configService } from '../ConfigService';
+import { abortError, throwIfAborted } from '../../utils/async';
 import { DedupedOperation } from '../../utils/DedupedOperation';
 import { logStartupPoint, measureStartup } from '../StartupTiming';
 
@@ -32,6 +34,7 @@ class RemoteClipboardMonitor {
   private unsubscribeSignalR: (() => void) | null = null;
   /** 上次触发回调时的内容哈希，用于过滤重复通知 */
   private _lastContentHash: string | null = null;
+  private pushVersion = 0;
   /** 对 fetchLatest 进行去重：并发调用共享同一次请求；配置变更时通过 abort() 取消 */
   private _fetchOp = new DedupedOperation<true, ClipboardContent>(() => true);
   /**
@@ -96,8 +99,26 @@ class RemoteClipboardMonitor {
     this._lastContentHash = hash;
   }
 
-  private notifyCallbacks(content: ClipboardContent): void {
-    this.callbacks.forEach((cb) => cb(content));
+  private handleRemoteContent(content: ClipboardContent): void {
+    const hash = content.profileHash || content.text;
+    if (hash !== this._lastContentHash) {
+      this._lastContentHash = hash;
+      this.callbacks.forEach((cb) => cb(content));
+      return;
+    }
+
+    // 仅凭预览文本不能确认是同一附件。
+    if (!content.hasData || !content.profileHash) {
+      return;
+    }
+    const displayed = clipboardSyncState.getState().remoteContent;
+    if (!displayed?.hasData || displayed.fileUri || displayed.type !== content.type) {
+      return;
+    }
+    // 同一文件组重新打包时只更新待下载卡片，不重复自动下载或复制。
+    if (displayed.profileHash === content.profileHash && !isSameDownload(displayed, content)) {
+      clipboardSyncState.setRemoteContent(content);
+    }
   }
 
   /**
@@ -231,11 +252,8 @@ class RemoteClipboardMonitor {
         transferDataHash: event.transferDataHash,
         size: event.size,
       };
-      const content: ClipboardContent = profileDtoToContent(profile);
-      const hash = content.profileHash || content.text;
-      if (hash === this._lastContentHash) return;
-      this._lastContentHash = hash;
-      this.notifyCallbacks(content);
+      this.pushVersion++;
+      this.handleRemoteContent(profileDtoToContent(profile));
     } catch (e) {
       console.error('[RemoteClipboardMonitor] Failed to convert SignalR event:', e);
     }
@@ -288,19 +306,23 @@ class RemoteClipboardMonitor {
   async fetchLatest(signal?: AbortSignal): Promise<ClipboardContent> {
     return this._fetchOp.execute(true, undefined, signal ?? null, async (sig) => {
       const apiClient = await measureStartup('remote.getClient', () => getAPIClient());
-      if (sig.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
-      const profile = await measureStartup('remote.getClipboard', () =>
-        apiClient.getClipboard(sig)
-      );
-      if (sig.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
+      throwIfAborted(sig);
+      const version = this.pushVersion;
+      let profile = await measureStartup('remote.getClipboard', () => apiClient.getClipboard(sig));
+      throwIfAborted(sig);
+      // 推送和请求重叠时，先后到达的顺序不能确定附件版本，只补查一次。
+      if (profile?.hasData && version !== this.pushVersion) {
+        const retryVersion = this.pushVersion;
+        profile = await apiClient.getClipboard(sig);
+        throwIfAborted(sig);
+        if (retryVersion !== this.pushVersion) {
+          throw abortError();
+        }
+      }
       if (!profile) throw new Error('No clipboard data returned');
       const content: ClipboardContent = profileDtoToContent(profile);
       logStartupPoint('remote.firstContent', { type: content.type, hasData: content.hasData });
-      const hash = content.profileHash || content.text;
-      if (hash !== this._lastContentHash) {
-        this._lastContentHash = hash;
-        this.notifyCallbacks(content);
-      }
+      this.handleRemoteContent(content);
       clipboardSyncState.clearSyncError();
       return content;
     });
