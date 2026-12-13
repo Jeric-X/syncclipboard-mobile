@@ -6,7 +6,7 @@
 import * as Crypto from 'expo-crypto';
 import { sha256 } from 'js-sha256';
 import type { ClipboardContent } from '@/types';
-import { nativeCalculateFileHash } from 'native-util';
+import { nativeCalculateFileHash, nativeCalculateTextHash } from 'native-util';
 
 import { isTextInvalid } from './textUtils';
 
@@ -22,27 +22,21 @@ function throwIfAborted(signal?: AbortSignal): void {
   }
 }
 
-/**
- * 计算字符串的 SHA256 hash
- * 使用 js-sha256 在主线程计算
- * @param text 要计算 hash 的文本
- * @returns SHA256 hash 字符串（大写十六进制）
- */
+/** 计算全文 UTF-8 SHA-256，返回大写十六进制摘要。 */
 export async function calculateTextHash(text: string, signal?: AbortSignal): Promise<string> {
+  return (await calculateTextHashAndSize(text, signal)).hash;
+}
+
+/** 一次原生任务同时提供协议摘要和缓存校验所需的字节数。 */
+export async function calculateTextHashAndSize(text: string, signal?: AbortSignal) {
   if (isTextInvalid(text)) {
-    return '';
+    return { hash: '', byteLength: 0 };
   }
 
   try {
+    const result = await nativeCalculateTextHash(text, signal);
     throwIfAborted(signal);
-
-    // 使用 js-sha256 计算（因为支持增量更新）
-    const hasher = sha256.create();
-    hasher.update(text);
-    const hash = hasher.hex().toUpperCase();
-
-    throwIfAborted(signal);
-    return hash;
+    return result;
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
       throw error;

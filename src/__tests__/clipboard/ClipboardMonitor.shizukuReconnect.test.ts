@@ -1,7 +1,10 @@
-import { ClipboardMonitor } from '../services/clipboard/ClipboardMonitor';
-import type { CopyLifecycleCallbacks, LocalClipboard } from '../services/clipboard/LocalClipboard';
+import { ClipboardMonitor } from '../../services/clipboard/ClipboardMonitor';
+import type {
+  CopyLifecycleCallbacks,
+  LocalClipboard,
+} from '../../services/clipboard/LocalClipboard';
 import { setTimer, clearTimer } from 'native-timer';
-import { configService } from '../services/ConfigService';
+import { configService } from '../../services/ConfigService';
 import { requireNativeModule } from 'expo-modules-core';
 
 jest.mock('react-native', () => ({
@@ -9,10 +12,10 @@ jest.mock('react-native', () => ({
   AppState: { currentState: 'active' },
 }));
 jest.mock('native-timer', () => ({ setTimer: jest.fn(() => 'poll'), clearTimer: jest.fn() }));
-jest.mock('../services/clipboard/LocalClipboard', () => ({
+jest.mock('../../services/clipboard/LocalClipboard', () => ({
   localClipboard: { registerCopyLifecycleCallbacks: jest.fn() },
 }));
-jest.mock('../services/ConfigService', () => ({ configService: { getConfig: jest.fn() } }));
+jest.mock('../../services/ConfigService', () => ({ configService: { getConfig: jest.fn() } }));
 jest.mock('expo-modules-core', () => ({
   requireNativeModule: jest.fn(() => ({
     isShizukuAvailable: jest.fn(() => true),
@@ -23,8 +26,8 @@ jest.mock('expo-modules-core', () => ({
   })),
 }));
 jest.mock('clipboard-overlay', () => ({}));
-jest.mock('../services/overlay/OverlayManager', () => ({}));
-jest.mock('../services/StartupTiming', () => ({
+jest.mock('../../services/overlay/OverlayManager', () => ({}));
+jest.mock('../../services/StartupTiming', () => ({
   logStartupPoint: jest.fn(),
   measureStartup: (_stage: string, action: () => unknown) => action(),
 }));
@@ -208,4 +211,27 @@ it('delivers app writes immediately and deduplicates the subsequent system read'
   expect(readClipboard).toHaveBeenCalled();
   expect(subscribedAfterCopy).toHaveBeenCalledWith(written);
   expect(changed).toHaveBeenCalledTimes(1);
+});
+
+it('文本哈希未完成时连续收到 Shizuku 通知，完成后只补读一次最新内容', async () => {
+  let finishHash!: (value: null) => void;
+  readClipboard.mockImplementationOnce(
+    () =>
+      new Promise<null>((resolve) => {
+        finishHash = resolve;
+      })
+  );
+  const changed = jest.fn();
+  monitor.addCallback(changed);
+  await monitor.start();
+  const latest = { type: 'Text', text: 'latest', hasData: false, profileHash: 'latest-hash' };
+  readClipboard.mockResolvedValue(latest);
+  events.get('onPrimaryClipChanged')!();
+  events.get('onPrimaryClipChanged')!();
+  expect(readClipboard).toHaveBeenCalledTimes(1);
+
+  finishHash(null);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(readClipboard).toHaveBeenCalledTimes(2);
+  expect(changed).toHaveBeenCalledWith(latest);
 });

@@ -1,8 +1,30 @@
+import {
+  calculateTextHash,
+  calculateTextHashAndSize,
+  calculateBase64Hash,
+  calculateBase64ContentHash,
+  calculateGroupHash,
+} from '@/utils/hash';
 import * as Crypto from 'expo-crypto';
 import { sha256 } from 'js-sha256';
 
 jest.mock('expo-crypto');
 jest.mock('js-sha256');
+jest.mock('native-util', () => jest.requireActual('../../../modules/native-util/src'));
+jest.mock('expo-modules-core', () => ({
+  requireNativeModule: () => ({
+    startCalculateTextHash: (value: string, escaped: boolean) => mockStart(value, escaped),
+    waitForJob: (id: string) => mockWait(id),
+    cancelJob: (id: string) => mockCancel(id),
+  }),
+}));
+
+const mockStart = jest.fn((_value: string, _escaped: boolean) => 'text-job');
+const mockWait = jest.fn();
+const mockCancel = jest.fn().mockResolvedValue(undefined);
+const emptyHash = 'E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855';
+
+const actualSha256 = jest.requireActual<typeof import('js-sha256')>('js-sha256');
 
 describe('Hash Utils', () => {
   beforeEach(() => {
@@ -10,68 +32,78 @@ describe('Hash Utils', () => {
   });
 
   describe('calculateTextHash', () => {
-    const { calculateTextHash } = require('../utils/hash');
-
-    it('should calculate hash for empty string', async () => {
-      const mockHasher = {
-        update: jest.fn().mockReturnThis(),
-        hex: jest
-          .fn()
-          .mockReturnValue('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'),
-      };
-      (sha256.create as unknown as jest.Mock).mockReturnValue(mockHasher);
-
-      const result = await calculateTextHash('');
-      expect(result).toBe('E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855');
+    it('distinguishes empty text from missing text', async () => {
+      mockWait.mockResolvedValueOnce(emptyHash + ':0');
+      expect(await calculateTextHash('')).toBe(emptyHash);
+      expect(await calculateTextHash(null as unknown as string)).toBe('');
+      expect(mockStart).toHaveBeenCalledTimes(1);
     });
 
-    it('should return empty string for null input', async () => {
-      const result = await calculateTextHash(null as unknown as string);
-      expect(result).toBe('');
+    it.each<[string, boolean]>([
+      ['中\u0301\r\n😀', false],
+      ['\uFEFF中文本', true],
+      ['中\0\uFEFFe\u0301\r\n😀\0', true],
+    ])('gets the digest and byte count in one job for %j', async (text, escaped) => {
+      const hash = actualSha256.sha256.create().update(text).hex().toUpperCase();
+      const size = new TextEncoder().encode(text).length;
+      mockWait.mockResolvedValueOnce(hash + ':' + size);
+      expect(await calculateTextHashAndSize(text)).toEqual({ hash, byteLength: size });
+      expect(mockStart).toHaveBeenCalledWith(escaped ? JSON.stringify(text) : text, escaped);
+      expect(mockWait).toHaveBeenCalledWith('text-job');
+      expect(sha256.create).not.toHaveBeenCalled();
     });
 
-    it('should calculate hash using js-sha256', async () => {
-      const mockHasher = {
-        update: jest.fn().mockReturnThis(),
-        hex: jest.fn().mockReturnValue('abc123'),
-      };
-      (sha256.create as unknown as jest.Mock).mockReturnValue(mockHasher);
-
-      const result = await calculateTextHash('test text');
-
-      expect(sha256.create).toHaveBeenCalled();
-      expect(mockHasher.update).toHaveBeenCalledWith('test text');
-      expect(mockHasher.hex).toHaveBeenCalled();
-      expect(result).toBe('ABC123');
+    it('preserves emoji and replaces only lone surrogates before JSON decoding', async () => {
+      const text = '\uFEFF\ud800😀\0\udc00';
+      const normalized = '\uFEFF\uFFFD😀\0\uFFFD';
+      const hash = actualSha256.sha256.create().update(normalized).hex().toUpperCase();
+      mockWait.mockResolvedValueOnce(hash + ':14');
+      expect(await calculateTextHashAndSize(text)).toEqual({ hash, byteLength: 14 });
+      expect(mockStart).toHaveBeenCalledWith(JSON.stringify(normalized), true);
     });
 
-    it('should throw AbortError when signal is aborted before', async () => {
-      const abortController = new AbortController();
-      abortController.abort();
+    it('skips pre-cancelled jobs', async () => {
+      const controller = new AbortController();
+      controller.abort();
+      await expect(calculateTextHash('test', controller.signal)).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+      expect(mockStart).not.toHaveBeenCalled();
+    });
 
-      await expect(calculateTextHash('test', abortController.signal)).rejects.toThrow(
-        'Operation was aborted'
+    it('cancels only the active job and permits retry', async () => {
+      const controller = new AbortController();
+      mockWait.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            mockCancel.mockImplementationOnce(async () => {
+              reject(Object.assign(new Error('cancelled'), { code: 'CANCELLED' }));
+            });
+          })
       );
+      const pending = calculateTextHash('', controller.signal);
+      controller.abort();
+      await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+      expect(mockCancel).toHaveBeenCalledWith('text-job');
+      mockWait.mockResolvedValueOnce(emptyHash + ':0');
+      expect(await calculateTextHash('')).toBe(emptyHash);
     });
 
-    it('should throw AbortError when signal is aborted during', async () => {
-      const mockHasher = {
-        update: jest.fn().mockImplementation(() => {
-          throw new Error('Operation was aborted');
-        }),
-        hex: jest.fn().mockReturnValue('abc123'),
-      };
-      (sha256.create as unknown as jest.Mock).mockReturnValue(mockHasher);
+    it('discards results delivered after cancellation', async () => {
+      const controller = new AbortController();
+      mockWait.mockResolvedValueOnce(emptyHash + ':0');
+      const pending = calculateTextHash('', controller.signal);
+      controller.abort();
+      await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    });
 
-      const abortController = new AbortController();
-
-      await expect(calculateTextHash('test', abortController.signal)).rejects.toThrow();
+    it('rejects malformed job results', async () => {
+      mockWait.mockResolvedValueOnce('bad:0');
+      await expect(calculateTextHash('test')).rejects.toThrow('Failed to calculate text hash');
     });
   });
 
   describe('calculateBase64Hash', () => {
-    const { calculateBase64Hash } = require('../utils/hash');
-
     it('should return empty string for empty input', async () => {
       const result = await calculateBase64Hash('');
       expect(result).toBe('');
@@ -101,8 +133,6 @@ describe('Hash Utils', () => {
   });
 
   describe('calculateBase64ContentHash', () => {
-    const { calculateBase64ContentHash } = require('../utils/hash');
-
     it('should return empty string for empty input', async () => {
       const result = await calculateBase64ContentHash('');
       expect(result).toBe('');
@@ -128,16 +158,10 @@ describe('Hash Utils', () => {
   });
 
   describe('calculateGroupHash', () => {
-    // Use real sha256 for Group hash tests
-    const actualSha256 = jest.requireActual('js-sha256') as {
-      sha256: ReturnType<typeof import('js-sha256').sha256.create>;
-    };
-    const { calculateGroupHash } = require('../utils/hash');
-
     beforeEach(() => {
       // Override the global mock to use the real sha256 implementation
       (sha256.create as jest.Mock).mockImplementation(() => {
-        const hasher = (actualSha256 as unknown as typeof import('js-sha256')).sha256.create();
+        const hasher = actualSha256.sha256.create();
         return hasher;
       });
     });
