@@ -54,6 +54,7 @@ import { openFile, shareFile, saveToGallery, pickSaveDirectory } from '@/utils/f
 import { isTextInvalid } from '@/utils/index';
 import { saveContentDataToDirectory } from '@/utils/clipboard/clipboardContentUtils';
 import { historyItemToContent } from '@/utils/clipboard/convert';
+import { getProfileId } from '@/utils/clipboard/profileId';
 import { useMessageStore } from '@/stores/messageStore';
 import { useErrorStore } from '@/stores/errorStore';
 import type { ProgressInfo } from 'native-util';
@@ -148,13 +149,12 @@ export function HistoryScreen() {
   const [isReorganizing, setIsReorganizing] = useState(false);
   const [wordPickerText, setWordPickerText] = useState<string | null>(null);
 
-  // 保存操作状态
+  // 不同历史记录可以同时保存，同一记录用控制器区分每次保存。
   interface ActiveSaveState {
-    profileHash: string;
     progress: ProgressInfo;
     abortController: AbortController;
   }
-  const [activeSave, setActiveSave] = useState<ActiveSaveState | null>(null);
+  const [activeSaves, setActiveSaves] = useState(() => new Map<string, ActiveSaveState>());
 
   const {
     hasTasks,
@@ -311,11 +311,6 @@ export function HistoryScreen() {
     [showMessage]
   );
 
-  // 取消保存
-  const handleCancelSave = useCallback(() => {
-    activeSave?.abortController.abort();
-  }, [activeSave]);
-
   // 储存文件到设备（图片类型保存到相册）
   const handleSave = useCallback(
     async (item: HistoryItem) => {
@@ -336,17 +331,37 @@ export function HistoryScreen() {
           return;
         }
 
+        const id = getProfileId(item.type, item.profileHash);
         const abortController = new AbortController();
-        setActiveSave({
-          profileHash: item.profileHash,
-          progress: { progress: 0, bytesTransferred: 0, totalBytes: 0 },
-          abortController,
-        });
+        const progress = { progress: 0, bytesTransferred: 0, totalBytes: 0 };
+        setActiveSaves((prev) => new Map(prev).set(id, { abortController, progress }));
 
-        const content = historyItemToContent(item);
-        await saveContentDataToDirectory(content, directoryUri, abortController.signal, (info) => {
-          setActiveSave((prev) => (prev ? { ...prev, progress: info } : null));
-        });
+        const updateProgress = (info: ProgressInfo | null) => {
+          setActiveSaves((prev) => {
+            if (prev.get(id)?.abortController !== abortController) {
+              return prev;
+            }
+            const next = new Map(prev);
+            if (info) {
+              next.set(id, { abortController, progress: info });
+            } else {
+              next.delete(id);
+            }
+            return next;
+          });
+        };
+
+        try {
+          const content = historyItemToContent(item);
+          await saveContentDataToDirectory(
+            content,
+            directoryUri,
+            abortController.signal,
+            updateProgress
+          );
+        } finally {
+          updateProgress(null);
+        }
         showMessage(t('clipboard.savedToDevice'), 'success');
       } catch (error) {
         if (error instanceof Error && error.name === 'AbortError') {
@@ -359,8 +374,6 @@ export function HistoryScreen() {
         }
         console.error('[HistoryScreen] Failed to save file:', error);
         showMessage(t('history.saveFailed'), 'error');
-      } finally {
-        setActiveSave(null);
       }
     },
     [showMessage]
@@ -973,6 +986,7 @@ export function HistoryScreen() {
         );
       }
       const key = category + ':' + item.profileHash;
+      const save = activeSaves.get(getProfileId(item.type, item.profileHash));
       return (
         <HistoryListItem
           thumbnail={category === 'Image'}
@@ -1005,9 +1019,8 @@ export function HistoryScreen() {
           isMultiSelectMode={isMultiSelectMode}
           isSelected={selectedIds.has(item.profileHash)}
           showImageCopyButton={config?.showImageCopyButton ?? false}
-          activeSaveHash={activeSave?.profileHash}
-          saveProgress={activeSave?.progress}
-          onCancelSave={handleCancelSave}
+          saveProgress={save?.progress}
+          onCancelSave={save ? () => save.abortController.abort() : undefined}
         />
       );
     },
@@ -1029,8 +1042,7 @@ export function HistoryScreen() {
       isMultiSelectMode,
       selectedIds,
       config?.showImageCopyButton,
-      activeSave,
-      handleCancelSave,
+      activeSaves,
     ]
   );
 
