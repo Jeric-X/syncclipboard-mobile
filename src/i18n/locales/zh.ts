@@ -179,6 +179,15 @@ const zh = {
     syncAndHistorySection: '同步和历史记录',
     syncSection: '同步设置',
     autoSync: '自动同步',
+    conflictWindow: '文本冲突检测窗口',
+    conflictWindowDesc:
+      '启动或回到前台后，等待指定秒数再同步文本。窗口结束后立即同步新变化。设为 0 可关闭等待。',
+    conflictResolution: '冲突处理方式',
+    conflictResolutionDesc:
+      '窗口内两端文本都发生变化且内容不同时，选择采用哪一端。首次只记录基准。',
+    conflictSkip: '不处理',
+    conflictLocal: '本地优先（上传）',
+    conflictRemote: '远端优先（下载）',
     autoSyncDesc: '处于前台时自动同步剪贴板',
     autoCopyTextOnly: '仅自动复制文字',
     autoCopyTextOnlyDesc: '开启后，仅自动复制远程文字内容，不自动复制图片。',

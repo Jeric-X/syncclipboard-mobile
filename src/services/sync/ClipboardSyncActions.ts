@@ -1,3 +1,4 @@
+import { textSyncBaseline } from './TextSyncBaseline';
 import type { ClipboardContent } from '@/types/clipboard';
 import type { ProgressInfo } from '@/types/progress';
 import type { ProgressDetail } from '@/types/progress';
@@ -38,6 +39,10 @@ const _downloadOp = new DedupedOperation<ClipboardContent, ClipboardContent | nu
   { shareCancellation: true }
 );
 const downloadTask = new SingletonTask();
+const remoteSources = new WeakMap<
+  ClipboardContent,
+  ReturnType<typeof textSyncBaseline.remoteCheckpoint>
+>();
 
 // Actions 和 monitor 均为模块单例，所有下载共用这一个订阅。
 remoteClipboardMonitor.addCallback((content) => _downloadOp.abortIfDifferent(content));
@@ -72,7 +77,8 @@ export async function setRemoteClipboard(
     | ((info: ProgressInfo) => void)
     | {
         onStage: (stage: UploadProgress['stage'], info: ProgressInfo | null) => void;
-      }
+      },
+  fromLocalClipboard = false
 ): Promise<boolean> {
   throwIfAborted(signal);
   const report = (event: UploadProgress) => {
@@ -93,52 +99,69 @@ export async function setRemoteClipboard(
     await waitAsync(networkAutoSwitchService.ensureCurrentServer(), sig);
     throwIfAborted(sig);
     uploadHasServer = true;
-    const profileHash = content.profileHash || content.text;
-    if (profileHash) {
-      setJustUploadedHash(profileHash);
-    }
-    // 即使策略选中了“不使用服务器”，分享的内容也保留在本地历史。
-    // 由发起方决定保存方式。加入同一上传的调用共用任务信号和阶段通知。
-    const staged = typeof progress === 'object';
-    notify({ stage: 'history', progress: null });
-    throwIfAborted(sig);
-    let saving = true;
-    const reportSave = (info: ProgressInfo) => {
-      if (saving && !sig.aborted) {
-        notify({ stage: 'history', progress: info });
+    const upload = async () => {
+      const profileHash = content.profileHash || content.text;
+      if (profileHash) {
+        setJustUploadedHash(profileHash);
       }
+      // 即使策略选中了“不使用服务器”，分享的内容也保留在本地历史。
+      // 由发起方决定保存方式。加入同一上传的调用共用任务信号和阶段通知。
+      const staged = typeof progress === 'object';
+      notify({ stage: 'history', progress: null });
+      throwIfAborted(sig);
+      let saving = true;
+      const reportSave = (info: ProgressInfo) => {
+        if (saving && !sig.aborted) {
+          notify({ stage: 'history', progress: info });
+        }
+      };
+      const savedItem = staged
+        ? await historyService.addLocalContent(content, sig, reportSave)
+        : await historyService.addLocalContent(content);
+      saving = false;
+      throwIfAborted(sig);
+      notify({ stage: 'upload', progress: null });
+      throwIfAborted(sig);
+      const server = await waitAsync(configService.getActiveServer(), sig);
+      if (!server) {
+        throw new Error(i18n.t('common.serverNotConfigured'));
+      }
+      throwIfAborted(sig);
+      const historyUri = content.hasData ? savedItem?.fileUri : undefined;
+      const expectedSize =
+        historyUri && content.fileUri ? new File(content.fileUri).size : undefined;
+      await getClientService().setRemoteClipboard(
+        content,
+        (info) => {
+          notify({ stage: 'upload', progress: info });
+        },
+        sig
+      );
+      throwIfAborted(sig);
+      // 单条历史的附件可能已被删除，此时仍保留远端身份。
+      if (historyUri) {
+        const file = new File(historyUri);
+        const complete = file.exists && (expectedSize === undefined || file.size === expectedSize);
+        clipboardSyncState.setRemoteContent({
+          ...content,
+          fileUri: complete ? file.uri : undefined,
+        });
+      } else {
+        clipboardSyncState.setRemoteContent(content);
+      }
+      return true;
     };
-    const savedItem = staged
-      ? await historyService.addLocalContent(content, sig, reportSave)
-      : await historyService.addLocalContent(content);
-    saving = false;
-    throwIfAborted(sig);
-    notify({ stage: 'upload', progress: null });
-    throwIfAborted(sig);
-    const server = await waitAsync(configService.getActiveServer(), sig);
-    if (!server) {
-      throw new Error(i18n.t('common.serverNotConfigured'));
+    if (content.type !== 'Text') {
+      const uploaded = await upload();
+      textSyncBaseline.remoteReplaced();
+      return uploaded;
     }
-    throwIfAborted(sig);
-    const historyUri = content.hasData ? savedItem?.fileUri : undefined;
-    const expectedSize = historyUri && content.fileUri ? new File(content.fileUri).size : undefined;
-    await getClientService().setRemoteClipboard(
-      content,
-      (info) => {
-        notify({ stage: 'upload', progress: info });
-      },
-      sig
+    return textSyncBaseline.write(
+      upload,
+      () => content,
+      sig,
+      fromLocalClipboard ? 'remote' : 'share'
     );
-    throwIfAborted(sig);
-    // 单条历史的附件可能已被删除，此时仍保留远端身份。
-    if (historyUri) {
-      const file = new File(historyUri);
-      const complete = file.exists && (expectedSize === undefined || file.size === expectedSize);
-      clipboardSyncState.setRemoteContent({ ...content, fileUri: complete ? file.uri : undefined });
-    } else {
-      clipboardSyncState.setRemoteContent(content);
-    }
-    return true;
   });
   // execute 会同步启动新任务并清空快照。只有加入进行中的上传时才有进度可回放。
   if (typeof progress === 'object' && latestUploadProgress) {
@@ -152,15 +175,23 @@ export async function setRemoteClipboard(
  * @param content 剪贴板内容；为 null/undefined 时自动从本地剪贴板读取
  * @returns `true` 表示上传已完成，`false` 表示无内容可上传
  */
-export async function uploadLocalClipboard(content?: ClipboardContent | null): Promise<boolean> {
+export async function uploadLocalClipboard(
+  content?: ClipboardContent | null,
+  signal?: AbortSignal
+): Promise<boolean> {
   const actualContent = content ?? clipboardMonitor.getLastContent();
   if (!actualContent) return false;
-  const controller = new AbortController();
+  const uploadSignal = signal ?? new AbortController().signal;
   clipboardSyncState.setUploadProgress(actualContent, null);
   try {
-    return await setRemoteClipboard(actualContent, controller.signal, (info) => {
-      clipboardSyncState.setUploadProgress(actualContent, info);
-    });
+    return await setRemoteClipboard(
+      actualContent,
+      uploadSignal,
+      (info) => {
+        clipboardSyncState.setUploadProgress(actualContent, info);
+      },
+      true
+    );
   } finally {
     clipboardSyncState.clearUploadState(actualContent);
   }
@@ -319,7 +350,11 @@ export async function fetchRemoteClipboard(signal?: AbortSignal): Promise<Clipbo
     throw abortError();
   }
   await waitAsync(networkAutoSwitchService.ensureCurrentServer(), signal);
-  return waitAsync(remoteClipboardMonitor.fetchLatest(signal), signal);
+  await textSyncBaseline.initialize();
+  const valid = textSyncBaseline.remoteCheckpoint();
+  const content = await waitAsync(remoteClipboardMonitor.fetchLatest(signal), signal);
+  remoteSources.set(content, valid);
+  return content;
 }
 
 /**
@@ -333,6 +368,7 @@ export async function setLocalClipboardFromRemote(
   providedcontent?: ClipboardContent
 ): Promise<ClipboardContent | null> {
   const content = providedcontent ?? (await fetchRemoteClipboard(signal));
+  const valid = remoteSources.get(content) ?? textSyncBaseline.remoteCheckpoint();
 
   const needsDownload =
     content.hasData &&
@@ -347,7 +383,15 @@ export async function setLocalClipboardFromRemote(
     throw abortError('Download cancelled');
   }
   if (finalContent.type === 'Text') {
-    await localClipboard.setClipboardContent(finalContent, true);
+    if (!valid()) {
+      const fresh = textSyncBaseline.remoteCheckpoint();
+      const current =
+        valid.sameTarget() && (await textSyncBaseline.verifyRemote?.(content, signal));
+      if (!current || !fresh()) {
+        throw new RemoteClipboardChangedError();
+      }
+    }
+    await localClipboard.setClipboardContent(finalContent, true, signal, true);
     // 设置刚设置到本地剪贴板的 hash，防止 ClipboardMonitor 触发自动上传
     const hash = finalContent.profileHash || finalContent.text;
     if (hash) {

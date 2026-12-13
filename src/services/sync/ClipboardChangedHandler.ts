@@ -3,6 +3,7 @@
  * 处理远程和本地剪贴板变化的业务逻辑
  */
 
+import { textSyncBaseline } from './TextSyncBaseline';
 import { AppState, Platform, ToastAndroid } from 'react-native';
 import { ClipboardContent } from '../../types/clipboard';
 import type { AppConfig } from '../../types';
@@ -87,7 +88,8 @@ export class ClipboardChangedHandler {
     this.lastLocalProfileHash = hash;
   }
 
-  async processRemoteClipboardContent(content: ClipboardContent): Promise<void> {
+  async processRemoteClipboardContent(content: ClipboardContent, deferText = false): Promise<void> {
+    const valid = textSyncBaseline.remoteCheckpoint();
     const remoteHashOrText =
       content.type === 'Text' && !content.hasData
         ? content.text
@@ -140,15 +142,17 @@ export class ClipboardChangedHandler {
         return;
       }
     }
+    const protectStartup = content.type !== 'Text' || AppState.currentState === 'background';
     const isStartupBaseline =
-      pending?.isStartupBaseline ??
-      this.shouldUseStartupBaseline(this.lastRemoteProfileHash, 'remote');
+      deferText ||
+      pending?.isStartupBaseline ||
+      (protectStartup && this.shouldUseStartupBaseline(this.lastRemoteProfileHash, 'remote'));
     this.lastRemoteProfileHash = remoteHashOrText;
     const current = { content, isStartupBaseline };
     this.pendingRemote = current;
     try {
       await this.remoteClipboardProcessingTask.run((signal) =>
-        this.handleRemoteContent(current.content, signal, isStartupBaseline)
+        this.handleRemoteContent(current.content, signal, isStartupBaseline, valid)
       );
     } finally {
       if (this.pendingRemote === current) {
@@ -160,8 +164,18 @@ export class ClipboardChangedHandler {
   private async handleRemoteContent(
     content: ClipboardContent,
     signal: AbortSignal,
-    isStartupBaseline: boolean
+    isStartupBaseline: boolean,
+    valid: ReturnType<typeof textSyncBaseline.remoteCheckpoint>
   ): Promise<void> {
+    // 上传与推送重叠时，只有服务器仍返回该内容才允许继续处理。
+    const revalidate = async () => {
+      if (!valid.sameTarget()) {
+        return false;
+      }
+      valid = textSyncBaseline.remoteCheckpoint();
+      const current = await textSyncBaseline.verifyRemote?.(content, signal);
+      return current && valid() && !signal.aborted;
+    };
     const pending = this.pendingRemote;
     if (!content.hasData && content.type === 'Text' && !content.profileHash && content.text) {
       const profileHash = await calculateTextHash(content.text, signal);
@@ -182,6 +196,11 @@ export class ClipboardChangedHandler {
     }
     clearJustUploadedHash();
 
+    if (content.type === 'Text' && !valid()) {
+      if (!(await revalidate())) {
+        return;
+      }
+    }
     // 没有内容哈希的附件即使预览相同，传输文件也可能已更换。
     const stateRemote = clipboardSyncState.getState().remoteContent;
     const stateHash = stateRemote?.profileHash || stateRemote?.text;
@@ -223,11 +242,22 @@ export class ClipboardChangedHandler {
     if (signal.aborted) {
       return;
     }
+    if (content.type === 'Text' && !valid()) {
+      if (!(await revalidate())) {
+        return;
+      }
+    }
     clipboardSyncState.setRemoteContent(content);
-
-    if (isStartupBaseline) return;
-
-    await this.tryAutoCopyToClipboard(content, config, signal);
+    if (isStartupBaseline) {
+      return;
+    }
+    await this.tryAutoCopyToClipboard(
+      content,
+      config,
+      signal,
+      undefined,
+      async () => valid() || revalidate()
+    );
   }
 
   private async tryAutoDownload(
@@ -235,9 +265,12 @@ export class ClipboardChangedHandler {
     config: AppConfig,
     signal: AbortSignal
   ): Promise<ClipboardContent | null> {
+    if (!content.fileName || content.fileSize === undefined) {
+      return null;
+    }
     const autoDownloadMaxSize = config?.autoDownloadMaxSize ?? 5 * 1024 * 1024;
 
-    if (content.fileSize! > autoDownloadMaxSize) {
+    if (content.fileSize > autoDownloadMaxSize) {
       console.log(
         `[ClipboardChangedHandler] File too large (${content.fileSize} > ${autoDownloadMaxSize}), skipping auto-download`
       );
@@ -257,10 +290,33 @@ export class ClipboardChangedHandler {
     }
   }
 
+  /** 窗口结束时可能只有远端预览，复制前仍遵守附件下载限制。 */
+  async copyWindowText(content: ClipboardContent, signal: AbortSignal) {
+    const valid = textSyncBaseline.checkpoint();
+    const config = await waitAsync(configService.getConfig(), signal);
+    if (!config.autoSync) {
+      return;
+    }
+    const displayed = clipboardSyncState.getState().remoteContent;
+    if (displayed && isSameDownload(content, displayed)) {
+      content = displayed;
+    }
+    if (content.hasData && !content.fileUri) {
+      const downloaded = await this.tryAutoDownload(content, config, signal);
+      if (!downloaded?.fileUri) {
+        return;
+      }
+      content = downloaded;
+    }
+    await this.tryAutoCopyToClipboard(content, config, signal, valid);
+  }
+
   private async tryAutoCopyToClipboard(
     content: ClipboardContent,
     config: AppConfig,
-    signal: AbortSignal
+    signal: AbortSignal,
+    windowDecision?: () => boolean,
+    remoteCurrent?: () => Promise<boolean | undefined>
   ): Promise<void> {
     if (content.type !== 'Text' && content.type !== 'Image') return;
     if (content.type === 'Image' && (config.autoCopyTextOnly || !content.fileUri)) return;
@@ -285,7 +341,13 @@ export class ClipboardChangedHandler {
     }
 
     try {
-      if (remoteHash === this.lastLocalProfileHash) {
+      if (windowDecision && !windowDecision()) {
+        return;
+      }
+      if (!windowDecision && remoteHash === this.lastLocalProfileHash) {
+        return;
+      }
+      if (content.type === 'Text' && remoteCurrent && !(await remoteCurrent())) {
         return;
       }
       await this.copyToLocalClipboard(content, signal);
@@ -314,16 +376,22 @@ export class ClipboardChangedHandler {
     content: ClipboardContent,
     signal: AbortSignal
   ): Promise<void> {
-    await localClipboard.setClipboardContent(content, true, signal);
+    if (content.type === 'Text') {
+      await localClipboard.setClipboardContent(content, true, signal, true);
+    } else {
+      await localClipboard.setClipboardContent(content, true, signal);
+    }
     this.lastLocalProfileHash = content.profileHash || content.text;
     console.log('[ClipboardChangedHandler] Copied to local clipboard');
   }
 
   async handleAutoUpload(content: ClipboardContent): Promise<void> {
-    const isStartupBaseline = this.shouldUseStartupBaseline(this.lastLocalProfileHash, 'local');
+    const background = AppState.currentState === 'background';
     const config = await configService.getConfig();
-
     const autoSync = config?.autoSync ?? false;
+    const protectStartup = !autoSync || content.type !== 'Text' || background;
+    const isStartupBaseline =
+      protectStartup && this.shouldUseStartupBaseline(this.lastLocalProfileHash, 'local');
     const bgUpload = backgroundTasksEnabled(config) && config.enableBackgroundUpload;
     if (!autoSync && !bgUpload) return;
 
@@ -350,11 +418,18 @@ export class ClipboardChangedHandler {
     this.lastLocalProfileHash = currentHash;
     if (isStartupBaseline) return;
 
+    await this.upload(content);
+  }
+
+  async upload(content: ClipboardContent, signal?: AbortSignal) {
     try {
-      const uploaded = await uploadLocalClipboard(content);
+      const uploaded = signal
+        ? await uploadLocalClipboard(content, signal)
+        : await uploadLocalClipboard(content);
       if (uploaded && Platform.OS === 'android') {
         const preview = this.getContentPreview(content);
         updateForegroundNotification(true, preview);
+        const config = await configService.getConfig();
         if (config?.syncToastEnabled !== false) {
           ToastAndroid.show(i18n.t('common.uploaded', { preview }), ToastAndroid.SHORT);
         }

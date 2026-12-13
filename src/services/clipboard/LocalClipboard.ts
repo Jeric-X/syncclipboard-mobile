@@ -3,6 +3,7 @@
  * 剪贴板管理器 - 处理剪贴板读写操作
  */
 
+import { textSyncBaseline } from '../sync/TextSyncBaseline';
 import * as Clipboard from 'expo-clipboard';
 import { graphemeSegments } from 'unicode-segmenter/grapheme';
 import * as ClipboardProxy from '@/utils/clipboardProxy';
@@ -335,7 +336,8 @@ export class LocalClipboard {
 
   async setTextContent(
     content: ClipboardContent,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    requireFullText = false
   ): Promise<ClipboardContent | undefined> {
     let text = content.text;
     let readFullText = false;
@@ -357,9 +359,15 @@ export class LocalClipboard {
         throw abortError();
       }
     }
+    if (requireFullText && content.hasData && !readFullText) {
+      throw new Error(i18n.t('error.cannotReadFullText'));
+    }
     try {
       if (isTextInvalid(text)) {
         return;
+      }
+      if (signal?.aborted) {
+        throw abortError();
       }
       if ((await Clipboard.setStringAsync(text!)) === false)
         throw new Error(i18n.t('clipboard.copyFailed'));
@@ -420,14 +428,42 @@ export class LocalClipboard {
   async setClipboardContent(
     content: ClipboardContent,
     isFromRemote = false,
-    textReadSignal?: AbortSignal
+    textReadSignal?: AbortSignal,
+    confirmRemote = false
   ): Promise<void> {
+    if (isFromRemote && content.type === 'Text') {
+      await textSyncBaseline.write(
+        () => this.writeClipboard(content, true, textReadSignal),
+        (written) => {
+          if (!confirmRemote) {
+            return undefined;
+          }
+          const fullText = content.profileHash && written?.profileHash === content.profileHash;
+          if (content.hasData && !fullText) {
+            return undefined;
+          }
+          return written;
+        },
+        textReadSignal,
+        'local',
+        content
+      );
+      return;
+    }
+    await this.writeClipboard(content, isFromRemote, textReadSignal);
+  }
+
+  private async writeClipboard(
+    content: ClipboardContent,
+    isFromRemote: boolean,
+    textReadSignal?: AbortSignal
+  ) {
     let written: ClipboardContent | undefined;
     await this.copyLifecycleCallbacks?.onBeforeCopy();
     try {
       switch (content.type) {
         case 'Text':
-          written = await this.setTextContent(content, textReadSignal);
+          written = await this.setTextContent(content, textReadSignal, isFromRemote);
           break;
 
         case 'Image': {
@@ -460,6 +496,7 @@ export class LocalClipboard {
       if (isFromRemote && written) {
         this.remoteCopiedCallback?.(written);
       }
+      return written;
     } finally {
       await this.copyLifecycleCallbacks?.onAfterCopy(written);
     }

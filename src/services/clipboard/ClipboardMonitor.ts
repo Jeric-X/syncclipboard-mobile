@@ -413,7 +413,9 @@ export class ClipboardMonitor {
    */
   handleForeground(): void {
     if (!this.isMonitoring) return;
-    if (this.readOncePerForeground) this.recheckPending = this.isChecking;
+    if (this.readOncePerForeground || this.snapshots.needsRead) {
+      this.recheckPending = this.isChecking;
+    }
     void this.checkClipboard();
     if (
       !this.readOncePerForeground &&

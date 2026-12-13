@@ -187,6 +187,15 @@ const en: DeepString<typeof zh> = {
     syncAndHistorySection: 'Sync and History',
     syncSection: 'Sync Settings',
     autoSync: 'Auto Sync',
+    conflictWindow: 'Text conflict window',
+    conflictWindowDesc:
+      'Wait this many seconds before syncing text on launch or return to the foreground. Later changes sync immediately. Set to 0 to disable the wait.',
+    conflictResolution: 'Conflict handling',
+    conflictResolutionDesc:
+      'Choose what happens when both texts have changed and differ. The first check only establishes a baseline.',
+    conflictSkip: 'Keep both',
+    conflictLocal: 'Upload local',
+    conflictRemote: 'Use remote',
     autoSyncDesc: 'Automatically sync clipboard while in foreground',
     autoCopyTextOnly: 'Auto-copy text only',
     autoCopyTextOnlyDesc:

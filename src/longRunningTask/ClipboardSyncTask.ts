@@ -18,7 +18,11 @@ class ClipboardSyncTask extends LongRunningTask {
   readonly name = 'clipboardSync';
 
   async start(): Promise<void> {
-    await getClipboardSyncService().start();
+    await getClipboardSyncService().start(true);
+  }
+
+  override async onForeground(): Promise<void> {
+    getClipboardSyncService().monitorsReady();
   }
 
   async stop(): Promise<void> {

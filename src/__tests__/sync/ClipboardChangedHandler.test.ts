@@ -69,6 +69,7 @@ import {
   downloadRemoteClipboard,
 } from '../../services/sync/ClipboardSyncActions';
 import { localClipboard } from '../../services/clipboard/LocalClipboard';
+import { textSyncBaseline } from '../../services/sync/TextSyncBaseline';
 import { ClipboardChangedHandler } from '../../services/sync/ClipboardChangedHandler';
 import * as startupClock from '../../services/StartupTiming';
 
@@ -81,7 +82,7 @@ const content: ClipboardContent = {
   hasData: false,
 };
 
-describe('ClipboardChangedHandler 启动基线窗口', () => {
+describe('ClipboardChangedHandler 文本实时同步与窗口暂缓', () => {
   let handler: ClipboardChangedHandler;
   let copyToLocalClipboard: jest.SpyInstance;
 
@@ -118,12 +119,76 @@ describe('ClipboardChangedHandler 启动基线窗口', () => {
     jest.restoreAllMocks();
   });
 
-  it('两秒内首次本地内容仅建立基线', async () => {
+  it.each([{ fileName: 'text.txt' }, { fileSize: 1 }])(
+    '窗口不下载元数据不完整的长文本 %j',
+    async (metadata) => {
+      await handler.copyWindowText(
+        { ...content, hasData: true, ...metadata },
+        new AbortController().signal
+      );
+      expect(downloadRemoteClipboard).not.toHaveBeenCalled();
+      expect(copyToLocalClipboard).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([true, false])('上传完成后重新确认并发推送是否仍为当前远端文本 %s', async (current) => {
+    const previous = textSyncBaseline.verifyRemote;
+    textSyncBaseline.verifyRemote = jest.fn(async () => current);
+    try {
+      const pending = handler.processRemoteClipboardContent(content);
+      textSyncBaseline.remoteReplaced();
+      await pending;
+      expect(textSyncBaseline.verifyRemote).toHaveBeenCalledTimes(1);
+      expect(copyToLocalClipboard).toHaveBeenCalledTimes(current ? 1 : 0);
+    } finally {
+      textSyncBaseline.verifyRemote = previous;
+    }
+  });
+
+  it('只开后台上传时保留原有的启动保护', async () => {
+    jest.mocked(configService.getConfig).mockResolvedValue({
+      ...DEFAULT_APP_CONFIG,
+      autoSync: false,
+      enableBackgroundTasks: true,
+      enableBackgroundUpload: true,
+    });
+    await handler.handleAutoUpload(content);
+    expect(uploadLocalClipboard).not.toHaveBeenCalled();
+  });
+
+  it('前台窗口过期的远端文本在后台返回也不复制', async () => {
+    AppState.currentState = 'background';
+    jest.spyOn(performance, 'now').mockReturnValue(SYSTEM_START_TIME_MS + 3000);
+    try {
+      await handler.processRemoteClipboardContent(content, true);
+      expect(copyToLocalClipboard).not.toHaveBeenCalled();
+    } finally {
+      AppState.currentState = 'active';
+    }
+  });
+
+  it('后台冷启动没有前台窗口，首次观察仍只建基准', async () => {
+    AppState.currentState = 'background';
+    try {
+      await handler.handleAutoUpload(content);
+      await handler.processRemoteClipboardContent({
+        ...content,
+        text: 'remote',
+        profileHash: 'remote',
+      });
+      expect(uploadLocalClipboard).not.toHaveBeenCalled();
+      expect(copyToLocalClipboard).not.toHaveBeenCalled();
+    } finally {
+      AppState.currentState = 'active';
+    }
+  });
+
+  it('文本实时上传不再受旧的两秒基线限制', async () => {
     jest.spyOn(performance, 'now').mockReturnValue(SYSTEM_START_TIME_MS + 1_999);
 
     await handler.handleAutoUpload(content);
 
-    expect(uploadLocalClipboard).not.toHaveBeenCalled();
+    expect(uploadLocalClipboard).toHaveBeenCalledWith(content);
   });
 
   it('两秒后首次本地内容正常上传', async () => {
@@ -147,10 +212,11 @@ describe('ClipboardChangedHandler 启动基线窗口', () => {
     expect(logError).not.toHaveBeenCalled();
   });
 
-  it('两秒内首次远程内容仅建立基线', async () => {
+  it('窗口内远端文本只更新卡片', async () => {
     jest.spyOn(performance, 'now').mockReturnValue(SYSTEM_START_TIME_MS + 1_999);
 
-    await handler.processRemoteClipboardContent({ ...content });
+    await handler.processRemoteClipboardContent({ ...content }, true);
+    expect(clipboardSyncState.setRemoteContent).toHaveBeenCalledWith(content);
 
     expect(copyToLocalClipboard).not.toHaveBeenCalled();
   });
@@ -164,9 +230,9 @@ describe('ClipboardChangedHandler 启动基线窗口', () => {
     expect(clipboardSyncState.setRemoteContent).toHaveBeenCalledWith(content);
   });
 
-  it('两秒内建立本地基线后，新变化仍正常上传', async () => {
+  it('窗口内已记录本地内容后，新变化仍正常上传', async () => {
     jest.spyOn(performance, 'now').mockReturnValue(SYSTEM_START_TIME_MS + 500);
-    await handler.handleAutoUpload(content);
+    handler.setLastLocalProfileHash(content.profileHash!);
     const next = { ...content, text: 'new text', profileHash: 'new-hash' };
     jest.spyOn(performance, 'now').mockReturnValue(SYSTEM_START_TIME_MS + 1_000);
 
@@ -176,9 +242,9 @@ describe('ClipboardChangedHandler 启动基线窗口', () => {
     expect(uploadLocalClipboard).toHaveBeenCalledWith(next);
   });
 
-  it('两秒内建立远端基线后，新变化仍正常复制', async () => {
+  it('远端暂缓结束后，新变化仍正常复制', async () => {
     jest.spyOn(performance, 'now').mockReturnValue(SYSTEM_START_TIME_MS + 500);
-    await handler.processRemoteClipboardContent({ ...content });
+    await handler.processRemoteClipboardContent({ ...content }, true);
     const next = { ...content, text: 'new text', profileHash: 'new-hash' };
     jest.spyOn(performance, 'now').mockReturnValue(SYSTEM_START_TIME_MS + 1_000);
 
@@ -187,10 +253,10 @@ describe('ClipboardChangedHandler 启动基线窗口', () => {
     expect(copyToLocalClipboard).toHaveBeenCalledTimes(1);
     expect(copyToLocalClipboard).toHaveBeenCalledWith(next, expect.any(AbortSignal));
   });
-  it('启动期内切服后仍复制 B 的当前内容', async () => {
+  it('切服重置远端去重，暂缓的内容未写入', async () => {
     const fromA = { ...content, text: 'A', profileHash: 'hash-a' };
     const fromB = { ...content, text: 'B', profileHash: 'hash-b' };
-    await handler.processRemoteClipboardContent(fromB);
+    await handler.processRemoteClipboardContent(fromB, true);
     await handler.processRemoteClipboardContent(fromA);
     handler.resetLastRemoteProfileHash();
     await handler.processRemoteClipboardContent(fromB);
@@ -199,7 +265,7 @@ describe('ClipboardChangedHandler 启动基线窗口', () => {
   });
 
   it('清除本地去重哈希后仍上传下一条内容', async () => {
-    await handler.handleAutoUpload(content);
+    handler.setLastLocalProfileHash(content.profileHash!);
     handler.resetLastLocalProfileHash();
     const next = { ...content, text: 'next', profileHash: 'next-hash' };
     await handler.handleAutoUpload(next);
@@ -269,7 +335,8 @@ describe('远程图片自动复制', () => {
     expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(
       content,
       true,
-      expect.any(AbortSignal)
+      expect.any(AbortSignal),
+      true
     );
   });
 

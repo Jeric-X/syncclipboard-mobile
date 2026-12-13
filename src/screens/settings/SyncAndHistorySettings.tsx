@@ -7,6 +7,8 @@ import {
 } from '@/components/settings';
 import { getHistorySyncService } from '@/services/history/HistorySyncService';
 import { historyStorage } from '@/storage';
+import { configService } from '@/services/ConfigService';
+import { ConflictResolution, isConflictWindowMs } from '@/types/sync';
 import { useSettingsStore } from '@/stores';
 import { requestNotificationPermission } from '@/utils/notificationPermission';
 import { Directory } from 'expo-file-system';
@@ -128,6 +130,37 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
   const [localPollingInput, setLocalPollingInput] = useState(
     ((config?.localPollingInterval ?? 1000) / 1000).toString()
   );
+
+  const seconds = ((config?.conflictWindowMs ?? 1000) / 1000).toString();
+  const [windowInput, setWindowInput] = useState(seconds);
+  useEffect(() => setWindowInput(seconds), [seconds]);
+
+  const saveConflictSettings = async (updates: {
+    conflictWindowMs?: number;
+    conflictResolution?: ConflictResolution;
+  }) => {
+    try {
+      await configService.updateModule('sync', updates);
+    } catch (error) {
+      setWindowInput(seconds);
+      showMessage(error instanceof Error ? error.message : t('common.setFailed'), 'error');
+    }
+  };
+
+  const saveWindow = async () => {
+    const value = windowInput.trim().replace(',', '.');
+    const ms = Math.round(Number(value) * 1000);
+    const valid = /^[0-9]+(?:[.][0-9]{1,3})?$/.test(value) && isConflictWindowMs(ms);
+    if (!valid) {
+      setWindowInput(seconds);
+      showMessage(t('settings.invalidNumber'), 'error');
+      return;
+    }
+    setWindowInput(String(ms / 1000));
+    if (ms !== config?.conflictWindowMs) {
+      await saveConflictSettings({ conflictWindowMs: ms });
+    }
+  };
 
   // 处理切换自动复制
   const handleToggleAutoSync = async (enabled: boolean) => {
@@ -342,6 +375,29 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
           description={t('settings.autoSyncDesc')}
           value={localAutoSyncEnabled}
           onChange={handleToggleAutoSync}
+        />
+
+        <SettingInput
+          label={t('settings.conflictWindow')}
+          description={t('settings.conflictWindowDesc')}
+          value={windowInput}
+          onChangeText={setWindowInput}
+          onBlur={saveWindow}
+          keyboardType="decimal-pad"
+          unit={t('settings.unitSecond')}
+          placeholder="1"
+        />
+        <SettingDropdown
+          label={t('settings.conflictResolution')}
+          description={t('settings.conflictResolutionDesc')}
+          value={config?.conflictResolution ?? ConflictResolution.Skip}
+          options={[
+            { label: t('settings.conflictSkip'), value: ConflictResolution.Skip },
+            { label: t('settings.conflictLocal'), value: ConflictResolution.UseLocal },
+            { label: t('settings.conflictRemote'), value: ConflictResolution.UseRemote },
+          ]}
+          onChange={(conflictResolution) => saveConflictSettings({ conflictResolution })}
+          disabled={config?.conflictWindowMs === 0}
         />
 
         <SettingSwitch

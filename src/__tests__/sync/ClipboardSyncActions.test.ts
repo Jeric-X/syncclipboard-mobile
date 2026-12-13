@@ -499,12 +499,13 @@ describe('当前剪贴板下载被新内容取代', () => {
     });
     const second = handler.processRemoteClipboardContent(text);
     await Promise.all([first, second]);
-    expect(getUptime).toHaveBeenCalledTimes(1);
+    expect(getUptime).not.toHaveBeenCalled();
     expect(localClipboard.setClipboardContent).toHaveBeenCalledTimes(1);
     expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(
       text,
       true,
-      expect.any(AbortSignal)
+      expect.any(AbortSignal),
+      true
     );
   });
 

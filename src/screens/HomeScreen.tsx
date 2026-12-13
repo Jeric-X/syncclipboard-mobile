@@ -131,7 +131,12 @@ export function HomeScreen() {
 
   // 复制远程内容到本地剪贴板
   const copyRemoteToLocal = async (content: ClipboardContent, logPrefix: string = '') => {
-    await localClipboard.setClipboardContent(content, true);
+    const current = useClipboardSyncServiceStore.getState().remoteContent;
+    if (content.type === 'Text' && current === content) {
+      await localClipboard.setClipboardContent(content, true, undefined, true);
+    } else {
+      await localClipboard.setClipboardContent(content, true);
+    }
     console.log(`[HomeScreen] ${logPrefix}Copy to local clipboard completed`);
   };
 

@@ -1,3 +1,4 @@
+import { textSyncBaseline } from '@/services/sync/TextSyncBaseline';
 import { remoteClipboardMonitor } from '@/services/sync/RemoteClipboardMonitor';
 import { clipboardSyncState } from '@/services/sync/SyncState';
 import { SyncClipboardClient } from '@/api/clients/SyncClipboardClient';
@@ -61,7 +62,7 @@ it('窗口能拿到未变化的远端快照，离线后不沿用前一次成功�
   }
 });
 
-it('推送与拉取顺序不明时跳过快照，切服立即清除快照', async () => {
+it('推送与拉取重叠时以补查为准，仍然交错时跳过，切服清除快照', async () => {
   let push!: (event: { type: string; text: string; hasData: boolean }) => void;
   const getClipboard = jest.fn().mockResolvedValue({ type: 'Text', text: 'X', hasData: false });
   jest.mocked(getAPIClient).mockResolvedValue(
@@ -83,14 +84,21 @@ it('推送与拉取顺序不明时跳过快照，切服立即清除快照', asyn
       return { type: 'Text', text: 'A', hasData: false };
     });
     jest.mocked(clipboardSyncState.clearSyncError).mockClear();
-    await expect(remoteClipboardMonitor.fetchLatest()).resolves.toMatchObject({ text: 'A' });
+    getClipboard.mockResolvedValueOnce({ type: 'Text', text: 'B', hasData: false });
+    await expect(remoteClipboardMonitor.fetchLatest()).resolves.toMatchObject({ text: 'B' });
     expect(clipboardSyncState.clearSyncError).toHaveBeenCalledTimes(1);
-    expect(capture.content).toBeNull();
+    expect(capture.content?.text).toBe('B');
     getClipboard.mockImplementationOnce(async () => {
       push({ type: 'Text', text: 'A', hasData: false });
       return { type: 'Text', text: 'C', hasData: false };
     });
-    await expect(remoteClipboardMonitor.fetchLatest()).resolves.toMatchObject({ text: 'C' });
+    getClipboard.mockImplementationOnce(async () => {
+      push({ type: 'Text', text: 'D', hasData: false });
+      return { type: 'Text', text: 'C', hasData: false };
+    });
+    await expect(remoteClipboardMonitor.fetchLatest()).rejects.toMatchObject({
+      name: 'AbortError',
+    });
     expect(capture.content).toBeNull();
     await remoteClipboardMonitor.fetchLatest();
     expect(capture.content?.text).toBe('X');
@@ -99,5 +107,42 @@ it('推送与拉取顺序不明时跳过快照，切服立即清除快照', asyn
   } finally {
     capture.close();
     await remoteClipboardMonitor.disconnect();
+  }
+});
+
+it('拉取期间完成了上传，旧响应不能触发远端复制', async () => {
+  const getClipboard = jest.fn(async () => {
+    textSyncBaseline.remoteReplaced();
+    return { type: 'Text', text: 'older', hasData: false };
+  });
+  jest.mocked(getAPIClient).mockResolvedValue({ getClipboard } as never);
+  const changed = jest.fn();
+  remoteClipboardMonitor.addCallback(changed);
+  try {
+    await expect(remoteClipboardMonitor.fetchLatest()).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(changed).not.toHaveBeenCalled();
+  } finally {
+    remoteClipboardMonitor.removeCallback(changed);
+  }
+});
+
+it('回前台复用了后台请求时重新取本窗口的快照', async () => {
+  const getClipboard = jest
+    .fn()
+    .mockResolvedValueOnce({ type: 'Text', text: 'old', hasData: false })
+    .mockResolvedValueOnce({ type: 'Text', text: 'fresh', hasData: false });
+  jest.mocked(getAPIClient).mockResolvedValue({ getClipboard } as never);
+  const connected = jest.spyOn(remoteClipboardMonitor, 'isConnected').mockReturnValue(true);
+  const poll = remoteClipboardMonitor.fetchLatest();
+  const capture = remoteClipboardMonitor.snapshots.open();
+  try {
+    await Promise.all([poll, remoteClipboardMonitor.handleForeground()]);
+    expect(capture.content?.text).toBe('fresh');
+    expect(getClipboard).toHaveBeenCalledTimes(2);
+  } finally {
+    connected.mockRestore();
+    capture.close();
   }
 });

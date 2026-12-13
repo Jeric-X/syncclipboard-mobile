@@ -4,6 +4,7 @@
  * 通过发布订阅将变化事件通知给上层（ClipboardSyncService）。
  */
 
+import { textSyncBaseline } from './TextSyncBaseline';
 import { ClipboardSnapshots } from '../clipboard/ClipboardSnapshots';
 import { AppState } from 'react-native';
 import type { ClipboardContent } from '../../types/clipboard';
@@ -177,7 +178,12 @@ class RemoteClipboardMonitor {
    * 重新连接并刷新。
    */
   async handleForeground(): Promise<void> {
+    const version = this.connectionVersion;
     await this.resumeAndRefresh();
+    // 前台刷新可能只等到了上一轮的在途拉取，本窗口尚未发起读取。
+    if (version === this.connectionVersion && this.snapshots.needsRead && this.isConnected()) {
+      await this.refresh();
+    }
   }
 
   /** 丢弃在途快照与各订阅者的去重记录，保留轮询和推送连接。 */
@@ -256,7 +262,7 @@ class RemoteClipboardMonitor {
       };
       this.pushVersion++;
       const content = profileDtoToContent(profile);
-      this.snapshots.beginRead()(content);
+      this.snapshots.beginRead(false)(content);
       this.handleRemoteContent(content);
     } catch (e) {
       console.error('[RemoteClipboardMonitor] Failed to convert SignalR event:', e);
@@ -311,22 +317,31 @@ class RemoteClipboardMonitor {
    */
   async fetchLatest(signal?: AbortSignal): Promise<ClipboardContent> {
     return this._fetchOp.execute(true, undefined, signal ?? null, async (sig) => {
+      const valid = textSyncBaseline.remoteCheckpoint();
       const record = this.snapshots.beginRead();
       let version = this.pushVersion;
       try {
         const apiClient = await measureStartup('remote.getClient', () => getAPIClient());
         throwIfAborted(sig);
         version = this.pushVersion;
-        let profile = await measureStartup('remote.getClipboard', () => apiClient.getClipboard(sig));
+        let profile = await measureStartup('remote.getClipboard', () =>
+          apiClient.getClipboard(sig)
+        );
         throwIfAborted(sig);
-        // 推送和请求重叠时，先后到达的顺序不能确定附件版本，只补查一次。
-        if (profile?.hasData && version !== this.pushVersion) {
+        // 推送与拉取重叠时不能靠到达顺序判断文本或附件版本，只补查一次。
+        const needsConfirmation = profile?.hasData || profile?.type === 'Text';
+        if (needsConfirmation && version !== this.pushVersion) {
           version = this.pushVersion;
           profile = await apiClient.getClipboard(sig);
           throwIfAborted(sig);
           if (version !== this.pushVersion) {
+            record(null);
             throw abortError();
           }
+        }
+        // 拉取期间已完成上传或切服时，不能把旧响应当成新的远端变化。
+        if (!valid()) {
+          throw abortError();
         }
         if (!profile) {
           throw new Error('No clipboard data returned');
@@ -338,7 +353,7 @@ class RemoteClipboardMonitor {
         clipboardSyncState.clearSyncError();
         return content;
       } catch (error) {
-        if (!sig.aborted && version === this.pushVersion) {
+        if (!sig.aborted && valid() && version === this.pushVersion) {
           record(null);
         }
         throw error;
