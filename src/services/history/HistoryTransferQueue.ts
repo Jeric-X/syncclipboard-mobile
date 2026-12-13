@@ -6,6 +6,7 @@
 import { abortError } from '@/utils/async';
 import type { IHistoryAPI } from '@/api/history';
 import { HistoryAPINotInitializedError, RecordNotFoundError } from '@/errors';
+import { withAttachmentWrite } from '@/storage/historyAttachmentWrite';
 import { HistoryStorage } from '../../storage/HistoryStorage';
 import { HistorySyncStatus, type ClipboardContent, isLocalFileReady } from '@/types/clipboard';
 import { getHistoryFileDir } from '@/utils/fileStorage';
@@ -374,7 +375,11 @@ export class HistoryTransferQueue {
     try {
       let resultContent: ClipboardContent;
       if (task.type === 'download') {
-        resultContent = await this.executeDownloadTask(task);
+        resultContent = await withAttachmentWrite(
+          task.profileId,
+          () => this.executeDownloadTask(task),
+          task.abortController.signal
+        );
       } else {
         resultContent = await this.executeUploadTask(task);
       }

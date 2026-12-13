@@ -123,13 +123,13 @@ export async function calculateBase64ContentHash(
  *
  * @param fileUri 文件 URI（支持 file:// 格式）
  * @param signal  可选的 AbortSignal，用于取消计算
- * @param onProgress 可选的进度回调，范围 0~1
+ * @param onProgress 原生读取比例、已读字节和总字节数
  * @returns SHA256 hash 字符串（大写十六进制）
  */
 export async function calculateFileHash(
   fileUri: string,
   signal?: AbortSignal,
-  onProgress?: (progress: number) => void
+  onProgress?: Parameters<typeof nativeCalculateFileHash>[2]
 ): Promise<string> {
   if (!fileUri) {
     return '';
@@ -152,11 +152,13 @@ export async function calculateFileHash(
 export async function calculateFileHashes(
   fileUri: string,
   fileName?: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onProgress?: Parameters<typeof nativeCalculateFileHash>[2]
 ): Promise<{ fileHash: string; profileHash: string }> {
   throwIfAborted(signal);
   // 1. 计算文件内容的 hash
-  const fileHash = await calculateFileHash(fileUri, signal);
+  const fileHash = await calculateFileHash(fileUri, signal, onProgress);
+  throwIfAborted(signal);
 
   // 2. 获取文件名：如果没有传入，则从 fileUri 提取
   let fileHashName = fileName;

@@ -81,10 +81,7 @@ it('shows archive bytes before upload and clears them while waiting for upload p
   }
 });
 
-it.each([
-  [true, 300],
-  [false, undefined],
-] as const)('sets the text upload success delay for overlayMode=%s', async (overlayMode, delay) => {
+it('keeps the text upload confirmation visible briefly', async () => {
   const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
   const previous = env.IS_REACT_ACT_ENVIRONMENT;
   env.IS_REACT_ACT_ENVIRONMENT = true;
@@ -95,11 +92,10 @@ it.each([
         <DirectShareReceiveScreen
           shareData={{ type: 'text', text: 'selected text' }}
           onComplete={jest.fn()}
-          overlayMode={overlayMode}
         />
       );
     });
-    expect(root.root.findByType(QuickLoadingPage).props.autoCloseDelayMs).toBe(delay);
+    expect(root.root.findByType(QuickLoadingPage).props.autoCloseDelayMs).toBe(300);
   } finally {
     await act(async () => root?.unmount());
     env.IS_REACT_ACT_ENVIRONMENT = previous;

@@ -218,7 +218,8 @@ it('iOS 冷启动期间收到的分享在就绪后以浮动卡片显示', async 
   });
   const share = root.root.findByType(DirectShareReceiveScreen);
   expect(share.props.shareData).toBe(shareData);
-  expect(share.props.overlayMode).toBe(true);
+  await act(async () => share.props.onComplete());
+  expect(root.root.findAllByType(DirectShareReceiveScreen)).toHaveLength(0);
 });
 
 async function mountIosApp() {
@@ -366,7 +367,8 @@ it('iOS 快捷下载期间收到分享时用分享浮动卡片替换下载卡片
   expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(0);
   const share = root.root.findByType(DirectShareReceiveScreen);
   expect(share.props.shareData).toBe(shareData);
-  expect(share.props.overlayMode).toBe(true);
+  await act(async () => share.props.onComplete());
+  expect(root.root.findAllByType(DirectShareReceiveScreen)).toHaveLength(0);
 });
 
 it('iOS 收到分享后忽略迟到的冷启动下载链接', async () => {

@@ -61,10 +61,10 @@ export interface QuickLoadingPageProps {
   progress?: ProgressInfo | null;
   previewText?: string;
   previewImage?: string;
-  /** When true, renders as a floating card over a semi-transparent backdrop (for transparent Activity). */
-  overlayMode?: boolean;
   /** 保存或复制期间，禁止通过返回按钮、系统返回键或背景关闭。 */
   disableDismiss?: boolean;
+  /** 有其他卡片覆盖时，交出系统返回键。 */
+  covered?: boolean;
 }
 
 export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
@@ -82,8 +82,8 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
   progress,
   previewText,
   previewImage,
-  overlayMode,
   disableDismiss,
+  covered,
 }) => {
   const { theme } = useTheme();
   const { t } = useTranslation();
@@ -178,6 +178,9 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
 
   // 返回键：loading 时允许取消；error / success-with-content/extra 时允许离开
   useEffect(() => {
+    if (covered) {
+      return;
+    }
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (disableDismiss) return true;
       if (state === 'loading') {
@@ -195,11 +198,7 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
       return false;
     });
     return () => sub.remove();
-  }, [state, successContent, successButtons, onComplete, handleCancel, disableDismiss]);
-
-  const containerBg = overlayMode
-    ? { backgroundColor: 'transparent' }
-    : { backgroundColor: theme.colors.surface };
+  }, [state, successContent, successButtons, onComplete, handleCancel, disableDismiss, covered]);
 
   const progressFillDynamic = useMemo(
     () => ({
@@ -217,11 +216,7 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
       onStartShouldSetResponder={() => true}
       style={[
         styles.content,
-        overlayMode && [
-          styles.overlayCard,
-          styles.overlayCardShadow,
-          { backgroundColor: theme.colors.surface, shadowColor: theme.colors.shadow },
-        ],
+        { backgroundColor: theme.colors.surface, shadowColor: theme.colors.shadow },
       ]}
     >
       <ScrollView style={styles.contentScroll} contentContainerStyle={styles.scrollContent}>
@@ -438,21 +433,16 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
   );
 
   return (
-    <View style={[styles.container, containerBg]}>
-      {overlayMode ? (
-        <TouchableWithoutFeedback
-          accessible={false}
-          onPress={() => {
-            if (disableDismiss) return;
-            if (state !== 'loading') onComplete();
-          }}
-        >
-          <View style={styles.overlayBackdrop}>{contentView}</View>
-        </TouchableWithoutFeedback>
-      ) : (
-        contentView
-      )}
-    </View>
+    <TouchableWithoutFeedback
+      accessible={false}
+      onPress={() => {
+        if (!disableDismiss && state !== 'loading') {
+          onComplete();
+        }
+      }}
+    >
+      <View style={styles.container}>{contentView}</View>
+    </TouchableWithoutFeedback>
   );
 };
 
@@ -535,9 +525,16 @@ const styles = StyleSheet.create({
   },
   content: {
     alignItems: 'center',
-    alignSelf: 'stretch',
-    paddingHorizontal: 24,
     maxHeight: '90%',
+    width: '85%',
+    borderRadius: 16,
+    paddingTop: 16,
+    paddingBottom: 8,
+    paddingHorizontal: 24,
+    elevation: 12,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
   },
   contentScroll: {
     width: '100%',
@@ -708,25 +705,5 @@ const styles = StyleSheet.create({
   },
   previewFileMeta: {
     fontSize: 12,
-  },
-  overlayBackdrop: {
-    flex: 1,
-    width: '100%',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  overlayCard: {
-    borderRadius: 16,
-    paddingTop: 16,
-    paddingBottom: 8,
-    paddingHorizontal: 24,
-    width: '85%',
-    alignSelf: 'center',
-    elevation: 12,
-  },
-  overlayCardShadow: {
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
   },
 });

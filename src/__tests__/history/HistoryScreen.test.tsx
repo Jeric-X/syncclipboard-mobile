@@ -1,12 +1,27 @@
 import React, { useEffect } from 'react';
 // @ts-expect-error React Native 提供了 renderer，但未提供类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
-import { Alert, AppState, BackHandler, Platform, Text, TextInput } from 'react-native';
+import {
+  Alert,
+  AppState,
+  BackHandler,
+  Platform,
+  Text,
+  TextInput,
+  TouchableOpacity,
+} from 'react-native';
 import { NavigationOverlay, NavigationOverlayHost } from '@/components/NavigationOverlay';
+import * as DocumentPicker from 'expo-document-picker';
+import { pickClipboardImage } from '@/screens/pickClipboardImage';
+import { QuickLoadingPage } from '@/components/QuickLoadingPage';
 import { HistoryScreen } from '@/screens/HistoryScreen';
 import { historyService } from '@/services/history/HistoryService';
 import { pickSaveDirectory } from '@/utils/fileActions';
-import { saveContentDataToDirectory } from '@/utils/clipboard/clipboardContentUtils';
+import {
+  contentFromCopiedFile,
+  saveContentDataToDirectory,
+} from '@/utils/clipboard/clipboardContentUtils';
+import { createHistoryItem } from '@/types/clipboard';
 import type { ProgressInfo } from '@/types/progress';
 import type { AppConfig } from '@/types/storage';
 import type { HistoryChangeCallback } from '@/storage/HistoryStorage';
@@ -89,11 +104,14 @@ jest.mock('@/services/history/HistorySyncService', () => ({
   getHistorySyncService: () => mockSync,
 }));
 jest.mock('@/services/history/HistoryTransferQueue', () => ({}));
-jest.mock('@/utils/index', () => ({}));
+jest.mock('@/utils/index', () => ({ formatFileSize: (bytes: number) => bytes + ' B' }));
+jest.mock('@/services/clipboard/LocalClipboard', () => ({}));
+jest.mock('@/components/ClipboardTypeIcon', () => ({ ClipboardTypeIcon: 'Icon' }));
 jest.mock('@/utils/fileActions', () => ({ pickSaveDirectory: jest.fn() }));
 jest.mock('@/utils/fileStorage', () => ({}));
 jest.mock('@/utils/clipboard/clipboardContentUtils', () => ({
   saveContentDataToDirectory: jest.fn(),
+  contentFromCopiedFile: jest.fn(),
 }));
 jest.mock('@/utils/clipboard/convert', () => ({ historyItemToContent: (item: unknown) => item }));
 jest.mock('@/components/HistoryCategoryPager', () => ({ HistoryCategoryPager: 'CategoryPager' }));
@@ -126,7 +144,8 @@ function MockList(props: MockListProps) {
 }
 jest.mock('@shopify/flash-list', () => ({ FlashList: (props: MockListProps) => MockList(props) }));
 jest.mock('@expo/vector-icons/Ionicons', () => 'Ionicons');
-jest.mock('expo-document-picker', () => ({}));
+jest.mock('expo-document-picker', () => ({ getDocumentAsync: jest.fn() }));
+jest.mock('@/screens/pickClipboardImage', () => ({ pickClipboardImage: jest.fn() }));
 jest.mock('expo-image-picker', () => ({}));
 jest.mock('expo-file-system/legacy', () => ({}));
 jest.mock('@/components/HistoryImageTile', () => ({ HistoryImageTile: 'TransitionTile' }));
@@ -157,6 +176,125 @@ function page(covered = false, closeOverlay?: () => void) {
     </NavigationOverlayHost>
   );
 }
+
+it.each(['addFile', 'addImage'] as const)(
+  '历史导入 %s 复用上传卡片，取消后忽略迟到结果，失败可重试',
+  async (action) => {
+    const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const previous = env.IS_REACT_ACT_ENVIRONMENT;
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+    mockSettings.config.needsHistoryReorganize = false;
+    const platform = jest.replaceProperty(Platform, 'OS', 'android');
+    const handlers = new Set<Parameters<typeof BackHandler.addEventListener>[1]>();
+    const back = jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_, handler) => {
+      handlers.add(handler);
+      return { remove: () => handlers.delete(handler) };
+    });
+    const uri = 'file:///picked/cache.png';
+    const fileName = action === 'addImage' ? 'photo.png' : 'report.pdf';
+    const asset = { uri, fileName, width: 1, height: 1, fileSize: 10 };
+    jest.mocked(pickClipboardImage).mockResolvedValue({ canceled: false, asset });
+    jest.mocked(DocumentPicker.getDocumentAsync).mockResolvedValue({
+      canceled: false,
+      assets: [{ uri, name: fileName, size: 10, lastModified: 0 }],
+    });
+    const content = {
+      type: action === 'addImage' ? ('Image' as const) : ('File' as const),
+      text: fileName,
+      fileUri: uri,
+      fileName,
+      timestamp: 1,
+      hasData: true,
+    };
+    let resolveOld!: (value: typeof content) => void;
+    const prepare = jest
+      .mocked(contentFromCopiedFile)
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveOld = resolve;
+        })
+      )
+      .mockRejectedValueOnce(new Error('read failed'))
+      .mockResolvedValueOnce(content);
+    let finish!: () => void;
+    const save = jest.spyOn(historyService, 'addLocalContent').mockReturnValue(
+      new Promise((resolve) => {
+        finish = () => resolve(createHistoryItem({ ...content, profileHash: 'abc' }));
+      })
+    );
+    let screen: ReturnType<typeof TestRenderer.create>;
+    const card = () => screen.root.findByType(QuickLoadingPage).props;
+    const press = async (label: string) => {
+      const button = screen.root
+        .findAllByType(TouchableOpacity)
+        .find(
+          (node: { props: { children?: { props?: { children?: string } } } }) =>
+            node.props.children?.props?.children === label
+        );
+      await act(async () => {
+        button.props.onPress();
+      });
+    };
+    try {
+      await act(async () => {
+        screen = TestRenderer.create(page());
+      });
+      const header = mockNavigation.setOptions.mock.calls.at(-1)![0].headerRight();
+      const items = header.props.children.at(-1).props.items;
+      const pick = items.find(
+        (entry: { label: string }) => entry.label === 'history.' + action
+      ).onPress;
+      await act(async () => {
+        await Promise.all([pick(), pick()]);
+      });
+      const picker = action === 'addImage' ? pickClipboardImage : DocumentPicker.getDocumentAsync;
+      expect(picker).toHaveBeenCalledTimes(1);
+      expect(card().previewText).toBe(fileName);
+      expect(card().loadingText).toBe('history.hashingFile');
+      expect(card().previewImage).toBe(action === 'addImage' ? uri : undefined);
+      const [source, name, signal, , report] = prepare.mock.calls[0];
+      expect([source, name]).toEqual([uri, fileName]);
+      const info = { progress: 0.5, bytesTransferred: 5, totalBytes: 10 };
+      await act(async () => report?.(info));
+      expect(card().progress).toEqual(info);
+      await press('common.cancel');
+      expect(signal?.aborted).toBe(true);
+      expect(screen.root.findAllByType(QuickLoadingPage)).toHaveLength(0);
+      await act(async () => {
+        await pick();
+      });
+      await act(async () => {
+        resolveOld(content);
+      });
+      expect(save).not.toHaveBeenCalled();
+      await act(async () => screen.update(page(true)));
+      expect(handlers.size).toBe(0);
+      await act(async () => screen.update(page()));
+      await press('common.retry');
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(card().loadingText).toBe('quickTile.savingFile');
+      expect(card().progress).toBeNull();
+      const [, saveSignal, copyProgress] = save.mock.calls[0];
+      expect(saveSignal).toBe(prepare.mock.calls[2][2]);
+      await act(async () => copyProgress?.(info));
+      expect(card().progress).toEqual(info);
+      if (action === 'addImage') {
+        await act(async () => screen.update(page(false, jest.fn())));
+        expect(saveSignal?.aborted).toBe(true);
+        expect(screen.root.findAllByType(NavigationOverlay)).toHaveLength(1);
+      }
+      await act(async () => finish());
+      expect(screen.root.findAllByType(QuickLoadingPage)).toHaveLength(0);
+    } finally {
+      await act(async () => screen?.unmount());
+      save.mockRestore();
+      prepare.mockReset();
+      back.mockRestore();
+      platform.restore();
+      env.IS_REACT_ACT_ENVIRONMENT = previous;
+    }
+  }
+);
 
 it.each([
   { scenario: '切到其他页面', focused: false, covered: false, overlay: null },

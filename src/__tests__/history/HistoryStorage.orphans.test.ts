@@ -6,13 +6,14 @@ import { getAPIClient } from '@/services/ClientFactory';
 import * as hashUtils from '@/utils/hash';
 import { HistoryDatabase } from '@/storage/HistoryDatabase';
 import { HistoryStorage, historyStorage } from '@/storage/HistoryStorage';
+import { HistoryTransferQueue } from '@/services/history/HistoryTransferQueue';
+import type { IHistoryAPI } from '@/api/history';
 import { historyService } from '@/services/history/HistoryService';
 import { createHistoryItem } from '@/types/clipboard';
 import { HISTORY_BASE_DIR, prepareHistoryFileUri } from '@/utils/fileStorage';
 import { createHistorySqlite } from '../../../test/helpers/historySqlite';
 
 jest.mock('@/services/ClientFactory', () => ({ getAPIClient: jest.fn() }));
-jest.mock('@/services/history/HistoryTransferQueue', () => ({}));
 jest.mock('@/storage', () => jest.requireActual('@/storage/HistoryStorage'));
 jest.mock('@/storage/ConfigStorage', () => ({ configStorage: { getConfig: async () => ({}) } }));
 jest.mock('@/utils/fileStorage', () => ({
@@ -179,8 +180,22 @@ test('同一附件并发保存只复制一次，复制期间仍可清理和保�
     fileUri: 'file:///cache/image.png',
     fileName: 'image.png',
   };
-  const adding = historyService.addLocalContent(content);
+  const signal = new AbortController().signal;
+  const onProgress = jest.fn();
+  const adding = historyService.addLocalContent(content, signal, onProgress);
   await copying;
+  expect(copy).toHaveBeenCalledWith(
+    content.fileUri,
+    target.uri + content.fileName,
+    signal,
+    onProgress
+  );
+  const cancelled = new AbortController();
+  const cancelledWrite = expect(
+    historyService.addLocalContent(content, cancelled.signal)
+  ).rejects.toMatchObject({ name: 'AbortError' });
+  cancelled.abort();
+  await cancelledWrite;
   const waiting = historyService.addLocalContent(content);
   jest.mocked(HISTORY_BASE_DIR.list).mockReturnValue([target]);
   const cleaning = storage.cleanupOrphanedData();
@@ -203,6 +218,134 @@ test('同一附件并发保存只复制一次，复制期间仍可清理和保�
   expect(bytes.get((await storage.getItem(hash))!.fileUri!)).toBe('image');
   expect(await storage.cleanupOrphanedData()).toBe(0);
   expect(target.delete).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['复制后', undefined],
+  ['事务中', undefined],
+  ['复用时', 'existing'],
+  ['原文件已丢失时', 'new'],
+  ['旧绝对路径指向同一文件时', 'new'],
+  ['同目录下仅其他文件被引用时', undefined],
+  ['仅其他软删除记录引用时', undefined],
+  ['其他未删除记录引用时', 'new'],
+] as const)('%s取消导入，回滚记录且只清理未被有效记录引用的新附件', async (when, expectedBytes) => {
+  const { connection } = await createHistorySqlite();
+  const db = new HistoryDatabase(
+    async () => connection,
+    async () => []
+  );
+  const storage = new HistoryStorage(db);
+  jest
+    .spyOn(historyStorage, 'addItemWithAttachment')
+    .mockImplementation(storage.addItemWithAttachment.bind(storage));
+  jest.mocked(HISTORY_BASE_DIR.list).mockReturnValue([]);
+  const hash = 'a'.repeat(64);
+  const target = directory('Image-' + hash).uri + 'photo.png';
+  const bytes = new Map<string, string>();
+  mockAttachmentFiles(bytes);
+  const reuse = when === '复用时';
+  const hadPath = reuse || when === '原文件已丢失时';
+  if (reuse) {
+    bytes.set(target, 'existing');
+  }
+  const item = createHistoryItem({
+    type: 'Image',
+    profileHash: hash,
+    timestamp: 1,
+    text: '',
+    hasData: true,
+    dataName: 'photo.png',
+    fileUri: hadPath ? target : undefined,
+  });
+  if (when === '旧绝对路径指向同一文件时') {
+    item.fileUri = decodeURIComponent(target.replace('file:///data/user/0/', '/data/data/'));
+  }
+  if (when === '同目录下仅其他文件被引用时') {
+    item.fileUri = target.replace('photo.png', 'other.png');
+  }
+  const records = [item];
+  if (when === '仅其他软删除记录引用时' || when === '其他未删除记录引用时') {
+    records.push({
+      ...item,
+      profileHash: 'b'.repeat(64),
+      fileUri: target,
+      isDeleted: when === '仅其他软删除记录引用时',
+    });
+  }
+  await db.load();
+  await db.save(records);
+  const before = await storage.getItem(hash);
+  const controller = new AbortController();
+  jest.mocked(nativeCopyFile).mockImplementation(async (_, dest) => {
+    bytes.set(dest, 'new');
+    if (when === '复制后') {
+      controller.abort();
+    }
+  });
+  const write = connection.runAsync.bind(connection);
+  jest.spyOn(connection, 'runAsync').mockImplementationOnce(async (...args) => {
+    await write(...args);
+    controller.abort();
+  });
+  const content = { ...item, fileName: 'photo.png', fileUri: 'file:///cache/photo.png' };
+  await expect(historyService.addLocalContent(content, controller.signal)).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  expect((await storage.getItem(hash))?.version).toBe(before?.version);
+  expect(bytes.get(target)).toBe(expectedBytes);
+});
+
+test('导入取消并回收附件后，等待同一目标的下载才开始写入', async () => {
+  const { connection } = await createHistorySqlite();
+  const storage = new HistoryStorage(
+    new HistoryDatabase(
+      async () => connection,
+      async () => []
+    )
+  );
+  jest.spyOn(HistoryStorage, 'getInstance').mockReturnValue(storage);
+  jest
+    .spyOn(historyStorage, 'addItemWithAttachment')
+    .mockImplementation(storage.addItemWithAttachment.bind(storage));
+  jest.mocked(HISTORY_BASE_DIR.list).mockReturnValue([]);
+  const hash = 'a'.repeat(64);
+  const bytes = new Map<string, string>();
+  mockAttachmentFiles(bytes);
+  const item = createHistoryItem({
+    type: 'File',
+    profileHash: hash,
+    timestamp: 1,
+    text: 'doc',
+    hasData: true,
+    dataName: 'doc',
+  });
+  await storage.addItem(item);
+  const queue = new HistoryTransferQueue();
+  const writes: string[] = [];
+  const downloadData: IHistoryAPI['downloadData'] = async (_, uri) => {
+    writes.push(bytes.get(uri) ?? 'empty');
+    bytes.set(uri, 'download');
+    return uri;
+  };
+  queue.setHistoryAPI({ downloadData } as IHistoryAPI);
+  const controller = new AbortController();
+  let transfer!: Promise<unknown>;
+  jest.mocked(nativeCopyFile).mockImplementation(async (_, dest) => {
+    bytes.set(dest, 'import');
+    transfer = queue.enqueue('File-' + hash, 'download', 'doc', {}).task.awaiter;
+    await storage.getCount();
+    controller.abort();
+  });
+  await expect(
+    historyService.addLocalContent(
+      { ...item, fileName: 'doc', fileUri: 'file:///cache/doc' },
+      controller.signal
+    )
+  ).rejects.toMatchObject({ name: 'AbortError' });
+  await transfer;
+  expect(writes).toEqual(['empty']);
+  expect(bytes.get((await storage.getItem(hash))!.fileUri!)).toBe('download');
 });
 
 test('首次复制失败后等待方重新复制，所有写入失败后清理可以回收目录', async () => {

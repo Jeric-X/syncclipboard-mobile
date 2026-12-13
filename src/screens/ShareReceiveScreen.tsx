@@ -27,7 +27,6 @@ function log(...args: unknown[]) {
 
 interface ShareReceiveScreenProps {
   onComplete: () => void;
-  overlayMode?: boolean;
 }
 
 function getFileExtFromMime(mimeType: string | null | undefined): string {
@@ -42,10 +41,7 @@ function getFileExtFromMime(mimeType: string | null | undefined): string {
   return `.${sub}`;
 }
 
-export const ShareReceiveScreen: React.FC<ShareReceiveScreenProps> = ({
-  onComplete,
-  overlayMode = false,
-}) => {
+export const ShareReceiveScreen: React.FC<ShareReceiveScreenProps> = ({ onComplete }) => {
   const { theme } = useTheme();
   const { t } = useTranslation();
 
@@ -138,7 +134,7 @@ export const ShareReceiveScreen: React.FC<ShareReceiveScreenProps> = ({
     return (
       <ResolvingView
         text={t('shareReceive.resolving')}
-        backgroundColor={overlayMode ? theme.colors.backdrop : theme.colors.surface}
+        backgroundColor={theme.colors.backdrop}
         textColor={theme.colors.text}
         primaryColor={theme.colors.primary}
         onBack={onComplete}
@@ -156,7 +152,6 @@ export const ShareReceiveScreen: React.FC<ShareReceiveScreenProps> = ({
       progress={progress}
       previewText={previewText}
       previewImage={previewImage}
-      overlayMode={overlayMode}
     />
   );
 };

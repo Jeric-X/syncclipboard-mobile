@@ -119,6 +119,7 @@ const en: DeepString<typeof zh> = {
     emptyHint: 'Copied content will be saved automatically',
     selectedCount: '{{count}} selected',
     reorganizing: 'Reorganizing history...',
+    hashingFile: 'Calculating file hash…',
     addingFile: 'Adding file...',
     addImage: 'Add Image',
     addFile: 'Add File',

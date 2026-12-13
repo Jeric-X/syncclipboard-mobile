@@ -48,10 +48,21 @@ export async function contentFromCopiedFile(
   tempPath: string,
   fileName: string,
   signal?: AbortSignal,
-  fileSize?: number
+  fileSize?: number,
+  onProgress?: (info: ProgressInfo) => void
 ): Promise<ClipboardContent> {
   const contentType = getSingleFileProfileType(fileName);
-  const { fileHash, profileHash } = await calculateFileHashes(tempPath, fileName, signal);
+  const report = (progress: number, bytesTransferred: number, totalBytes: number) => {
+    if (!signal?.aborted) {
+      onProgress?.({ progress, bytesTransferred, totalBytes });
+    }
+  };
+  const { fileHash, profileHash } = await calculateFileHashes(
+    tempPath,
+    fileName,
+    signal,
+    onProgress ? report : undefined
+  );
   const resolvedSize = fileSize ?? new File(tempPath).size;
 
   return {

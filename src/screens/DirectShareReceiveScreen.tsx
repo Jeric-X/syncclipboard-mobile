@@ -18,14 +18,12 @@ import type { ShareData } from '@/QuickActionApp';
 interface DirectShareReceiveScreenProps {
   shareData: ShareData;
   onComplete: () => void;
-  overlayMode?: boolean;
   replacementSignal?: AbortSignal;
 }
 
 export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> = ({
   shareData,
   onComplete,
-  overlayMode = false,
   replacementSignal,
 }) => {
   const { t } = useTranslation();
@@ -123,7 +121,7 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
     [shareData, sharedFile, t]
   );
 
-  const showTextUploadConfirmation = overlayMode && shareData.type === 'text';
+  const showTextUploadConfirmation = shareData.type === 'text';
 
   return (
     <QuickLoadingPage
@@ -137,7 +135,6 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
       progress={progress}
       previewText={previewText}
       previewImage={previewImage}
-      overlayMode={overlayMode}
     />
   );
 };

@@ -28,6 +28,7 @@ import { WordPickerScreen } from '@/screens/WordPickerScreen';
 import { useMessageStore } from '@/stores/messageStore';
 import { useErrorStore } from '@/stores/errorStore';
 import { type QuickTask, QuickLoadingPage } from '@/components/QuickLoadingPage';
+import { NavigationCoveredContext, NavigationOverlay } from '@/components/NavigationOverlay';
 import { SharedUploadFile } from '@/services/clipboard/sharedUploadFile';
 import {
   setRemoteClipboard,
@@ -41,10 +42,12 @@ import { updateService } from '@/services/update';
 import { useUpdateDialog } from '@/hooks/useUpdateDialog';
 
 export function HomeScreen() {
+  const covered = React.useContext(NavigationCoveredContext);
   const { theme } = useTheme();
   const { t } = useTranslation();
   const navigation = useNavigation();
   const [refreshing, setRefreshing] = useState(false);
+  const pickingUpload = useRef(false);
   const [fileUploadPayload, setFileUploadPayload] = useState<{
     uri: string;
     fileName: string;
@@ -120,6 +123,10 @@ export function HomeScreen() {
 
   // 处理上传文件
   const handleUploadFile = useCallback(async () => {
+    if (pickingUpload.current || fileUploadPayload) {
+      return;
+    }
+    pickingUpload.current = true;
     try {
       clearError();
 
@@ -145,11 +152,17 @@ export function HomeScreen() {
     } catch (error) {
       console.error('[HomeScreen] Failed to pick file:', error);
       showMessage(t('home.pickFileFailed'), 'error');
+    } finally {
+      pickingUpload.current = false;
     }
-  }, [clearError, showMessage, t]);
+  }, [clearError, fileUploadPayload, showMessage, t]);
 
   // 处理上传图片
   const handleUploadImage = useCallback(async () => {
+    if (pickingUpload.current || fileUploadPayload) {
+      return;
+    }
+    pickingUpload.current = true;
     try {
       clearError();
 
@@ -171,8 +184,10 @@ export function HomeScreen() {
     } catch (error) {
       console.error('[HomeScreen] Failed to pick image:', error);
       showMessage(t('home.pickImageFailed'), 'error');
+    } finally {
+      pickingUpload.current = false;
     }
-  }, [clearError, showMessage, t]);
+  }, [clearError, fileUploadPayload, showMessage, t]);
 
   const uploadFile = useMemo(() => {
     if (fileUploadPayload) {
@@ -485,22 +500,28 @@ export function HomeScreen() {
       )}
 
       {fileUploadPayload && (
-        <View style={styles.fullScreenOverlay}>
-          <QuickLoadingPage
-            task={fileUploadTask}
-            loadingText={t('home.uploadingFile')}
-            successText={t('home.uploadSuccess')}
-            failureText={t('home.uploadFailed')}
-            onComplete={handleFileUploadComplete}
-            progress={fileUploadProgress}
-            previewText={fileUploadPayload.fileName}
-            previewImage={
-              fileUploadPayload.mimeType?.startsWith('image/')
-                ? (uploadPreviewUri ?? fileUploadPayload.uri)
-                : undefined
-            }
-          />
-        </View>
+        <NavigationOverlay
+          onRequestClose={handleFileUploadComplete}
+          onDismiss={handleFileUploadComplete}
+        >
+          <View style={[styles.fullScreenOverlay, { backgroundColor: theme.colors.backdrop }]}>
+            <QuickLoadingPage
+              task={fileUploadTask}
+              covered={covered}
+              loadingText={t('home.uploadingFile')}
+              successText={t('home.uploadSuccess')}
+              failureText={t('home.uploadFailed')}
+              onComplete={handleFileUploadComplete}
+              progress={fileUploadProgress}
+              previewText={fileUploadPayload.fileName}
+              previewImage={
+                fileUploadPayload.mimeType?.startsWith('image/')
+                  ? (uploadPreviewUri ?? fileUploadPayload.uri)
+                  : undefined
+              }
+            />
+          </View>
+        </NavigationOverlay>
       )}
 
       {wordPickerText && (

@@ -1,6 +1,9 @@
 import { createHash } from 'crypto';
 import { nativeCalculateFileHash } from 'native-util';
-import { createContentFromFile } from '@/utils/clipboard/clipboardContentUtils';
+import {
+  contentFromCopiedFile,
+  createContentFromFile,
+} from '@/utils/clipboard/clipboardContentUtils';
 import { classifyFileName } from '@/utils/fileCategory';
 
 jest.mock('@/services/clipboard/LocalClipboard', () => ({}));
@@ -45,6 +48,31 @@ it.each([
 
 it.each(['drawing.svg', 'photo.heif'])('uses the image-file icon for %s', (name) => {
   expect(classifyFileName(name)).toBe('ImageFile');
+});
+
+it('reports bytes for a picked file and ignores progress after cancellation', async () => {
+  const controller = new AbortController();
+  const progress = jest.fn();
+  jest.mocked(nativeCalculateFileHash).mockImplementationOnce(async (_uri, _signal, report) => {
+    report?.(0, 1, 0);
+    report?.(0.25, 3, 12);
+    controller.abort();
+    report?.(1, 12, 12);
+    return bytesHash;
+  });
+  await expect(
+    contentFromCopiedFile(
+      'file:///picked/cache',
+      'photo.png',
+      controller.signal,
+      undefined,
+      progress
+    )
+  ).rejects.toMatchObject({ name: 'AbortError' });
+  expect(progress.mock.calls).toEqual([
+    [{ progress: 0, bytesTransferred: 1, totalBytes: 0 }],
+    [{ progress: 0.25, bytesTransferred: 3, totalBytes: 12 }],
+  ]);
 });
 
 it('can retry an image import cancelled during hashing', async () => {
