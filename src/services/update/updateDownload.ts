@@ -1,6 +1,7 @@
 /** 应用更新包的缓存、下载与 SHA-256 校验，以及 Android ABI 选择。 */
 import { nativeCalculateFileHash, nativeDownloadFile } from 'native-util';
 import { Paths, Directory, File } from 'expo-file-system';
+import { throwIfAborted } from '@/utils/async';
 import type { ReleaseAssetInfo } from '@/utils/update';
 import { parseVersion, compareVersions } from '@/utils/update';
 import i18n from '@/i18n';
@@ -148,9 +149,11 @@ async function verifyPackage(
   asset: ReleaseAssetInfo,
   signal?: AbortSignal
 ): Promise<void> {
+  throwIfAborted(signal);
   const ipa = asset.name.toLowerCase().endsWith('.ipa');
   if (asset.sha256) {
     const hash = await nativeCalculateFileHash(file.uri, signal);
+    throwIfAborted(signal);
     if (hash.toLowerCase() === asset.sha256.toLowerCase()) {
       return;
     }
@@ -174,8 +177,10 @@ async function verifyPackage(
 export async function checkUpdateCache(
   version: string,
   asset: ReleaseAssetInfo,
-  source?: UpdateSource
+  source?: UpdateSource,
+  signal?: AbortSignal
 ): Promise<string | null> {
+  throwIfAborted(signal);
   const file = getUpdateCachePath(version, asset.name, source);
   if (!file.exists) {
     return null;
@@ -188,9 +193,10 @@ export async function checkUpdateCache(
   }
 
   try {
-    await verifyPackage(file, asset);
+    await verifyPackage(file, asset, signal);
     return file.uri;
   } catch {
+    throwIfAborted(signal);
     return null;
   }
 }

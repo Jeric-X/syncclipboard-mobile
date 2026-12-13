@@ -132,6 +132,59 @@ describe('IPA 文件下载', () => {
     );
   });
 
+  it('取消缓存校验会中止原生哈希，退出后可重新校验同一文件', async () => {
+    const remove = mockFile(archive, true);
+    const asset = { ...ipaAsset, sha256: 'abc' };
+    const dependencies = createDependencies({ platform: 'ios', checkCache: checkUpdateCache });
+    const service = new UpdateService(dependencies);
+    const onAbort = jest.fn();
+    jest.mocked(nativeCalculateFileHash).mockImplementationOnce(
+      (_uri, signal) =>
+        new Promise<string>((_resolve, reject) => {
+          signal?.addEventListener('abort', () => {
+            onAbort();
+            reject(Object.assign(new Error('cancelled'), { name: 'AbortError' }));
+          });
+        })
+    );
+
+    const pending = service.downloadUpdate('github', '2.0.0', [asset]);
+    service.cancelDownload();
+    expect(onAbort).toHaveBeenCalledTimes(1);
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(service.getState().isDownloading).toBe(false);
+    expect(remove).not.toHaveBeenCalled();
+
+    mockFile(archive, true);
+    jest.mocked(nativeCalculateFileHash).mockResolvedValueOnce('ABC');
+    await expect(service.downloadUpdate('github', '2.0.0', [asset])).resolves.toEqual(ipaFile);
+    expect(dependencies.download).not.toHaveBeenCalled();
+  });
+
+  it('取消后迟到的哈希不匹配结果不会删除缓存', async () => {
+    const remove = mockFile(archive, true);
+    const asset = { ...ipaAsset, sha256: 'abc' };
+    const controller = new AbortController();
+    jest.mocked(nativeCalculateFileHash).mockResolvedValueOnce('wrong');
+
+    const pending = checkUpdateCache('2.0.0', asset, 'github', controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('提前取消时不启动缓存哈希校验', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const asset = { ...ipaAsset, sha256: 'abc' };
+    await expect(
+      checkUpdateCache('2.0.0', asset, 'github', controller.signal)
+    ).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(nativeCalculateFileHash).not.toHaveBeenCalled();
+  });
+
   it('校验失败删除损坏的 IPA，不返回待分享文件', async () => {
     const remove = mockFile();
     jest.mocked(nativeCalculateFileHash).mockResolvedValueOnce('wrong');
