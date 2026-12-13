@@ -1,6 +1,6 @@
 import type { IHistoryAPI } from '@/api/history';
 import { HistoryTransferQueue } from '@/services/history/HistoryTransferQueue';
-import { createTransferQueueChangedHandler } from '@/services/sync/historyTransferQueueChangedHandler';
+import { handleDownloadTask } from '@/services/sync/historyTransferQueueChangedHandler';
 import { clipboardSyncState } from '@/services/sync/SyncState';
 import { nativeZipFiles } from 'native-util';
 import { createContentFromMultipleFiles } from '@/utils/clipboard/clipboardContentUtils';
@@ -81,7 +81,7 @@ it.each([
     } as const;
     mockStorage.getItem.mockResolvedValue(clipboardContentToItem(group));
     const queue = new HistoryTransferQueue();
-    queue.onTaskStatusChanged(createTransferQueueChangedHandler());
+    queue.onTaskStatusChanged(handleDownloadTask);
     const report = jest.fn();
     let homeProgress;
     const downloadData: IHistoryAPI['downloadData'] = async (_id, uri, _signal, notify) => {

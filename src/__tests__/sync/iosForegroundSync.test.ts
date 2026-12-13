@@ -79,7 +79,8 @@ jest.mock('@/services/sync/historyChangedHandler', () => ({
   createHistoryChangedHandler: jest.fn(),
 }));
 jest.mock('@/services/sync/historyTransferQueueChangedHandler', () => ({
-  createTransferQueueChangedHandler: jest.fn(),
+  handleUploadTask: jest.fn(),
+  handleDownloadTask: jest.fn(),
 }));
 
 const mockClientListeners = new Set<Parameters<typeof subscribeActiveClientChange>[0]>();

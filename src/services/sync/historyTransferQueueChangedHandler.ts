@@ -4,20 +4,11 @@ import { historyStorage, recordedAttachmentUri } from '@/storage/HistoryStorage'
 import { getProfileId } from '@/utils';
 import { useLocalClipboardStore } from '../../stores/localClipboardStore';
 
-export function createTransferQueueChangedHandler(): (task: TransferTask) => Promise<void> {
-  return async (task: TransferTask) => {
-    if (task.type === 'upload') {
-      await handleUploadTask(task);
-      return;
-    }
-
-    if (task.type === 'download') {
-      await handleDownloadTask(task);
-    }
-  };
-}
-
-async function handleUploadTask(task: TransferTask): Promise<void> {
+/** 历史上传在自动同步暂停期间仍需更新本地卡片。 */
+export function handleUploadTask(task: TransferTask): void {
+  if (task.type !== 'upload') {
+    return;
+  }
   const local = useLocalClipboardStore.getState().currentContent;
   if (!local?.profileHash) return;
 
@@ -41,7 +32,13 @@ async function handleUploadTask(task: TransferTask): Promise<void> {
   }
 }
 
-async function handleDownloadTask(task: TransferTask): Promise<void> {
+/**
+ * 同步服务运行时更新远端卡片的下载状态。
+ */
+export async function handleDownloadTask(task: TransferTask): Promise<void> {
+  if (task.type !== 'download') {
+    return;
+  }
   const currentRemote = clipboardSyncState.getState().remoteContent;
   if (!currentRemote?.profileHash) {
     return;

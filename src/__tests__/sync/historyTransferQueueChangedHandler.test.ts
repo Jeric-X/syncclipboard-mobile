@@ -6,16 +6,25 @@ import {
 import { getClientService } from '@/services/client/ClientService';
 import { historyService } from '@/services/history/HistoryService';
 import { networkAutoSwitchService } from '@/services/NetworkAutoSwitchService';
-import { createTransferQueueChangedHandler } from '@/services/sync/historyTransferQueueChangedHandler';
+import {
+  handleDownloadTask,
+  handleUploadTask,
+} from '@/services/sync/historyTransferQueueChangedHandler';
 import { clipboardSyncState } from '@/services/sync/SyncState';
-import type { TransferTask } from '@/services/history/HistoryTransferQueue';
+import type { IHistoryAPI } from '@/api/history';
+import { getClipboardSyncService } from '@/services/sync/ClipboardSyncService';
+import { configService } from '@/services/ConfigService';
+import { DEFAULT_APP_CONFIG } from '@/types/storage';
+import {
+  getHistoryTransferQueue,
+  type TransferTask,
+} from '@/services/history/HistoryTransferQueue';
 import { historyStorage } from '@/storage/HistoryStorage';
 import { createHistoryItem, type ClipboardContent } from '@/types/clipboard';
 import { useLocalClipboardStore } from '@/stores/localClipboardStore';
 
 jest.mock('@/utils/fileActions', () => ({ getExistingFile: (uri: string) => ({ uri }) }));
 
-const handle = createTransferQueueChangedHandler();
 const image = {
   type: 'Image',
   text: 'a.png',
@@ -59,7 +68,7 @@ it.each<[string, ClipboardContent | null]>([
   ['同哈希不同类型', { ...image, type: 'File' }],
   ['卡片已清空', null],
 ])('读取历史期间切换卡片（%s），旧附件不再写入', async (_, next) => {
-  const pending = handle(task);
+  const pending = handleDownloadTask(task);
   expect(historyStorage.getItem).toHaveBeenCalledWith(image.profileHash);
   clipboardSyncState.setRemoteContent(next);
   await pending;
@@ -68,7 +77,7 @@ it.each<[string, ClipboardContent | null]>([
 });
 
 it('读取历史期间同一附件的卡片刷新，保留新信息并补上路径', async () => {
-  const pending = handle(task);
+  const pending = handleDownloadTask(task);
   const refreshed = { ...image, timestamp: 2 };
   clipboardSyncState.setRemoteContent(refreshed);
   await pending;
@@ -78,9 +87,9 @@ it('读取历史期间同一附件的卡片刷新，保留新信息并补上路�
 });
 
 it('旧附件回调返回时保留新附件的下载进度', async () => {
-  const pending = handle(task);
+  const pending = handleDownloadTask(task);
   clipboardSyncState.setRemoteContent({ ...image, profileHash: 'BB' });
-  await handle({ ...task, profileId: 'Image-BB', status: 'running', progress: 25 });
+  await handleDownloadTask({ ...task, profileId: 'Image-BB', status: 'running', progress: 25 });
   await pending;
 
   expect(clipboardSyncState.getState()).toMatchObject({
@@ -107,7 +116,7 @@ it.each([true, false])('A 取消后迟退，只清理自己的下载进度（B �
     expect(signal?.aborted).toBe(true);
     if (takeOver) {
       clipboardSyncState.setRemoteContent({ ...image, profileHash: 'BB' });
-      await handle({ ...task, profileId: 'Image-BB', status: 'running', progress: 25 });
+      await handleDownloadTask({ ...task, profileId: 'Image-BB', status: 'running', progress: 25 });
     }
   } finally {
     finish(image);
@@ -126,7 +135,7 @@ it('切换附件即清空旧进度，A 的迟到上报不会覆盖 B', async () 
   clipboardSyncState.setDownloadProgress(image, progress);
   clipboardSyncState.setRemoteContent({ ...image, type: 'File' });
   expect(clipboardSyncState.getState().downloadProgress).toBeNull();
-  await handle({ ...task, profileId: 'File-AA', status: 'running', progress: 25 });
+  await handleDownloadTask({ ...task, profileId: 'File-AA', status: 'running', progress: 25 });
   clipboardSyncState.setDownloadProgress(image, progress);
   clipboardSyncState.clearDownloadState(image);
   expect(clipboardSyncState.getState().downloadProgress?.progress).toBe(0.25);
@@ -141,7 +150,7 @@ it.each([true, false])('上传 A 取消后迟退，只清理自己的进度（B 
   cancelClipboardTransfer('upload', image);
   if (takeOver) {
     setCurrentContentDisplay({ ...image, profileHash: 'BB' });
-    await handle({
+    handleUploadTask({
       ...task,
       type: 'upload',
       profileId: 'Image-BB',
@@ -169,7 +178,89 @@ it('本地卡片换类型时清空旧进度，A 的迟到上报不会覆盖 B', 
     uploadingClipboard: false,
     uploadProgress: null,
   });
-  await handle({ ...task, type: 'upload', profileId: 'File-AA', status: 'running', progress: 25 });
+  handleUploadTask({
+    ...task,
+    type: 'upload',
+    profileId: 'File-AA',
+    status: 'running',
+    progress: 25,
+  });
   clipboardSyncState.setUploadProgress(image, progress);
   expect(clipboardSyncState.getState().uploadProgress?.progress).toBe(0.25);
+});
+
+describe('自动同步暂停期间的历史上传', () => {
+  const service = getClipboardSyncService();
+  const queue = getHistoryTransferQueue();
+  let notify: Parameters<IHistoryAPI['uploadRecord']>[3];
+  let finish: () => void;
+  let upload: Promise<ClipboardContent>;
+
+  beforeEach(async () => {
+    jest.spyOn(configService, 'getConfig').mockResolvedValue(DEFAULT_APP_CONFIG);
+    jest.spyOn(historyStorage, 'updateSyncStatus').mockResolvedValue(undefined);
+    useLocalClipboardStore.getState().setCurrentContentDisplay(image);
+    await service.start();
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const uploadRecord: IHistoryAPI['uploadRecord'] = async (record, _uri, _signal, progress) => {
+      notify = progress;
+      await pending;
+      return record;
+    };
+    queue.setHistoryAPI({
+      getRecord: jest.fn().mockResolvedValue({ isDeleted: true }),
+      uploadRecord,
+    } as unknown as IHistoryAPI);
+    upload = queue.enqueue(task.profileId, 'upload', image.text, {}).task.awaiter;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    report(25);
+    expect(clipboardSyncState.getState().uploadProgress?.progress).toBe(0.25);
+    await service.stop();
+  });
+
+  function report(percent: number) {
+    notify?.({ progress: percent / 100, bytesTransferred: percent, totalBytes: 100 });
+  }
+
+  afterEach(async () => {
+    finish();
+    await upload;
+    notify = undefined;
+    await service.stop();
+    queue.setHistoryAPI(null);
+  });
+
+  it('后台完成后，回到前台没有残留的上传进度', async () => {
+    finish();
+    await upload;
+    await service.start();
+    expect(clipboardSyncState.getState()).toMatchObject({
+      uploadingClipboard: false,
+      uploadProgress: null,
+    });
+  });
+
+  it('后台继续上传时，回到前台保留最新进度', async () => {
+    report(50);
+    expect(service.isStarted()).toBe(false);
+    await service.start();
+    expect(clipboardSyncState.getState()).toMatchObject({
+      uploadingClipboard: true,
+      uploadProgress: { progress: 0.5 },
+    });
+  });
+
+  it('反复暂停和恢复后，每次上传进度只更新一次', async () => {
+    await service.start();
+    await service.stop();
+    await service.start();
+    const update = jest.spyOn(clipboardSyncState, 'setUploadProgress');
+    report(75);
+    expect(update).toHaveBeenCalledTimes(1);
+    await service.stop();
+    report(90);
+    expect(update).toHaveBeenCalledTimes(2);
+  });
 });
