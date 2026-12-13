@@ -5,6 +5,7 @@
 
 import type { ClipboardContent } from '../../types/clipboard';
 import type { ProgressDetail } from '../../types/progress';
+import { isSameDownload } from './clipboardTransfer';
 
 /** ClipboardSyncService 向外暴露的同步状态 */
 export interface ClipboardSyncState {
@@ -48,8 +49,17 @@ class ClipboardSyncStateManager {
     this._listeners.forEach((l) => l(this._state));
   }
 
+  private matchesRemote(content: ClipboardContent): boolean {
+    const current = this._state.remoteContent;
+    return !!current && isSameDownload(current, content);
+  }
+
   setRemoteContent(content: ClipboardContent | null): void {
-    this.setState({ remoteContent: content });
+    if (content && this.matchesRemote(content)) {
+      this.setState({ remoteContent: content });
+    } else {
+      this.setState({ remoteContent: content, downloadingRemote: false, downloadProgress: null });
+    }
   }
 
   setLoadingRemote(loading: boolean): void {
@@ -68,16 +78,17 @@ class ClipboardSyncStateManager {
     this.setState({ uploadingClipboard: false, uploadProgress: null });
   }
 
-  setDownloadingRemote(downloading: boolean): void {
-    this.setState({ downloadingRemote: downloading });
+  setDownloadProgress(content: ClipboardContent, progress: ProgressDetail | null): void {
+    if (this.matchesRemote(content)) {
+      this.setState({ downloadingRemote: true, downloadProgress: progress });
+    }
   }
 
-  setDownloadProgress(progress: ProgressDetail | null): void {
-    this.setState({ downloadProgress: progress });
-  }
-
-  /** 同时清除 downloadingRemote 和 downloadProgress */
-  clearDownloadState(): void {
+  /** 仅清理当前卡片的下载进度，服务停止时可无条件清理。 */
+  clearDownloadState(content?: ClipboardContent): void {
+    if (content && !this.matchesRemote(content)) {
+      return;
+    }
     this.setState({ downloadingRemote: false, downloadProgress: null });
   }
 
