@@ -27,19 +27,27 @@ internal class AttachmentCalls {
         val request = Request.Builder().url(url).method(method, body).apply {
             headers.forEach { (name, value) -> header(name, value) }
         }.build()
+        val client = createClient(isUpload = body != null)
+        val call = client.newCall(request)
+        active[jobId] = call
+        if (cancelFlag.get()) {
+            call.cancel()
+        }
+        return call.execute()
+    }
+
+    fun createClient(isUpload: Boolean): OkHttpClient {
+        // 上传只限制单次读写的等待时间，大文件持续传输不受总时长限制。
+        val idleTimeoutSeconds = if (isUpload) { 60L } else { 0L }
         // Android 切网可更换代理和解析结果。每次按当前系统设置建立连接。
-        val client = OkHttpClient.Builder()
+        return OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(0, TimeUnit.SECONDS)
-            .writeTimeout(0, TimeUnit.SECONDS)
+            .readTimeout(idleTimeoutSeconds, TimeUnit.SECONDS)
+            .writeTimeout(idleTimeoutSeconds, TimeUnit.SECONDS)
             .followSslRedirects(false)
-            .followRedirects(body == null)
+            .followRedirects(!isUpload)
             .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
             .apply { CookieHandler.getDefault()?.let { cookieJar(JavaNetCookieJar(it)) } }
             .build()
-        val call = client.newCall(request)
-        active[jobId] = call
-        if (cancelFlag.get()) call.cancel()
-        return call.execute()
     }
 }
