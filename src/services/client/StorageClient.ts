@@ -72,6 +72,7 @@ async function downloadAndAddToHistory(
       ...content,
       fileUri,
       profileHash,
+      downloadedFileHash: content.profileHash ? undefined : fileHash,
       localClipboardHash: content.type === 'Image' ? fileHash : content.localClipboardHash,
     });
     keepTemporaryFile = stored.fileUri === fileUri;

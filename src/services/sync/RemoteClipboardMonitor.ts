@@ -106,6 +106,20 @@ class RemoteClipboardMonitor {
   /** 重新打包或补写摘要时保留已下载的文件，避免重复自动复制。 */
   private notifyWebDAVAttachment(content: ClipboardContent): void {
     const shown = clipboardSyncState.getState().remoteContent;
+    // 旧记录的本地内容标识可能是下载后补算的，远端只补写传输摘要时按实际字节识别。
+    if (!content.profileHash && content.transferDataHash && shown?.fileUri) {
+      const sameFile = shown.type === content.type && shown.fileName === content.fileName;
+      if (sameFile && shown.downloadedFileHash === content.transferDataHash) {
+        clipboardSyncState.setRemoteContent({
+          ...content,
+          profileHash: shown.profileHash,
+          localClipboardHash: shown.localClipboardHash,
+          downloadedFileHash: shown.downloadedFileHash,
+          fileUri: shown.fileUri,
+        });
+        return;
+      }
+    }
     const sameRecord =
       shown?.type === content.type &&
       (shown.profileHash || shown.text) === (content.profileHash || content.text);

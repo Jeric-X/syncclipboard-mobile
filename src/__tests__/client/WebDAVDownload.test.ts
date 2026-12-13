@@ -211,3 +211,26 @@ it.each(['Image', 'Text'] as const)('已缓存的 %s 补上传输摘要时不再
     remoteClipboardMonitor.removeCallback(listener);
   }
 });
+
+it('旧记录没有内容标识时，仅在补写的传输摘要与已下载字节一致时保留缓存', async () => {
+  const cached = await receive({ hash: undefined });
+  expect(cached.fileUri).toBeDefined();
+  clipboardSyncState.setRemoteContent(cached);
+  const listener = jest.fn();
+  remoteClipboardMonitor.addCallback(listener);
+  try {
+    await fetchContent({ hash: undefined, transferDataHash: bytes, text: '新预览', size: 30 });
+    expect(listener).not.toHaveBeenCalled();
+    expect(clipboardSyncState.getState().remoteContent).toMatchObject({
+      text: '新预览',
+      fileSize: 30,
+      profileHash: cached.profileHash,
+      fileUri: cached.fileUri,
+      transferDataHash: bytes,
+    });
+    await fetchContent({ hash: undefined, transferDataHash: digest('XYZ') });
+    expect(listener).toHaveBeenCalledTimes(1);
+  } finally {
+    remoteClipboardMonitor.removeCallback(listener);
+  }
+});
