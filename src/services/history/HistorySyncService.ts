@@ -1031,12 +1031,8 @@ export class HistorySyncService {
     if (!transfer) {
       throw abortError();
     }
-    const { task, reused } = transfer;
-    if (type === 'upload' || reused) {
-      // 剪贴板被替换时及时结束本次等待，历史页请求的传输可独立完成。
-      return waitAsync(task.awaiter, signal);
-    }
-    return task.awaiter;
+    // 剪贴板被替换时立即结束等待，历史页请求的传输可独立完成。
+    return waitAsync(transfer.task.awaiter, signal);
   }
 
   ensureInitialized(): Promise<boolean> {

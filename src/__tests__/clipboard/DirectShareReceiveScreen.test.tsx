@@ -4,11 +4,14 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { nativeZipFiles } from 'native-util';
 import { QuickLoadingPage, type QuickLoadingPageProps } from '@/components/QuickLoadingPage';
 import { DirectShareReceiveScreen } from '@/screens/DirectShareReceiveScreen';
-import { setRemoteClipboard } from '@/services/sync/ClipboardSyncActions';
+import { cancelClipboardTransfer, setRemoteClipboard } from '@/services/sync/ClipboardSyncActions';
 
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('@/components/QuickLoadingPage', () => ({ QuickLoadingPage: 'LoadingPage' }));
-jest.mock('@/services/sync/ClipboardSyncActions', () => ({ setRemoteClipboard: jest.fn() }));
+jest.mock('@/services/sync/ClipboardSyncActions', () => ({
+  setRemoteClipboard: jest.fn(),
+  cancelClipboardTransfer: jest.fn(),
+}));
 jest.mock('@/services/clipboard/LocalClipboard', () => ({}));
 jest.mock('@/utils/fileActions', () => ({}));
 jest.mock('@/utils/fileStorage', () => ({ prepareTempFilePath: (name: string) => name }));
@@ -45,9 +48,10 @@ it('shows archive bytes before upload and clears them while waiting for upload p
         />
       );
     });
+    const onCancel = jest.fn();
     let task!: Promise<void>;
     await act(async () => {
-      task = page().task(new AbortController().signal);
+      task = page().task(new AbortController().signal, onCancel);
     });
     expect(page().loadingText).toBe('shareReceive.packingFiles');
     expect(page().progress).toEqual({ ...progress, bytesTransferred: 0, progress: 0 });
@@ -60,6 +64,11 @@ it('shows archive bytes before upload and clears them while waiting for upload p
       finishZip();
     });
     expect(setRemoteClipboard).toHaveBeenCalledTimes(1);
+    onCancel.mock.calls[0][0]();
+    expect(cancelClipboardTransfer).toHaveBeenCalledWith(
+      'upload',
+      jest.mocked(setRemoteClipboard).mock.calls[0][0]
+    );
     expect(page().loadingText).toBe('shareReceive.uploadingFile');
     expect(page().progress).toBeNull();
     await act(async () => {

@@ -1,6 +1,5 @@
 import {
-  cancelRemoteClipboardDownload,
-  cancelUploadLocalClipboard,
+  cancelClipboardTransfer,
   uploadLocalClipboard,
   downloadRemoteClipboard,
 } from '@/services/sync/ClipboardSyncActions';
@@ -104,7 +103,7 @@ it.each([true, false])('A 取消后迟退，只清理自己的下载进度（B �
     const [, report, signal] = client.mock.calls[0];
     report?.({ progress: 0.1, bytesTransferred: 10, totalBytes: 100 });
     expect(clipboardSyncState.getState().downloadProgress?.progress).toBe(0.1);
-    cancelRemoteClipboardDownload();
+    cancelClipboardTransfer('download', image);
     expect(signal?.aborted).toBe(true);
     if (takeOver) {
       clipboardSyncState.setRemoteContent({ ...image, profileHash: 'BB' });
@@ -139,7 +138,7 @@ it.each([true, false])('上传 A 取消后迟退，只清理自己的进度（B 
   jest.spyOn(networkAutoSwitchService, 'ensureCurrentServer').mockResolvedValue(undefined);
   const upload = uploadLocalClipboard(image);
   expect(clipboardSyncState.getState().uploadingClipboard).toBe(true);
-  cancelUploadLocalClipboard();
+  cancelClipboardTransfer('upload', image);
   if (takeOver) {
     setCurrentContentDisplay({ ...image, profileHash: 'BB' });
     await handle({

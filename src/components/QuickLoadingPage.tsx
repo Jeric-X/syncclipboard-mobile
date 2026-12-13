@@ -18,7 +18,6 @@ import {
   ScrollView,
   useWindowDimensions,
 } from 'react-native';
-import { cancelUploadLocalClipboard } from '@/services/sync/ClipboardSyncActions';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from 'react-i18next';
@@ -39,8 +38,13 @@ export interface SuccessButtonConfig {
   fullWidth?: boolean;
 }
 
+export type QuickTask = (
+  signal: AbortSignal,
+  onCancel: (handler?: () => void) => void
+) => Promise<void>;
+
 export interface QuickLoadingPageProps {
-  task: (signal: AbortSignal) => Promise<void>;
+  task: QuickTask;
   loadingText: string;
   successText: string;
   failureText: string;
@@ -98,6 +102,7 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
   }, [task]);
 
   // AbortController 用于取消任务
+  const cancelRef = useRef<() => void>(undefined);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   const run = useCallback(async () => {
@@ -108,8 +113,13 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
     abortControllerRef.current = new AbortController();
     const signal = abortControllerRef.current.signal;
 
+    cancelRef.current = undefined;
     try {
-      await taskRef.current(signal);
+      await taskRef.current(signal, (handler) => {
+        if (!signal.aborted) {
+          cancelRef.current = handler;
+        }
+      });
       setState('success');
     } catch (err) {
       // 如果是取消操作，直接返回，不显示错误
@@ -131,10 +141,8 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
 
   // 取消任务
   const handleCancel = useCallback(() => {
-    if (abortControllerRef.current) {
-      cancelUploadLocalClipboard(abortControllerRef.current.signal);
-      abortControllerRef.current.abort();
-    }
+    cancelRef.current?.();
+    abortControllerRef.current?.abort();
     onComplete();
   }, [onComplete]);
 

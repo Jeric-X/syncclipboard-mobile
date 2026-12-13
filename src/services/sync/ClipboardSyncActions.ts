@@ -1,7 +1,7 @@
 import type { ClipboardContent } from '@/types/clipboard';
 import type { ProgressInfo } from '@/types/progress';
 import type { ProgressDetail } from '@/types/progress';
-import { getHistoryTransferQueue } from '../history/HistoryTransferQueue';
+import { getHistoryTransferQueue, type TransferType } from '../history/HistoryTransferQueue';
 import { getProfileId } from '@/utils/clipboard/profileId';
 import { historyService } from '../history/HistoryService';
 import { getClientService } from '../client/ClientService';
@@ -22,8 +22,6 @@ import { setJustUploadedHash, setJustSetLocalHash } from './JustSetHash';
 export { isSameDownload };
 
 let uploadHasServer = false;
-// 同一次上传可由首页和快捷页共同等待；手动取消时按调用方找到附件。
-const uploadCallers = new Map<AbortSignal, ClipboardContent>();
 const _uploadOp = new DedupedOperation<ClipboardContent, boolean, ProgressInfo>(isSameContent);
 const _downloadOp = new DedupedOperation<ClipboardContent, ClipboardContent | null, ProgressDetail>(
   isSameDownload,
@@ -38,7 +36,7 @@ subscribeActiveClientChange(() => {
   if (uploadHasServer) {
     _uploadOp.abort();
   }
-  cancelRemoteClipboardDownload();
+  _downloadOp.abort();
 });
 
 /**
@@ -59,8 +57,7 @@ export async function setRemoteClipboard(
   if (signal.aborted) {
     throw abortError();
   }
-  const result = _uploadOp.execute(content, onProgress, signal, async (sig, notify) => {
-    uploadCallers.clear();
+  return _uploadOp.execute(content, onProgress, signal, async (sig, notify) => {
     uploadHasServer = false;
     await waitAsync(networkAutoSwitchService.ensureCurrentServer(), sig);
     if (sig.aborted) {
@@ -96,8 +93,6 @@ export async function setRemoteClipboard(
     }
     return true;
   });
-  uploadCallers.set(signal, content);
-  return result.finally(() => uploadCallers.delete(signal));
 }
 
 /**
@@ -119,20 +114,12 @@ export async function uploadLocalClipboard(content?: ClipboardContent | null): P
   }
 }
 
-/** 首页按卡片内容取消，快捷页只取消自己的上传。 */
-export function cancelUploadLocalClipboard(caller?: AbortSignal): void {
-  const activeUpload = uploadCallers.values().next().value;
-  const content = caller
-    ? uploadCallers.get(caller)
-    : (clipboardMonitor.getLastContent() ?? activeUpload);
-  if (!content) {
-    return;
-  }
+/** 手动取消本次内容及其在历史队列中共享的同向传输。 */
+export function cancelClipboardTransfer(type: TransferType, content: ClipboardContent): void {
+  const operation = type === 'upload' ? _uploadOp : _downloadOp;
+  operation.abortIfSame(content);
   if (content.profileHash) {
-    getHistoryTransferQueue().cancelTask(getProfileId(content.type, content.profileHash), 'upload');
-  }
-  if (activeUpload && isSameContent(activeUpload, content)) {
-    _uploadOp.abort();
+    getHistoryTransferQueue().cancelTask(getProfileId(content.type, content.profileHash), type);
   }
 }
 
@@ -258,13 +245,6 @@ async function downloadCurrentContent(
     }
   );
   return waitAsync(download, signal);
-}
-
-/**
- * 取消正在进行的远程剪贴板文件下载。
- */
-export function cancelRemoteClipboardDownload(): void {
-  _downloadOp.abort();
 }
 
 /**

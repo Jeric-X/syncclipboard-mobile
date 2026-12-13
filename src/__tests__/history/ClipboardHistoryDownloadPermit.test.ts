@@ -6,7 +6,10 @@ import {
   resetHistorySyncService,
 } from '@/services/history/HistorySyncService';
 import * as queues from '@/services/history/HistoryTransferQueue';
-import { downloadRemoteClipboard } from '@/services/sync/ClipboardSyncActions';
+import {
+  cancelClipboardTransfer,
+  downloadRemoteClipboard,
+} from '@/services/sync/ClipboardSyncActions';
 import { clipboardSyncState } from '@/services/sync/SyncState';
 import { remoteClipboardMonitor } from '@/services/sync/RemoteClipboardMonitor';
 import { createHistoryItem, type ClipboardContent } from '@/types/clipboard';
@@ -86,11 +89,43 @@ function gate() {
   return { promise, open };
 }
 
+it('手动取消仅停止同一附件同方向的共享下载，旧任务晚退出不写回', async () => {
+  const queue = new queues.HistoryTransferQueue();
+  jest.spyOn(queues, 'getHistoryTransferQueue').mockReturnValue(queue);
+  const release = gate();
+  const api = Object.create(SyncClipboardClient.prototype) as SyncClipboardClient;
+  api.downloadData = async (_, uri) => {
+    await release.promise;
+    return uri;
+  };
+  queue.setHistoryAPI(api);
+  mockStorage.updateItem.mockClear();
+  try {
+    const { task } = queue.enqueue('File-A', 'download', 'A', {});
+    queue.enqueue('File-A', 'download', 'A');
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    cancelClipboardTransfer('download', attachment('B'));
+    cancelClipboardTransfer('upload', attachment('A'));
+    expect(task.abortController.signal.aborted).toBe(false);
+    cancelClipboardTransfer('download', attachment('A'));
+    expect(task.abortController.signal.aborted).toBe(true);
+    await expect(task.awaiter).rejects.toMatchObject({ name: 'AbortError' });
+    release.open();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(mockStorage.updateItem).not.toHaveBeenCalled();
+  } finally {
+    release.open();
+    await queue.stop();
+    jest.restoreAllMocks();
+  }
+});
+
 it.each([
   ['pending', true],
   ['pending', false],
   ['running', true],
   ['running', false],
+  ['clipboardFirst', false],
 ] as const)('历史 A 仍为 %s 时应能处理 B（缓存命中 %s）', async (phase, cached) => {
   const queue = new queues.HistoryTransferQueue({ maxConcurrency: 1 });
   jest.spyOn(queues, 'getHistoryTransferQueue').mockReturnValue(queue);
@@ -124,26 +159,30 @@ it.each([
       await busy.promise;
     }
     const enqueue = jest.spyOn(queue, 'enqueue');
+    clipboardSyncState.setRemoteContent(attachment('A'));
+    const first = phase === 'clipboardFirst' ? downloadRemoteClipboard() : undefined;
+    if (first) {
+      await busy.promise;
+    }
     expect(await history.enqueueTransfer('download', attachment('A'))).toBe(true);
     const queuedA = enqueue.mock.results[0].value.task as queues.TransferTask;
     if (phase === 'running') {
       await busy.promise;
     }
-    clipboardSyncState.setRemoteContent(attachment('A'));
-    const first = downloadRemoteClipboard();
+    const download = first ?? downloadRemoteClipboard();
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(enqueue.mock.results[1].value.task).toBe(queuedA);
     const notify = jest.mocked(remoteClipboardMonitor.addCallback).mock.calls[0][0];
     notify(attachment('B'));
     clipboardSyncState.setRemoteContent(attachment('B'));
     const second = downloadRemoteClipboard();
-    expect(await first).toBeNull();
+    expect(await download).toBeNull();
     await new Promise<void>((resolve) => setImmediate(resolve));
     const beforeRelease = {
       lookups: lookup.mock.calls.map(([hash]) => hash),
       downloadedB: network.mock.calls.some(([id]) => id === 'File-B'),
     };
-    expect(queuedA.status).toBe(phase);
+    expect(queuedA.status).toBe(phase === 'pending' ? 'pending' : 'running');
     expect(queuedA.abortController.signal.aborted).toBe(false);
 
     release.open();

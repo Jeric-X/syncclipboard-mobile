@@ -27,14 +27,13 @@ import { TopRightMenu, type MenuItemConfig } from '@/components/TopRightMenu';
 import { WordPickerScreen } from '@/screens/WordPickerScreen';
 import { useMessageStore } from '@/stores/messageStore';
 import { useErrorStore } from '@/stores/errorStore';
-import { QuickLoadingPage } from '@/components/QuickLoadingPage';
+import { type QuickTask, QuickLoadingPage } from '@/components/QuickLoadingPage';
 import { SharedUploadFile } from '@/services/clipboard/sharedUploadFile';
 import {
   setRemoteClipboard,
   uploadLocalClipboard,
-  cancelUploadLocalClipboard,
+  cancelClipboardTransfer,
   downloadRemoteClipboard,
-  cancelRemoteClipboardDownload,
   refreshMonitor,
 } from '@/services/sync/ClipboardSyncActions';
 import type { ProgressInfo } from '@/types/progress';
@@ -189,8 +188,8 @@ export function HomeScreen() {
     [uploadFile]
   );
 
-  const fileUploadTask = useCallback(
-    async (signal: AbortSignal) => {
+  const fileUploadTask = useCallback<QuickTask>(
+    async (signal, onCancel) => {
       if (!uploadFile) {
         throw new Error(t('home.noFileToUpload'));
       }
@@ -198,6 +197,7 @@ export function HomeScreen() {
         if (!signal.aborted) {
           setUploadPreviewUri(content.fileUri);
         }
+        onCancel(() => cancelClipboardTransfer('upload', content));
         await setRemoteClipboard(content, signal, (info) => {
           setFileUploadProgress(info);
         });
@@ -252,7 +252,7 @@ export function HomeScreen() {
       clearError();
 
       console.log('[HomeScreen] Starting upload...');
-      await uploadLocalClipboard();
+      await uploadLocalClipboard(currentContent);
     } catch (error: unknown) {
       console.error('[HomeScreen] Upload exception:', error);
       const errorMessage = error instanceof Error ? error.message : t('home.cantUploadToServer');
@@ -283,13 +283,13 @@ export function HomeScreen() {
 
   // 取消剪贴板上传
   const handleCancelClipboardUpload = useCallback(() => {
-    if (!uploadingClipboard) {
+    if (!uploadingClipboard || !currentContent) {
       return;
     }
 
-    cancelUploadLocalClipboard();
+    cancelClipboardTransfer('upload', currentContent);
     showMessage(t('home.cancelingUpload'), 'info');
-  }, [uploadingClipboard, showMessage]);
+  }, [uploadingClipboard, currentContent, showMessage]);
 
   const handleCopyError = async () => {
     if (error) {
@@ -308,7 +308,7 @@ export function HomeScreen() {
   const handleDownloadRemoteFile = async () => {
     if (!remoteContent || !needsDownload) return;
     try {
-      await downloadRemoteClipboard();
+      await downloadRemoteClipboard(remoteContent);
     } catch (error) {
       console.error('[HomeScreen] Failed to download remote file:', error);
       showMessage(t('home.fileDownloadFailed'), 'error');
@@ -317,8 +317,10 @@ export function HomeScreen() {
 
   // 取消下载
   const handleCancelDownload = useCallback(() => {
-    cancelRemoteClipboardDownload();
-  }, []);
+    if (remoteContent) {
+      cancelClipboardTransfer('download', remoteContent);
+    }
+  }, [remoteContent]);
 
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>

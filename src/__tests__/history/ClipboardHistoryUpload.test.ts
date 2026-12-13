@@ -10,7 +10,7 @@ import {
   resetHistoryTransferQueue,
 } from '@/services/history/HistoryTransferQueue';
 import {
-  cancelUploadLocalClipboard,
+  cancelClipboardTransfer,
   setRemoteClipboard,
   uploadLocalClipboard,
 } from '@/services/sync/ClipboardSyncActions';
@@ -125,7 +125,10 @@ it('首页取消同一历史上传，立即重试不受旧任务影响', async (
   await nextTurn();
   const queue = getHistoryTransferQueue();
   const [old] = queue.getActiveTasks();
-  cancelUploadLocalClipboard();
+  cancelClipboardTransfer('upload', { ...mockFile, profileHash: 'B' });
+  cancelClipboardTransfer('download', mockFile);
+  expect(old.abortController.signal.aborted).toBe(false);
+  cancelClipboardTransfer('upload', mockFile);
   expect(old.abortController.signal.aborted).toBe(true);
   const retry = uploadLocalClipboard();
   await nextTurn();
@@ -147,7 +150,7 @@ it.each([true, false])('快捷页复用历史上传，区分手动取消与卸�
   await nextTurn();
   const [task] = getHistoryTransferQueue().getActiveTasks();
   if (manual) {
-    cancelUploadLocalClipboard(caller.signal);
+    cancelClipboardTransfer('upload', mockFile);
   }
   caller.abort();
   await quick;
