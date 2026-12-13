@@ -1,7 +1,7 @@
 diff --git a/node_modules/expo-modules-core/ios/Utilities/Utilities.swift b/node_modules/expo-modules-core/ios/Utilities/Utilities.swift
 --- a/node_modules/expo-modules-core/ios/Utilities/Utilities.swift
 +++ b/node_modules/expo-modules-core/ios/Utilities/Utilities.swift
-@@ -102,6 +102,132 @@
+@@ -102,6 +102,136 @@
    return try DispatchQueue.main.sync(execute: closure)
  }
 
@@ -13,7 +13,7 @@ diff --git a/node_modules/expo-modules-core/ios/Utilities/Utilities.swift b/node
 +  /// controller even when UIKit still retains it and never called its delegate.
 +  @MainActor
 +  public final class Session {
-+    private static var key: UInt8 = 0
++    private var monitor: Task<Void, Never>?
 +    private var starting = false
 +    private weak var active: UIViewController?
 +    private var onRelease: (() -> Void)?
@@ -36,41 +36,45 @@ diff --git a/node_modules/expo-modules-core/ios/Utilities/Utilities.swift b/node
 +        while previous.isBeingDismissed {
 +          try await ModalPresentation.waitForUpdate(until: deadline)
 +        }
-+        guard previous.presentingViewController == nil,
-+              previous.viewIfLoaded?.window == nil,
-+              !previous.isBeingPresented, previous.transitionCoordinator == nil else { return false }
++        guard isDetached(previous) else { return false }
 +      }
 +      end()
 +      prepare()
 +      try await ModalPresentation.present(controller, from: presenter)
 +      active = controller
 +      self.onRelease = onRelease
-+      let observer = ReleaseObserver { [weak self] in
-+        // A delayed deinit must never end a replacement that is still alive.
-+        guard let self, self.active == nil else { return }
-+        self.end()
++      // Some clients disable all actions until the result arrives. Recover even
++      // without another tap if UIKit keeps a detached picker alive.
++      // Observe externally: UIKit owns the picker's view hierarchy. A weak
++      // reference covers deallocation as well as dismissal without a callback.
++      monitor = Task { @MainActor [weak self, weak controller] in
++        while !Task.isCancelled {
++          do {
++            try await Task.sleep(nanoseconds: 500_000_000)
++          } catch {
++            return
++          }
++          guard let self, self.active === controller else { return }
++          if let controller, !self.isDetached(controller) { continue }
++          self.end()
++          return
++        }
 +      }
-+      objc_setAssociatedObject(controller, &Session.key, observer, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
 +      return true
 +    }
 +
++    private func isDetached(_ controller: UIViewController) -> Bool {
++      controller.presentingViewController == nil && controller.viewIfLoaded?.window == nil &&
++        !controller.isBeingPresented && !controller.isBeingDismissed && controller.transitionCoordinator == nil
++    }
++
 +    private func end() {
++      monitor?.cancel()
++      monitor = nil
 +      let release = onRelease
 +      onRelease = nil
 +      active = nil
 +      release?()
-+    }
-+  }
-+
-+  private final class ReleaseObserver {
-+    private let onRelease: @MainActor () -> Void
-+
-+    init(onRelease: @escaping @MainActor () -> Void) {
-+      self.onRelease = onRelease
-+    }
-+
-+    deinit {
-+      Task { @MainActor [onRelease] in onRelease() }
 +    }
 +  }
 +
