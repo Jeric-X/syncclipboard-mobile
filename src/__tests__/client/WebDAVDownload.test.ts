@@ -60,7 +60,9 @@ beforeEach(() => {
       ({
         uri: [typeof base === 'string' ? base : base.uri, ...parts].join('/'),
         exists: true,
-        delete: removeFile,
+        delete(this: File) {
+          removeFile(this.uri);
+        },
       }) as unknown as File
   );
   jest.mocked(Directory).mockImplementation(
@@ -169,4 +171,15 @@ it('校验被取消时不写入历史', async () => {
   });
   expect(historyService.addItem).not.toHaveBeenCalled();
   expect(removeFile).toHaveBeenCalledTimes(1);
+});
+
+it('无哈希附件补算后命中已有历史，仅删除本次多余的下载副本', async () => {
+  const fileUri = 'file:///history/old.pdf';
+  jest
+    .mocked(historyService.addItem)
+    .mockImplementationOnce(async (item) => ({ ...item, fileUri }));
+  await expect(receive({ hash: undefined })).resolves.toMatchObject({ fileUri });
+  expect(removeFile).toHaveBeenCalledTimes(1);
+  expect(removeFile).toHaveBeenCalledWith(download.mock.calls[0][1]);
+  expect(removeFile).not.toHaveBeenCalledWith(fileUri);
 });

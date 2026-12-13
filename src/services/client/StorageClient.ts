@@ -39,7 +39,16 @@ async function downloadAndAddToHistory(
   // 缓存未命中，流式下载到临时目录，避免加载进内存
   if (apiClient instanceof WebDAVClient) {
     const verified = await downloadVerifiedWebDAV(apiClient, content, fileName, signal, onProgress);
-    return saveDownloadedContent(verified);
+    const stored = await saveDownloadedContent(verified);
+    // 补算哈希后可能复用已有历史附件，只清理本次未被移动的独立副本。
+    if (stored.fileUri !== verified.fileUri) {
+      try {
+        getExistingFile(verified.fileUri)?.delete();
+      } catch (error) {
+        console.warn('[StorageClient] Failed to remove unused WebDAV download:', error);
+      }
+    }
+    return stored;
   }
   const destUri = prepareTempFilePath(fileName);
   const fileUri = await apiClient.downloadFile(fileName, destUri, signal, onProgress);
