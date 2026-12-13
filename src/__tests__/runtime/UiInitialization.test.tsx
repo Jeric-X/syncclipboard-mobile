@@ -199,7 +199,7 @@ it('再次主动选择同一主屏操作会重新执行', async () => {
   expect(root.root.findByType(QuickTileLoadingScreen)).not.toBe(first);
 });
 
-it('iOS 冷启动期间收到的分享在就绪后交给接收页', async () => {
+it('iOS 冷启动期间收到的分享在就绪后以浮动卡片显示', async () => {
   Platform.OS = 'ios';
   const shareData = { type: 'text', text: 'shared' } as const;
   jest.mocked(readIosShareData).mockReturnValueOnce(shareData);
@@ -216,7 +216,9 @@ it('iOS 冷启动期间收到的分享在就绪后交给接收页', async () => 
   await act(async () => {
     finish();
   });
-  expect(root.root.findByType(DirectShareReceiveScreen).props.shareData).toBe(shareData);
+  const share = root.root.findByType(DirectShareReceiveScreen);
+  expect(share.props.shareData).toBe(shareData);
+  expect(share.props.overlayMode).toBe(true);
 });
 
 async function mountIosApp() {
@@ -347,7 +349,7 @@ it('iOS 已启动的快捷操作可在下一条深链等待恢复时先完成', 
   expect(root.root.findByType(QuickTileLoadingScreen).props.direction).toBe(SyncDirection.Download);
 });
 
-it('iOS 快捷下载期间收到分享时关闭旧卡片并显示接收页', async () => {
+it('iOS 快捷下载期间收到分享时用分享浮动卡片替换下载卡片', async () => {
   Platform.OS = 'ios';
   jest.mocked(Linking.getInitialURL).mockResolvedValue('syncclipboard://quick-download');
   const subscribe = jest.spyOn(Linking, 'addEventListener');
@@ -362,7 +364,9 @@ it('iOS 快捷下载期间收到分享时关闭旧卡片并显示接收页', asy
     onUrl({ url: 'syncclipboard://expo-sharing' });
   });
   expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(0);
-  expect(root.root.findByType(DirectShareReceiveScreen).props.shareData).toBe(shareData);
+  const share = root.root.findByType(DirectShareReceiveScreen);
+  expect(share.props.shareData).toBe(shareData);
+  expect(share.props.overlayMode).toBe(true);
 });
 
 it('iOS 收到分享后忽略迟到的冷启动下载链接', async () => {
