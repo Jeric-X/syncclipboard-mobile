@@ -3,6 +3,7 @@
  * 剪贴板监听器 - 监听剪贴板内容变化
  */
 
+import { ClipboardSnapshots } from './ClipboardSnapshots';
 import { AppState, Platform } from 'react-native';
 import { LocalClipboard } from './LocalClipboard';
 import { ClipboardContent, ClipboardChangeCallback, ClipboardMonitorOptions } from '@/types';
@@ -16,6 +17,7 @@ import { logStartupPoint, measureStartup } from '@/services/StartupTiming';
  */
 export class ClipboardMonitor {
   private clipboardManager: LocalClipboard;
+  readonly snapshots = new ClipboardSnapshots();
   private callbacks: Set<ClipboardChangeCallback> = new Set();
   private isMonitoring: boolean = false;
   private pollingTimerTag: string | null = null;
@@ -304,6 +306,7 @@ export class ClipboardMonitor {
     this.isChecking = true;
     this.recheckPending = false;
     const gen = this.checkGeneration;
+    const record = this.snapshots.beginRead();
     try {
       const content = await measureStartup('local.readContent', () =>
         this.clipboardManager.getClipboardContent()
@@ -311,6 +314,7 @@ export class ClipboardMonitor {
 
       // 如果在 getClipboardContent 期间 setLastContent 被调用，丢弃本次结果
       if (gen !== this.checkGeneration) return;
+      record(content);
 
       if (!content) {
         // console.log('[ClipboardMonitor] Poll: clipboard is empty');
@@ -327,6 +331,9 @@ export class ClipboardMonitor {
       }
       this.notifiedWhileStopped = undefined;
     } catch (error) {
+      if (gen === this.checkGeneration) {
+        record(null);
+      }
       console.error('[ClipboardMonitor] Failed to check clipboard:', error);
     } finally {
       this.isChecking = false;
@@ -464,6 +471,9 @@ export class ClipboardMonitor {
       return;
     }
 
+    if (written) {
+      this.snapshots.beginRead()(written);
+    }
     if (written && this.hasContentChanged(written)) {
       await this.setLastContent(written);
       this.notifiedWhileStopped =

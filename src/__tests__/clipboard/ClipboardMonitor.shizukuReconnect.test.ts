@@ -235,3 +235,36 @@ it('文本哈希未完成时连续收到 Shizuku 通知，完成后只补读一�
   expect(readClipboard).toHaveBeenCalledTimes(2);
   expect(changed).toHaveBeenCalledWith(latest);
 });
+
+it('前台快照包含未变化的文本，拒绝读取后不沿用缓存', async () => {
+  const content = { type: 'Text', text: 'X', hasData: false };
+  readClipboard.mockResolvedValue(content);
+  const changed = jest.fn();
+  monitor.addCallback(changed);
+  await monitor.start();
+  await Promise.resolve();
+  const capture = monitor.snapshots.open();
+  await monitor.triggerCheck();
+  expect(capture.content).toEqual(content);
+  expect(changed).toHaveBeenCalledTimes(1);
+  readClipboard.mockResolvedValue(null);
+  await monitor.triggerCheck();
+  expect(capture.content).toBeNull();
+  capture.close();
+});
+
+it('窗口结束后才返回的首次读取不能当作新的实时变化，也不进入下个窗口', async () => {
+  await monitor.start();
+  await Promise.resolve();
+  const first = monitor.snapshots.open();
+  const content = { type: 'Text', text: 'slow', hasData: false } as const;
+  readClipboard.mockResolvedValue(content);
+  const pending = monitor.triggerCheck();
+  first.close();
+  const second = monitor.snapshots.open();
+  await pending;
+  expect(first.content).toBeNull();
+  expect(second.content).toBeNull();
+  expect(monitor.snapshots.isLate(content)).toBe(true);
+  second.close();
+});
