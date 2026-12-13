@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import ObjectiveC
 
 struct MultipartBody {
   private static let bufferSize = 64 * 1024
@@ -67,6 +68,12 @@ struct MultipartBody {
     guard let reader = readStream?.takeRetainedValue() else { throw POSIXError(.ENOMEM) }
     CFReadStreamSetProperty(reader, CFStreamPropertyKey(kCFStreamPropertyShouldCloseNativeSocket), kCFBooleanFalse)
 
+    // CFNetwork may still be closing the stream after the task delegate finishes.
+    // Keep the read socket alive exactly as long as the stream, even if it never opens.
+    let stream = reader as InputStream
+    let key = Unmanaged.passUnretained(readSocket).toOpaque()
+    objc_setAssociatedObject(stream, key, readSocket, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+
     // The socket provides backpressure. shutdown also wakes a blocked write if URLSession
     // rejects the request before it opens the reader, or requests a replacement stream.
     DispatchQueue.global(qos: .utility).async {
@@ -105,10 +112,8 @@ struct MultipartBody {
         // The consumer may close its socket during cancellation or replay.
       }
     }
-    return (reader as InputStream, {
+    return (stream, {
       shutdown(writer.fileDescriptor, SHUT_RDWR)
-      CFReadStreamClose(reader)
-      try? readSocket.close()
     })
   }
 }
