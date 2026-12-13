@@ -1,8 +1,4 @@
 import type { ClipboardContent } from '@/types/clipboard';
-import type { ProgressCallback } from '../history/HistoryTransferQueue';
-
-// 队列可以在剪贴板请求退出前取消传输，或在请求退出后继续使用原回调。
-export const activeClipboardDownloads = new WeakMap<ProgressCallback, ClipboardContent>();
 
 /** 比较两个 ClipboardContent 是否代表相同内容（用于去重继承判断） */
 export function isSameContent(a: ClipboardContent, b: ClipboardContent): boolean {

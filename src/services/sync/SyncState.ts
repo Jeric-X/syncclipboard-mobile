@@ -5,7 +5,6 @@
 
 import type { ClipboardContent } from '../../types/clipboard';
 import type { ProgressDetail } from '../../types/progress';
-import { getProfileId } from '@/utils/clipboard/profileId';
 import { isSameDownload } from './clipboardTransfer';
 
 /** ClipboardSyncService 向外暴露的同步状态 */
@@ -31,8 +30,6 @@ class ClipboardSyncStateManager {
     uploadProgress: null,
     syncError: null,
   };
-  private download?: { content: ClipboardContent; progress: ProgressDetail | null };
-  private historyDownloads = new Map<string, ProgressDetail | null>();
   private _listeners = new Set<ClipboardSyncStateListener>();
 
   /** 获取当前状态快照 */
@@ -52,22 +49,17 @@ class ClipboardSyncStateManager {
     this._listeners.forEach((l) => l(this._state));
   }
 
-  /** 只显示当前卡片的进度。历史任务按类型和哈希查找，快捷下载还可能没有哈希。 */
-  private downloadState(content: ClipboardContent | null) {
-    const id = content?.profileHash && getProfileId(content.type, content.profileHash);
-    const history = id ? this.historyDownloads.get(id) : undefined;
-    const direct =
-      content && this.download && isSameDownload(this.download.content, content)
-        ? this.download.progress
-        : undefined;
-    return {
-      downloadingRemote: history !== undefined || direct !== undefined,
-      downloadProgress: history ?? direct ?? null,
-    };
+  private matchesRemote(content: ClipboardContent): boolean {
+    const current = this._state.remoteContent;
+    return !!current && isSameDownload(current, content);
   }
 
   setRemoteContent(content: ClipboardContent | null): void {
-    this.setState({ remoteContent: content, ...this.downloadState(content) });
+    if (content && this.matchesRemote(content)) {
+      this.setState({ remoteContent: content });
+    } else {
+      this.setState({ remoteContent: content, downloadingRemote: false, downloadProgress: null });
+    }
   }
 
   setLoadingRemote(loading: boolean): void {
@@ -86,39 +78,18 @@ class ClipboardSyncStateManager {
     this.setState({ uploadingClipboard: false, uploadProgress: null });
   }
 
-  beginDownload(content: ClipboardContent): void {
-    this.download = { content, progress: null };
-    this.setState(this.downloadState(this._state.remoteContent));
-  }
-
-  setDownloadProgress(content: ClipboardContent, progress: ProgressDetail): void {
-    if (this.download && isSameDownload(this.download.content, content)) {
-      this.download.progress = progress;
-      this.setState(this.downloadState(this._state.remoteContent));
+  setDownloadProgress(content: ClipboardContent, progress: ProgressDetail | null): void {
+    if (this.matchesRemote(content)) {
+      this.setState({ downloadingRemote: true, downloadProgress: progress });
     }
   }
 
-  /** null 表示已排队但没有百分比，undefined 表示任务已结束。 */
-  setHistoryDownloadProgress(profileId: string, progress: ProgressDetail | null | undefined): void {
-    if (progress === undefined) {
-      this.historyDownloads.delete(profileId);
-    } else {
-      this.historyDownloads.set(profileId, progress);
-    }
-    const current = this._state.remoteContent;
-    if (current?.profileHash && getProfileId(current.type, current.profileHash) === profileId) {
-      this.setState(this.downloadState(current));
-    }
-  }
-
+  /** 仅清理当前卡片的下载进度，服务停止时可无条件清理。 */
   clearDownloadState(content?: ClipboardContent): void {
-    if (!content) {
-      this.historyDownloads.clear();
-    } else if (!this.download || !isSameDownload(this.download.content, content)) {
+    if (content && !this.matchesRemote(content)) {
       return;
     }
-    this.download = undefined;
-    this.setState(this.downloadState(this._state.remoteContent));
+    this.setState({ downloadingRemote: false, downloadProgress: null });
   }
 
   /** 在当前 remoteContent 上更新 fileUri；若 remoteContent 为 null 则不操作 */

@@ -43,7 +43,6 @@ jest.mock('../../services/sync/SyncState', () => ({
   clipboardSyncState: {
     getState: jest.fn(() => ({ remoteContent: null })),
     setState: jest.fn(),
-    beginDownload: jest.fn(),
     setDownloadProgress: jest.fn(),
     clearDownloadState: jest.fn(),
     clearSyncError: jest.fn(),

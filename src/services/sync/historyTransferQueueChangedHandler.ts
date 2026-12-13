@@ -1,9 +1,8 @@
-import type { TransferTask } from '../history/HistoryTransferQueue';
+import { type TransferTask } from '../history/HistoryTransferQueue';
 import { clipboardSyncState } from './SyncState';
 import { historyStorage, recordedAttachmentUri } from '@/storage/HistoryStorage';
 import { getProfileId } from '@/utils';
 import { useLocalClipboardStore } from '../../stores/localClipboardStore';
-import { activeClipboardDownloads } from './clipboardTransfer';
 
 export function createTransferQueueChangedHandler(): (task: TransferTask) => Promise<void> {
   return async (task: TransferTask) => {
@@ -40,45 +39,32 @@ async function handleUploadTask(task: TransferTask): Promise<void> {
   }
 }
 
-const cancelledTasks = new WeakSet<TransferTask>();
-
 async function handleDownloadTask(task: TransferTask): Promise<void> {
-  const { profileId, status, externalProgressReporter: report } = task;
-  const shared = report && activeClipboardDownloads.get(report);
-  if (status === 'cancelled') {
-    // 取消后底层仍可能报告进度，不能再次清理同一附件的新下载。
-    if (cancelledTasks.has(task)) {
-      return;
-    }
-    cancelledTasks.add(task);
-    if (report && shared) {
-      activeClipboardDownloads.delete(report);
-      clipboardSyncState.clearDownloadState(shared);
-    }
-  }
-
-  const waitingInHistory = status === 'waitForRetry' && !shared;
-  if (status === 'running' || status === 'pending' || waitingInHistory) {
-    const progress =
-      status === 'running'
-        ? {
-            progress: task.progress < 0 ? -1 : task.progress / 100,
-            bytesTransferred: task.bytesTransferred,
-            totalBytes: task.totalBytes || 0,
-          }
-        : null;
-    clipboardSyncState.setHistoryDownloadProgress(profileId, progress);
-    return;
-  }
-
-  clipboardSyncState.setHistoryDownloadProgress(profileId, undefined);
   const currentRemote = clipboardSyncState.getState().remoteContent;
-  if (
-    !currentRemote?.profileHash ||
-    profileId !== getProfileId(currentRemote.type, currentRemote.profileHash)
-  ) {
+  if (!currentRemote?.profileHash) {
     return;
   }
+
+  const profileId = getProfileId(currentRemote.type, currentRemote.profileHash);
+  if (task.profileId !== profileId) {
+    return;
+  }
+
+  if (task.status === 'running') {
+    clipboardSyncState.setDownloadProgress(currentRemote, {
+      progress: task.progress < 0 ? -1 : task.progress / 100,
+      bytesTransferred: task.bytesTransferred,
+      totalBytes: task.totalBytes || 0,
+    });
+    return;
+  }
+  if (task.status === 'pending' || task.status === 'waitForRetry') {
+    clipboardSyncState.setDownloadProgress(currentRemote, null);
+    return;
+  }
+
+  // 先结束当前任务的进度，避免等待读取历史后清掉新下载的进度。
+  clipboardSyncState.clearDownloadState(currentRemote);
   if (task.status !== 'completed' || !currentRemote.hasData || !currentRemote.fileName) {
     return;
   }

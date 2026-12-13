@@ -8,7 +8,7 @@ import { networkAutoSwitchService } from '../NetworkAutoSwitchService';
 import { configService } from '../ConfigService';
 import { remoteClipboardMonitor } from './RemoteClipboardMonitor';
 import { clipboardSyncState } from './SyncState';
-import { activeClipboardDownloads, isSameContent, isSameDownload } from './clipboardTransfer';
+import { isSameContent, isSameDownload } from './clipboardTransfer';
 import { clipboardMonitor } from '../clipboard/ClipboardMonitor';
 import { localClipboard } from '../clipboard/LocalClipboard';
 import { abortError, SingletonTask, waitAsync } from '@/utils/async';
@@ -193,15 +193,14 @@ async function downloadCurrentContent(
               }
             }
           }
-          clipboardSyncState.beginDownload(actualContent);
+          clipboardSyncState.setDownloadProgress(actualContent, null);
           const reportProgress = (info: ProgressDetail) => {
-            if (token.aborted || !activeClipboardDownloads.has(reportProgress)) {
+            if (token.aborted) {
               return;
             }
             clipboardSyncState.setDownloadProgress(actualContent, info);
             notify(info);
           };
-          activeClipboardDownloads.set(reportProgress, actualContent);
           try {
             await waitAsync(networkAutoSwitchService.ensureCurrentServer(), token);
             if (token.aborted) {
@@ -209,9 +208,7 @@ async function downloadCurrentContent(
             }
             return await getClientService().downloadData(actualContent, reportProgress, token);
           } finally {
-            if (activeClipboardDownloads.delete(reportProgress)) {
-              clipboardSyncState.clearDownloadState(actualContent);
-            }
+            clipboardSyncState.clearDownloadState(actualContent);
           }
         }, shared);
         const displayed = clipboardSyncState.getState().remoteContent;
