@@ -125,17 +125,14 @@ export async function createContentFromMultipleFiles(
   const zipFileName = `File_${timestamp}_${randomPart}.zip`;
   const zipPath = prepareTempFilePath(zipFileName);
 
+  // Group 协议大小是原文件总字节数，ZIP 传输进度由上传、下载端独立上报。
+  const totalSize = groupEntries.reduce((size, entry) => size + entry.length, 0);
   options?.onZipProgress?.({
     progress: 0,
     bytesTransferred: 0,
-    totalBytes: groupEntries.reduce((size, entry) => size + entry.length, 0),
+    totalBytes: totalSize,
   });
   await nativeZipFiles(sourceUris, zipPath, signal, options?.onZipProgress);
-
-  // Step 4: 获取 zip 文件信息并返回
-  const zipFile = new File(zipPath);
-  const zipFileInfo = zipFile.info();
-  const zipSize = zipFileInfo?.size ?? 0;
 
   // text 字段：文件名列表（排序后换行连接，与桌面端一致）
   const text = [...fileNames].sort().join('\n');
@@ -145,7 +142,7 @@ export async function createContentFromMultipleFiles(
     text,
     fileUri: zipPath,
     fileName: zipFileName,
-    fileSize: zipSize,
+    fileSize: totalSize,
     profileHash: groupHash,
     localClipboardHash: groupHash,
     hasData: true,

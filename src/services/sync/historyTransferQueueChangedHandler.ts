@@ -48,9 +48,9 @@ async function handleDownloadTask(task: TransferTask): Promise<void> {
 
   if (task.status === 'running' || task.status === 'pending' || task.status === 'waitForRetry') {
     clipboardSyncState.setDownloadingRemote(true);
-    if (task.status === 'running' && task.progress >= 0) {
+    if (task.status === 'running') {
       clipboardSyncState.setDownloadProgress({
-        progress: task.progress / 100,
+        progress: task.progress < 0 ? -1 : task.progress / 100,
         bytesTransferred: task.bytesTransferred,
         totalBytes: task.totalBytes || 0,
       });
