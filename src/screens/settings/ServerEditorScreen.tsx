@@ -30,6 +30,7 @@ import type { SettingsStackParamList } from '@/navigation/types';
 import { useSettingsStore } from '@/stores';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from 'react-i18next';
+import { hasUnsupportedWebDAVPath } from '@/api/clients/WebDAVClient';
 import { ServerConfig } from '@/types/api';
 import { createClientFromConfig } from '@/services';
 import { configService } from '@/services/ConfigService';
@@ -91,6 +92,9 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
   const [username, setUsername] = useState(initialConfig?.username || '');
   const [password, setPassword] = useState(initialConfig?.password || '');
   const [serverName, setServerName] = useState(initialConfig?.name || '');
+  const [deletePreviousFilesOnPush, setDeletePreviousFilesOnPush] = useState(
+    initialConfig ? initialConfig.deletePreviousFilesOnPush === true : true
+  );
 
   // S3 专有字段
   const [region, setRegion] = useState(initialConfig?.region || 'us-east-1');
@@ -110,6 +114,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
     bucketName,
     objectPrefix,
     forcePathStyle,
+    type === 'webdav' && deletePreviousFilesOnPush,
   ];
   const initialFields = useRef(fields);
   const hasChanges = fields.some((value, index) => value !== initialFields.current[index]);
@@ -171,6 +176,15 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
     }
   }, [covered, focused, navigation]);
 
+  const cleanupEnabled = type === 'webdav' && deletePreviousFilesOnPush;
+  const validateWebDAVPath = () => {
+    if (type === 'webdav' && hasUnsupportedWebDAVPath(url)) {
+      Alert.alert(t('server.errorTitle'), t('server.webdavPathInvalid'));
+      return false;
+    }
+    return true;
+  };
+
   const validateForm = (): boolean => {
     if (type === 's3') {
       // S3：bucketName 必填，url 可选（AWS 原生时留空）
@@ -224,6 +238,9 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
       return;
     }
 
+    if (!validateWebDAVPath()) {
+      return;
+    }
     const connectionFieldsError = validateServerConnectionTestFields({
       type,
       url,
@@ -279,11 +296,31 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
     }
   };
 
-  const handleSave = async () => {
+  const handleSave = async (confirmed = false) => {
     if (saving.current) {
       return;
     }
-    if (!validateForm()) {
+    if (!validateForm() || !validateWebDAVPath()) {
+      return;
+    }
+
+    const alreadyEnabled =
+      initialConfig?.type === 'webdav' &&
+      initialConfig.deletePreviousFilesOnPush === true &&
+      initialConfig.url === url.trim() &&
+      (initialConfig.username ?? '') === username.trim() &&
+      (initialConfig.password ?? '') === password.trim();
+    if (cleanupEnabled && !confirmed && !alreadyEnabled) {
+      const target = new URL(url.trim());
+      const directory = target.origin + target.pathname.replace(/\/+$/, '') + '/file/';
+      Alert.alert(
+        t('server.deletePreviousFilesOnPush'),
+        directory + '\n\n' + t('server.deletePreviousFilesOnPushHint'),
+        [
+          { text: t('common.cancel'), style: 'cancel' },
+          { text: t('common.save'), style: 'destructive', onPress: () => void handleSave(true) },
+        ]
+      );
       return;
     }
 
@@ -293,6 +330,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
       url: url.trim(),
       username: username.trim(),
       password: password.trim(),
+      ...(type === 'webdav' && { deletePreviousFilesOnPush }),
       ...(type === 's3' && {
         region: region.trim() || 'us-east-1',
         bucketName: bucketName.trim(),
@@ -766,6 +804,26 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
                 </View>
               </>
             )}
+            {type === 'webdav' && (
+              <>
+                <View style={styles.switchGroup}>
+                  <Text
+                    style={[styles.inputLabel, styles.switchLabel, { color: theme.colors.text }]}
+                  >
+                    {t('server.deletePreviousFilesOnPush')}
+                  </Text>
+                  <ThemedSwitch
+                    accessibilityLabel={t('server.deletePreviousFilesOnPush')}
+                    disabled={isSaving}
+                    value={deletePreviousFilesOnPush}
+                    onValueChange={setDeletePreviousFilesOnPush}
+                  />
+                </View>
+                <Text style={[styles.hintText, { color: theme.colors.textTertiary }]}>
+                  {t('server.deletePreviousFilesOnPushHint')}
+                </Text>
+              </>
+            )}
           </View>
         </View>
       </ScrollView>
@@ -889,6 +947,10 @@ const styles = StyleSheet.create({
   },
   inputGroup: {
     marginBottom: 16,
+  },
+  switchLabel: {
+    flex: 1,
+    marginRight: 12,
   },
   switchGroup: {
     flexDirection: 'row',

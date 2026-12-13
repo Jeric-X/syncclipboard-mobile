@@ -57,6 +57,9 @@ export interface ServerConfig {
   /** 密码（S3 时为 Secret Access Key） */
   password?: string;
 
+  /** WebDAV 推送前清空专用附件目录。旧账号未配置时保留。 */
+  deletePreviousFilesOnPush?: boolean;
+
   /** S3 区域（仅 S3 类型） */
   region?: string;
 

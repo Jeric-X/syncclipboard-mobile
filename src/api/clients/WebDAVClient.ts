@@ -21,6 +21,19 @@ export interface WebDAVConfig {
   username?: string;
   password?: string;
   timeout?: number;
+  deletePreviousFilesOnPush?: boolean;
+}
+
+/** 部分 WebDAV 服务会把编码后的问号或井号也当作 URL 分隔符。 */
+export function hasUnsupportedWebDAVPath(url: string): boolean {
+  return /[?#]|%3f|%23/i.test(url);
+}
+
+function checkedWebDAVURL(url: string): string {
+  if (hasUnsupportedWebDAVPath(url)) {
+    throw new ValidationError('WebDAV directory URL cannot contain ? or #, even when encoded');
+  }
+  return url;
 }
 
 function davChildren(parent: Element, name: string): Element[] {
@@ -77,6 +90,8 @@ function isDirectoryResponse(xml: string, baseURL: string): boolean {
 export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
   private static readonly PROFILE_FILENAME = 'SyncClipboard.json';
 
+  private deletePreviousFilesOnPush: boolean;
+
   constructor(config: WebDAVConfig) {
     const { baseURL, username, password, timeout } = config;
     const rawUsername = username ?? '';
@@ -86,7 +101,7 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
     authService?.setCredentials(rawUsername, rawPassword);
 
     super({
-      baseURL,
+      baseURL: checkedWebDAVURL(baseURL),
       timeout,
       authService,
       headers: {
@@ -95,6 +110,16 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
         Pragma: 'no-cache',
       },
     });
+    this.deletePreviousFilesOnPush = config.deletePreviousFilesOnPush === true;
+  }
+
+  override setBaseURL(baseURL: string): void {
+    super.setBaseURL(checkedWebDAVURL(baseURL));
+  }
+
+  /** 更新当前账号的清理策略，无需重启监听。 */
+  setDeletePreviousFilesOnPush(enabled: boolean): void {
+    this.deletePreviousFilesOnPush = enabled;
   }
 
   /**
@@ -139,7 +164,7 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
 
       // 附件上传时已创建工作目录。
       if (!profile.hasData) {
-        await this.tryCreateDirectory('/', signal);
+        await this.prepareUpload(false, signal);
       }
 
       // WebDAV PUT 请求上传文件
@@ -175,8 +200,7 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
       throw new ValidationError('Attachment file not found');
     }
 
-    await this.tryCreateDirectory('/', signal);
-    await this.tryCreateDirectory('/file', signal);
+    await this.prepareUpload(true, signal);
 
     const url = `${this.baseURL}/file/${encodeURIComponent(fileName)}`;
 
@@ -253,6 +277,43 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
         serverTime: new Date(),
         online: false,
       };
+    }
+  }
+
+  /** 开关只控制清理。仅上传附件时检查并按需创建 file/。 */
+  private async prepareUpload(hasAttachment: boolean, signal?: AbortSignal): Promise<void> {
+    await this.tryCreateDirectory('/', signal);
+    if (this.deletePreviousFilesOnPush) {
+      await this.tryDeleteFileDirectory(signal);
+    }
+    if (!hasAttachment) {
+      return;
+    }
+
+    const { status } = await this.client.request({
+      method: 'PROPFIND',
+      url: '/file/',
+      headers: { Depth: '1' },
+      signal,
+      validateStatus: (code) => code === 404 || (code >= 200 && code < 300),
+    });
+    if (status === 404) {
+      await this.client.request({ method: 'MKCOL', url: '/file', signal });
+    }
+  }
+
+  private async tryDeleteFileDirectory(signal?: AbortSignal): Promise<void> {
+    // 通用拦截器会忽略认证头生成错误，禁止以匿名身份清理已配置凭据的目录。
+    const headers = this.authService
+      ? { Authorization: this.authService.getAuthHeader() }
+      : undefined;
+    try {
+      await this.client.delete('/file/', { signal, headers });
+    } catch (error) {
+      if (signal?.aborted) {
+        throw error;
+      }
+      // 目录可能不存在或禁止删除，继续推送。
     }
   }
 
