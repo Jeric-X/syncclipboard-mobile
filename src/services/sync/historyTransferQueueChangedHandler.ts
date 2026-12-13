@@ -40,16 +40,23 @@ async function handleUploadTask(task: TransferTask): Promise<void> {
 }
 
 async function handleDownloadTask(task: TransferTask): Promise<void> {
+  const active =
+    task.status === 'running' || task.status === 'pending' || task.status === 'waitForRetry';
+  if (!active) {
+    // 卡片可能已经切换，先按任务归属清理，再核对当前附件。
+    clipboardSyncState.clearDownloadState(task);
+  }
+
   const currentRemote = clipboardSyncState.getState().remoteContent;
   if (!currentRemote?.profileHash) return;
 
   const profileId = getProfileId(currentRemote.type, currentRemote.profileHash);
   if (task.profileId !== profileId) return;
 
-  if (task.status === 'running' || task.status === 'pending' || task.status === 'waitForRetry') {
-    clipboardSyncState.setDownloadingRemote(true);
+  if (active) {
+    clipboardSyncState.beginDownload(task);
     if (task.status === 'running' && task.progress >= 0) {
-      clipboardSyncState.setDownloadProgress({
+      clipboardSyncState.setDownloadProgress(task, {
         progress: task.progress / 100,
         bytesTransferred: task.bytesTransferred,
         totalBytes: task.totalBytes || 0,
@@ -58,8 +65,6 @@ async function handleDownloadTask(task: TransferTask): Promise<void> {
     return;
   }
 
-  // 先结束当前任务的进度，避免等待读取历史后清掉新下载的进度。
-  clipboardSyncState.clearDownloadState();
   if (task.status !== 'completed' || !currentRemote.hasData || !currentRemote.fileName) {
     return;
   }

@@ -43,7 +43,7 @@ jest.mock('../../services/sync/SyncState', () => ({
   clipboardSyncState: {
     getState: jest.fn(() => ({ remoteContent: null })),
     setState: jest.fn(),
-    setDownloadingRemote: jest.fn(),
+    beginDownload: jest.fn(),
     setDownloadProgress: jest.fn(),
     clearDownloadState: jest.fn(),
     clearSyncError: jest.fn(),
@@ -442,7 +442,7 @@ describe('当前剪贴板下载被新内容取代', () => {
     expect(mockDownloadData).toHaveBeenCalledTimes(1);
     expect(quickProgress).toHaveBeenCalledWith(progress);
     expect(manualProgress).toHaveBeenCalledWith(progress);
-    expect(clipboardSyncState.setDownloadProgress).toHaveBeenCalledWith(progress);
+    expect(clipboardSyncState.setDownloadProgress).toHaveBeenCalledWith(notify, progress);
   });
 
   it.each(['快捷下载', '自动同步'] as const)(

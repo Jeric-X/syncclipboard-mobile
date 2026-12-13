@@ -44,7 +44,7 @@ let uploadHasServer = false;
 const _uploadOp = new DedupedOperation<ClipboardContent, boolean, ProgressInfo>(isSameContent);
 const _downloadOp = new DedupedOperation<ClipboardContent, ClipboardContent | null, ProgressDetail>(
   isSameDownload,
-  { onProgress: (info) => clipboardSyncState.setDownloadProgress(info), shareCancellation: true }
+  { shareCancellation: true }
 );
 const downloadTask = new SingletonTask();
 
@@ -214,16 +214,22 @@ async function downloadCurrentContent(
               }
             }
           }
-          clipboardSyncState.setDownloadingRemote(true);
-          clipboardSyncState.setDownloadProgress(null);
+          const reportProgress = (info: ProgressDetail) => {
+            if (token.aborted) {
+              return;
+            }
+            clipboardSyncState.setDownloadProgress(reportProgress, info);
+            notify(info);
+          };
+          clipboardSyncState.beginDownload(reportProgress);
           try {
             await waitAsync(networkAutoSwitchService.ensureCurrentServer(), token);
             if (token.aborted) {
               throw abortError();
             }
-            return await getClientService().downloadData(actualContent, notify, token);
+            return await getClientService().downloadData(actualContent, reportProgress, token);
           } finally {
-            clipboardSyncState.clearDownloadState();
+            clipboardSyncState.clearDownloadState(reportProgress);
           }
         }, shared);
         const displayed = clipboardSyncState.getState().remoteContent;
