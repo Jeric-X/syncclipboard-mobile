@@ -67,6 +67,20 @@ jobs:
         run: |
           awk 'NR==1{next} /^$/{exit} {print}' CHANGES.md > feature.txt
 
+      - name: Download IPA before replacing the previous release
+        uses: actions/download-artifact@v8
+        with:
+          name: ipa
+          path: ipa/
+
+      - name: Check Gitee attachment size limit
+        run: |
+          test -s ipa/SyncClipboard.ipa
+          if (( $(stat -c %s ipa/SyncClipboard.ipa) > 100 * 1024 * 1024 )); then
+            echo "::error::SyncClipboard.ipa exceeds the Gitee attachment limit of 100 MB"
+            exit 1
+          fi
+
       - name: Delete existing releases in same channel
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_ACCESS_TOKEN }}
@@ -128,33 +142,35 @@ jobs:
           echo "release_id=$RELEASE_ID" >> $GITHUB_OUTPUT
 
   publish-gitee-release-upload:
-    name: Upload APK to Gitee Release (${{ matrix.abi }})
+    name: Upload ${{ matrix.artifact }} to Gitee Release
     needs: [publish-gitee-release-create]
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        abi: [arm64-v8a, armeabi-v7a, x86_64, universal]
+        artifact: [apk-arm64-v8a, apk-armeabi-v7a, apk-x86_64, apk-universal, ipa]
 
     steps:
-      - name: Download APK artifact
+      - name: Download release artifact
         uses: actions/download-artifact@v8
         with:
-          name: apk-${{ matrix.abi }}
-          path: apk/
+          name: ${{ matrix.artifact }}
+          path: package/
 
-      - name: Upload APK to Gitee Release
+      - name: Upload file to Gitee Release
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_ACCESS_TOKEN }}
           GITEE_OWNER: JericX
           GITEE_REPO: syncclipboard-mobile
           RELEASE_ID: ${{ needs.publish-gitee-release-create.outputs.release_id }}
         run: |
-          APK=$(ls apk/*.apk | head -1)
-          echo "Uploading $APK..."
-          curl -s -X POST \
+          shopt -s nullglob
+          files=(package/*.apk package/*.ipa)
+          test "${#files[@]}" -eq 1
+          echo "Uploading ${files[0]}..."
+          curl --fail-with-body -sS -X POST \
             "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases/${RELEASE_ID}/attach_files" \
             -F "access_token=${GITEE_TOKEN}" \
-            -F "file=@${APK}"
+            -F "file=@${files[0]}"
           echo ""
 
   publish-gitee-release-finalize:
