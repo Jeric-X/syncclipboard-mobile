@@ -1,6 +1,8 @@
 import type { ClipboardContent } from '@/types/clipboard';
 import type { ProgressInfo } from '@/types/progress';
 import type { ProgressDetail } from '@/types/progress';
+import { getHistoryTransferQueue } from '../history/HistoryTransferQueue';
+import { getProfileId } from '@/utils/clipboard/profileId';
 import { historyService } from '../history/HistoryService';
 import { getClientService } from '../client/ClientService';
 import { subscribeActiveClientChange } from '../ClientFactory';
@@ -41,6 +43,7 @@ export function isSameDownload(a: ClipboardContent, b: ClipboardContent): boolea
 }
 
 let uploadHasServer = false;
+let currentLocalUpload: { content: ClipboardContent } | null = null;
 const _uploadOp = new DedupedOperation<ClipboardContent, boolean, ProgressInfo>(isSameContent);
 const _downloadOp = new DedupedOperation<ClipboardContent, ClipboardContent | null, ProgressDetail>(
   isSameDownload,
@@ -123,6 +126,8 @@ export async function uploadLocalClipboard(content?: ClipboardContent | null): P
   const actualContent = content ?? clipboardMonitor.getLastContent();
   if (!actualContent) return false;
   const controller = new AbortController();
+  const upload = { content: actualContent };
+  currentLocalUpload = upload;
   clipboardSyncState.setUploadingClipboard(true);
   clipboardSyncState.setUploadProgress(null);
   try {
@@ -130,14 +135,30 @@ export async function uploadLocalClipboard(content?: ClipboardContent | null): P
       clipboardSyncState.setUploadProgress(info);
     });
   } finally {
-    clipboardSyncState.setUploadingClipboard(false);
-    clipboardSyncState.setUploadProgress(null);
+    if (currentLocalUpload === upload) {
+      currentLocalUpload = null;
+      clipboardSyncState.setUploadingClipboard(false);
+      clipboardSyncState.setUploadProgress(null);
+    }
   }
 }
 
 /** 取消当前正在进行的本地上传（如有） */
 export function cancelUploadLocalClipboard(): void {
-  _uploadOp.abort();
+  // 卡片可能已经切换到另一个历史上传，优先取消当前显示的附件。
+  const displayed = clipboardMonitor.getLastContent();
+  if (displayed?.profileHash) {
+    const profileId = getProfileId(displayed.type, displayed.profileHash);
+    if (getHistoryTransferQueue().cancelTask(profileId, 'upload')) {
+      _uploadOp.cancelByUser(displayed);
+      return;
+    }
+  }
+  // 仍在选服、保存本地副本或使用非历史后端时，队列中还没有该任务。
+  const content = currentLocalUpload?.content ?? displayed;
+  if (content) {
+    _uploadOp.cancelByUser(content);
+  }
 }
 
 /** 共享下载期间，远端剪贴板已换成其他内容。 */
