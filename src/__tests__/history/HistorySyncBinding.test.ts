@@ -219,6 +219,45 @@ test.each(['webdav', 's3'] as const)(
   }
 );
 
+test.each([
+  { status: 409, localDeleted: false, reply: { isDelete: true }, expected: true },
+  { status: 409, localDeleted: true, reply: { isDelete: false }, expected: false },
+  { status: 200, localDeleted: false, reply: { isDelete: true }, expected: true },
+  { status: 200, localDeleted: true, reply: { isDelete: false }, expected: false },
+  { status: 409, localDeleted: false, reply: { isDeleted: true }, expected: true },
+  { status: 200, localDeleted: true, reply: {}, expected: true },
+])(
+  'PATCH $status 按回执 $reply 更新本地删除状态 $localDeleted',
+  async ({ status, localDeleted, reply, expected }) => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    jest.replaceProperty(axios.defaults, 'adapter', async (config: InternalAxiosRequestConfig) => {
+      const response = {
+        config,
+        status,
+        statusText: status === 409 ? 'Conflict' : 'OK',
+        headers: {},
+        data: { ...reply, version: 12, starred: false },
+      };
+      if (status === 409) {
+        throw new axios.AxiosError('Conflict', 'ERR_BAD_REQUEST', config, undefined, response);
+      }
+      return response;
+    });
+    const client = new SyncClipboardClient({ baseURL: a.url });
+    oldAPI.updateRecord.mockImplementationOnce(client.updateRecord.bind(client));
+    const item = await storage.addItem({ ...pendingItem(), isDeleted: localDeleted });
+
+    await changeCallback()([item], 'update');
+
+    expect(await storage.getItem(item.profileHash)).toMatchObject({
+      isDeleted: expected,
+      version: 12,
+      starred: false,
+      syncStatus: HistorySyncStatus.Synced,
+    });
+  }
+);
+
 test.each(['success', '404', '409'] as const)(
   'late %s leaves a newer edit pending',
   async (result) => {
