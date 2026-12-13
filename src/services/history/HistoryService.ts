@@ -9,8 +9,9 @@ import type { HistoryFilter, HistorySort } from '@/types/storage';
 import type { HistoryChangeCallback } from '@/storage/HistoryStorage';
 import { HistorySyncStatus } from '@/types/clipboard';
 import { clipboardContentToItem } from '@/utils/clipboard/convert';
+import { File } from 'expo-file-system';
 import { prepareHistoryFileUri } from '@/utils/fileStorage';
-import { nativeCopyFile } from 'native-util';
+import { nativeCopyFile, type ProgressInfo } from 'native-util';
 import { historyStorage } from '@/storage';
 import { getProfileId } from '@/utils/clipboard/profileId';
 import { getHistoryTransferQueue } from './HistoryTransferQueue';
@@ -64,13 +65,17 @@ export class HistoryService {
     return historyStorage.addItem(historyItem);
   }
 
-  async addLocalContent(content: ClipboardContent): Promise<HistoryItem> {
+  async addLocalContent(
+    content: ClipboardContent,
+    signal?: AbortSignal,
+    onProgress?: (info: ProgressInfo) => void
+  ): Promise<HistoryItem> {
     const item = clipboardContentToItem(content, {
       fileUri: undefined,
       syncStatus: HistorySyncStatus.LocalOnly,
     });
     if (!content.hasData) {
-      return historyStorage.addItem(item);
+      return historyStorage.addItem(item, signal);
     }
     const { fileName, profileHash } = content;
     if (!fileName || !profileHash) {
@@ -78,18 +83,26 @@ export class HistoryService {
         '[HistoryService] addLocalContent: fileName and profileHash are required when hasData is true'
       );
     }
-    return historyStorage.addItemWithAttachment(item, async () => {
-      if (!content.fileUri) {
-        throw new Error(
-          '[HistoryService] addLocalContent: fileUri is required when hasData is true and file does not exist in history'
-        );
-      }
-      const destUri = await prepareHistoryFileUri(content.type, profileHash, fileName);
-      if (content.fileUri !== destUri) {
-        await nativeCopyFile(content.fileUri, destUri);
-      }
-      return destUri;
-    });
+    return historyStorage.addItemWithAttachment(
+      item,
+      async () => {
+        if (!content.fileUri) {
+          throw new Error(
+            '[HistoryService] addLocalContent: fileUri is required when hasData is true and file does not exist in history'
+          );
+        }
+        const destUri = await prepareHistoryFileUri(content.type, profileHash, fileName);
+        if (content.fileUri !== destUri) {
+          const created = signal && !new File(destUri).exists;
+          await nativeCopyFile(content.fileUri, destUri, signal, onProgress);
+          if (created) {
+            return { createdUri: destUri };
+          }
+        }
+        return destUri;
+      },
+      signal
+    );
   }
 
   addItems(items: HistoryItem[]): Promise<void> {

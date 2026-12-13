@@ -132,7 +132,6 @@ async function render(content: ClipboardContent, replacementSignal?: AbortSignal
         direction={SyncDirection.Download}
         replacementSignal={replacementSignal}
         onLoadingComplete={complete}
-        overlayMode
       />
     );
   });
@@ -188,6 +187,8 @@ it('分享被同内容快捷上传替换，仅中止旧任务，保留新上传�
     );
   });
   await act(async () => finish(true));
+  const backdrop = root.root.findByType('TouchableWithoutFeedback');
+  await act(async () => backdrop.props.onPress());
   const [oldUpload, newUpload] = jest.mocked(setRemoteClipboard).mock.calls;
   expect(oldUpload[1].aborted).toBe(true);
   expect(newUpload[1].aborted).toBe(false);

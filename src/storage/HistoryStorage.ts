@@ -5,6 +5,7 @@
 
 import { nativeSleep } from 'native-timer';
 import { getExistingFile } from '@/utils/fileActions';
+import { withAttachmentWrite } from './historyAttachmentWrite';
 import { abortError, AsyncSemaphore, throwIfAborted } from '../utils/async';
 import { HistoryItem, HistorySyncStatus, isLocalFileReady } from '../types/clipboard';
 import { HistoryFilter, HistorySort } from '../types/storage';
@@ -92,7 +93,6 @@ export class HistoryStorage {
   private static instance: HistoryStorage | null = null;
   private history: HistoryItem[] = [];
   private initialized = false;
-  private readonly attachmentWrites = new Map<string, { lock: AsyncSemaphore; users: number }>();
   private readonly pendingAttachments = new Set<{ directory: string; cachedDirectory?: string }>();
   // 可取消的准备阶段改过内存，提交前退出时需重新加载。
   private hasPendingEdits = false;
@@ -430,32 +430,42 @@ export class HistoryStorage {
   /** 同一目录的保存依次执行，前一次提交后再判断能否复用附件。 */
   public async addItemWithAttachment(
     item: HistoryItem,
-    prepare: () => Promise<string>
+    prepare: () => Promise<string | { createdUri: string }>,
+    signal?: AbortSignal
   ): Promise<HistoryItem> {
     const pending = { ...item };
-    return this.withPendingAttachment(pending, async () => {
-      const directory = getProfileId(pending.type, pending.profileHash).toLowerCase();
-      let writes = this.attachmentWrites.get(directory);
-      if (!writes) {
-        writes = { lock: new AsyncSemaphore(1), users: 0 };
-        this.attachmentWrites.set(directory, writes);
-      }
-
-      // 等待中的调用也持有引用，避免交接时为同一目录创建另一把锁。
-      writes.users++;
-      await writes.lock.acquire();
-      try {
-        const existing = await this.getItem(pending.profileHash);
-        pending.fileUri = recordedAttachmentUri(existing, pending.type) ?? (await prepare());
-        return await this.addItem(pending);
-      } finally {
-        writes.lock.release();
-        writes.users--;
-        if (writes.users === 0) {
-          this.attachmentWrites.delete(directory);
-        }
-      }
-    });
+    const profileId = getProfileId(item.type, item.profileHash);
+    return this.withPendingAttachment(pending, () =>
+      withAttachmentWrite(
+        profileId,
+        async () => {
+          const existing = await this.getItem(pending.profileHash, signal);
+          const attachment = recordedAttachmentUri(existing, pending.type) ?? (await prepare());
+          if (typeof attachment === 'string') {
+            pending.fileUri = attachment;
+            return await this.addItem(pending, signal);
+          }
+          pending.fileUri = attachment.createdUri;
+          try {
+            return await this.addItem(pending, signal);
+          } catch (error) {
+            // 仍持有同一附件的写锁。事务回滚后重新读取，避免删除并发写入已登记的文件。
+            await this.withHistoryLock(() => {
+              const referenced = this.history.some(
+                (entry) => entry.fileUri === attachment.createdUri
+              );
+              if (!referenced) {
+                getExistingFile(attachment.createdUri)?.delete();
+              }
+            }).catch((cleanupError) => {
+              console.warn('[HistoryStorage] Failed to clean up import:', cleanupError);
+            });
+            throw error;
+          }
+        },
+        signal
+      )
+    );
   }
 
   /** 从准备或复用已有附件到提交记录，保护本次操作使用的目录。 */
@@ -556,7 +566,7 @@ export class HistoryStorage {
       }
 
       throwIfAborted(signal);
-      await this.saveHistory();
+      await this.saveHistory(undefined, signal);
       this.notifyRemoved(removed);
       this.notifyChange(resultItem, action);
       await this.deleteHistoryFiles(removed);

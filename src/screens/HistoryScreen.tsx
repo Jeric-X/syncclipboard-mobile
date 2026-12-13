@@ -24,6 +24,7 @@ import {
 import { Check, RefreshCw, List } from 'react-native-feather';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
+  NavigationOverlay,
   NavigationCoveredContext,
   NavigationOverlayActiveContext,
 } from '@/components/NavigationOverlay';
@@ -55,14 +56,18 @@ import { TransferQueueModal } from '@/components/TransferQueueModal';
 import { WordPickerScreen } from '@/screens/WordPickerScreen';
 import { openFile, shareFile, saveToGallery, pickSaveDirectory } from '@/utils/fileActions';
 import { isTextInvalid } from '@/utils/index';
-import { saveContentDataToDirectory } from '@/utils/clipboard/clipboardContentUtils';
+import {
+  contentFromCopiedFile,
+  saveContentDataToDirectory,
+} from '@/utils/clipboard/clipboardContentUtils';
 import { historyItemToContent } from '@/utils/clipboard/convert';
 import { getProfileId } from '@/utils/clipboard/profileId';
 import { useMessageStore } from '@/stores/messageStore';
 import { useErrorStore } from '@/stores/errorStore';
 import type { ProgressInfo } from 'native-util';
 import { calculateTextHash } from '@/utils/hash';
-import { createContentFromFile } from '@/utils/clipboard/clipboardContentUtils';
+import { QuickLoadingPage, type QuickTask } from '@/components/QuickLoadingPage';
+import { throwIfAborted } from '@/utils/async';
 import { isHistorySyncEnabled } from '@/utils/config';
 import { updateScopedSelection } from '@/utils/historySelection';
 import { networkAutoSwitchService } from '@/services/NetworkAutoSwitchService';
@@ -70,6 +75,57 @@ import { historyService } from '@/services/history/HistoryService';
 import { getHistorySyncService } from '@/services/history/HistorySyncService';
 import type { TransferType } from '@/services/history/HistoryTransferQueue';
 import { File } from 'expo-file-system';
+
+interface HistoryImport {
+  uri: string;
+  fileName: string;
+  size?: number;
+  image: boolean;
+  previewImage?: string;
+}
+
+/** 两种选择器都返回本地副本，直接计算摘要，只在写入历史时复制一次。 */
+function HistoryImportCard({ asset, onClose }: { asset: HistoryImport; onClose: () => void }) {
+  const { t } = useTranslation();
+  const { theme } = useTheme();
+  const { showMessage } = useMessageStore();
+  const covered = React.useContext(NavigationCoveredContext);
+  const [saving, setSaving] = useState(false);
+  const [progress, setProgress] = useState<ProgressInfo | null>(null);
+  const { uri, fileName, size, image } = asset;
+  const success = t(image ? 'history.imageAdded' : 'history.fileAdded', { fileName });
+
+  const task: QuickTask = async (signal) => {
+    setSaving(false);
+    setProgress(null);
+    const content = await contentFromCopiedFile(uri, fileName, signal, size, setProgress);
+    throwIfAborted(signal);
+    setSaving(true);
+    setProgress(null);
+    await historyService.addLocalContent(content, signal, setProgress);
+    if (!signal.aborted) {
+      showMessage(success, 'success');
+    }
+  };
+
+  return (
+    <NavigationOverlay onRequestClose={onClose} onDismiss={onClose}>
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: theme.colors.backdrop }]}>
+        <QuickLoadingPage
+          task={task}
+          covered={covered}
+          loadingText={t(saving ? 'quickTile.savingFile' : 'history.hashingFile')}
+          successText={success}
+          failureText={t(image ? 'history.addImageFailed' : 'history.addFileFailed')}
+          onComplete={onClose}
+          progress={progress}
+          previewText={fileName}
+          previewImage={asset.previewImage}
+        />
+      </View>
+    </NavigationOverlay>
+  );
+}
 
 export function HistoryScreen() {
   const navigation = useNavigation();
@@ -148,7 +204,9 @@ export function HistoryScreen() {
     }
   }, [navigation]);
   const [showTransferQueue, setShowTransferQueue] = useState(false);
-  const [importingFile, setImportingFile] = useState(false);
+  const pickingImport = useRef(false);
+  const [pendingImport, setPendingImport] = useState<HistoryImport | null>(null);
+  const closeImport = useCallback(() => setPendingImport(null), []);
   const [isReorganizing, setIsReorganizing] = useState(false);
   const [wordPickerText, setWordPickerText] = useState<string | null>(null);
   // 保持回调稳定，避免上层菜单打开时分词面板重新注册返回监听。
@@ -499,6 +557,10 @@ export function HistoryScreen() {
 
   // 添加文件到历史记录
   const handleImportFile = useCallback(async () => {
+    if (pickingImport.current || pendingImport) {
+      return;
+    }
+    pickingImport.current = true;
     try {
       const result = await DocumentPicker.getDocumentAsync({
         multiple: false,
@@ -514,31 +576,28 @@ export function HistoryScreen() {
         return;
       }
 
-      const fileName = asset.name || 'file';
-
-      setImportingFile(true);
-
-      await new Promise<void>((resolve) => {
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => resolve());
-        });
+      setPendingImport({
+        uri: asset.uri,
+        fileName: asset.name || 'file',
+        size: asset.size,
+        image: false,
+        previewImage: asset.mimeType?.startsWith('image/') ? asset.uri : undefined,
       });
-
-      const content = await createContentFromFile(asset.uri, fileName, asset.mimeType, asset.size);
-      await historyService.addLocalContent(content);
-
-      showMessage(t('history.fileAdded', { fileName }), 'success');
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : t('history.addFileFailed');
       console.error('[HistoryScreen] Failed to import file:', error);
       showMessage(errorMessage, 'error');
     } finally {
-      setImportingFile(false);
+      pickingImport.current = false;
     }
-  }, [showMessage]);
+  }, [pendingImport, showMessage, t]);
 
   // 添加图片到历史记录
   const handleImportImage = useCallback(async () => {
+    if (pickingImport.current || pendingImport) {
+      return;
+    }
+    pickingImport.current = true;
     try {
       const { canceled, asset } = await pickClipboardImage();
       if (canceled) {
@@ -550,33 +609,21 @@ export function HistoryScreen() {
         return;
       }
 
-      const fileName = asset.fileName;
-
-      setImportingFile(true);
-
-      await new Promise<void>((resolve) => {
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => resolve());
-        });
+      setPendingImport({
+        uri: asset.uri,
+        fileName: asset.fileName,
+        size: asset.fileSize,
+        image: true,
+        previewImage: asset.uri,
       });
-
-      const content = await createContentFromFile(
-        asset.uri,
-        fileName,
-        asset.mimeType,
-        asset.fileSize
-      );
-      await historyService.addLocalContent(content);
-
-      showMessage(t('history.imageAdded', { fileName }), 'success');
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : t('history.addImageFailed');
       console.error('[HistoryScreen] Failed to import image:', error);
       showMessage(errorMessage, 'error');
     } finally {
-      setImportingFile(false);
+      pickingImport.current = false;
     }
-  }, [showMessage]);
+  }, [pendingImport, showMessage, t]);
 
   // 重新同步历史记录
   const [manualSyncing, setManualSyncing] = useState(false);
@@ -1124,7 +1171,7 @@ export function HistoryScreen() {
   }, [tabRoutes, tabIndex, filteredItemsByTab]);
 
   // 渲染每个 Tab 的内容
-  const gridVisible = focused && !covered && !gallery && !showTransferQueue;
+  const gridVisible = focused && !covered && !gallery && !showTransferQueue && !pendingImport;
   const renderScene = useCallback(
     ({
       route,
@@ -1357,7 +1404,7 @@ export function HistoryScreen() {
     t,
   ]);
 
-  if (isReorganizing) {
+  if (isReorganizing && !pendingImport) {
     return (
       <View style={[styles.reorganizingContainer, { backgroundColor: theme.colors.background }]}>
         <ActivityIndicator size="large" color={theme.colors.primary} />
@@ -1522,17 +1569,7 @@ export function HistoryScreen() {
         <MessageToast message={message} onMessageShown={clearMessage} />
       )}
 
-      {/* 导入文件遮罩 */}
-      {importingFile && (
-        <View style={[styles.importOverlay, { backgroundColor: theme.colors.backdrop }]}>
-          <View style={[styles.importOverlayCard, { backgroundColor: theme.colors.surface }]}>
-            <ActivityIndicator size="large" color={theme.colors.primary} />
-            <Text style={[styles.importOverlayTitle, { color: theme.colors.text }]}>
-              正在添加文件...
-            </Text>
-          </View>
-        </View>
-      )}
+      {pendingImport && <HistoryImportCard asset={pendingImport} onClose={closeImport} />}
 
       {/* 分词选择页面 */}
       {wordPickerText && (
@@ -1670,21 +1707,5 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     textAlign: 'left',
     paddingLeft: 8,
-  },
-  importOverlay: {
-    ...StyleSheet.absoluteFill,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  importOverlayCard: {
-    borderRadius: 12,
-    padding: 24,
-    alignItems: 'center',
-    minWidth: 160,
-  },
-  importOverlayTitle: {
-    marginTop: 16,
-    fontSize: 16,
-    fontWeight: '500',
   },
 });

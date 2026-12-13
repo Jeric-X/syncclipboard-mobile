@@ -25,14 +25,12 @@ import type { ProgressInfo } from 'native-util';
 interface QuickTileLoadingScreenProps {
   direction: SyncDirection;
   onLoadingComplete: () => void;
-  overlayMode?: boolean;
   replacementSignal?: AbortSignal;
 }
 
 export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
   direction,
   onLoadingComplete,
-  overlayMode,
   replacementSignal,
 }) => {
   const isUpload = direction === SyncDirection.Upload;
@@ -335,7 +333,6 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
       autoCloseDelayMs={fileContent?.type === 'Text' && !textUrl ? 1200 : undefined}
       progress={progress}
       previewText={previewText}
-      overlayMode={overlayMode}
       disableDismiss={isSaving || isCopying}
     />
   );

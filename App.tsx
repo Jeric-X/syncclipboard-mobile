@@ -252,7 +252,6 @@ export default function App() {
                 replacementSignal={card.replacement?.signal}
                 shareData={card.data}
                 onComplete={closeCard}
-                overlayMode
               />
             </View>
           )}
@@ -263,7 +262,6 @@ export default function App() {
                 replacementSignal={card.replacement?.signal}
                 direction={card.direction}
                 onLoadingComplete={closeCard}
-                overlayMode
               />
             </View>
           )}

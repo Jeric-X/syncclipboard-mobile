@@ -112,6 +112,7 @@ const zh = {
     emptyHint: '复制内容后将自动保存到历史记录',
     selectedCount: '已选 {{count}} 项',
     reorganizing: '正在整理历史记录...',
+    hashingFile: '正在计算文件哈希…',
     addingFile: '正在添加文件...',
     addImage: '添加图片',
     addFile: '添加文件',
