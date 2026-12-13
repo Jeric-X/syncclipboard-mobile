@@ -257,10 +257,18 @@ it('保留的历史 A 结束时不会清空当前历史 C 的上传状态', asyn
   await setRemoteClipboard({ ...mockFile, profileHash: 'B' }, new AbortController().signal);
   await home;
   const finishC = holdUpload();
-  mockDisplayed = { ...mockFile, profileHash: 'C' };
-  await getHistorySyncService().enqueueTransfer('upload', mockDisplayed);
+  const other = { ...mockFile, profileHash: 'C' };
+  await getHistorySyncService().enqueueTransfer('upload', other);
   await nextTurn();
-  clipboardSyncState.setUploadingClipboard(true);
+  upload.mock.calls.at(-1)?.[3]({ bytesTransferred: 3, totalBytes: 10, progress: 0.3 });
+  clipboardSyncState.setUploadProgress({ bytesTransferred: 5, totalBytes: 10, progress: 0.5 });
+  mockDisplayed = other;
+  mockChanges.forEach((callback) => callback());
+  expect(clipboardSyncState.getState().uploadProgress).toEqual({
+    bytesTransferred: 3,
+    totalBytes: 10,
+    progress: 0.3,
+  });
   finishA();
   await nextTurn();
   expect(clipboardSyncState.getState().uploadingClipboard).toBe(true);

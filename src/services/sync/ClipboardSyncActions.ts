@@ -160,7 +160,7 @@ export async function uploadLocalClipboard(content?: ClipboardContent | null): P
 /** 剪贴板请求退出后，卡片仍可取消独立运行或等待重试的历史上传。 */
 function releaseUploadCard(): void {
   const queue = getHistoryTransferQueue();
-  const stillUploading = () => {
+  const syncDisplayedUpload = () => {
     const displayed = clipboardMonitor.getLastContent();
     if (!displayed?.profileHash) {
       return false;
@@ -169,7 +169,13 @@ function releaseUploadCard(): void {
     if (!task) {
       return false;
     }
-    if (task.status !== 'running' || task.progress < 0) {
+    if (task.status === 'running' && task.progress >= 0) {
+      clipboardSyncState.setUploadProgress({
+        progress: task.progress / 100,
+        bytesTransferred: task.bytesTransferred,
+        totalBytes: task.totalBytes ?? 0,
+      });
+    } else {
       clipboardSyncState.setUploadProgress(null);
     }
     return true;
@@ -178,12 +184,12 @@ function releaseUploadCard(): void {
     clipboardSyncState.setUploadingClipboard(false);
     clipboardSyncState.setUploadProgress(null);
   };
-  if (!stillUploading()) {
+  if (!syncDisplayedUpload()) {
     clear();
     return;
   }
   const clearIfIdle = () => {
-    if (!currentLocalUpload && stillUploading()) {
+    if (!currentLocalUpload && syncDisplayedUpload()) {
       return;
     }
     queue.offTaskStatusChanged(clearIfIdle);
