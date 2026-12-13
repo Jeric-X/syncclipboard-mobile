@@ -37,6 +37,7 @@ function backgroundTasksEnabled(config: AppConfig): boolean {
 
 export class ClipboardChangedHandler {
   private readonly remoteClipboardProcessingTask = new SingletonTask();
+  private pendingRemote?: { content: ClipboardContent; isStartupBaseline: boolean };
   private lastRemoteProfileHash: string | null = null;
   private lastLocalProfileHash: string | null = null;
   private readonly checkedStartupBaseline = new Set<'local' | 'remote'>();
@@ -65,6 +66,7 @@ export class ClipboardChangedHandler {
   resetLastRemoteProfileHash(): void {
     this.remoteClipboardProcessingTask.cancel();
     this.lastRemoteProfileHash = null;
+    this.pendingRemote = undefined;
   }
 
   resetLastLocalProfileHash(): void {
@@ -88,19 +90,70 @@ export class ClipboardChangedHandler {
     const remoteHashOrText =
       content.type === 'Text' && !content.hasData
         ? content.text
-        : content.profileHash || content.text;
+        : content.profileHash || content.transferDataHash?.toUpperCase() || content.text;
     const displayed = clipboardSyncState.getState().remoteContent;
-    if (
-      this.lastRemoteProfileHash === remoteHashOrText &&
-      (!displayed || isSameDownload(content, displayed))
-    ) {
-      return;
+    const sameHash = this.lastRemoteProfileHash === remoteHashOrText;
+    const pending = sameHash ? this.pendingRemote : undefined;
+    if (sameHash) {
+      const previous = displayed?.fileUri ? displayed : (pending?.content ?? displayed);
+      if (!previous) {
+        return;
+      }
+      // 旧附件下载后本机会补算内容哈希，重新订阅时仍按远端原有信息比较。
+      const previousRemote =
+        !content.profileHash && content.hasData
+          ? {
+              ...previous,
+              profileHash: undefined,
+              text: previous.fileUri && content.transferDataHash ? content.text : previous.text,
+            }
+          : previous;
+      if (isSameDownload(content, previousRemote)) {
+        if (pending) {
+          pending.content = content;
+        }
+        if (previous === displayed && content.text !== displayed.text) {
+          clipboardSyncState.setRemoteContent({ ...displayed, text: content.text });
+        }
+        return;
+      }
+
+      // 重新打包后保留本地文件，更新再次下载所需的信息。在途同步改用新文件。
+      const sameAttachment =
+        content.hasData &&
+        displayed?.hasData &&
+        content.type === displayed.type &&
+        content.profileHash &&
+        content.profileHash === displayed.profileHash;
+      if (sameAttachment && (displayed.fileUri || !pending)) {
+        if (pending) {
+          pending.content = content;
+        }
+        clipboardSyncState.setRemoteContent({
+          ...displayed,
+          text: content.text,
+          fileName: content.fileName,
+          fileSize: content.fileSize,
+          transferDataHash: content.transferDataHash,
+        });
+        return;
+      }
     }
-    const isStartupBaseline = this.shouldUseStartupBaseline(this.lastRemoteProfileHash, 'remote');
+    const isStartupBaseline =
+      pending?.isStartupBaseline ??
+      this.shouldUseStartupBaseline(this.lastRemoteProfileHash, 'remote');
     this.lastRemoteProfileHash = remoteHashOrText;
-    await this.remoteClipboardProcessingTask.run((signal) =>
-      this.handleRemoteContent(content, signal, isStartupBaseline)
-    );
+    const current = { content, isStartupBaseline };
+    this.pendingRemote = current;
+    try {
+      await this.remoteClipboardProcessingTask.run((signal) =>
+        this.handleRemoteContent(current.content, signal, isStartupBaseline)
+      );
+    } finally {
+      if (this.pendingRemote === current) {
+        this.pendingRemote = undefined;
+      }
+    }
   }
 
   private async handleRemoteContent(
@@ -108,6 +161,7 @@ export class ClipboardChangedHandler {
     signal: AbortSignal,
     isStartupBaseline: boolean
   ): Promise<void> {
+    const pending = this.pendingRemote;
     if (!content.hasData && content.type === 'Text' && !content.profileHash && content.text) {
       const profileHash = await calculateTextHash(content.text, signal);
       content = { ...content, profileHash };
@@ -124,10 +178,12 @@ export class ClipboardChangedHandler {
     }
     clearJustUploadedHash();
 
-    // 仅在 hash 变化时更新 state，避免覆盖已下载的 fileUri 等状态
+    // 没有内容哈希的附件即使预览相同，传输文件也可能已更换。
     const stateRemote = clipboardSyncState.getState().remoteContent;
     const stateHash = stateRemote?.profileHash || stateRemote?.text;
-    if (currentHash !== stateHash) {
+    const changedAttachment =
+      content.hasData && stateRemote && !isSameDownload(content, stateRemote);
+    if (currentHash !== stateHash || changedAttachment) {
       clipboardSyncState.setRemoteContent(content);
     }
 
@@ -147,7 +203,17 @@ export class ClipboardChangedHandler {
       if (!downloadedContent) {
         return;
       }
-      content = downloadedContent;
+      // 下载服务已发布文件，返回期间可能又收到了同一附件的新传输信息。
+      const latest = clipboardSyncState.getState().remoteContent;
+      const sameFile =
+        latest?.fileUri &&
+        latest.fileUri === downloadedContent.fileUri &&
+        latest.profileHash === downloadedContent.profileHash;
+      content = sameFile ? latest : downloadedContent;
+    }
+    // 同一传输在等待期间可能更新了预览。
+    if (content.hasData && pending && pending.content.text !== content.text) {
+      content = { ...content, text: pending.content.text };
     }
 
     clipboardSyncState.setRemoteContent(content);

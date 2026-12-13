@@ -13,27 +13,28 @@ import { setTimer, clearTimer } from 'native-timer';
 import { getAPIClient } from '../ClientFactory';
 import { profileDtoToContent } from '../../utils/clipboard/convert';
 import { clipboardSyncState } from './SyncState';
-import { isSameDownload } from './clipboardTransfer';
 import { configService } from '../ConfigService';
 import { abortError, throwIfAborted } from '../../utils/async';
 import { DedupedOperation } from '../../utils/DedupedOperation';
 import { logStartupPoint, measureStartup } from '../StartupTiming';
 
-/** 远程剪贴板变化回调：仅在内容哈希变化时触发 */
+/** 远程剪贴板变化回调：内容或传输哈希变化时触发 */
 export type RemoteClipboardChangedCallback = (content: ClipboardContent) => void;
 
 class RemoteClipboardMonitor {
   private static _instance: RemoteClipboardMonitor | null = null;
 
-  private callbacks = new Set<RemoteClipboardChangedCallback>();
+  // 每个订阅者独立去重，恢复订阅后的首次刷新也能收到当前附件。
+  private readonly callbacks = new Map<
+    RemoteClipboardChangedCallback,
+    { hash: string | null; transferDataHash?: string }
+  >();
   private pollingTag: string | null = null;
   private _signalRConnected = false;
   private connectionVersion = 0;
   private connecting: Promise<void> | null = null;
   private signalRClient: SyncClipboardClient | null = null;
   private unsubscribeSignalR: (() => void) | null = null;
-  /** 上次触发回调时的内容哈希，用于过滤重复通知 */
-  private _lastContentHash: string | null = null;
   private pushVersion = 0;
   /** 对 fetchLatest 进行去重：并发调用共享同一次请求；配置变更时通过 abort() 取消 */
   private _fetchOp = new DedupedOperation<true, ClipboardContent>(() => true);
@@ -51,7 +52,9 @@ class RemoteClipboardMonitor {
   }
 
   addCallback(callback: RemoteClipboardChangedCallback): void {
-    this.callbacks.add(callback);
+    if (!this.callbacks.has(callback)) {
+      this.callbacks.set(callback, { hash: null });
+    }
   }
 
   removeCallback(callback: RemoteClipboardChangedCallback): void {
@@ -91,34 +94,25 @@ class RemoteClipboardMonitor {
     }
   }
 
-  /**
-   * 同步上次已知的内容哈希。
-   * Service 在主动拉取（fetchRemoteClipboard）后调用，使监听器跳过重复通知。
-   */
-  setLastContentHash(hash: string | null): void {
-    this._lastContentHash = hash;
+  /** 同步上次通知的内容和传输哈希，避免重复发布。 */
+  setLastContentHash(hash: string | null, transferDataHash?: string): void {
+    this.callbacks.forEach((last) => {
+      last.hash = hash;
+      last.transferDataHash = transferDataHash?.toUpperCase();
+    });
   }
 
   private handleRemoteContent(content: ClipboardContent): void {
     const hash = content.profileHash || content.text;
-    if (hash !== this._lastContentHash) {
-      this._lastContentHash = hash;
-      this.callbacks.forEach((cb) => cb(content));
-      return;
-    }
-
-    // 仅凭预览文本不能确认是同一附件。
-    if (!content.hasData || !content.profileHash) {
-      return;
-    }
-    const displayed = clipboardSyncState.getState().remoteContent;
-    if (!displayed?.hasData || displayed.fileUri || displayed.type !== content.type) {
-      return;
-    }
-    // 同一文件组重新打包时只更新待下载卡片，不重复自动下载或复制。
-    if (displayed.profileHash === content.profileHash && !isSameDownload(displayed, content)) {
-      clipboardSyncState.setRemoteContent(content);
-    }
+    const transferDataHash = content.transferDataHash?.toUpperCase();
+    this.callbacks.forEach((last, callback) => {
+      if (hash === last.hash && transferDataHash === last.transferDataHash) {
+        return;
+      }
+      last.hash = hash;
+      last.transferDataHash = transferDataHash;
+      callback(content);
+    });
   }
 
   /**
@@ -190,7 +184,7 @@ class RemoteClipboardMonitor {
     this.connecting = null;
     this._fetchOp.abort();
     this._fetchOp = new DedupedOperation<true, ClipboardContent>(() => true);
-    this._lastContentHash = null;
+    this.setLastContentHash(null);
     this._stopPolling();
     this._signalRConnected = false;
     this.signalRClient = null;
@@ -298,7 +292,7 @@ class RemoteClipboardMonitor {
 
   /**
    * 主动拉取最新远程剪贴板内容并返回。
-   * 仅在内容哈希变化时触发回调（与 refresh 行为一致），但无论是否变化都返回内容。
+   * 内容或传输哈希变化时触发回调（与 refresh 行为一致），但无论是否变化都返回内容。
    * @param signal 可选的取消信号
    * @returns 最新的远程剪贴板内容
    * @throws 无服务器连接或拉取失败时抛出异常
