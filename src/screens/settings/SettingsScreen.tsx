@@ -28,10 +28,7 @@ import { StorageSettings } from './StorageSettings';
 import { SyncAndHistorySettings } from './SyncAndHistorySettings';
 
 function hasPermissionSettings(): boolean {
-  if (Platform.OS === 'ios') {
-    return Number.parseFloat(Platform.Version) >= 16.1;
-  }
-  return Platform.OS === 'android';
+  return Platform.OS === 'ios' || Platform.OS === 'android';
 }
 
 const detailSections: { section: SettingsDetailSection; isVisible?: () => boolean }[] = [

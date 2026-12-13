@@ -78,7 +78,17 @@ interface ClipboardImageFile {
   fileExtension?: string;
 }
 
+export type WifiLocationState =
+  | 'undetermined'
+  | 'granted'
+  | 'limited'
+  | 'restricted'
+  | 'blocked'
+  | 'disabled'
+  | 'unavailable';
+
 export interface NativeUtilModuleType {
+  wifiLocationPermission(request: boolean): Promise<WifiLocationState>;
   presentFilePreview(fileUri: string): Promise<boolean>;
   setNativeLogLevel(severity: number): void;
   flushNativeLogs(): void;
@@ -197,6 +207,14 @@ export function addNetworkChangeListener(
 ): EventSubscription | null {
   if (!NativeUtilModule?.getCurrentNetworkInfo) return null;
   return NativeUtilModule.addListener('onNetworkChanged', listener);
+}
+
+/** 仅在用户明确请求时触发 iOS 使用期间定位授权。 */
+export async function wifiLocationPermission(request: boolean): Promise<WifiLocationState> {
+  if (Platform.OS !== 'ios') {
+    return 'unavailable';
+  }
+  return getNativeUtilModule().wifiLocationPermission(request);
 }
 
 export function isLocationServicesEnabled(): boolean {

@@ -4,7 +4,11 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { Linking, Platform } from 'react-native';
 import { PermissionsSettings } from '@/screens/settings/PermissionsSettings.ios';
 
+jest.mock('@/services/CurrentNetworkService', () => ({
+  currentNetworkService: { getWifiPermissionState: async () => 'undetermined' },
+}));
 jest.mock('@/components/settings', () => ({
+  SettingSwitch: 'SettingSwitch',
   SettingAction: 'SettingAction',
 }));
 jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } }) }));

@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  AppState,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -22,6 +24,7 @@ import type {
 import { currentNetworkService, type WifiPermissionState } from '@/services/CurrentNetworkService';
 import { IpRuleError, normalizeIpRuleLine, normalizeIpRuleLines } from '@/utils/networkAutoSwitch';
 import { ServerSelect } from '@/components';
+import { needsWifiAppSettings, wifiPermissionHint } from './wifiPermission';
 import { ThemedSwitch } from '@/components/settings';
 
 type Props = StackScreenProps<SettingsStackParamList, 'NetworkRuleEditor'>;
@@ -101,7 +104,7 @@ export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
   const [ipEnabled, setIpEnabled] = useState(initialRule.ipRanges.length > 0);
   const [matchMode, setMatchMode] = useState<NetworkRuleMatchMode>(initialRule.matchMode);
   const [errors, setErrors] = useState<FormErrors>({});
-  const [permissionMessage, setPermissionMessage] = useState<string | null>(null);
+  const [wifiIssue, setWifiIssue] = useState<WifiPermissionState | null>(null);
   const [informationWarning, setInformationWarning] = useState(false);
   const [saving, setSaving] = useState(false);
   const allowExit = useRef(false);
@@ -219,7 +222,35 @@ export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
   const previewServer =
     selectedServer?.name || selectedServer?.url || t('networkAutoSwitch.selectServerPlaceholder');
 
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || !wifiIssue || wifiIssue === 'unavailable') {
+      return;
+    }
+    let disposed = false;
+    const subscription = AppState.addEventListener('change', async (state) => {
+      if (state !== 'active') {
+        return;
+      }
+      try {
+        const permission = await currentNetworkService.getWifiPermissionState();
+        if (!disposed) {
+          const cleared = permission === 'granted' || permission === 'undetermined';
+          setWifiIssue(cleared ? null : permission);
+        }
+      } catch (error) {
+        console.warn('[NetworkRuleEditor] Wi-Fi permission check failed:', error);
+      }
+    });
+    return () => {
+      disposed = true;
+      subscription.remove();
+    };
+  }, [wifiIssue]);
+
   const requestWifiPermission = async (): Promise<WifiPermissionState> => {
+    if (Platform.OS === 'ios') {
+      return currentNetworkService.requestWifiPermission();
+    }
     const current = await currentNetworkService.getWifiPermissionState();
     if (current === 'granted') return current;
     return new Promise((resolve) => {
@@ -238,24 +269,27 @@ export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
   };
 
   const useCurrentWifi = async () => {
-    const permission = await requestWifiPermission();
-    if (permission !== 'granted') {
-      setPermissionMessage(
-        permission === 'blocked'
-          ? t('networkAutoSwitch.wifiPermissionBlocked')
-          : t('networkAutoSwitch.wifiPermissionDenied')
-      );
-      return;
+    try {
+      const permission = await requestWifiPermission();
+      if (permission !== 'granted') {
+        setWifiIssue(permission);
+        return;
+      }
+      const { ssid } = await currentNetworkService.getSnapshot(true);
+      if (!ssid) {
+        setWifiIssue('unavailable');
+        return;
+      }
+      setSsidsText((text) => {
+        const existing = splitLines(text);
+        return existing.includes(ssid) ? text : [...existing, ssid].join('\n');
+      });
+      setErrors((current) => ({ ...current, ssids: undefined }));
+      setWifiIssue(null);
+    } catch (error) {
+      console.warn('[NetworkRuleEditor] Wi-Fi read failed:', error);
+      setWifiIssue('unavailable');
     }
-    const snapshot = await currentNetworkService.getSnapshot();
-    if (!snapshot.ssid) {
-      setPermissionMessage(t('networkAutoSwitch.ssidUnavailable'));
-      return;
-    }
-    const existing = splitLines(ssidsText);
-    if (!existing.includes(snapshot.ssid)) setSsidsText([...existing, snapshot.ssid].join('\n'));
-    setErrors((current) => ({ ...current, ssids: undefined }));
-    setPermissionMessage(null);
   };
 
   const useCurrentIp = async () => {
@@ -584,6 +618,7 @@ export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
               />
               <TouchableOpacity
                 style={[styles.secondaryButton, { borderColor: theme.colors.primary }]}
+                testID="network-rule-use-current-wifi"
                 onPress={useCurrentWifi}
               >
                 <Text style={[styles.secondaryButtonText, { color: theme.colors.primary }]}>
@@ -593,12 +628,12 @@ export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
               {errors.ssids && (
                 <Text style={[styles.error, { color: theme.colors.error }]}>{errors.ssids}</Text>
               )}
-              {permissionMessage && (
+              {wifiIssue && (
                 <Text style={[styles.error, { color: theme.colors.warning }]}>
-                  {permissionMessage}
+                  {t(wifiPermissionHint(wifiIssue) ?? 'networkAutoSwitch.wifiPermissionDenied')}
                 </Text>
               )}
-              {permissionMessage === t('networkAutoSwitch.wifiPermissionBlocked') && (
+              {needsWifiAppSettings(wifiIssue) && (
                 <TouchableOpacity onPress={currentNetworkService.openSystemSettings}>
                   <Text style={[styles.link, { color: theme.colors.primary }]}>
                     {t('networkAutoSwitch.openSettings')}

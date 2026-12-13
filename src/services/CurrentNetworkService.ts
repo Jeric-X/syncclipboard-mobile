@@ -11,6 +11,8 @@ import {
   getCurrentNetworkInfo,
   isLocationServicesEnabled,
   openLocationSettings,
+  wifiLocationPermission,
+  type WifiLocationState,
 } from 'native-util';
 import type { MobileNetworkSnapshot } from '@/types/networkAutoSwitch';
 import {
@@ -19,7 +21,12 @@ import {
   parseIpAddress,
 } from '@/utils/networkAutoSwitch';
 
-export type WifiPermissionState = 'granted' | 'denied' | 'blocked' | 'unavailable';
+export type WifiPermissionState = WifiLocationState | 'denied';
+
+// configure 会清空已有订阅，只在加载服务时配置一次。系统授权由用户主动触发。
+if (Platform.OS === 'ios') {
+  // NetInfo.configure({ shouldFetchWiFiSSID: true });
+}
 
 function mapNetworkType(type: NetInfoStateType | string): MobileNetworkSnapshot['type'] {
   switch (type) {
@@ -149,6 +156,9 @@ export class CurrentNetworkService {
   }
 
   async getWifiPermissionState(): Promise<WifiPermissionState> {
+    if (Platform.OS === 'ios') {
+      return wifiLocationPermission(false);
+    }
     if (Platform.OS !== 'android') return 'unavailable';
     const permissions = requiredWifiPermissions();
     const granted = await Promise.all(
@@ -158,6 +168,9 @@ export class CurrentNetworkService {
   }
 
   async requestWifiPermission(): Promise<WifiPermissionState> {
+    if (Platform.OS === 'ios') {
+      return wifiLocationPermission(true);
+    }
     if (Platform.OS !== 'android') return 'unavailable';
     const result = await PermissionsAndroid.requestMultiple(requiredWifiPermissions());
     const statuses = Object.values(result) as PermissionStatus[];

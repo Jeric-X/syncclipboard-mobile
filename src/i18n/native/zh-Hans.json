@@ -2,6 +2,7 @@
   "ios": {
     "Upload": "快捷上传",
     "Download": "快捷下载",
+    "NSLocationWhenInUseUsageDescription": "SyncClipboard 需要精确位置权限来读取当前 Wi-Fi 名称，以便在本机选择同步服务器。不会收集你的位置坐标。",
     "NSLocalNetworkUsageDescription": "SyncClipboard需要使用网络以连接到同步服务器。"
   }
 }

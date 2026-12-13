@@ -1,3 +1,4 @@
+import CoreLocation
 import Darwin
 import ExpoModulesCore
 import Foundation
@@ -7,6 +8,62 @@ import Photos
 import QuickLook
 import UIKit
 import UniformTypeIdentifiers
+
+/// 仅检查和申请使用期间的精确位置权限，不启动定位或读取坐标。
+private final class WifiLocationPermission: NSObject, CLLocationManagerDelegate {
+  private lazy var manager = CLLocationManager()
+  private var pending: [(String) -> Void] = []
+
+  // CLLocationManager 和代理均在主队列上使用。
+  func check(request: Bool, completion: @escaping (String) -> Void) {
+    guard request, manager.authorizationStatus == .notDetermined else {
+      resolve(completion)
+      return
+    }
+    guard UIApplication.shared.applicationState == .active else {
+      completion("undetermined")
+      return
+    }
+    pending.append(completion)
+    if pending.count == 1 {
+      manager.delegate = self
+      manager.requestWhenInUseAuthorization()
+    }
+  }
+
+  func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+    if manager.authorizationStatus != .notDetermined {
+      finishPending()
+    }
+  }
+
+  // 退后台可能打断系统弹窗，此时以当前状态结束等待，允许用户返回后重试。
+  func finishPending() {
+    guard !pending.isEmpty else { return }
+    let callbacks = pending
+    pending.removeAll()
+    resolve { state in callbacks.forEach { $0(state) } }
+  }
+
+  private func resolve(_ completion: @escaping (String) -> Void) {
+    switch manager.authorizationStatus {
+    case .notDetermined:
+      completion("undetermined")
+    case .authorizedAlways, .authorizedWhenInUse:
+      completion(manager.accuracyAuthorization == .fullAccuracy ? "granted" : "limited")
+    case .restricted:
+      completion("restricted")
+    case .denied:
+      // 系统定位总开关关闭也会返回 denied。避免在主线程同步查询系统服务。
+      DispatchQueue.global(qos: .userInitiated).async {
+        let enabled = CLLocationManager.locationServicesEnabled()
+        DispatchQueue.main.async { completion(enabled ? "blocked" : "disabled") }
+      }
+    @unknown default:
+      completion("unavailable")
+    }
+  }
+}
 
 private final class FilePreviewSource: NSObject, QLPreviewControllerDataSource {
   let file: NSURL
@@ -33,6 +90,7 @@ public final class NativeUtilModule: Module {
   private let jobQueue = DispatchQueue(label: "syncclipboard.native-jobs")
   private var jobs: [String: Job] = [:]
   private let previewSession = ModalPresentation.Session()
+  private let wifiPermission = WifiLocationPermission()
   let hashProgress = HashProgressObserver()
 
   // 每次启动都标记父目录，覆盖升级前的文件和日后重建的数据库、附件及日志。
@@ -150,6 +208,10 @@ public final class NativeUtilModule: Module {
     Function("setNativeLogLevel") { (severity: Int) in NativeLogger.setLogLevel(severity) }
     // 用户导出或清除日志时，先等待已经排队的写入。
     Function("flushNativeLogs") { NativeLogger.queue.sync {} }
+    OnAppEntersBackground { self.wifiPermission.finishPending() }
+    AsyncFunction("wifiLocationPermission") { (request: Bool, promise: Promise) in
+      self.wifiPermission.check(request: request) { promise.resolve($0) }
+    }.runOnQueue(.main)
     AsyncFunction("shareLogArchive") { (file: URL, promise: Promise) in
       guard file.isFileURL, FileManager.default.isReadableFile(atPath: file.path) else {
         NativeLogger.log(.error, tag: "ShareLogs", message: "Archive is unreadable")
