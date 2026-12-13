@@ -162,3 +162,33 @@ it('切换标签页取消连接测试，忽略迟到的结果', async () => {
   expect(signal.aborted).toBe(true);
   expect(Alert.alert).not.toHaveBeenCalled();
 });
+
+it('新建 S3 默认使用桌面前缀，允许清空', async () => {
+  await mountEditor(false);
+  const buttons = root.root.findAllByType(TouchableOpacity);
+  await act(async () => buttons[2].props.onPress());
+  const prefix = () => root.root.findAllByType(TextInput).at(-1);
+  expect(prefix().props.value).toBe('syncclipboard');
+  await act(async () => prefix().props.onChangeText(''));
+  expect(prefix().props.value).toBe('');
+});
+
+it.each([
+  ['s3', undefined],
+  ['s3', ''],
+  ['s3', 'custom'],
+  ['webdav', ''],
+  ['webdav', 'custom'],
+] as const)('编辑 %s 并选择 S3 时保留原前缀 %s', async (type, objectPrefix) => {
+  const original = mockStore.config.servers;
+  const server = { ...original[0], type, objectPrefix };
+  mockStore.config.servers = [server];
+  try {
+    await mountEditor(true);
+    const buttons = root.root.findAllByType(TouchableOpacity);
+    await act(async () => buttons[2].props.onPress());
+    expect(root.root.findAllByType(TextInput).at(-1).props.value).toBe(objectPrefix ?? '');
+  } finally {
+    mockStore.config.servers = original;
+  }
+});

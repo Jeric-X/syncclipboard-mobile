@@ -95,7 +95,9 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
   // S3 专有字段
   const [region, setRegion] = useState(initialConfig?.region || 'us-east-1');
   const [bucketName, setBucketName] = useState(initialConfig?.bucketName || '');
-  const [objectPrefix, setObjectPrefix] = useState(initialConfig?.objectPrefix || '');
+  const [objectPrefix, setObjectPrefix] = useState(
+    initialConfig?.objectPrefix ?? (initialConfig?.type === 's3' ? '' : 'syncclipboard')
+  );
   const [forcePathStyle, setForcePathStyle] = useState(initialConfig?.forcePathStyle ?? false);
 
   const fields = [
@@ -656,8 +658,6 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
                         borderColor: theme.colors.divider,
                       },
                     ]}
-                    placeholder="syncclipboard"
-                    placeholderTextColor={theme.colors.textTertiary}
                     value={objectPrefix}
                     onChangeText={setObjectPrefix}
                     autoCapitalize="none"
