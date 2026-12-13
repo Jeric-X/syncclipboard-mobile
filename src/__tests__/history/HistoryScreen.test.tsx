@@ -58,6 +58,7 @@ const mockConvert = jest.fn();
 
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => mockNavigation,
+  useIsFocused: () => mockFocused,
   useFocusEffect: (callback: () => void) => mockFocusEffect(callback),
 }));
 let mockFocused = true;
@@ -622,6 +623,45 @@ it('新增记录由列表保持浏览位置，只有再次点击历史标签才�
     mockHistory.lastAddedTimestamp = 0;
     jest.useRealTimers();
     env.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+it('仅当前历史图片分类播放动图，离开页面、被遮挡或打开预览时暂停，返回后恢复', async () => {
+  const image = { type: 'Image', profileHash: 'animated' };
+  mockHistory.items = [image];
+  mockSettings.config.needsHistoryReorganize = false;
+  const page = (covered = false) => (
+    <NavigationCoveredContext.Provider value={covered}>
+      <HistoryScreen />
+    </NavigationCoveredContext.Provider>
+  );
+  let screen: ReturnType<typeof TestRenderer.create>;
+  const grid = (active = true) => {
+    const pager = screen.root.findByType('CategoryPager').props;
+    return pager.renderScene({ route: { key: 'Image' }, active }).props.children.props;
+  };
+  try {
+    await act(async () => {
+      screen = TestRenderer.create(page());
+    });
+    expect(grid(false).playAnimations).toBe(false);
+    expect(grid().playAnimations).toBe(true);
+    mockFocused = false;
+    await act(async () => screen.update(page()));
+    expect(grid().playAnimations).toBe(false);
+    mockFocused = true;
+    await act(async () => screen.update(page(true)));
+    expect(grid().playAnimations).toBe(false);
+    await act(async () => screen.update(page()));
+    expect(grid().playAnimations).toBe(true);
+    await act(async () => grid().onPressItem(image, false));
+    expect(grid().playAnimations).toBe(false);
+    await act(async () => screen.root.findByType('ImagePreview').props.onClose());
+    expect(grid().playAnimations).toBe(true);
+  } finally {
+    await act(async () => screen?.unmount());
+    mockFocused = true;
+    mockHistory.items = [];
   }
 });
 

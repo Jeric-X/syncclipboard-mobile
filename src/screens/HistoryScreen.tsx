@@ -29,7 +29,7 @@ import {
 } from '@/components/NavigationOverlay';
 import { HistoryRecordList } from '@/components/HistoryRecordList';
 import type { BottomTabNavigationOptions } from '@react-navigation/bottom-tabs';
-import { useNavigation, useFocusEffect } from '@react-navigation/native';
+import { useNavigation, useFocusEffect, useIsFocused } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
 import { pickClipboardImage } from '@/screens/pickClipboardImage';
 import { type Route } from 'react-native-tab-view';
@@ -171,6 +171,7 @@ export function HistoryScreen() {
   const historySyncEnabled = useMemo(() => isHistorySyncEnabled(config), [config]);
 
   const covered = React.useContext(NavigationCoveredContext);
+  const focused = useIsFocused();
   const enableHistorySync = config?.enableHistorySync;
   const historyServer = historySyncEnabled ? config?.servers[config.activeServerIndex] : undefined;
 
@@ -1123,6 +1124,7 @@ export function HistoryScreen() {
   }, [tabRoutes, tabIndex, filteredItemsByTab]);
 
   // 渲染每个 Tab 的内容
+  const gridVisible = focused && !covered && !gallery && !showTransferQueue;
   const renderScene = useCallback(
     ({
       route,
@@ -1151,6 +1153,7 @@ export function HistoryScreen() {
         >
           {route.key === 'Image' ? (
             <HistoryImageGrid
+              playAnimations={active && gridVisible}
               onPressItem={isMultiSelectMode ? handleMultiSelectPress : openGallery}
               onLongPressItem={handleItemLongPress}
               initialColumns={imageGridColumns}
@@ -1176,6 +1179,7 @@ export function HistoryScreen() {
       );
     },
     [
+      gridVisible,
       isMultiSelectMode,
       handleMultiSelectPress,
       openGallery,
