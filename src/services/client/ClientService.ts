@@ -71,8 +71,19 @@ export class ClientService {
     if (apiClient instanceof SyncClipboardClient) {
       const { enableHistorySync } = await configService.getModule('history');
       if (enableHistorySync) {
-        await uploadForSyncClipboard(content, apiClient, progress, signal);
-        return this.publishProfile(apiClient, content, signal);
+        const uploaded = await uploadForSyncClipboard(content, apiClient, progress, signal);
+        // 队列可能复用已有附件（例如同一文件组之前的 ZIP），摘要应来自该副本。
+        const source = uploaded?.fileUri ? uploaded : content;
+        return this.publishProfile(
+          apiClient,
+          {
+            ...content,
+            fileUri: source.fileUri,
+            transferDataHash: source.transferDataHash,
+            localClipboardHash: source.localClipboardHash,
+          },
+          signal
+        );
       }
     }
 

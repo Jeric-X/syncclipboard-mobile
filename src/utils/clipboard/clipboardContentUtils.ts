@@ -60,6 +60,7 @@ export async function contentFromCopiedFile(
     fileName,
     fileSize: resolvedSize,
     profileHash,
+    transferDataHash: fileHash,
     localClipboardHash: classifyFileName(fileName) === 'ImageFile' ? fileHash : profileHash,
     hasData: true,
     timestamp: Date.now(),

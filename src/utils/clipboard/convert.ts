@@ -7,7 +7,8 @@ import { HistoryRecordDto } from '@/types/history';
 import { HistoryItem, HistorySyncStatus, createHistoryItem } from '@/types/clipboard';
 import { ClipboardContentType, ProfileDto } from '@/types/api';
 import { ClipboardContent } from '@/types';
-import { calculateContentHash } from '@/utils/hash';
+import { throwIfAborted } from '@/utils/async';
+import { calculateContentHash, calculateFileHash, calculateFileHashes } from '@/utils/hash';
 
 // ─── ProfileDto ↔ ClipboardContent ────────────────────────────────────────────
 
@@ -22,53 +23,55 @@ export async function contentToProfileDto(
   content: ClipboardContent,
   options?: ContentToProfileDtoOptions
 ): Promise<ProfileDto> {
-  let { type, text = '', profileHash, fileName, fileSize, fileUri } = content;
+  const { type, text = '', fileName, fileSize, fileUri } = content;
+  const signal = options?.signal;
+  const singleFileUri = type === 'Image' || type === 'File' ? fileUri : undefined;
+  let { profileHash } = content;
+  let transferDataHash: string | undefined;
 
-  if (!profileHash) {
-    profileHash = await calculateContentHash(content, options?.signal);
+  if (singleFileUri && !profileHash) {
+    ({ profileHash, fileHash: transferDataHash } = await calculateFileHashes(
+      singleFileUri,
+      fileName,
+      signal
+    ));
+  } else {
+    profileHash ||= await calculateContentHash(content, signal);
+    if (singleFileUri) {
+      transferDataHash = content.transferDataHash;
+      if (type === 'Image') {
+        transferDataHash ??= content.localClipboardHash;
+      }
+    }
   }
 
+  const inlineText = type === 'Text' && !(fileUri && fileName);
+  if (inlineText) {
+    return { type, text, hash: profileHash, hasData: false };
+  }
+
+  // 同一文件组重新打包后的 ZIP 字节可能不同，长文本的 text 也可能只有预览。
+  if (fileUri && !transferDataHash) {
+    transferDataHash = await calculateFileHash(fileUri, signal);
+    throwIfAborted(signal);
+  }
+
+  const attachment = {
+    hash: profileHash,
+    transferDataHash,
+    hasData: true,
+    dataName: fileName,
+    size: fileSize,
+  };
   switch (type) {
-    case 'Text': {
-      if (fileUri && fileName) {
-        return {
-          type: 'Text',
-          text,
-          hash: profileHash,
-          hasData: true,
-          dataName: fileName,
-          size: fileSize,
-        };
-      }
-      return { type: 'Text', text, hash: profileHash, hasData: false };
-    }
+    case 'Text':
+      return { type, text, ...attachment };
     case 'Image':
-      return {
-        type: 'Image',
-        text: text || '[图片]',
-        hash: profileHash,
-        hasData: true,
-        dataName: fileName,
-        size: fileSize,
-      };
+      return { type, text: text || '[图片]', ...attachment };
     case 'File':
-      return {
-        type: 'File',
-        text: text || fileName || '[文件]',
-        hash: profileHash,
-        hasData: true,
-        dataName: fileName,
-        size: fileSize,
-      };
+      return { type, text: text || fileName || '[文件]', ...attachment };
     case 'Group':
-      return {
-        type: 'Group',
-        text: text || '[文件组]',
-        hash: profileHash,
-        hasData: true,
-        dataName: fileName,
-        size: fileSize,
-      };
+      return { type, text: text || '[文件组]', ...attachment };
     default:
       throw new Error(`Unsupported clipboard type: ${type}`);
   }

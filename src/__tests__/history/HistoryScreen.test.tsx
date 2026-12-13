@@ -1,8 +1,8 @@
 import React, { useEffect } from 'react';
 // @ts-expect-error React Native 提供了 renderer，但未提供类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
-import { Alert, AppState, Text, TextInput } from 'react-native';
-import { NavigationCoveredContext } from '@/components/NavigationOverlay';
+import { Alert, AppState, BackHandler, Platform, Text, TextInput } from 'react-native';
+import { NavigationOverlay, NavigationOverlayHost } from '@/components/NavigationOverlay';
 import { HistoryScreen } from '@/screens/HistoryScreen';
 import { historyService } from '@/services/history/HistoryService';
 import { pickSaveDirectory } from '@/utils/fileActions';
@@ -21,6 +21,12 @@ const mockSubscribeQueue = () => () => {};
 const mockHistory = {
   items: [] as { type: string; profileHash: string }[],
   selectedIds: new Set<string>(),
+  clearSelection: () => mockHistory.selectedIds.clear(),
+  toggleSelection: (id: string) => {
+    if (!mockHistory.selectedIds.delete(id)) {
+      mockHistory.selectedIds.add(id);
+    }
+  },
   lastAddedTimestamp: 0,
   handleStorageChange: jest.fn(),
   refresh: jest.fn(),
@@ -52,6 +58,7 @@ const mockConvert = jest.fn();
 
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => mockNavigation,
+  useIsFocused: () => mockFocused,
   useFocusEffect: (callback: () => void) => mockFocusEffect(callback),
 }));
 let mockFocused = true;
@@ -128,7 +135,7 @@ jest.mock('@/components/HistoryImageGrid', () => ({}));
 jest.mock('@/components/HistoryListItem', () => ({ HistoryListItem: 'HistoryRow' }));
 jest.mock('@/components/TransferQueueModal', () => ({ TransferQueueModal: () => null }));
 jest.mock('@/components/MessageToast', () => ({ MessageToast: () => null }));
-jest.mock('@/screens/WordPickerScreen', () => ({}));
+jest.mock('@/screens/WordPickerScreen', () => ({ WordPickerScreen: 'WordPicker' }));
 
 beforeEach(() => {
   AppState.currentState = 'active';
@@ -137,6 +144,103 @@ beforeEach(() => {
   mockConvert.mockReset();
   jest.mocked(AppState.addEventListener).mockReturnValue({ remove: jest.fn() });
 });
+
+function page(covered = false, closeOverlay?: () => void) {
+  return (
+    <NavigationOverlayHost covered={covered}>
+      <HistoryScreen />
+      {closeOverlay && (
+        <NavigationOverlay onRequestClose={closeOverlay}>
+          <Text>传输队列</Text>
+        </NavigationOverlay>
+      )}
+    </NavigationOverlayHost>
+  );
+}
+
+it.each([
+  { scenario: '切到其他页面', focused: false, covered: false, overlay: null },
+  { scenario: '被快捷卡片覆盖', focused: true, covered: true, overlay: null },
+  { scenario: '传输队列被快捷卡片覆盖', focused: true, covered: true, overlay: 'queue' },
+  { scenario: '打开分词后切页', focused: false, covered: false, overlay: 'picker' },
+])(
+  'Android 历史多选在$scenario时让出返回键，恢复后按返回退出多选',
+  async ({ focused, covered, overlay }) => {
+    const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const previous = env.IS_REACT_ACT_ENVIRONMENT;
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+    const platform = jest.replaceProperty(Platform, 'OS', 'android');
+    const handlers = new Set<Parameters<typeof BackHandler.addEventListener>[1]>();
+    const back = jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_, handler) => {
+      handlers.add(handler);
+      return { remove: () => handlers.delete(handler) };
+    });
+    const item = { type: 'Text', profileHash: 'A' };
+    mockHistory.items = [item];
+    mockSettings.config.needsHistoryReorganize = false;
+    let screen: ReturnType<typeof TestRenderer.create>;
+    function row() {
+      const tab = screen.root.findByType('CategoryPager');
+      const route = tab.props.navigationState.routes[0];
+      const scene = tab.props.renderScene({ route, active: true });
+      return scene.props.children.props.renderItem({ item }).props;
+    }
+    try {
+      await act(async () => {
+        screen = TestRenderer.create(page());
+      });
+      expect(handlers.size).toBe(0);
+      await act(async () => row().onLongPress(item));
+      expect(handlers.size).toBe(1);
+
+      if (overlay === 'picker') {
+        await act(async () => row().onWordPick('分词'));
+      }
+      const closeOverlay = overlay === 'queue' ? jest.fn() : undefined;
+      if (closeOverlay) {
+        await act(async () => screen.update(page(false, closeOverlay)));
+      }
+      mockFocused = focused;
+      await act(async () => screen.update(page(covered, closeOverlay)));
+      expect(handlers.size).toBe(0);
+
+      mockFocused = true;
+      await act(async () => screen.update(page(false, closeOverlay)));
+      if (overlay === 'picker') {
+        expect(handlers.size).toBe(0);
+        // 分词面板按 onComplete 的变化重新注册返回监听，不能抢在新浮层前面。
+        const closePicker = screen.root.findByType('WordPicker').props.onComplete;
+        await act(async () => screen.update(page(false, jest.fn())));
+        expect(screen.root.findByType('WordPicker').props.onComplete).toBe(closePicker);
+        await act(async () => screen.update(page()));
+        await act(async () => closePicker());
+      }
+      if (closeOverlay) {
+        await act(async () => {
+          [...handlers].reverse().some((handler) => handler());
+        });
+        expect(closeOverlay).toHaveBeenCalledTimes(1);
+        await act(async () => screen.update(page()));
+      }
+      expect(row()).toMatchObject({ isMultiSelectMode: true, isSelected: true });
+      expect(handlers.size).toBe(1);
+      const [pressBack] = handlers;
+      await act(async () => {
+        expect(pressBack()).toBe(true);
+      });
+      expect(row()).toMatchObject({ isMultiSelectMode: false, isSelected: false });
+      expect(handlers.size).toBe(0);
+    } finally {
+      await act(async () => screen?.unmount());
+      mockFocused = true;
+      mockHistory.items = [];
+      mockHistory.clearSelection();
+      back.mockRestore();
+      platform.restore();
+      env.IS_REACT_ACT_ENVIRONMENT = previous;
+    }
+  }
+);
 
 it('历史页打开时切服会请求新服务器，离开后切服只在返回时请求', async () => {
   const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
@@ -155,11 +259,6 @@ it('历史页打开时切服会请求新服务器，离开后切服只在返回�
       new Promise<void>((resolve) => {
         finish = resolve;
       })
-  );
-  const page = (covered = false) => (
-    <NavigationCoveredContext.Provider value={covered}>
-      <HistoryScreen />
-    </NavigationCoveredContext.Provider>
   );
   let screen: ReturnType<typeof TestRenderer.create>;
   try {
@@ -524,6 +623,40 @@ it('新增记录由列表保持浏览位置，只有再次点击历史标签才�
     mockHistory.lastAddedTimestamp = 0;
     jest.useRealTimers();
     env.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+it('仅当前历史图片分类播放动图，离开页面、被遮挡或打开预览时暂停，返回后恢复', async () => {
+  const image = { type: 'Image', profileHash: 'animated' };
+  mockHistory.items = [image];
+  mockSettings.config.needsHistoryReorganize = false;
+  let screen: ReturnType<typeof TestRenderer.create>;
+  const grid = (active = true) => {
+    const pager = screen.root.findByType('CategoryPager').props;
+    return pager.renderScene({ route: { key: 'Image' }, active }).props.children.props;
+  };
+  try {
+    await act(async () => {
+      screen = TestRenderer.create(page());
+    });
+    expect(grid(false).playAnimations).toBe(false);
+    expect(grid().playAnimations).toBe(true);
+    mockFocused = false;
+    await act(async () => screen.update(page()));
+    expect(grid().playAnimations).toBe(false);
+    mockFocused = true;
+    await act(async () => screen.update(page(true)));
+    expect(grid().playAnimations).toBe(false);
+    await act(async () => screen.update(page()));
+    expect(grid().playAnimations).toBe(true);
+    await act(async () => grid().onPressItem(image, false));
+    expect(grid().playAnimations).toBe(false);
+    await act(async () => screen.root.findByType('ImagePreview').props.onClose());
+    expect(grid().playAnimations).toBe(true);
+  } finally {
+    await act(async () => screen?.unmount());
+    mockFocused = true;
+    mockHistory.items = [];
   }
 });
 

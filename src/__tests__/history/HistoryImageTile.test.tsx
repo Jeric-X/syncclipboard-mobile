@@ -1,7 +1,15 @@
 import React from 'react';
 // @ts-expect-error react-test-renderer 未提供类型声明
 import TestRenderer, { act } from 'react-test-renderer';
-import { ScrollView, Image, Platform, RefreshControl, StyleSheet, View } from 'react-native';
+import {
+  AppState,
+  ScrollView,
+  Image,
+  Platform,
+  RefreshControl,
+  StyleSheet,
+  View,
+} from 'react-native';
 import { State, type GestureTouchEvent } from 'react-native-gesture-handler';
 import {
   scrollTo,
@@ -21,7 +29,7 @@ import {
   useGridCrossfade,
 } from '@/components/HistoryGridLayer';
 import { anchoredOffset, gridGeometry } from '@/components/historyGridMotion';
-import { HistoryImage, HistoryThumbnailFrame } from '@/components/HistoryImageTile';
+import { GridThumbnailDisplay, HistoryImage } from '@/components/HistoryImageTile';
 import { HistoryImageGrid } from '@/components/HistoryImageGrid';
 import { HistoryCategoryPager, useCategorySwipe } from '@/components/HistoryCategoryPager';
 import { gridTouchSample, useHistoryGridTouch } from '@/components/useHistoryGridTouch';
@@ -95,20 +103,19 @@ test.each(['motion.GIF', 'image.png', undefined])(
   '缩略图 %s 在网格中使用稳定的绘制区域，预览仍使用原图',
   (dataName) => {
     const record = { ...item, dataName };
-    const renderFrame = jest.fn((children: React.ReactNode) => <>{children}</>);
+    const display = { report: jest.fn(), layerFade: false, play: true };
     let view: ReturnType<typeof TestRenderer.create>;
     act(() => {
       view = TestRenderer.create(
-        <HistoryThumbnailFrame.Provider value={renderFrame}>
+        <GridThumbnailDisplay.Provider value={display}>
           <HistoryImage item={record} />
-        </HistoryThumbnailFrame.Provider>
+        </GridThumbnailDisplay.Provider>
       );
     });
-    expect(renderFrame).toHaveBeenCalled();
     const thumbnail = view.root.findByType(ExpoImage);
     expect(thumbnail.props).toMatchObject({
       source: { uri: item.fileUri },
-      autoplay: true,
+      autoplay: false,
       cachePolicy: 'memory',
       transition: 300,
       enforceEarlyResizing: true,
@@ -121,6 +128,307 @@ test.each(['motion.GIF', 'image.png', undefined])(
     act(() => view.unmount());
   }
 );
+
+function mockAnimation() {
+  return {
+    startAnimating: jest.fn().mockResolvedValue(undefined),
+    stopAnimating: jest.fn().mockResolvedValue(undefined),
+  };
+}
+
+test('更换附件时停止旧动图，旧回调不能使新附件提前就绪或播放', () => {
+  const display = { report: jest.fn(), layerFade: true, play: true };
+  const thumbnail = (fileUri: string) => (
+    <GridThumbnailDisplay.Provider value={display}>
+      <HistoryImage item={{ ...item, fileUri }} />
+    </GridThumbnailDisplay.Provider>
+  );
+  const oldImage = mockAnimation();
+  const newImage = mockAnimation();
+  const gif = { source: { isAnimated: true } };
+  let view: ReturnType<typeof TestRenderer.create>;
+  act(() => {
+    view = TestRenderer.create(thumbnail('file:///old'), {
+      createNodeMock: ({ props }: React.ReactElement<{ source: { uri: string } }>) =>
+        props.source.uri === 'file:///old' ? oldImage : newImage,
+    });
+  });
+  try {
+    const previous = view.root.findByType(ExpoImage).props;
+    act(() => {
+      previous.onLoad(gif);
+      previous.onDisplay();
+    });
+    act(() => view.update(thumbnail('file:///new')));
+    expect(oldImage.stopAnimating).toHaveBeenCalledTimes(1);
+    display.report.mockClear();
+    act(() => previous.onDisplay());
+    expect(display.report).not.toHaveBeenCalled();
+    expect(oldImage.startAnimating).toHaveBeenCalledTimes(1);
+    const current = view.root.findByType(ExpoImage).props;
+    act(() => current.onDisplay());
+    expect(display.report).toHaveBeenCalledWith(item.profileHash, 'file:///new', true);
+    expect(newImage.startAnimating).not.toHaveBeenCalled();
+    act(() => current.onLoad(gif));
+    expect(newImage.startAnimating).toHaveBeenCalledTimes(1);
+  } finally {
+    act(() => view.unmount());
+  }
+  expect(newImage.stopAnimating).toHaveBeenCalledTimes(1);
+});
+
+test('屏外预载不播放，按可见行暂停和恢复，迟到的加载和显示事件使用最新位置', () => {
+  const data = Array.from({ length: 4 }, (_, i) => ({
+    ...item,
+    profileHash: String(i),
+    fileUri: 'file:///' + i,
+    dataName: undefined,
+  }));
+  const animations = data.map(mockAnimation);
+  const viewWindow = { value: { offset: 0, height: 100, lead: 0, correction: 0 } };
+  const props = {
+    columns: 2,
+    preloadEnabled: true,
+    playAnimations: true,
+    composition: { value: gridBlendAt({ columns: [2], from: [1], to: [1] }, 1) },
+    data,
+    renderItem: ({ item: entry }: { item: HistoryItem }) => <HistoryImage item={entry} />,
+    viewport: {
+      value: {
+        offset: 0,
+        width: 200,
+        size: 100,
+        pivot: 0,
+        pivotY: 0,
+        corrections: [],
+        remaining: 0,
+      },
+    },
+    viewWindow,
+    width: 200,
+  } as unknown as React.ComponentProps<typeof HistoryGridLayer>;
+  let view: ReturnType<typeof TestRenderer.create>;
+  act(() => {
+    view = TestRenderer.create(<HistoryGridLayer {...props} />, {
+      createNodeMock: ({ props: image }: React.ReactElement<{ source?: { uri: string } }>) =>
+        animations[data.findIndex((entry) => entry.fileUri === image.source?.uri)],
+    });
+  });
+  const [read, apply] = jest.mocked(useAnimatedReaction).mock.lastCall!;
+  const scroll = (offset: number) => {
+    const previous = read();
+    viewWindow.value.offset = offset;
+    act(() => apply(read(), previous));
+  };
+  const images = view.root.findAllByType(ExpoImage);
+  const gif = { source: { isAnimated: true } };
+  const lateDisplay = images[1].props.onDisplay;
+  const lateLoad = images[2].props.onLoad;
+  try {
+    expect(images[2].props.autoplay).toBe(false);
+    act(() => {
+      images[0].props.onLoad(gif);
+      images[0].props.onDisplay();
+      images[1].props.onLoad(gif);
+      images[2].props.onDisplay();
+      images[3].props.onLoad({ source: { isAnimated: false } });
+      images[3].props.onDisplay();
+    });
+    expect(animations[0].startAnimating).toHaveBeenCalledTimes(1);
+    expect(animations[1].startAnimating).not.toHaveBeenCalled();
+    expect(animations[2].startAnimating).not.toHaveBeenCalled();
+    scroll(100);
+    expect(animations[0].stopAnimating).toHaveBeenCalledTimes(1);
+    act(() => {
+      lateDisplay();
+      lateLoad(gif);
+    });
+    expect(animations[1].startAnimating).not.toHaveBeenCalled();
+    expect(animations[2].startAnimating).toHaveBeenCalledTimes(1);
+    scroll(50);
+    expect(animations[0].startAnimating).toHaveBeenCalledTimes(2);
+    expect(animations[1].startAnimating).toHaveBeenCalledTimes(1);
+    expect(animations[2].startAnimating).toHaveBeenCalledTimes(1);
+    scroll(0);
+    expect(animations[2].stopAnimating).toHaveBeenCalledTimes(1);
+    const previous = read();
+    const viewport = props.viewport.value;
+    viewport.size = 200;
+    act(() => apply(read(), previous));
+    expect(animations[1].stopAnimating).toHaveBeenCalledTimes(1);
+    expect(animations[0].stopAnimating).toHaveBeenCalledTimes(1);
+    expect(animations[3].startAnimating).not.toHaveBeenCalled();
+    expect(animations[3].stopAnimating).not.toHaveBeenCalled();
+    expect(view.root.findAllByType(ExpoImage)[0]).toBe(images[0]);
+  } finally {
+    act(() => view.unmount());
+  }
+});
+
+test('实际列宽连续变化时新旧动图使用独立视图，加载后不改变单图过渡', () => {
+  const controls = [mockAnimation(), mockAnimation(), mockAnimation()];
+  let next = 0;
+  const layer = (width: number) => {
+    const props = {
+      columns: 2,
+      playAnimations: true,
+      composition: { value: gridBlendAt({ columns: [2], from: [1], to: [1] }, 1) },
+      data: [item],
+      renderItem: () => <HistoryImage item={item} />,
+      viewport: {
+        value: {
+          offset: 0,
+          width,
+          size: width / 2,
+          pivot: 0,
+          pivotY: 0,
+          corrections: [],
+          remaining: 0,
+        },
+      },
+      viewWindow: { value: { offset: 0, height: 100, lead: 0, correction: 0 } },
+      width,
+    } as unknown as React.ComponentProps<typeof HistoryGridLayer>;
+    return <HistoryGridLayer {...props} />;
+  };
+  let view: ReturnType<typeof TestRenderer.create>;
+  act(() => {
+    view = TestRenderer.create(layer(300), {
+      createNodeMock: ({ type }: React.ReactElement) =>
+        type === ExpoImage ? controls[next++] : null,
+    });
+  });
+  try {
+    for (const [index, width] of [300, 400, 300].entries()) {
+      act(() => view.update(layer(width)));
+      const image = view.root.findByType(ExpoImage);
+      expect(image.props.transition).toBe(300);
+      act(() => image.props.onLoad({ source: { isAnimated: true } }));
+      act(() => image.props.onDisplay());
+      expect(image.props.transition).toBe(300);
+      expect(controls[index].startAnimating).toHaveBeenCalledTimes(1);
+    }
+    expect(controls[0].stopAnimating).toHaveBeenCalledTimes(1);
+    expect(controls[1].stopAnimating).toHaveBeenCalledTimes(1);
+    expect(controls[2].stopAnimating).not.toHaveBeenCalled();
+  } finally {
+    act(() => view.unmount());
+  }
+});
+
+test('换列等待就绪和交叉淡化时只有主图层播放，隐藏网格后全部暂停', () => {
+  AppState.currentState = 'active';
+  const controls = [mockAnimation(), mockAnimation()];
+  let next = 0;
+  const grid = (playAnimations: boolean) => (
+    <HistoryImageGrid
+      data={[item]}
+      initialColumns={3}
+      playAnimations={playAnimations}
+      refreshing={false}
+      renderItem={({ transitionOnly }) => transitionOnly && <HistoryImage item={item} />}
+      ListEmptyComponent={() => null}
+      onColumnsChange={jest.fn()}
+      onPressItem={jest.fn()}
+      onLongPressItem={jest.fn()}
+    />
+  );
+  jest.mocked(useAnimatedReaction).mockClear();
+  let view: ReturnType<typeof TestRenderer.create>;
+  act(() => {
+    view = TestRenderer.create(grid(true), {
+      createNodeMock: ({ type }: React.ReactElement) =>
+        type === ExpoImage ? controls[next++] : null,
+    });
+  });
+  const reactions = jest.mocked(useAnimatedReaction).mock.calls.slice();
+  const display = (index: number) => {
+    const image = view.root.findAllByType(ExpoImage)[index];
+    act(() => {
+      image.props.onLoad({ source: { isAnimated: true } });
+      image.props.onDisplay();
+    });
+  };
+  try {
+    display(0);
+    const changeColumns = reactions.find(([read]) => read() === 3)![1];
+    act(() => changeColumns(2, 3));
+    expect(view.root.findAllByType(ExpoImage)).toHaveLength(2);
+    display(1);
+    expect(controls[0].startAnimating).toHaveBeenCalledTimes(1);
+    expect(controls[0].stopAnimating).not.toHaveBeenCalled();
+    expect(controls[1].startAnimating).not.toHaveBeenCalled();
+    const [request, fade] = reactions.find(([read]) =>
+      Object.hasOwn(read() as object, 'revision')
+    )!;
+    act(() => fade(request(), null));
+    const [range, update] = reactions.find(([read]) =>
+      Object.hasOwn(read() as object, 'hitStart')
+    )!;
+    act(() => update(range(), null));
+    expect(controls[0].stopAnimating).toHaveBeenCalledTimes(1);
+    expect(controls[1].startAnimating).toHaveBeenCalledTimes(1);
+    act(() => view.update(grid(false)));
+    expect(controls[1].stopAnimating).toHaveBeenCalledTimes(1);
+    act(() => view.update(grid(true)));
+    expect(controls[0].startAnimating).toHaveBeenCalledTimes(1);
+    expect(controls[1].startAnimating).toHaveBeenCalledTimes(2);
+  } finally {
+    act(() => view.unmount());
+  }
+});
+
+test('图片分类保持焦点时退后台暂停，后台加载完成的动图只在回到前台后启动', () => {
+  AppState.currentState = 'active';
+  const controls = [mockAnimation(), mockAnimation()];
+  const listener = jest.mocked(AppState.addEventListener);
+  listener.mockClear();
+  let next = 0;
+  let view: ReturnType<typeof TestRenderer.create>;
+  act(() => {
+    view = TestRenderer.create(
+      <HistoryImageGrid
+        data={[item, { ...item, profileHash: 'second' }]}
+        initialColumns={3}
+        playAnimations
+        refreshing={false}
+        renderItem={({ transitionOnly }) => transitionOnly && <HistoryImage item={item} />}
+        ListEmptyComponent={() => null}
+        onColumnsChange={jest.fn()}
+        onPressItem={jest.fn()}
+        onLongPressItem={jest.fn()}
+      />,
+      {
+        createNodeMock: ({ type }: React.ReactElement) =>
+          type === ExpoImage ? controls[next++] : null,
+      }
+    );
+  });
+  const change = (state: 'active' | 'background') => {
+    AppState.currentState = state;
+    act(() => listener.mock.calls.find(([event]) => event === 'change')?.[1](state));
+  };
+  const display = (index: number) => {
+    const image = view.root.findAllByType(ExpoImage)[index];
+    act(() => {
+      image.props.onLoad({ source: { isAnimated: true } });
+      image.props.onDisplay();
+    });
+  };
+  try {
+    display(0);
+    change('background');
+    expect(controls[0].stopAnimating).toHaveBeenCalledTimes(1);
+    display(1);
+    expect(controls[1].startAnimating).not.toHaveBeenCalled();
+    change('active');
+    expect(controls[0].startAnimating).toHaveBeenCalledTimes(2);
+    expect(controls[1].startAnimating).toHaveBeenCalledTimes(1);
+  } finally {
+    AppState.currentState = 'active';
+    act(() => view.unmount());
+  }
+});
 
 test('滚动窗口移动时只渲染新进入窗口的图片', () => {
   const records = ['first', 'second', 'third'].map((profileHash) => ({ ...item, profileHash }));
@@ -254,6 +562,7 @@ test('视觉图层与点击区域同属原生滚动内容', () => {
       <HistoryImageGrid
         data={[item]}
         initialColumns={3}
+        playAnimations
         refreshing={false}
         renderItem={({ transitionOnly }) => (
           <View testID={transitionOnly ? 'thumbnail' : 'hit-target'} />
@@ -280,6 +589,7 @@ test('Android 启用下拉刷新时，位置更新直接绑定到内层滚动容
         <HistoryImageGrid
           data={[item]}
           initialColumns={3}
+          playAnimations
           refreshing={false}
           renderItem={() => null}
           ListEmptyComponent={() => null}
@@ -356,6 +666,7 @@ test('双指移动和吸附期间不驱动原生滚动，吸附结束只对齐�
       <HistoryImageGrid
         data={records}
         initialColumns={3}
+        playAnimations
         refreshing={false}
         renderItem={() => null}
         ListEmptyComponent={() => null}
@@ -412,6 +723,7 @@ test.each([
       <HistoryImageGrid
         data={[item]}
         initialColumns={3}
+        playAnimations
         refreshing={false}
         renderItem={() => null}
         ListEmptyComponent={() => null}

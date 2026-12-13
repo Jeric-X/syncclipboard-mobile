@@ -1,10 +1,13 @@
 import axios, { type InternalAxiosRequestConfig } from 'axios';
 import { File } from 'expo-file-system';
-import { nativeUploadFile } from 'native-util';
+import { nativeCalculateFileHash, nativeUploadFile } from 'native-util';
 import { WebDAVClient } from '@/api/clients/WebDAVClient';
 import type { ClipboardContent } from '@/types/clipboard';
 
-jest.mock('native-util', () => ({ nativeUploadFile: jest.fn() }));
+jest.mock('native-util', () => ({
+  nativeCalculateFileHash: jest.fn().mockResolvedValue('A'.repeat(64)),
+  nativeUploadFile: jest.fn(),
+}));
 
 const baseURL = 'https://dav.example.com/team/clip/';
 const attachment: ClipboardContent = {
@@ -146,11 +149,51 @@ describe('WebDAV 上传', () => {
       expect(requests).toHaveLength(4);
       expect(axios.getUri(requests[3])).toBe(baseURL + 'SyncClipboard.json');
       expect(JSON.parse(requests[3].data)).toMatchObject({
+        hash: attachment.profileHash,
+        transferDataHash: 'A'.repeat(64),
         dataName: attachment.fileName,
         hasData: true,
       });
     }
   );
+
+  it('文件组按上传的 ZIP 计算摘要，保留文件组身份和原始大小', async () => {
+    const { client, requests } = setup(201);
+    const { signal } = new AbortController();
+    const group = {
+      ...attachment,
+      type: 'Group' as const,
+      fileName: 'group.zip',
+      fileUri: 'file:///cache/group.zip',
+      fileSize: 123,
+      localClipboardHash: attachment.profileHash,
+      transferDataHash: 'B'.repeat(64),
+    };
+    await client.putContent(group, { signal });
+    expect(nativeCalculateFileHash).toHaveBeenCalledWith(group.fileUri, signal, undefined);
+    expect(jest.mocked(nativeUploadFile).mock.calls[0][2]).toBe(group.fileUri);
+    expect(JSON.parse(requests.at(-1)!.data)).toMatchObject({
+      hash: group.profileHash,
+      size: group.fileSize,
+      transferDataHash: 'A'.repeat(64),
+    });
+  });
+
+  it('计算附件摘要期间取消时不上传文件或发布记录', async () => {
+    const { client, requests } = setup(201);
+    const controller = new AbortController();
+    jest.mocked(nativeCalculateFileHash).mockImplementationOnce(async () => {
+      controller.abort();
+      return 'A'.repeat(64);
+    });
+    await expect(
+      client.putContent(attachment, { signal: controller.signal })
+    ).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(nativeUploadFile).not.toHaveBeenCalled();
+    expect(requests).toHaveLength(0);
+  });
 
   it('短文本只创建工作目录', async () => {
     const { client, requests } = setup(201);

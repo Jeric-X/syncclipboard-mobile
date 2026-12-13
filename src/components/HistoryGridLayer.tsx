@@ -18,7 +18,7 @@ import {
   type GridHitLayout,
 } from './historyGridMotion';
 import { useTheme } from '@/hooks/useTheme';
-import { GridThumbnailDisplay, HistoryThumbnailFrame } from './HistoryImageTile';
+import { GridThumbnailDisplay } from './HistoryImageTile';
 
 export type GridRenderer = (info: {
   item: HistoryItem;
@@ -238,13 +238,12 @@ export function useGridCrossfade(initial: number) {
   return { ...layers, composition, selectLayer, markReady };
 }
 
-const renderInCell = (image: React.ReactNode) => image;
-
 /** 每种列数只保留一个视觉图层。淡入层到达终点后继续显示同一批原生图片。 */
 export function HistoryGridLayer({
   columns,
   composition,
   preloadEnabled,
+  playAnimations,
   revision,
   markReady,
   data,
@@ -256,6 +255,7 @@ export function HistoryGridLayer({
   columns: number;
   composition: DerivedValue<ReturnType<typeof gridBlendAt>>;
   preloadEnabled: boolean;
+  playAnimations: boolean;
   revision?: number;
   markReady: (revision: number) => void;
   data: readonly HistoryItem[];
@@ -285,6 +285,7 @@ export function HistoryGridLayer({
       end,
       visibleStart: Math.max(0, Math.min(count, Math.floor(top / size) * columns)),
       visibleEnd: Math.max(0, Math.min(count, Math.ceil((top + height) / size) * columns)),
+      visibleColumns: Math.min(columns, Math.ceil(width / size)),
       preload: { start: Math.min(start, preload.start), end: Math.max(end, preload.end) },
     };
   });
@@ -296,6 +297,7 @@ export function HistoryGridLayer({
       if (
         next.visibleStart !== previous?.visibleStart ||
         next.visibleEnd !== previous?.visibleEnd ||
+        next.visibleColumns !== previous?.visibleColumns ||
         next.start !== previous?.start ||
         next.end !== previous?.end ||
         next.preload.start !== previous?.preload.start ||
@@ -362,7 +364,9 @@ export function HistoryGridLayer({
     checkReady.current?.(hash);
   }, []);
   const layerFade = revision !== undefined;
-  const display = useMemo(() => ({ report, layerFade }), [report, layerFade]);
+  // 只让跨过可见边界的缩略图收到新值，屏外视图仍参与预载和就绪上报。
+  const paused = useMemo(() => ({ report, layerFade, play: false }), [report, layerFade]);
+  const playing = useMemo(() => ({ ...paused, play: true }), [paused]);
   // 先挂载可见图片，按帧补齐屏外缓冲。来回缩放仍在缓冲内的图片保留原生视图。
   const start = Math.max(requested.preload.start, Math.min(requested.start, prepared.start));
   const end = Math.min(requested.preload.end, Math.max(requested.end, prepared.end));
@@ -407,20 +411,25 @@ export function HistoryGridLayer({
       <Animated.View
         style={[styles.imagePlane, { height: Math.ceil(count / columns) * cellSize }, transform]}
       >
-        <GridThumbnailDisplay.Provider value={display}>
-          <HistoryThumbnailFrame.Provider value={renderInCell}>
-            {data.slice(start, end).map((item, i) => (
+        {data.slice(start, end).map((item, i) => {
+          const index = start + i;
+          const visibleRow = index >= requested.visibleStart && index < requested.visibleEnd;
+          const play = playAnimations && visibleRow && index % columns < requested.visibleColumns;
+          // 窗口宽度变化时隔离新旧解码尺寸，避免原生淡出期间播放命令命中旧图。
+          // 捏合只改变整层变换，不改变 cellSize。
+          const key = cellSize + ':' + item.profileHash;
+          return (
+            <GridThumbnailDisplay.Provider key={key} value={play ? playing : paused}>
               <GridCell
-                key={item.profileHash}
                 layout={cellLayout}
-                index={start + i}
+                index={index}
                 item={item}
                 renderItem={renderItem}
                 visual
               />
-            ))}
-          </HistoryThumbnailFrame.Provider>
-        </GridThumbnailDisplay.Provider>
+            </GridThumbnailDisplay.Provider>
+          );
+        })}
       </Animated.View>
     </Animated.View>
   );

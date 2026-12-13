@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import * as Clipboard from 'expo-clipboard';
+import { nativeCalculateFileHash } from 'native-util';
 import { File } from 'expo-file-system';
 import { LocalClipboard } from '@/services/clipboard/LocalClipboard';
 import { historyStorage } from '@/storage/HistoryStorage';
@@ -31,6 +32,11 @@ const files = new Map<string, Uint8Array>();
 beforeEach(() => {
   jest.clearAllMocks();
   files.clear();
+  jest
+    .mocked(nativeCalculateFileHash)
+    .mockImplementation(async (uri) =>
+      createHash('sha256').update(files.get(uri)!).digest('hex').toUpperCase()
+    );
   jest.mocked(historyStorage.getItem).mockResolvedValue(null);
   jest.mocked(File).mockImplementation((base, name) => {
     const uri = typeof base === 'string' ? base : base.uri + '/' + name;
@@ -117,6 +123,8 @@ describe.each([
   it('keeps 1000 UTF-16 units inline', async () => {
     const profile = await contentToProfileDto(await read(short));
     expect(profile).toMatchObject({ type: 'Text', text: short, hasData: false });
+    expect(profile).not.toHaveProperty('transferDataHash');
+    expect(nativeCalculateFileHash).not.toHaveBeenCalled();
     expect(files.size).toBe(0);
   });
 
@@ -128,6 +136,7 @@ describe.each([
       type: 'Text',
       text: short.slice(0, 200) + '...',
       hash,
+      transferDataHash: hash,
       hasData: true,
       dataName: hash + '.txt',
       size: 1001,
