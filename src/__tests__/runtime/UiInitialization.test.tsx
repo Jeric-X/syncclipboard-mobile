@@ -120,29 +120,27 @@ it.each([
 });
 
 it.each([1, 2])('冷启动第 %i 次读取启动链接失败时仍进入首页', async (attempt) => {
-  jest.useFakeTimers();
-  try {
-    const getInitialURL = jest.mocked(Linking.getInitialURL);
-    if (attempt === 2) {
-      getInitialURL.mockResolvedValueOnce(null);
-    }
-    getInitialURL.mockRejectedValueOnce(new Error('Initial URL unavailable'));
-
-    await act(async () => {
-      root = TestRenderer.create(<App />);
-    });
-    await act(async () => {
-      await jest.advanceTimersByTimeAsync(500);
-    });
-
-    expect(getInitialURL).toHaveBeenCalledTimes(attempt);
-    expect(requestServiceRuntime).toHaveBeenCalledTimes(1);
-    expect(requestServiceRuntime).toHaveBeenCalledWith('ui');
-    expect(root.root.findAllByType(AppNavigator)).toHaveLength(1);
-    expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(0);
-  } finally {
-    jest.useRealTimers();
+  const getInitialURL = jest.mocked(Linking.getInitialURL);
+  if (attempt === 2) {
+    getInitialURL.mockResolvedValueOnce(null);
   }
+  getInitialURL.mockRejectedValueOnce(new Error('Initial URL unavailable'));
+  const startupRequested = new Promise<void>((resolve) => {
+    jest.mocked(requestServiceRuntime).mockImplementationOnce(async () => resolve());
+  });
+
+  await act(async () => {
+    root = TestRenderer.create(<App />);
+  });
+  await act(async () => {
+    await startupRequested;
+  });
+
+  expect(getInitialURL).toHaveBeenCalledTimes(attempt);
+  expect(requestServiceRuntime).toHaveBeenCalledTimes(1);
+  expect(requestServiceRuntime).toHaveBeenCalledWith('ui');
+  expect(root.root.findAllByType(AppNavigator)).toHaveLength(1);
+  expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(0);
 });
 
 it('主界面冷启动深链等待运行时后执行磁贴操作', async () => {
