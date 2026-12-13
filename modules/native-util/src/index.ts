@@ -97,7 +97,6 @@ export interface NativeUtilModuleType {
   waitForJob(jobId: string): Promise<string>;
   cancelJob(jobId: string): Promise<void>;
   startCopyFile(srcUri: string, destUri: string): string;
-  copyFile(srcUri: string, destUri: string): Promise<void>;
   startUploadFile(url: string, headers: Record<string, string>, fileUri: string): string;
   startDownloadFile(url: string, headers: Record<string, string>, fileUri: string): string;
   startUploadMultipart(
@@ -279,13 +278,16 @@ export async function nativeSetClipboardImageFromFile(fileUri: string): Promise<
 export async function nativeCopyFile(
   srcUri: string,
   destUri: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onProgress?: (info: ProgressInfo) => void
 ): Promise<void> {
   const nativeModule = getNativeUtilModule();
-  if (!signal) {
-    return nativeModule.copyFile(srcUri, destUri);
-  }
-  await runCopyJob(nativeModule, () => nativeModule.startCopyFile(srcUri, destUri), signal);
+  await runCopyJob(
+    nativeModule,
+    () => nativeModule.startCopyFile(srcUri, destUri),
+    signal,
+    onProgress
+  );
 }
 
 export async function nativeCopyFileToDirectory(
@@ -319,13 +321,14 @@ async function runCopyJob(
   let resolvedJobId: string | null = null;
   if (onProgress) {
     progressSub = nativeModule.addListener('onCopyProgress', (event: CopyProgressEvent) => {
-      if (resolvedJobId && event.jobId === resolvedJobId) {
-        onProgress({
-          progress: event.progress,
-          bytesTransferred: event.bytesCopied,
-          totalBytes: event.totalBytes,
-        });
+      if (signal?.aborted || event.jobId !== resolvedJobId) {
+        return;
       }
+      onProgress({
+        progress: event.progress,
+        bytesTransferred: event.bytesCopied,
+        totalBytes: event.totalBytes,
+      });
     });
   }
 
