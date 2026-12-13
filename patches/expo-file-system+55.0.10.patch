@@ -1,55 +1,96 @@
 diff --git a/node_modules/expo-file-system/ios/FilePickingHandler.swift b/node_modules/expo-file-system/ios/FilePickingHandler.swift
 --- a/node_modules/expo-file-system/ios/FilePickingHandler.swift
 +++ b/node_modules/expo-file-system/ios/FilePickingHandler.swift
-@@ -45,7 +45,6 @@
-     )
+@@ -6,6 +6,7 @@
+ import UIKit
 
+ internal class FilePickingHandler: FilePickingResultHandler {
++  private let presentation = ModalPresentation.Session()
+   private weak var module: FileSystemModule?
+   internal var filePickingContext: FilePickingContext?
+
+@@ -25,27 +26,13 @@
+       return
+     }
+
+-    if filePickingContext != nil {
+-      promise.reject(PickingInProgressException())
+-      return
+-    }
+-
+     guard let currentVc = module.appContext?.utilities?.currentViewController() else {
+       promise.reject(MissingViewControllerException())
+       return
+     }
+
+     let pickerDelegate = FilePickingDelegate(resultHandler: self, isDirectory: isDirectory)
+-    filePickingContext = FilePickingContext(
+-      promise: promise,
+-      initialUri: initialUri,
+-      mimeType: mimeType,
+-      isDirectory: isDirectory,
+-      delegate: pickerDelegate
+-    )
+-
      picker.delegate = pickerDelegate
 -    picker.presentationController?.delegate = pickerDelegate
      picker.allowsMultipleSelection = false
 
      if UIDevice.current.userInterfaceIdiom == .pad {
-@@ -60,7 +59,24 @@
+@@ -60,7 +47,31 @@
        picker.modalPresentationStyle = .pageSheet
      }
 
 -    currentVc.present(picker, animated: true)
 +    picker.presentationController?.delegate = pickerDelegate
-+    // UIKit can release the picker without either delegate receiving a dismissal.
-+    // Only finish this request, even if a previous picker outlives its replacement.
-+    let lifetime = PickerLifetime { [weak self, weak pickerDelegate] in
-+      guard let self, let pickerDelegate, self.filePickingContext?.delegate === pickerDelegate else { return }
-+      self.didCancelPicking()
-+    }
-+    objc_setAssociatedObject(picker, &PickerLifetime.key, lifetime, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-+
 +    Task { @MainActor in
 +      do {
-+        try await ModalPresentation.present(picker, from: currentVc)
++        let accepted = try await self.presentation.present(picker, from: currentVc, onRelease: { [weak self, weak pickerDelegate] in
++          guard let self, let pickerDelegate, self.filePickingContext?.delegate === pickerDelegate else { return }
++          self.didCancelPicking()
++        }) {
++          self.filePickingContext = FilePickingContext(
++            promise: promise,
++            initialUri: initialUri,
++            mimeType: mimeType,
++            isDirectory: isDirectory,
++            delegate: pickerDelegate
++          )
++        }
++        if !accepted {
++          promise.reject(PickingInProgressException())
++        }
 +      } catch {
-+        guard self.filePickingContext?.delegate === pickerDelegate else { return }
-+        self.filePickingContext = nil
++        if self.filePickingContext?.delegate === pickerDelegate {
++          self.filePickingContext = nil
++        }
 +        promise.reject(error)
 +      }
 +    }
    }
 
    func didPickFileAt(url: URL) {
-@@ -92,4 +108,17 @@
-     handler(context)
+diff --git a/node_modules/expo-file-system/ios/FilePickingUtils.swift b/node_modules/expo-file-system/ios/FilePickingUtils.swift
+--- a/node_modules/expo-file-system/ios/FilePickingUtils.swift
++++ b/node_modules/expo-file-system/ios/FilePickingUtils.swift
+@@ -32,6 +32,7 @@
+   }
+
+   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
++    guard pickingHandler?.filePickingContext?.delegate === self else { return }
+     guard let url = urls.first else {
+       self.resultHandler.didCancelPicking()
+       return
+@@ -56,10 +57,12 @@
+   }
+
+   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
++    guard pickingHandler?.filePickingContext?.delegate === self else { return }
+     self.resultHandler.didCancelPicking()
+   }
+
+   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
++    guard pickingHandler?.filePickingContext?.delegate === self else { return }
+     self.resultHandler.didCancelPicking()
    }
  }
-+
-+private final class PickerLifetime {
-+  static var key: UInt8 = 0
-+  private let onRelease: @MainActor () -> Void
-+
-+  init(onRelease: @escaping @MainActor () -> Void) {
-+    self.onRelease = onRelease
-+  }
-+
-+  deinit {
-+    Task { @MainActor [onRelease] in onRelease() }
-+  }
-+}
- #endif

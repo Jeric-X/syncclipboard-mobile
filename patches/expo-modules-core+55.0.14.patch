@@ -1,7 +1,7 @@
 diff --git a/node_modules/expo-modules-core/ios/Utilities/Utilities.swift b/node_modules/expo-modules-core/ios/Utilities/Utilities.swift
 --- a/node_modules/expo-modules-core/ios/Utilities/Utilities.swift
 +++ b/node_modules/expo-modules-core/ios/Utilities/Utilities.swift
-@@ -102,6 +102,67 @@
+@@ -102,6 +102,132 @@
    return try DispatchQueue.main.sync(execute: closure)
  }
 
@@ -9,6 +9,71 @@ diff --git a/node_modules/expo-modules-core/ios/Utilities/Utilities.swift b/node
 +/// Reserve each presenter until UIKit attaches the requested controller.
 +@MainActor
 +public enum ModalPresentation {
++  /// One session per mutually exclusive flow. A second tap can recover a detached
++  /// controller even when UIKit still retains it and never called its delegate.
++  @MainActor
++  public final class Session {
++    private static var key: UInt8 = 0
++    private var starting = false
++    private weak var active: UIViewController?
++    private var onRelease: (() -> Void)?
++
++    nonisolated public init() {}
++
++    /// Returns false for a duplicate, without changing the active request.
++    public func present(
++      _ controller: UIViewController,
++      from presenter: UIViewController,
++      onRelease: @escaping () -> Void,
++      prepare: () -> Void
++    ) async throws -> Bool {
++      guard !starting else { return false }
++      starting = true
++      defer { starting = false }
++
++      if let previous = active {
++        let deadline = ProcessInfo.processInfo.systemUptime + 5
++        while previous.isBeingDismissed {
++          try await ModalPresentation.waitForUpdate(until: deadline)
++        }
++        guard previous.presentingViewController == nil,
++              previous.viewIfLoaded?.window == nil,
++              !previous.isBeingPresented, previous.transitionCoordinator == nil else { return false }
++      }
++      end()
++      prepare()
++      try await ModalPresentation.present(controller, from: presenter)
++      active = controller
++      self.onRelease = onRelease
++      let observer = ReleaseObserver { [weak self] in
++        // A delayed deinit must never end a replacement that is still alive.
++        guard let self, self.active == nil else { return }
++        self.end()
++      }
++      objc_setAssociatedObject(controller, &Session.key, observer, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
++      return true
++    }
++
++    private func end() {
++      let release = onRelease
++      onRelease = nil
++      active = nil
++      release?()
++    }
++  }
++
++  private final class ReleaseObserver {
++    private let onRelease: @MainActor () -> Void
++
++    init(onRelease: @escaping @MainActor () -> Void) {
++      self.onRelease = onRelease
++    }
++
++    deinit {
++      Task { @MainActor [onRelease] in onRelease() }
++    }
++  }
++
 +  private static var pending = Set<ObjectIdentifier>()
 +
 +  public static func present(_ controller: UIViewController, from presenter: UIViewController) async throws {

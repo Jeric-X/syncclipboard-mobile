@@ -51,15 +51,22 @@ export function getExistingFile(
 
 /** 选择保存目录，重复请求直接跳过，仅在用户关闭选择器时通知取消。 */
 export async function pickSaveDirectory(onCancel: () => void): Promise<string | null> {
-  if (pickingSaveDirectory) {
+  // iOS 由原生展示层判断旧窗口是否仍在，重试时可以清理已退场的请求。
+  const useJsLock = Platform.OS !== 'ios';
+  if (useJsLock && pickingSaveDirectory) {
     return null;
   }
-  pickingSaveDirectory = true;
+  if (useJsLock) {
+    pickingSaveDirectory = true;
+  }
   try {
     const directory = await Directory.pickDirectoryAsync();
     return directory.uri;
   } catch (error) {
     if (error instanceof Error && 'code' in error) {
+      if (!useJsLock && error.code === 'ERR_PICKING_IN_PROGRESS') {
+        return null;
+      }
       const canceled =
         error.code === 'ERR_FILE_PICKING_CANCELLED' || error.code === 'ERR_PICKER_CANCELLED';
       if (canceled) {
@@ -69,7 +76,9 @@ export async function pickSaveDirectory(onCancel: () => void): Promise<string | 
     }
     throw error;
   } finally {
-    pickingSaveDirectory = false;
+    if (useJsLock) {
+      pickingSaveDirectory = false;
+    }
   }
 }
 
