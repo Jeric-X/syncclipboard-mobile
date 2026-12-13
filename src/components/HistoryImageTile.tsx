@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useLayoutEffect, useState } from 'react';
+import React, { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { Image, Pressable, StyleSheet, View } from 'react-native';
 import { File } from 'expo-file-system';
 import { Image as ExpoImage } from 'expo-image';
@@ -9,15 +9,58 @@ import type { HistoryItem } from '@/types/clipboard';
 
 export const HISTORY_TILE_PADDING = 2;
 
-/** 网格提供与格子同步缩放的绘制区域，预览使用自己的图像尺寸。 */
-export const HistoryThumbnailFrame = createContext<
-  ((image: React.ReactNode) => React.ReactNode) | null
->(null);
-
 export const GridThumbnailDisplay = createContext<{
   layerFade: boolean;
+  play: boolean;
   report: (hash: string, uri: string, displayed: boolean) => void;
 } | null>(null);
+
+/** 原生加载和显示事件可能先后到达。按 URI 挂载，始终以最近一次提交的可见状态为准。 */
+function GridThumbnail({
+  play,
+  ...props
+}: React.ComponentProps<typeof ExpoImage> & { play: boolean }) {
+  const image = useRef<ExpoImage>(null);
+  const [animated, setAnimated] = useState(false);
+  const enabled = play && animated;
+  const playback = useRef({ mounted: false, enabled: false, displayed: false });
+  useLayoutEffect(() => {
+    const state = playback.current;
+    const view = image.current;
+    state.mounted = true;
+    state.enabled = enabled;
+    if (enabled && state.displayed) {
+      void view?.startAnimating().catch(() => {});
+    }
+    return () => {
+      if (enabled && state.displayed) {
+        // 快速滑动时，异步命令到达前原生视图可能已被移除。
+        void view?.stopAnimating().catch(() => {});
+      }
+      state.mounted = false;
+      state.enabled = false;
+    };
+  }, [enabled]);
+
+  return (
+    <ExpoImage
+      {...props}
+      ref={image}
+      autoplay={false}
+      onLoad={({ source }) => setAnimated(source.isAnimated === true)}
+      onDisplay={() => {
+        if (!playback.current.mounted) {
+          return;
+        }
+        playback.current.displayed = true;
+        props.onDisplay?.();
+        if (playback.current.enabled) {
+          void image.current?.startAnimating().catch(() => {});
+        }
+      }}
+    />
+  );
+}
 
 /** 仅在预览解码失败时检查附件，保留本地文件的分享和传输操作。 */
 export function hasImageAttachment(item: HistoryItem): boolean {
@@ -39,7 +82,6 @@ export function HistoryImage({
   measureBeforeDisplay?: (size: { width: number; height: number }) => void;
   onError?: (item: HistoryItem) => void;
 }) {
-  const renderFrame = useContext(HistoryThumbnailFrame);
   const [failedItem, setFailedItem] = useState<HistoryItem>();
   const {
     theme: { colors },
@@ -64,20 +106,20 @@ export function HistoryImage({
       setFailedItem(item);
       onError?.(item);
     };
-    if (renderFrame && !fullSize) {
-      return renderFrame(
-        <ExpoImage
+    if (display && !fullSize) {
+      return (
+        <GridThumbnail
           key={fileUri}
+          play={display.play}
           accessible={false}
           accessibilityLabel={label}
           style={StyleSheet.absoluteFill}
           source={{ uri: item.fileUri }}
           contentFit="cover"
           cachePolicy="memory"
-          transition={display?.layerFade ? 0 : 300}
+          transition={display.layerFade ? 0 : 300}
           onDisplay={() => report?.(profileHash, fileUri, true)}
           enforceEarlyResizing
-          autoplay
           onError={handleError}
         />
       );

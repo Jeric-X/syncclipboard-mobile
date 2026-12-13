@@ -7,6 +7,7 @@ import React, {
   useState,
 } from 'react';
 import {
+  AppState,
   Platform,
   RefreshControl,
   ScrollView,
@@ -58,12 +59,21 @@ const AnimatedRefreshControl = Animated.createAnimatedComponent(RefreshControl);
 const PINCH_SENSITIVITY = 0.65;
 const SCALE_TOLERANCE = 0.015;
 
+// 导航焦点在退后台时可能不变。只让网格订阅前后台变化，避免触发历史同步。
+function subscribeToAppState(notify: () => void) {
+  const subscription = AppState.addEventListener('change', notify);
+  return () => subscription.remove();
+}
+
+const isAppActive = () => AppState.currentState === 'active';
+
 export interface HistoryGridScrollRef {
   scrollToOffset: (options: { offset: number; animated?: boolean }) => void;
 }
 
 interface Props {
   initialColumns: number;
+  playAnimations: boolean;
   onColumnsChange: (columns: number) => void;
   data: readonly HistoryItem[];
   onPressItem: (item: HistoryItem, animateFromTile: boolean) => void;
@@ -85,6 +95,7 @@ type GridAnchor = ReturnType<typeof gridPinchAnchor> & {
 /** 双指移动时在 UI 线程计算每张图片的行、列与尺寸。只挂载视口及其前后的图片。 */
 export function HistoryImageGrid({
   initialColumns,
+  playAnimations,
   onColumnsChange,
   onPressItem,
   onLongPressItem,
@@ -95,6 +106,7 @@ export function HistoryImageGrid({
   refreshing,
   onRefresh,
 }: Props) {
+  const appActive = React.useSyncExternalStore(subscribeToAppState, isAppActive);
   const { width, height } = useWindowDimensions();
   const viewport = useSharedValue({ width, height });
   const density = useSharedValue(initialColumns);
@@ -144,7 +156,7 @@ export function HistoryImageGrid({
       }
     }
   );
-  const [range, setRange] = useState({ hitStart: 0, hitEnd: 48 });
+  const [range, setRange] = useState({ hitStart: 0, hitEnd: 48, dominant: initialColumns });
 
   useImperativeHandle(
     activeListRef,
@@ -282,12 +294,14 @@ export function HistoryImageGrid({
       const firstHit = Math.max(0, Math.floor((hitTop - buffer) / hit.size) * hit.columns);
       const lastHit = Math.ceil((hitTop + 2 * buffer) / hit.size) * hit.columns;
       return {
+        dominant: hit.columns,
         hitStart: Math.floor(firstHit / 24) * 24,
         hitEnd: Math.min(count, Math.ceil(lastHit / 24) * 24),
       };
     },
     (next, previous) => {
-      if (next.hitStart !== previous?.hitStart || next.hitEnd !== previous?.hitEnd) {
+      const rangeChanged = next.hitStart !== previous?.hitStart || next.hitEnd !== previous?.hitEnd;
+      if (rangeChanged || next.dominant !== previous?.dominant) {
         scheduleOnRN(setRange, next);
       }
     }
@@ -540,6 +554,7 @@ export function HistoryImageGrid({
                 revision={columns === active && layers.length > 1 ? revision : undefined}
                 markReady={markReady}
                 preloadEnabled={columns === active}
+                playAnimations={appActive && playAnimations && columns === range.dominant}
                 data={data}
                 renderItem={renderItem}
                 viewport={layerViewport}
