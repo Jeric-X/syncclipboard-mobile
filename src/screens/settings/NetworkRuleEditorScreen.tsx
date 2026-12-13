@@ -24,7 +24,7 @@ import type {
 import { currentNetworkService, type WifiPermissionState } from '@/services/CurrentNetworkService';
 import { IpRuleError, normalizeIpRuleLine, normalizeIpRuleLines } from '@/utils/networkAutoSwitch';
 import { ServerSelect } from '@/components';
-import { needsWifiAppSettings, wifiPermissionHint } from './wifiPermission';
+import { wifiPermissionHint, wifiSettingsAction } from './wifiPermission';
 import { ThemedSwitch } from '@/components/settings';
 
 type Props = StackScreenProps<SettingsStackParamList, 'NetworkRuleEditor'>;
@@ -105,6 +105,7 @@ export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
   const [matchMode, setMatchMode] = useState<NetworkRuleMatchMode>(initialRule.matchMode);
   const [errors, setErrors] = useState<FormErrors>({});
   const [wifiIssue, setWifiIssue] = useState<WifiPermissionState | null>(null);
+  const wifiAction = wifiSettingsAction(wifiIssue, t);
   const [informationWarning, setInformationWarning] = useState(false);
   const [saving, setSaving] = useState(false);
   const allowExit = useRef(false);
@@ -633,10 +634,10 @@ export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
                   {t(wifiPermissionHint(wifiIssue) ?? 'networkAutoSwitch.wifiPermissionDenied')}
                 </Text>
               )}
-              {needsWifiAppSettings(wifiIssue) && (
-                <TouchableOpacity onPress={currentNetworkService.openSystemSettings}>
+              {wifiAction && (
+                <TouchableOpacity accessibilityRole="button" onPress={wifiAction.onPress}>
                   <Text style={[styles.link, { color: theme.colors.primary }]}>
-                    {t('networkAutoSwitch.openSettings')}
+                    {wifiAction.label}
                   </Text>
                 </TouchableOpacity>
               )}

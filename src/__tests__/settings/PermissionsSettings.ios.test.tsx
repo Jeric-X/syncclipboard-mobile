@@ -14,12 +14,7 @@ jest.mock('@/components/settings', () => ({
 jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } }) }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
-it.each([
-  ['16.1', 'pasteSettingsLegacyPath'],
-  ['17.7.1', 'pasteSettingsLegacyPath'],
-  ['18.0', 'pasteSettingsPath'],
-  ['26.5', 'pasteSettingsPath'],
-])('iOS %s 的粘贴设置只提供系统支持的操作', async (version, path) => {
+it.each(['16.1', '17.7.1', '18.0', '26.5'])('iOS %s 粘贴设置无描述', async (version) => {
   let root: ReturnType<typeof TestRenderer.create>;
   const previousVersion = Object.getOwnPropertyDescriptor(Platform, 'Version')!;
   const openSettings = jest.spyOn(Linking, 'openSettings').mockResolvedValue(undefined);
@@ -33,7 +28,7 @@ it.each([
     expect(actions).toHaveLength(1);
     expect(actions[0].props.label).toBe('settings.pasteSettingsTitle');
     expect(actions[0].props.buttonText).toBe('nav.settings');
-    expect(actions[0].props.description).toBe(`settings.${path}`);
+    expect(actions[0].props.description).toBeUndefined();
     await act(async () => actions[0].props.onPress());
     expect(openSettings).toHaveBeenCalledTimes(1);
   } finally {

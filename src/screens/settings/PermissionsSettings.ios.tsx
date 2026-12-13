@@ -2,7 +2,7 @@ import { SettingAction, SettingSwitch } from '@/components/settings';
 import { useTheme } from '@/hooks/useTheme';
 import { currentNetworkService, type WifiPermissionState } from '@/services/CurrentNetworkService';
 import React, { useEffect, useState } from 'react';
-import { isWifiPermissionReadOnly, wifiPermissionHint } from './wifiPermission';
+import { isWifiPermissionReadOnly, showLocationServicesSettings } from './wifiPermission';
 import { useTranslation } from 'react-i18next';
 import { Alert, AppState, Linking, Platform, StyleSheet, View } from 'react-native';
 
@@ -11,7 +11,6 @@ export const PermissionsSettings = () => {
   const { t } = useTranslation();
   const { theme } = useTheme();
   const version = Number.parseFloat(String(Platform.Version));
-  const settingsPath = version >= 18 ? 'pasteSettingsPath' : 'pasteSettingsLegacyPath';
 
   const [permission, setPermission] = useState<WifiPermissionState | null>(null);
   const [requesting, setRequesting] = useState(false);
@@ -57,8 +56,9 @@ export const PermissionsSettings = () => {
     }
   };
 
-  const hint = permission && wifiPermissionHint(permission);
   const disabled = requesting || isWifiPermissionReadOnly(permission);
+  // 原生先检查系统定位服务，只有总开关开启后才返回 App 授权状态。
+  const locationKnown = permission !== null && permission !== 'unavailable';
 
   return (
     <View
@@ -69,16 +69,22 @@ export const PermissionsSettings = () => {
     >
       <SettingSwitch
         label={t('settings.permissionWifiLocation')}
-        description={t(hint ?? 'settings.permissionWifiLocationDesc')}
+        description={t('settings.permissionWifiLocationDesc')}
         value={permission === 'granted'}
         disabled={disabled}
         onChange={changePermission}
+      />
+      <SettingSwitch
+        label={t('settings.iosLocationServices')}
+        description={t('settings.iosLocationServicesDesc')}
+        value={locationKnown && permission !== 'disabled'}
+        disabled={!locationKnown}
+        onChange={() => showLocationServicesSettings(t)}
         showBorder={version >= 16.1}
       />
       {version >= 16.1 && (
         <SettingAction
           label={t('settings.pasteSettingsTitle')}
-          description={t(`settings.${settingsPath}`)}
           buttonText={t('nav.settings')}
           buttonStyle="secondary"
           onPress={() =>
