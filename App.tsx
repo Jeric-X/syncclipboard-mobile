@@ -146,12 +146,17 @@ export default function App() {
     // Cold start: app launched via URL scheme
     // 冷启动时 getInitialURL 可能为空，需要重试一次
     const getInitialUrlWithRetry = async (): Promise<string | null> => {
-      let url = await Linking.getInitialURL();
-      if (!url) {
+      try {
+        const url = await Linking.getInitialURL();
+        if (url) {
+          return url;
+        }
         await new Promise((resolve) => setTimeout(resolve, 500));
-        url = await Linking.getInitialURL();
+        return await Linking.getInitialURL();
+      } catch {
+        console.warn('[App] Failed to read the initial URL, continuing normal startup');
+        return null;
       }
-      return url;
     };
 
     const initialKey = nextQuickActionId.current;
