@@ -11,14 +11,19 @@ import {
   TouchableOpacity,
   ScrollView,
   ToastAndroid,
-  Animated,
   Pressable,
   Dimensions,
-  Easing,
   BackHandler,
   Platform,
   Switch,
 } from 'react-native';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { Segment, useDefault } from 'segmentit';
 import { useTheme } from '@/hooks/useTheme';
@@ -129,42 +134,33 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
     setSelected(newSelected);
   }, [tokens]);
 
-  const slideAnim = useRef(new Animated.Value(SHEET_HEIGHT)).current;
-  const backdropAnim = useRef(new Animated.Value(0)).current;
-
-  const close = useCallback(() => {
-    Animated.parallel([
-      Animated.timing(slideAnim, {
-        toValue: SHEET_HEIGHT,
-        duration: 250,
-        easing: Easing.in(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(backdropAnim, {
-        toValue: 0,
-        duration: 250,
-        useNativeDriver: true,
-      }),
-    ]).start(({ finished }) => {
-      if (finished) onComplete();
-    });
-  }, [slideAnim, backdropAnim, onComplete]);
+  const slide = useSharedValue(SHEET_HEIGHT);
+  const backdrop = useSharedValue(0);
+  const closing = useRef(false);
+  const slideStyle = useAnimatedStyle(() => ({ transform: [{ translateY: slide.value }] }));
+  const backdropStyle = useAnimatedStyle(() => ({ opacity: backdrop.value }));
 
   useEffect(() => {
-    Animated.parallel([
-      Animated.timing(slideAnim, {
-        toValue: 0,
-        duration: 300,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(backdropAnim, {
-        toValue: 1,
-        duration: 300,
-        useNativeDriver: true,
-      }),
-    ]).start();
-  }, [slideAnim, backdropAnim]);
+    slide.value = withTiming(0, { duration: 300, easing: Easing.out(Easing.cubic) });
+    backdrop.value = withTiming(1, { duration: 300, easing: Easing.inOut(Easing.ease) });
+  }, [slide, backdrop]);
+
+  const close = useCallback(() => {
+    if (closing.current) {
+      return;
+    }
+    closing.current = true;
+    backdrop.value = withTiming(0, { duration: 250, easing: Easing.inOut(Easing.ease) });
+    slide.value = withTiming(
+      SHEET_HEIGHT,
+      { duration: 250, easing: Easing.in(Easing.cubic) },
+      (finished) => {
+        if (finished) {
+          scheduleOnRN(onComplete);
+        }
+      }
+    );
+  }, [slide, backdrop, onComplete]);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -209,21 +205,14 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
         <Animated.View
           style={[
             StyleSheet.absoluteFill,
-            { backgroundColor: theme.colors.backdrop, opacity: backdropAnim },
+            { backgroundColor: theme.colors.backdrop },
+            backdropStyle,
           ]}
         />
       </Pressable>
 
       {/* 底部弹出面板 */}
-      <Animated.View
-        style={[
-          styles.sheet,
-          {
-            backgroundColor: theme.colors.surface,
-            transform: [{ translateY: slideAnim }],
-          },
-        ]}
-      >
+      <Animated.View style={[styles.sheet, { backgroundColor: theme.colors.surface }, slideStyle]}>
         {/* 拖动指示条 */}
         <View style={styles.handleContainer}>
           <View style={[styles.handle, { backgroundColor: theme.colors.border }]} />
