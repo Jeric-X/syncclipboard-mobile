@@ -63,6 +63,7 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
       if (sharedFile) {
         const mimeType = shareData.mimeType || 'application/octet-stream';
 
+        setProgress(null);
         setLoadingText(t('shareReceive.uploadingFile'));
         setPreviewText(sharedFile.fileName);
 
