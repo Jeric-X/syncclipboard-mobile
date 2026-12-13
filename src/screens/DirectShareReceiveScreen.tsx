@@ -19,12 +19,14 @@ interface DirectShareReceiveScreenProps {
   shareData: ShareData;
   onComplete: () => void;
   overlayMode?: boolean;
+  replacementSignal?: AbortSignal;
 }
 
 export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> = ({
   shareData,
   onComplete,
   overlayMode = false,
+  replacementSignal,
 }) => {
   const { t } = useTranslation();
   const [loadingText, setLoadingText] = useState(() => t('shareReceive.processingFile'));
@@ -126,6 +128,7 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
   return (
     <QuickLoadingPage
       task={task}
+      replacementSignal={replacementSignal}
       loadingText={loadingText}
       successText={t('shareReceive.success')}
       failureText={t('shareReceive.failed')}
