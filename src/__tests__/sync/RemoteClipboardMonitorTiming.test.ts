@@ -146,3 +146,25 @@ it('回前台复用了后台请求时重新取本窗口的快照', async () => {
     capture.close();
   }
 });
+
+it('后台拉取跨过整个窗口时，旧响应不会被当成实时变化', async () => {
+  const getClipboard = jest.fn().mockResolvedValue({ type: 'Text', text: 'older', hasData: false });
+  jest.mocked(getAPIClient).mockResolvedValue({ getClipboard } as never);
+  const pending = remoteClipboardMonitor.fetchLatest();
+  const capture = remoteClipboardMonitor.snapshots.open();
+  capture.close(true);
+  const result = await pending;
+  expect(remoteClipboardMonitor.snapshots.isLate(result)).toBe(true);
+});
+
+it('重置远端卡片不算完成首次拉取，慢连接仍受保护', async () => {
+  const getClipboard = jest.fn().mockResolvedValue({ type: 'Text', text: 'new', hasData: false });
+  jest.mocked(getAPIClient).mockResolvedValue({ getClipboard } as never);
+  const capture = remoteClipboardMonitor.snapshots.open();
+  remoteClipboardMonitor.resetRemoteContent();
+  capture.close(true);
+  const result = await remoteClipboardMonitor.fetchLatest();
+  expect(remoteClipboardMonitor.snapshots.isLate(result)).toBe(true);
+  const next = await remoteClipboardMonitor.fetchLatest();
+  expect(remoteClipboardMonitor.snapshots.isLate(next)).toBe(false);
+});

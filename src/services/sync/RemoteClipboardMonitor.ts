@@ -188,7 +188,7 @@ class RemoteClipboardMonitor {
 
   /** 丢弃在途快照与各订阅者的去重记录，保留轮询和推送连接。 */
   resetRemoteContent(): void {
-    this.snapshots.beginRead()(null);
+    this.snapshots.invalidate();
     this._fetchOp.abort();
     this._fetchOp = new DedupedOperation<true, ClipboardContent>(() => true);
     this.setLastContentHash(null);
