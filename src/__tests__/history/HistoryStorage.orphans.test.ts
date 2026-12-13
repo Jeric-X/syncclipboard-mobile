@@ -225,6 +225,8 @@ test.each([
   ['事务中', undefined],
   ['复用时', 'existing'],
   ['原文件已丢失时', 'new'],
+  ['旧绝对路径指向同一文件时', 'new'],
+  ['同目录下仅其他文件被引用时', undefined],
   ['仅其他软删除记录引用时', undefined],
   ['其他未删除记录引用时', 'new'],
 ] as const)('%s取消导入，回滚记录且只清理未被有效记录引用的新附件', async (when, expectedBytes) => {
@@ -256,6 +258,12 @@ test.each([
     dataName: 'photo.png',
     fileUri: hadPath ? target : undefined,
   });
+  if (when === '旧绝对路径指向同一文件时') {
+    item.fileUri = decodeURIComponent(target.replace('file:///data/user/0/', '/data/data/'));
+  }
+  if (when === '同目录下仅其他文件被引用时') {
+    item.fileUri = target.replace('photo.png', 'other.png');
+  }
   const records = [item];
   if (when === '仅其他软删除记录引用时' || when === '其他未删除记录引用时') {
     records.push({

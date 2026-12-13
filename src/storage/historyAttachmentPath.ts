@@ -66,11 +66,8 @@ export function historyCleanupRoot(): string {
   );
 }
 
-/** 获取一条历史记录的文件路径在当前历史根目录下占用的一级目录。 */
-export function referencedAttachmentDirectory(
-  uri: string | undefined,
-  root: string
-): string | undefined {
+/** 将本地文件 URI 和旧版绝对路径统一为可比较的完整路径。 */
+export function canonicalAttachmentPath(uri: string | undefined): string | undefined {
   if (!uri) {
     return undefined;
   }
@@ -96,8 +93,16 @@ export function referencedAttachmentDirectory(
       })
       .join('/');
   }
-  const absolute = canonicalLocalPath(path);
-  if (!absolute.startsWith(root)) {
+  return canonicalLocalPath(path);
+}
+
+/** 获取一条历史记录的文件路径在当前历史根目录下占用的一级目录。 */
+export function referencedAttachmentDirectory(
+  uri: string | undefined,
+  root: string
+): string | undefined {
+  const absolute = canonicalAttachmentPath(uri);
+  if (!absolute?.startsWith(root)) {
     return undefined;
   }
   const separator = absolute.indexOf('/', root.length);

@@ -16,7 +16,11 @@ import {
   HISTORY_BASE_DIR,
 } from '../utils/fileStorage';
 import { getProfileId } from '../utils/clipboard/profileId';
-import { historyCleanupRoot, referencedAttachmentDirectory } from './historyAttachmentPath';
+import {
+  canonicalAttachmentPath,
+  historyCleanupRoot,
+  referencedAttachmentDirectory,
+} from './historyAttachmentPath';
 import { configService } from '../services/ConfigService';
 import { HistoryDatabase } from './HistoryDatabase';
 import { File, Directory } from 'expo-file-system';
@@ -451,8 +455,12 @@ export class HistoryStorage {
           } catch (error) {
             // 回滚后仍持有附件写锁。未删除的记录可以继续使用本次补回的完整文件。
             await this.withHistoryLock(() => {
+              const target = canonicalAttachmentPath(attachment.createdUri);
+              if (!target) {
+                return;
+              }
               const referenced = this.history.some(
-                (entry) => !entry.isDeleted && entry.fileUri === attachment.createdUri
+                (entry) => !entry.isDeleted && canonicalAttachmentPath(entry.fileUri) === target
               );
               if (!referenced) {
                 getExistingFile(attachment.createdUri)?.delete();
