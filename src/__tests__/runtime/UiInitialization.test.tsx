@@ -5,6 +5,7 @@ import { create } from 'zustand';
 import { startHeadlessRuntime } from 'foreground-service';
 import * as QuickActions from 'expo-quick-actions';
 import { SyncDirection } from '@/types/sync';
+import { moveTaskToBack } from 'native-util';
 import { Linking, Platform } from 'react-native';
 import App from '../../../App';
 import { readIosShareData } from '@/utils/iosSharing';
@@ -40,6 +41,7 @@ jest.mock('expo-quick-actions', () => ({
   },
   addListener: jest.fn(() => ({ remove: jest.fn() })),
 }));
+jest.mock('native-util', () => ({ moveTaskToBack: jest.fn() }));
 jest.mock('shortcut', () => ({ setDynamicShortcuts: jest.fn() }));
 jest.mock('@/services/ServiceRuntime', () => ({
   useForegroundRecovery: (selector: (pending: Promise<void> | null) => boolean) =>
@@ -217,6 +219,134 @@ it('iOS 冷启动期间收到的分享在就绪后交给接收页', async () => 
   expect(root.root.findByType(DirectShareReceiveScreen).props.shareData).toBe(shareData);
 });
 
+async function mountIosApp() {
+  Platform.OS = 'ios';
+  const subscribe = jest.spyOn(Linking, 'addEventListener');
+  await act(async () => {
+    root = TestRenderer.create(<App />);
+  });
+  const onUrl = subscribe.mock.calls.find(([event]) => event === 'url')![1];
+  const onShortcut = jest.mocked(QuickActions.addListener).mock.calls[0][0];
+  return {
+    shortcut: () => onShortcut({ id: 'syncclipboard://quick-upload', title: 'Upload' }),
+    download: () => onUrl({ url: 'syncclipboard://quick-download?fg=0' }),
+    share: () => onUrl({ url: 'syncclipboard://expo-sharing' }),
+    unknown: () => onUrl({ url: 'syncclipboard://quick-download-other' }),
+  };
+}
+
+function delayNextStartup() {
+  let finish!: () => void;
+  jest.mocked(requestServiceRuntime).mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    })
+  );
+  return () => act(async () => finish());
+}
+
+it.each(['shortcut', 'download'] as const)(
+  'iOS %s 到达即取消分享，旧分享回调不能关闭新卡片',
+  async (entry) => {
+    jest.mocked(readIosShareData).mockReturnValueOnce({ type: 'text', text: 'first' });
+    const actions = await mountIosApp();
+    const first = root.root.findByType(DirectShareReceiveScreen).props;
+    const resume = delayNextStartup();
+    await act(async () => {
+      void actions[entry]();
+    });
+    expect(root.root.findAllByType(DirectShareReceiveScreen)).toHaveLength(0);
+    expect(first.replacementSignal.aborted).toBe(true);
+    expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(0);
+    await resume();
+    const quick = root.root.findByType(QuickTileLoadingScreen);
+    await act(async () => first.onComplete());
+    expect(root.root.findByType(QuickTileLoadingScreen)).toBe(quick);
+    expect(quick.props.replacementSignal.aborted).toBe(false);
+  }
+);
+
+it.each(['shortcut', 'download'] as const)('iOS 等待前台恢复的旧分享不能覆盖 %s', async (entry) => {
+  const actions = await mountIosApp();
+  const resume = delayNextStartup();
+  jest.mocked(readIosShareData).mockReturnValueOnce({ type: 'text', text: 'late' });
+  await act(async () => actions.share());
+  await act(async () => actions[entry]());
+  const quick = root.root.findByType(QuickTileLoadingScreen);
+  await resume();
+  expect(root.root.findByType(QuickTileLoadingScreen)).toBe(quick);
+  expect(root.root.findAllByType(DirectShareReceiveScreen)).toHaveLength(0);
+});
+
+it.each(['shortcut', 'download'] as const)(
+  'iOS 等待恢复的 %s 不能覆盖后来的分享',
+  async (entry) => {
+    const actions = await mountIosApp();
+    const resume = delayNextStartup();
+    await act(async () => {
+      void actions[entry]();
+    });
+    jest.mocked(readIosShareData).mockReturnValueOnce({ type: 'text', text: 'next' });
+    await act(async () => actions.share());
+    const share = root.root.findByType(DirectShareReceiveScreen);
+    await resume();
+    expect(root.root.findByType(DirectShareReceiveScreen)).toBe(share);
+    expect(root.root.findAllByType(QuickTileLoadingScreen)).toHaveLength(0);
+  }
+);
+
+it('iOS 未知深链不能取消当前分享', async () => {
+  jest.mocked(readIosShareData).mockReturnValueOnce({ type: 'text', text: 'current' });
+  const actions = await mountIosApp();
+  const share = root.root.findByType(DirectShareReceiveScreen);
+  await act(async () => actions.unknown());
+  expect(root.root.findByType(DirectShareReceiveScreen)).toBe(share);
+  expect(share.props.replacementSignal.aborted).toBe(false);
+});
+
+it('iOS 空分享不打断下载，实际分享替换下载后忽略旧关闭和退后台请求', async () => {
+  const actions = await mountIosApp();
+  await act(async () => actions.download());
+  const quick = root.root.findByType(QuickTileLoadingScreen);
+  const old = quick.props;
+  await act(async () => actions.share());
+  expect(root.root.findByType(QuickTileLoadingScreen)).toBe(quick);
+  jest.mocked(readIosShareData).mockReturnValueOnce({ type: 'text', text: 'next' });
+  await act(async () => actions.share());
+  expect(old.replacementSignal.aborted).toBe(true);
+  const share = root.root.findByType(DirectShareReceiveScreen);
+  await act(async () => old.onLoadingComplete());
+  expect(root.root.findByType(DirectShareReceiveScreen)).toBe(share);
+  expect(moveTaskToBack).not.toHaveBeenCalled();
+});
+
+it('iOS 冷启动链接迟到时保留已执行的主屏操作', async () => {
+  mockInitialShortcut = { id: 'syncclipboard://quick-upload', title: 'Upload' };
+  let finish!: (url: string) => void;
+  jest.mocked(Linking.getInitialURL).mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    })
+  );
+  await mountIosApp();
+  const upload = root.root.findByType(QuickTileLoadingScreen);
+  await act(async () => finish('syncclipboard://quick-download'));
+  expect(root.root.findByType(QuickTileLoadingScreen)).toBe(upload);
+  expect(upload.props.direction).toBe(SyncDirection.Upload);
+});
+
+it('iOS 已启动的快捷操作可在下一条深链等待恢复时先完成', async () => {
+  mockInitialShortcut = { id: 'syncclipboard://quick-upload', title: 'Upload' };
+  const actions = await mountIosApp();
+  const first = root.root.findByType(QuickTileLoadingScreen);
+  const resume = delayNextStartup();
+  await act(async () => actions.download());
+  expect(root.root.findByType(QuickTileLoadingScreen)).toBe(first);
+  await act(async () => first.props.onLoadingComplete());
+  await resume();
+  expect(root.root.findByType(QuickTileLoadingScreen).props.direction).toBe(SyncDirection.Download);
+});
+
 it('iOS 快捷下载期间收到分享时关闭旧卡片并显示接收页', async () => {
   Platform.OS = 'ios';
   jest.mocked(Linking.getInitialURL).mockResolvedValue('syncclipboard://quick-download');
@@ -264,6 +394,7 @@ it('分享页仍打开时再次收到同一组文件会挂载新的接收页', a
   });
   const first = root.root.findByType(DirectShareReceiveScreen);
   const onUrl = subscribe.mock.calls.find(([event]) => event === 'url')![1];
+  const closeFirst = first.props.onComplete;
   const nextDelivery = { ...shareData };
   await act(async () => {
     jest.mocked(readIosShareData).mockReturnValueOnce(nextDelivery);
@@ -272,6 +403,8 @@ it('分享页仍打开时再次收到同一组文件会挂载新的接收页', a
   const second = root.root.findByType(DirectShareReceiveScreen);
   expect(second).not.toBe(first);
   expect(second.props.shareData).toBe(nextDelivery);
+  await act(async () => closeFirst());
+  expect(root.root.findByType(DirectShareReceiveScreen)).toBe(second);
 });
 
 it('主界面已挂载时新收到的深链也等待本次运行时请求', async () => {

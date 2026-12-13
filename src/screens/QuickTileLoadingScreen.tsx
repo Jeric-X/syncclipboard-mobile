@@ -26,12 +26,14 @@ interface QuickTileLoadingScreenProps {
   direction: SyncDirection;
   onLoadingComplete: () => void;
   overlayMode?: boolean;
+  replacementSignal?: AbortSignal;
 }
 
 export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
   direction,
   onLoadingComplete,
   overlayMode,
+  replacementSignal,
 }) => {
   const isUpload = direction === SyncDirection.Upload;
   const { t } = useTranslation();
@@ -89,12 +91,18 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
         await setRemoteClipboard(content, signal, (info) => setProgress(info));
       } else {
         const remote = await fetchRemoteClipboard(signal);
+        if (signal.aborted) {
+          return;
+        }
         if (remote.hasData) {
           setPreviewText(remote.text);
           onCancel(() => cancelClipboardTransfer('download', remote));
         }
         content = await setLocalClipboardFromRemote((info) => setProgress(info), signal, remote);
         onCancel();
+        if (signal.aborted) {
+          return;
+        }
 
         if (content) {
           setLoadingText(t('quickTile.savingFile'));
@@ -178,7 +186,7 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
       const directoryUri = await pickSaveDirectory(() => {
         setActionFeedback({ type: 'status', text: t('history.saveCanceled') });
       });
-      if (!directoryUri) {
+      if (!directoryUri || replacementSignal?.aborted) {
         return;
       }
 
@@ -206,7 +214,7 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
       saveAbortControllerRef.current = null;
       activeActionRef.current = null;
     }
-  }, [fileContent, t]);
+  }, [fileContent, replacementSignal, t]);
 
   // 动态保存按钮配置（根据保存状态切换 label 和行为）
   const saveButtonConfig = useMemo((): SuccessButtonConfig => {
@@ -305,6 +313,7 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
   return (
     <QuickLoadingPage
       task={task}
+      replacementSignal={replacementSignal}
       loadingText={loadingText}
       successText={
         isUpload

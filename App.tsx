@@ -37,10 +37,17 @@ function parseQuickTileUrl(url: string | null): {
 } {
   if (!url) return { isQuickTile: false, fromForeground: false, direction: SyncDirection.Download };
   const fromForeground = url.includes('fg=1');
-  if (url.startsWith(QUICK_UPLOAD_URL)) {
+  const matchesAction = (action: string) => {
+    if (!url.startsWith(action)) {
+      return false;
+    }
+    // iOS 只允许完整的快捷操作名替换分享卡片。
+    return Platform.OS !== 'ios' || /^[/?#]|^$/.test(url.slice(action.length));
+  };
+  if (matchesAction(QUICK_UPLOAD_URL)) {
     return { isQuickTile: true, fromForeground, direction: SyncDirection.Upload };
   }
-  if (url.startsWith(QUICK_DOWNLOAD_URL)) {
+  if (matchesAction(QUICK_DOWNLOAD_URL)) {
     return { isQuickTile: true, fromForeground, direction: SyncDirection.Download };
   }
   return { isQuickTile: false, fromForeground: false, direction: SyncDirection.Download };
@@ -57,18 +64,20 @@ function isShareIntentUrl(url: string | null): boolean {
 
 type AppMode = 'checking' | 'home';
 
+type CardRequest =
+  | { kind: 'share'; data: ShareData }
+  | { kind: 'shortcut'; direction: SyncDirection }
+  | { kind: 'link'; direction: SyncDirection; exitAfterSync: boolean };
+
+type ActiveCard = CardRequest & { key: number; replacement?: AbortController };
+
 export default function App() {
   const [appMode, setAppMode] = useState<AppMode>('checking');
-  // 快速操作覆盖层：始终以 overlay 形式显示，不卸载 AppNavigator/HomeScreen
-  const nextShareId = useRef(0);
-  const [shareRequest, setShareRequest] = useState<{ data: ShareData; key: number } | null>(null);
-  const nextQuickActionId = useRef(0);
+  // 分享和快捷操作共用一个位置。请求序号在等待前台前分配，当前卡片按实例取消和关闭。
+  const latestRequest = useRef(0);
+  const activeCard = useRef<ActiveCard | null>(null);
+  const [card, setCard] = useState<ActiveCard | null>(null);
   const handledLaunchShortcut = useRef(false);
-  const [quickActionOverlay, setQuickActionOverlay] = useState<{
-    direction: SyncDirection;
-    exitAfterSync: boolean;
-    key: number;
-  } | null>(null);
   const { config, loadConfig, isLoaded } = useSettingsStore();
 
   useEffect(() => {
@@ -90,33 +99,47 @@ export default function App() {
     }
   }, [isLoaded, config?.hideFromRecents]);
 
-  const checkSharedContent = useCallback(async () => {
-    if (Platform.OS !== 'ios') return;
-    const shareData = readIosShareData();
-    if (!shareData) return;
-
-    // 收到分享时就让之前的快捷操作失效，包括还在等待冷启动链接的操作。
-    ++nextQuickActionId.current;
-    setQuickActionOverlay(null);
-    const key = ++nextShareId.current;
-    await requestServiceRuntime('ui');
-    if (key === nextShareId.current) {
-      setShareRequest({ data: shareData, key });
-    }
+  const replaceCard = useCallback((next: ActiveCard | null) => {
+    const previous = activeCard.current;
+    activeCard.current = next;
+    previous?.replacement?.abort();
+    setCard(next);
   }, []);
 
-  const closeSharedContent = useCallback(() => {
-    setShareRequest(null);
-  }, []);
-
-  const showQuickAction = useCallback(
-    (direction: SyncDirection, exitAfterSync: boolean, key: number) => {
-      if (key === nextQuickActionId.current) {
-        setQuickActionOverlay({ direction, exitAfterSync, key });
+  const showCard = useCallback(
+    (request: CardRequest, key: number) => {
+      if (key !== latestRequest.current) {
+        return;
       }
+      const replacement = Platform.OS === 'ios' ? new AbortController() : undefined;
+      replaceCard({ ...request, key, replacement });
     },
-    []
+    [replaceCard]
   );
+
+  const requestCard = useCallback(
+    async (request: CardRequest) => {
+      const key = ++latestRequest.current;
+      // 连续快捷深链沿用原顺序，已启动的操作可在下一条等待前台时先完成。
+      const replaceNow = request.kind !== 'link' || activeCard.current?.kind === 'share';
+      if (replaceNow) {
+        replaceCard(null);
+      }
+      await requestServiceRuntime('ui');
+      showCard(request, key);
+    },
+    [replaceCard, showCard]
+  );
+
+  const checkSharedContent = useCallback(() => {
+    if (Platform.OS !== 'ios') {
+      return;
+    }
+    const data = readIosShareData();
+    if (data) {
+      void requestCard({ kind: 'share', data });
+    }
+  }, [requestCard]);
 
   useEffect(() => {
     if (Platform.OS !== 'ios') {
@@ -127,10 +150,7 @@ export default function App() {
       if (id !== QUICK_UPLOAD_URL && id !== QUICK_DOWNLOAD_URL) {
         return;
       }
-      const key = ++nextQuickActionId.current;
-      setQuickActionOverlay(null);
-      await requestServiceRuntime('ui');
-      showQuickAction(parseQuickTileUrl(id).direction, false, key);
+      await requestCard({ kind: 'shortcut', direction: parseQuickTileUrl(id).direction });
     };
     const subscription = QuickActions.addListener(handleShortcut);
     if (QuickActions.initial && !handledLaunchShortcut.current) {
@@ -138,7 +158,7 @@ export default function App() {
       void handleShortcut(QuickActions.initial);
     }
     return () => subscription.remove();
-  }, [showQuickAction]);
+  }, [requestCard]);
 
   useEffect(() => {
     if (!isLoaded) return;
@@ -159,7 +179,8 @@ export default function App() {
       }
     };
 
-    const initialKey = nextQuickActionId.current;
+    // 启动链接早于主屏事件，即使配置加载后才开始读取，也不能覆盖已经收到的请求。
+    const initialKey = Platform.OS === 'ios' ? 0 : latestRequest.current;
     getInitialUrlWithRetry().then(async (url) => {
       if (Platform.OS === 'android' && config?.debugUrlScheme) {
         ToastAndroid.show(`getInitialURL: ${url ?? 'null'}`, ToastAndroid.LONG);
@@ -168,7 +189,7 @@ export default function App() {
       await requestServiceRuntime('ui');
       setAppMode('home');
       if (isQuickTile) {
-        showQuickAction(direction, !fromForeground, initialKey);
+        showCard({ kind: 'link', direction, exitAfterSync: !fromForeground }, initialKey);
       }
     });
 
@@ -178,15 +199,12 @@ export default function App() {
         ToastAndroid.show(`addEventListener url: ${url ?? 'null'}`, ToastAndroid.LONG);
       }
       if (isShareIntentUrl(url)) {
-        void checkSharedContent();
+        checkSharedContent();
         return;
       }
       const { isQuickTile, fromForeground, direction } = parseQuickTileUrl(url);
       if (isQuickTile) {
-        const key = ++nextQuickActionId.current;
-        requestServiceRuntime('ui').then(() => {
-          showQuickAction(direction, !fromForeground, key);
-        });
+        void requestCard({ kind: 'link', direction, exitAfterSync: !fromForeground });
       }
     });
 
@@ -194,44 +212,56 @@ export default function App() {
     const resumeSub =
       Platform.OS === 'ios'
         ? AppState.addEventListener('change', (state) => {
-            if (state === 'active') void checkSharedContent();
+            if (state === 'active') {
+              checkSharedContent();
+            }
           })
         : undefined;
-    if (Platform.OS === 'ios') void checkSharedContent();
+    if (Platform.OS === 'ios') {
+      checkSharedContent();
+    }
     return () => {
       urlSub.remove();
       resumeSub?.remove();
     };
-  }, [isLoaded, config?.debugUrlScheme, checkSharedContent, showQuickAction]);
+  }, [isLoaded, config?.debugUrlScheme, checkSharedContent, requestCard, showCard]);
 
-  const closeQuickAction = useCallback(() => {
-    setQuickActionOverlay((current) => (current === quickActionOverlay ? null : current));
-    if (quickActionOverlay?.exitAfterSync && quickActionOverlay.key === nextQuickActionId.current) {
+  const closeCard = useCallback(() => {
+    if (!card || activeCard.current !== card) {
+      return;
+    }
+    activeCard.current = null;
+    setCard(null);
+    const shouldExit =
+      card.kind === 'link' && card.exitAfterSync && card.key === latestRequest.current;
+    if (shouldExit) {
       moveTaskToBack();
     }
-  }, [quickActionOverlay]);
+  }, [card]);
 
   return (
     <GestureHandlerRootView style={styles.container}>
       <ThemeProvider>
         <I18nProvider>
           <ThemedStatusBar />
-          <HomeNavigation mode={appMode} covered={!!shareRequest || !!quickActionOverlay} />
-          {shareRequest && (
+          <HomeNavigation mode={appMode} covered={!!card} />
+          {card?.kind === 'share' && (
             <View style={StyleSheet.absoluteFill}>
               <DirectShareReceiveScreen
-                key={shareRequest.key}
-                shareData={shareRequest.data}
-                onComplete={closeSharedContent}
+                key={card.key}
+                replacementSignal={card.replacement?.signal}
+                shareData={card.data}
+                onComplete={closeCard}
               />
             </View>
           )}
-          {quickActionOverlay && (
+          {card && card.kind !== 'share' && (
             <View accessibilityViewIsModal style={StyleSheet.absoluteFill}>
               <QuickTileLoadingScreen
-                key={quickActionOverlay.key}
-                direction={quickActionOverlay.direction}
-                onLoadingComplete={closeQuickAction}
+                key={card.key}
+                replacementSignal={card.replacement?.signal}
+                direction={card.direction}
+                onLoadingComplete={closeCard}
                 overlayMode
               />
             </View>

@@ -45,6 +45,8 @@ export type QuickTask = (
 
 export interface QuickLoadingPageProps {
   task: QuickTask;
+  /** 主 App 用新卡片替换当前卡片时，同时取消关联传输，不执行关闭回调。 */
+  replacementSignal?: AbortSignal;
   loadingText: string;
   successText: string;
   failureText: string;
@@ -67,6 +69,7 @@ export interface QuickLoadingPageProps {
 
 export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
   task,
+  replacementSignal,
   loadingText,
   successText,
   failureText,
@@ -101,48 +104,60 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
     taskRef.current = task;
   }, [task]);
 
-  // AbortController 用于取消任务
-  const cancelRef = useRef<() => void>(undefined);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const cancelRef = useRef<() => void>(undefined);
 
   const run = useCallback(async () => {
+    if (replacementSignal?.aborted) {
+      return;
+    }
     setState('loading');
     setErrorMessage(null);
 
-    // 创建新的 AbortController
-    abortControllerRef.current = new AbortController();
-    const signal = abortControllerRef.current.signal;
-
-    cancelRef.current = undefined;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const { signal } = controller;
+    let cancelTransfer: (() => void) | undefined;
+    const cancel = () => {
+      if (signal.aborted) {
+        return;
+      }
+      cancelTransfer?.();
+      controller.abort();
+    };
+    cancelRef.current = cancel;
+    replacementSignal?.addEventListener('abort', cancel);
     try {
       await taskRef.current(signal, (handler) => {
-        if (!signal.aborted) {
-          cancelRef.current = handler;
-        }
+        cancelTransfer = handler;
       });
-      setState('success');
+      if (!signal.aborted) {
+        setState('success');
+      }
     } catch (err) {
-      // 如果是取消操作，直接返回，不显示错误
       if (signal.aborted) {
         return;
       }
       setErrorMessage(err instanceof Error ? err.message : t('common.defaultError'));
       setState('error');
+    } finally {
+      replacementSignal?.removeEventListener('abort', cancel);
+      if (cancelRef.current === cancel) {
+        cancelRef.current = undefined;
+      }
     }
-  }, [onComplete]);
+  }, [onComplete, replacementSignal]);
 
   useEffect(() => {
     run();
     return () => {
-      // 组件卸载时取消任务
+      // 普通卸载只中止本次任务，不按内容取消其他入口的传输。
       abortControllerRef.current?.abort();
     };
   }, [run]);
 
-  // 取消任务
   const handleCancel = useCallback(() => {
     cancelRef.current?.();
-    abortControllerRef.current?.abort();
     onComplete();
   }, [onComplete]);
 

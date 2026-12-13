@@ -9,16 +9,22 @@ import {
   ToastAndroid,
   TouchableOpacity,
 } from 'react-native';
+import { DirectShareReceiveScreen } from '@/screens/DirectShareReceiveScreen';
 import { QuickTileLoadingScreen } from '@/screens/QuickTileLoadingScreen';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import {
+  cancelClipboardTransfer,
   fetchRemoteClipboard,
   setLocalClipboardFromRemote,
+  setRemoteClipboard,
 } from '@/services/sync/ClipboardSyncActions';
 import { pickSaveDirectory, saveToGallery } from '@/utils/fileActions';
 import { SyncDirection } from '@/types/sync';
 import type { ClipboardContent } from '@/types/clipboard';
-import { saveContentDataToDirectory } from '@/utils/clipboard/clipboardContentUtils';
+import {
+  createContentFromText,
+  saveContentDataToDirectory,
+} from '@/utils/clipboard/clipboardContentUtils';
 import type { ProgressInfo } from 'native-util';
 
 // 保留真实页面的状态和交互，仅简化底层展示组件，避免原生依赖的冷启动转译占用测试超时预算。
@@ -62,13 +68,16 @@ jest.mock('@/utils/fileActions', () => ({
   saveToGallery: jest.fn(),
 }));
 jest.mock('@/utils/clipboard/clipboardContentUtils', () => ({
+  createContentFromText: jest.fn(),
   saveContentDataToDirectory: jest.fn(),
 }));
 jest.mock('@/services/sync/SyncFileSaveService', () => ({ saveSyncFileToUserPath: jest.fn() }));
+jest.mock('@/services/clipboard/sharedUploadFile', () => ({}));
 jest.mock('@/services/clipboard/LocalClipboard', () => ({
-  localClipboard: { setClipboardContent: jest.fn() },
+  localClipboard: { setClipboardContent: jest.fn(), getClipboardContent: jest.fn() },
 }));
 jest.mock('@/services/sync/ClipboardSyncActions', () => ({
+  cancelClipboardTransfer: jest.fn(),
   fetchRemoteClipboard: jest.fn(),
   setLocalClipboardFromRemote: jest.fn(),
   setRemoteClipboard: jest.fn(),
@@ -114,13 +123,14 @@ afterEach(async () => {
   jest.useRealTimers();
 });
 
-async function render(content: ClipboardContent) {
+async function render(content: ClipboardContent, replacementSignal?: AbortSignal) {
   jest.mocked(fetchRemoteClipboard).mockResolvedValue(content);
   jest.mocked(setLocalClipboardFromRemote).mockResolvedValue(content);
   await act(async () => {
     root = TestRenderer.create(
       <QuickTileLoadingScreen
         direction={SyncDirection.Download}
+        replacementSignal={replacementSignal}
         onLoadingComplete={complete}
         overlayMode
       />
@@ -142,6 +152,124 @@ function buttonLayout(node: { props: { style: unknown } }) {
   );
   return { width, minWidth, flexBasis, flexGrow, flexDirection };
 }
+
+it('分享被同内容快捷上传替换，旧任务完成不取消新上传', async () => {
+  Platform.OS = 'ios';
+  const replacement = new AbortController();
+  const content: ClipboardContent = { type: 'Text', text: 'same', timestamp: 1, hasData: false };
+  jest.mocked(createContentFromText).mockResolvedValueOnce(content);
+  jest.mocked(localClipboard.getClipboardContent).mockResolvedValueOnce(content);
+  let finish!: (result: boolean) => void;
+  jest
+    .mocked(setRemoteClipboard)
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    )
+    .mockReturnValueOnce(new Promise(() => {}));
+  await act(async () => {
+    root = TestRenderer.create(
+      <DirectShareReceiveScreen
+        shareData={{ type: 'text', text: 'same' }}
+        replacementSignal={replacement.signal}
+        onComplete={complete}
+      />
+    );
+  });
+  await act(async () => {
+    replacement.abort();
+    root.update(
+      <QuickTileLoadingScreen
+        direction={SyncDirection.Upload}
+        replacementSignal={new AbortController().signal}
+        onLoadingComplete={complete}
+      />
+    );
+  });
+  await act(async () => finish(true));
+  const [oldUpload, newUpload] = jest.mocked(setRemoteClipboard).mock.calls;
+  expect(oldUpload[1].aborted).toBe(true);
+  expect(newUpload[1].aborted).toBe(false);
+  expect(cancelClipboardTransfer).toHaveBeenCalledTimes(1);
+  expect(cancelClipboardTransfer).toHaveBeenCalledWith('upload', content);
+  expect(complete).not.toHaveBeenCalled();
+});
+
+it('替换下载时只取消当前传输一次，迟到的完成不触发关闭', async () => {
+  Platform.OS = 'ios';
+  const replacement = new AbortController();
+  let finish!: (content: ClipboardContent) => void;
+  jest.mocked(setLocalClipboardFromRemote).mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    })
+  );
+  await render(imageContent, replacement.signal);
+  const taskSignal = jest.mocked(setLocalClipboardFromRemote).mock.calls[0][1];
+  await act(async () => replacement.abort());
+  expect(taskSignal?.aborted).toBe(true);
+  expect(cancelClipboardTransfer).toHaveBeenCalledWith('download', imageContent);
+  await act(async () => finish(imageContent));
+  expect(complete).not.toHaveBeenCalled();
+  expect(JSON.stringify(root.toJSON())).not.toContain('quickTile.imageDownloaded');
+  await act(async () => root.unmount());
+  expect(cancelClipboardTransfer).toHaveBeenCalledTimes(1);
+});
+
+it.each(['完成', '失败'])('传输%s后被替换不会再取消同内容的其他传输', async (outcome) => {
+  Platform.OS = 'ios';
+  const replacement = new AbortController();
+  if (outcome === '失败') {
+    jest.mocked(setLocalClipboardFromRemote).mockRejectedValueOnce(new Error('failed'));
+  }
+  await render(imageContent, replacement.signal);
+  await act(async () => replacement.abort());
+  expect(cancelClipboardTransfer).not.toHaveBeenCalled();
+});
+
+it('卡片被替换后，迟到的目录选择结果不会启动文件保存', async () => {
+  Platform.OS = 'ios';
+  const replacement = new AbortController();
+  let finish!: (uri: string) => void;
+  jest.mocked(pickSaveDirectory).mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    })
+  );
+  await render({ ...imageContent, type: 'File' }, replacement.signal);
+  await act(async () => {
+    void button('clipboard.save').props.onPress();
+  });
+  await act(async () => {
+    replacement.abort();
+    root.unmount();
+  });
+  await act(async () => finish('file:///provider/destination'));
+  expect(saveContentDataToDirectory).not.toHaveBeenCalled();
+});
+
+it('手动取消后再被替换不会重复取消传输', async () => {
+  Platform.OS = 'ios';
+  const replacement = new AbortController();
+  jest.mocked(setLocalClipboardFromRemote).mockReturnValueOnce(new Promise(() => {}));
+  await render(imageContent, replacement.signal);
+  await act(async () => {
+    root.root.findByType(TouchableOpacity).props.onPress();
+    replacement.abort();
+  });
+  expect(complete).toHaveBeenCalledTimes(1);
+  expect(cancelClipboardTransfer).toHaveBeenCalledTimes(1);
+});
+
+it('独立入口普通卸载只中止自己的信号，不触发手动取消', async () => {
+  jest.mocked(setLocalClipboardFromRemote).mockReturnValueOnce(new Promise(() => {}));
+  await render(imageContent);
+  const taskSignal = jest.mocked(setLocalClipboardFromRemote).mock.calls[0][1];
+  await act(async () => root.unmount());
+  expect(taskSignal?.aborted).toBe(true);
+  expect(cancelClipboardTransfer).not.toHaveBeenCalled();
+});
 
 it('图片复制完成后才返回；复制期间禁用其他操作、返回和重复点击', async () => {
   let finish!: () => void;
