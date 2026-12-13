@@ -24,6 +24,11 @@ export interface WebDAVConfig {
   deletePreviousFilesOnPush?: boolean;
 }
 
+/** WebDAV 地址表示目录，问号和井号按字面字符处理，保留已有的百分号编码。 */
+export function encodeWebDAVURL(url: string): string {
+  return url.replace(/[?#]/g, encodeURIComponent);
+}
+
 function davChildren(parent: Element, name: string): Element[] {
   return Array.from(parent.children).filter(
     (child) => child.namespaceURI === 'DAV:' && child.localName === name
@@ -89,7 +94,7 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
     authService?.setCredentials(rawUsername, rawPassword);
 
     super({
-      baseURL,
+      baseURL: encodeWebDAVURL(baseURL),
       timeout,
       authService,
       headers: {
@@ -99,6 +104,10 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
       },
     });
     this.deletePreviousFilesOnPush = config.deletePreviousFilesOnPush === true;
+  }
+
+  override setBaseURL(baseURL: string): void {
+    super.setBaseURL(encodeWebDAVURL(baseURL));
   }
 
   /** 更新当前账号的清理策略，无需重启监听。 */
@@ -274,10 +283,6 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
       return;
     }
 
-    // 查询参数或片段会让拼接的 /file/ 失效，导致删除工作目录本身。
-    if (/[?#]/.test(this.baseURL)) {
-      throw new ValidationError('WebDAV directory URL cannot contain a query or fragment');
-    }
     // 通用拦截器会忽略认证头生成错误，禁止以匿名身份清理已配置凭据的目录。
     const headers = this.authService
       ? { Authorization: this.authService.getAuthHeader() }

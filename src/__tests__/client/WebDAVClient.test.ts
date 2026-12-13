@@ -227,9 +227,27 @@ describe('WebDAV 推送前清空专用 file/ 目录', () => {
     expect(requests.some((r) => r.method === 'delete')).toBe(false);
   });
 
-  it.each(['?user=1', '#shared'])('地址带 %s 时不能把 DELETE 发到工作目录', async (suffix) => {
-    const { client, requests } = setup(204, '', baseURL + suffix, undefined, true);
-    await expect(client.putClipboard(text)).rejects.toThrow();
-    expect(requests.some((r) => r.method === 'delete')).toBe(false);
+  it.each(['a?b#c', 'a%3Fb%23c'])('目录 %s 中的问号和井号只转义一次', async (dir) => {
+    const { client, requests } = setup(204, '', baseURL + dir + '/nested/', undefined, true);
+    const target = baseURL + 'a%3Fb%23c/nested/';
+    await client.putContent(attachment);
+    expect(requests.map((r) => axios.getUri(r))).toEqual([
+      target,
+      target + 'file/',
+      target + 'file/',
+      target + 'file',
+      target + 'SyncClipboard.json',
+    ]);
+    expect(jest.mocked(nativeUploadFile).mock.calls[0][0]).toBe(
+      target + 'file/' + encodeURIComponent(attachment.text)
+    );
+  });
+
+  it('关闭清理时连接测试也使用转义后的目录', async () => {
+    const path = '/team/clip/a%23b%3Fc/';
+    const xml = multistatus('<d:collection/>', 200, path);
+    const { client, requests } = setup(207, xml, baseURL + 'a#b?c/');
+    await client.testConnection();
+    expect(axios.getUri(requests[0])).toBe('https://dav.example.com' + path);
   });
 });
