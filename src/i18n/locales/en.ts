@@ -576,6 +576,11 @@ const en: DeepString<typeof zh> = {
     objectPrefix: 'Object Prefix',
     forcePathStyle: 'Path-style addressing',
     forcePathStyleHint: 'Recommended for S3-compatible servers',
+    cleanupURLInvalid:
+      'Remove the query or fragment (? or #) from the WebDAV directory URL before enabling cleanup.',
+    deletePreviousFilesOnPush: 'Delete old files on push',
+    deletePreviousFilesOnPushHint:
+      'Clears the remote file/ directory and all subfolders before each push. Old files cannot be restored if the push fails. Keep this directory for SyncClipboard only.',
     url: 'Server URL',
     username: 'Username',
     password: 'Password',

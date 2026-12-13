@@ -22,7 +22,7 @@ import { configService } from './ConfigService';
  * 适用于需要临时测试特定配置（如连接测试）的场景。
  */
 export function createClientFromConfig(config: ServerConfig): ISyncClipboardAPI {
-  const { type, url, username, password } = config;
+  const { type, url, username, password, deletePreviousFilesOnPush } = config;
 
   if (type === 'syncclipboard') {
     if (!url) {
@@ -54,7 +54,7 @@ export function createClientFromConfig(config: ServerConfig): ISyncClipboardAPI 
   if (!url) {
     throw new ConfigurationError('Server URL is required');
   }
-  return new WebDAVClient({ baseURL: url, username, password });
+  return new WebDAVClient({ baseURL: url, username, password, deletePreviousFilesOnPush });
 }
 
 type ActiveClientListener = (client: ISyncClipboardAPI | null) => void;
@@ -89,6 +89,9 @@ async function disposeClient(client: ISyncClipboardAPI): Promise<void> {
 function replaceActiveClient(server: ServerConfig | null): void {
   const serializedConfig = serializeClientConfig(server);
   if (serializedConfig === serializedActiveClientConfig) {
+    if (activeClient instanceof WebDAVClient) {
+      activeClient.setDeletePreviousFilesOnPush(server?.deletePreviousFilesOnPush === true);
+    }
     return;
   }
 

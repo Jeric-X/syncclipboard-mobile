@@ -4,13 +4,16 @@
  */
 
 import { DOMParser, onErrorStopParsing, type Element } from '@xmldom/xmldom';
+import { fetch } from 'expo/fetch';
 import { File } from 'expo-file-system';
+import { sha256 } from 'js-sha256';
+import { abortError, AsyncSemaphore, subscribeToAbort, waitAsync } from '@/utils/async';
 import { contentToProfileDto } from '@/utils/clipboard/convert';
 import { nativeUploadFile, type ProgressInfo } from 'native-util';
 import { APIClient, ISyncClipboardAPI, PutContentOptions } from './APIClient';
 import { ProfileDto, ServerInfo } from '@/types/api';
 import type { ClipboardContent } from '@/types/clipboard';
-import { ValidationError, ServerError } from '@/errors';
+import { ValidationError, ServerError, TimeoutError } from '@/errors';
 import { AuthService } from '../AuthService';
 
 /**
@@ -21,6 +24,7 @@ export interface WebDAVConfig {
   username?: string;
   password?: string;
   timeout?: number;
+  deletePreviousFilesOnPush?: boolean;
 }
 
 function davChildren(parent: Element, name: string): Element[] {
@@ -33,7 +37,13 @@ function directoryKey(url: URL): string {
   const path = url.pathname
     .replace(/\/+$/, '')
     .split('/')
-    .map((segment) => encodeURIComponent(decodeURIComponent(segment)))
+    .map((segment) => {
+      try {
+        return encodeURIComponent(decodeURIComponent(segment));
+      } catch {
+        return segment;
+      }
+    })
     .join('/');
   return url.origin + path;
 }
@@ -77,6 +87,13 @@ function isDirectoryResponse(xml: string, baseURL: string): boolean {
 export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
   private static readonly PROFILE_FILENAME = 'SyncClipboard.json';
 
+  // 客户端替换时，已发出的 DELETE 可能尚未完成。相同目录共享队列，空闲后释放。
+  private static readonly pendingDeletes = new Map<string, number>();
+  private static readonly uploads = new Map<string, { lock: AsyncSemaphore; users: number }>();
+  private readonly accountKey: string;
+  private deletePreviousFilesOnPush: boolean;
+  private readonly lifetime = new AbortController();
+
   constructor(config: WebDAVConfig) {
     const { baseURL, username, password, timeout } = config;
     const rawUsername = username ?? '';
@@ -95,6 +112,9 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
         Pragma: 'no-cache',
       },
     });
+    // 同一地址可能按用户名或仅按口令区分工作目录，不在共享状态中保留凭据。
+    this.accountKey = sha256(JSON.stringify([rawUsername, rawUsername ? '' : rawPassword]));
+    this.deletePreviousFilesOnPush = config.deletePreviousFilesOnPush === true;
   }
 
   /**
@@ -129,25 +149,60 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
     }
   }
 
-  /**
-   * 上传剪贴板配置
-   */
-  async putClipboard(profile: ProfileDto, signal?: AbortSignal): Promise<void> {
+  /** 仅更新推送策略，保留当前监听与去重状态。 */
+  setDeletePreviousFilesOnPush(enabled: boolean): void {
+    this.deletePreviousFilesOnPush = enabled;
+  }
+
+  /** 切换账号时撤销旧客户端的排队和上传。 */
+  dispose(): void {
+    this.lifetime.abort();
+  }
+
+  /** 短信与普通推送共用同一把锁。等待过久时交由短信任务按原有时限重试。 */
+  private async runPush(
+    signal: AbortSignal | undefined,
+    upload: (signal?: AbortSignal) => Promise<void>
+  ): Promise<void> {
+    const key = directoryKey(new URL(this.baseURL));
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    const disconnect = subscribeToAbort([this.lifetime.signal, signal], cancel);
+    // 前台和自动推送由调用方控制取消。无取消信号的短信任务有独立的重试窗口。
+    const queue = WebDAVClient.uploads.get(key) ?? { lock: new AsyncSemaphore(1), users: 0 };
+    WebDAVClient.uploads.set(key, queue);
+    queue.users++;
+    const timer = signal ? undefined : setTimeout(cancel, 5000);
     try {
-      // 验证输入数据
-      this.validateProfile(profile);
-
-      // 附件上传时已创建工作目录。
-      if (!profile.hasData) {
-        await this.tryCreateDirectory('/', signal);
+      await queue.lock.acquire(controller.signal);
+      clearTimeout(timer);
+      try {
+        await upload(controller.signal);
+      } finally {
+        queue.lock.release();
       }
-
-      // WebDAV PUT 请求上传文件
-      await this.put(`/${WebDAVClient.PROFILE_FILENAME}`, profile, signal ? { signal } : undefined);
-    } catch (error) {
-      console.error('[WebDAVClient] Failed to put clipboard:', error);
-      throw error;
+    } finally {
+      clearTimeout(timer);
+      disconnect();
+      queue.users--;
+      if (!queue.users) {
+        WebDAVClient.uploads.delete(key);
+      }
     }
+  }
+
+  /** 附件在 putContent 内已持锁并准备目录。短信等直接推送的短文本在此排队。 */
+  async putClipboard(profile: ProfileDto, signal?: AbortSignal): Promise<void> {
+    this.validateProfile(profile);
+    const path = `/${WebDAVClient.PROFILE_FILENAME}`;
+    if (profile.hasData) {
+      await this.put(path, profile, { signal });
+      return;
+    }
+    await this.runPush(signal, async (active) => {
+      await this.prepareUpload(false, active);
+      await this.put(path, profile, { signal: active });
+    });
   }
 
   /**
@@ -175,10 +230,8 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
       throw new ValidationError('Attachment file not found');
     }
 
-    await this.tryCreateDirectory('/', signal);
-    await this.tryCreateDirectory('/file', signal);
-
     const url = `${this.baseURL}/file/${encodeURIComponent(fileName)}`;
+    await this.prepareUpload(true, signal);
 
     const headers = await this.getHeaders();
     headers['Content-Type'] = 'application/octet-stream';
@@ -253,6 +306,117 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
         serverTime: new Date(),
         online: false,
       };
+    }
+  }
+
+  private async directoryDeleted(
+    headers: Record<string, string>,
+    signal?: AbortSignal,
+    attempts = 1
+  ): Promise<boolean> {
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      if (attempt > 0) {
+        await waitAsync(new Promise<void>((resolve) => setTimeout(resolve, 250 * attempt)), signal);
+      }
+      const status = await this.cleanupRequest('PROPFIND', { ...headers, Depth: '0' }, signal);
+      if (status === 404) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** 删除与探测均禁止重定向。仅探测可主动取消，已发出的删除等待结果或独立超时。 */
+  private async cleanupRequest(
+    method: 'DELETE' | 'PROPFIND',
+    headers: Record<string, string>,
+    signal?: AbortSignal
+  ): Promise<number> {
+    const controller = new AbortController();
+    const disconnect = subscribeToAbort([signal], () => controller.abort());
+    const timeout = setTimeout(() => controller.abort(), this.client.defaults.timeout || 30000);
+    try {
+      const response = await fetch(this.baseURL + '/file/', {
+        method,
+        redirect: 'error',
+        credentials: 'omit',
+        headers,
+        signal: controller.signal,
+      });
+      return response.status;
+    } catch (error) {
+      if (signal?.aborted) {
+        throw abortError();
+      }
+      if (controller.signal.aborted) {
+        throw new TimeoutError('WebDAV ' + method + ' timeout', error);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+      disconnect();
+    }
+  }
+
+  /** 与桌面端一致，专用 file/ 目录在推送前整体清理。多设备同时推送可能相互覆盖。 */
+  private async prepareUpload(hasAttachment: boolean, signal?: AbortSignal): Promise<void> {
+    // 带查询或片段的地址会让拼接后的 DELETE 落到工作目录。
+    const cleanupEnabled = this.deletePreviousFilesOnPush;
+    if (cleanupEnabled && /[?#]/.test(this.baseURL)) {
+      throw new ValidationError('WebDAV directory URL cannot contain a query or fragment');
+    }
+    const key = this.accountKey + directoryKey(new URL(this.baseURL));
+    // 服务端异步删除或网关超时后，先确认旧目录已经消失，本次不重复发起删除。
+    const retryAfter = WebDAVClient.pendingDeletes.get(key);
+    const pending = retryAfter !== undefined && Date.now() < retryAfter;
+    const headers: Record<string, string> = {};
+    const needsAuth = cleanupEnabled || pending;
+    if (needsAuth && this.authService) {
+      headers.Authorization = this.authService.getAuthHeader();
+    }
+    let alreadyDeleted = false;
+    if (pending) {
+      alreadyDeleted = await this.directoryDeleted(headers, signal);
+      if (!alreadyDeleted) {
+        throw new ServerError('WebDAV directory deletion is still pending', 202);
+      }
+    }
+    WebDAVClient.pendingDeletes.delete(key);
+    await this.tryCreateDirectory('/', signal);
+    // 准备目录期间新开启的清理策略从下次推送生效，关闭则立即生效。
+    const shouldDelete = cleanupEnabled && this.deletePreviousFilesOnPush && !alreadyDeleted;
+    if (shouldDelete) {
+      if (signal?.aborted) {
+        throw abortError();
+      }
+      let status: number;
+      try {
+        status = await this.cleanupRequest('DELETE', headers);
+        const uncertain =
+          status === 202
+            ? !(await this.directoryDeleted(headers, signal, 4))
+            : [408, 502, 504].includes(status);
+        if (uncertain) {
+          throw new ServerError('WebDAV directory deletion is still pending', status);
+        }
+      } catch (error) {
+        // 从结果不明确时起保护一分钟，避免慢请求耗尽等待时间。
+        WebDAVClient.pendingDeletes.set(key, Date.now() + 60_000);
+        if (signal?.aborted) {
+          throw abortError();
+        }
+        throw error;
+      }
+      if (signal?.aborted) {
+        throw abortError();
+      }
+      // 目录可能不存在或禁止删除。沿用桌面端行为，继续尝试创建并写入。
+      if (status >= 300 && status !== 404) {
+        console.warn(`[WebDAVClient] DELETE /file/ returned HTTP ${status}`);
+      }
+    }
+    if (hasAttachment || shouldDelete || alreadyDeleted) {
+      await this.tryCreateDirectory('/file', signal);
     }
   }
 
@@ -368,12 +532,17 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
    */
   async putContent(content: ClipboardContent, options?: PutContentOptions): Promise<void> {
     const profile = await contentToProfileDto(content, { signal: options?.signal });
-    if (content.hasData || profile.hasData) {
-      if (!profile.dataName || !content.fileUri) {
-        throw new ValidationError('Attachment name and file URI are required');
-      }
-      await this.putFile(profile.dataName, content.fileUri, options?.signal, options?.onProgress);
+    if (!content.hasData && !profile.hasData) {
+      return this.putClipboard(profile, options?.signal);
     }
-    await this.putClipboard(profile, options?.signal);
+    const { dataName } = profile;
+    const { fileUri } = content;
+    if (!dataName || !fileUri) {
+      throw new ValidationError('Attachment name and file URI are required');
+    }
+    await this.runPush(options?.signal, async (active) => {
+      await this.putFile(dataName, fileUri, active, options?.onProgress);
+      await this.putClipboard(profile, active);
+    });
   }
 }
