@@ -271,9 +271,12 @@ class RemoteClipboardMonitor {
       await this.fetchLatest();
     } catch (e) {
       if (version !== this.connectionVersion) return;
-      if (e instanceof Error && e.name === 'AbortError') return;
+      if (e instanceof Error && e.name === 'AbortError') {
+        clipboardSyncState.setLoadingRemote(false);
+        return;
+      }
       console.error('[RemoteClipboardMonitor] Failed to fetch latest:', e);
-      clipboardSyncState.setSyncError({ title: '服务器连接断开' });
+      clipboardSyncState.setSyncError({ title: '服务器连接断开' }, { finishLoading: true });
     }
   }
 

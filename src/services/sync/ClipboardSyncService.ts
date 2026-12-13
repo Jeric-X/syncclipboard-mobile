@@ -46,7 +46,10 @@ class ClipboardSyncService {
       }
     });
     // 同步服务暂停时，在途的远端处理仍可能继续；真实切服始终使其失效。
-    subscribeActiveClientChange(() => getClipboardChangedHandler().resetLastRemoteProfileHash());
+    subscribeActiveClientChange((client) => {
+      getClipboardChangedHandler().resetLastRemoteProfileHash();
+      clipboardSyncState.resetRemoteCard(client !== null);
+    });
   }
 
   static getInstance(): ClipboardSyncService {
@@ -111,6 +114,10 @@ class ClipboardSyncService {
         console.error('[ClipboardSyncService] Remote change callback error:', e);
       }
     };
+    // 暂停订阅期间监听器可能已读到新服务器的内容，恢复时仍需交给空卡片。
+    if (!clipboardSyncState.getState().remoteContent) {
+      remoteClipboardMonitor.setLastContentHash(null);
+    }
     remoteClipboardMonitor.addCallback(callback);
     this._cleanups.push(() => remoteClipboardMonitor.removeCallback(callback));
   }

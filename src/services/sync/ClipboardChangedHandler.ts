@@ -64,6 +64,7 @@ export class ClipboardChangedHandler {
 
   resetLastRemoteProfileHash(): void {
     this.remoteClipboardProcessingTask.cancel();
+    clearJustUploadedHash();
     this.lastRemoteProfileHash = null;
   }
 
@@ -89,7 +90,11 @@ export class ClipboardChangedHandler {
       content.type === 'Text' && !content.hasData
         ? content.text
         : content.profileHash || content.text;
-    const displayed = clipboardSyncState.getState().remoteContent;
+    const { remoteContent: displayed, loadingRemote } = clipboardSyncState.getState();
+    // 切服后的首份内容已可展示，不必等待旧任务收尾或新文本计算哈希。
+    if (loadingRemote) {
+      clipboardSyncState.setRemoteContent(content);
+    }
     if (
       this.lastRemoteProfileHash === remoteHashOrText &&
       (!displayed || isSameDownload(content, displayed))
@@ -113,6 +118,9 @@ export class ClipboardChangedHandler {
       content = { ...content, profileHash };
     }
 
+    if (signal.aborted) {
+      return;
+    }
     const currentHash = content.profileHash || content.text;
 
     // 如果匹配刚上传的 hash，跳过处理
@@ -150,6 +158,9 @@ export class ClipboardChangedHandler {
       content = downloadedContent;
     }
 
+    if (signal.aborted) {
+      return;
+    }
     clipboardSyncState.setRemoteContent(content);
 
     if (isStartupBaseline) return;

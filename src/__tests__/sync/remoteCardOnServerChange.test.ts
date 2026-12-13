@@ -1,0 +1,154 @@
+import { WebDAVClient } from '@/api/clients/WebDAVClient';
+import { RemoteClipboardMonitorTask } from '@/longRunningTask/RemoteClipboardMonitorTask';
+import { configService } from '@/services/ConfigService';
+import { getClipboardSyncService } from '@/services/sync/ClipboardSyncService';
+import { setJustUploadedHash } from '@/services/sync/JustSetHash';
+import { remoteClipboardMonitor } from '@/services/sync/RemoteClipboardMonitor';
+import { clipboardSyncState } from '@/services/sync/SyncState';
+import type { ProfileDto } from '@/types/api';
+
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  getItem: jest.fn(),
+  setItem: jest.fn(),
+}));
+jest.mock('native-timer', () => ({
+  setTimer: jest.fn(() => 'poll'),
+  clearTimer: jest.fn(),
+}));
+jest.mock('@/services/history/HistoryService', () => ({
+  historyService: {
+    addChangeCallback: jest.fn(),
+    addRemoteContent: jest.fn(async () => ({})),
+  },
+}));
+
+const task = new RemoteClipboardMonitorTask();
+const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+const profile = (text: string): ProfileDto => ({ type: 'Text', text, hash: text, hasData: false });
+const oldFile = { type: 'File', text: 'old.zip', fileName: 'old.zip', hasData: true } as const;
+
+beforeEach(async () => {
+  await configService.importConfig(
+    JSON.stringify({
+      servers: ['a', 'b', 'c'].map((id) => ({
+        id,
+        type: 'webdav',
+        url: 'https://' + id + '.example',
+      })),
+      activeServerIndex: 0,
+      autoSync: false,
+    })
+  );
+  jest.spyOn(WebDAVClient.prototype, 'getClipboard').mockResolvedValue(profile('A'));
+  await getClipboardSyncService().start();
+  await task.start();
+  await flush();
+  clipboardSyncState.setRemoteContent(oldFile);
+  clipboardSyncState.setDownloadProgress(oldFile, {
+    progress: 0.5,
+    bytesTransferred: 1,
+    totalBytes: 2,
+  });
+});
+
+afterEach(async () => {
+  await task.stop();
+  await getClipboardSyncService().stop();
+  jest.restoreAllMocks();
+});
+
+it('改名保留卡片，切服立即清空附件和进度，新服务器内容与上次上传相同也结束加载', async () => {
+  await configService.updateServer(0, { name: 'Home' });
+  await task.onConfigChanged();
+  expect(clipboardSyncState.getState()).toMatchObject({
+    remoteContent: oldFile,
+    downloadingRemote: true,
+    loadingRemote: false,
+  });
+
+  setJustUploadedHash('B');
+  jest.mocked(WebDAVClient.prototype.getClipboard).mockResolvedValue(profile('B'));
+  await configService.setActiveServerById('b');
+  expect(clipboardSyncState.getState()).toMatchObject({
+    remoteContent: null,
+    downloadingRemote: false,
+    downloadProgress: null,
+    loadingRemote: true,
+  });
+  await task.onConfigChanged();
+  await flush();
+  expect(clipboardSyncState.getState()).toMatchObject({
+    remoteContent: { text: 'B' },
+    loadingRemote: false,
+  });
+});
+
+it('连续切服时旧请求失败不结束新加载，新请求失败后显示错误且不恢复旧卡片', async () => {
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  let fail!: (error: Error) => void;
+  jest
+    .mocked(WebDAVClient.prototype.getClipboard)
+    .mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          fail = reject;
+        })
+    )
+    .mockRejectedValueOnce(new Error('offline'));
+  await configService.setActiveServerById('b');
+  await task.onConfigChanged();
+  await flush();
+  await configService.setActiveServerById('c');
+  fail(new Error('old'));
+  await flush();
+  expect(clipboardSyncState.getState()).toMatchObject({
+    remoteContent: null,
+    loadingRemote: true,
+    syncError: null,
+  });
+  await task.onConfigChanged();
+  await flush();
+  expect(clipboardSyncState.getState()).toMatchObject({
+    remoteContent: null,
+    loadingRemote: false,
+    syncError: expect.anything(),
+  });
+});
+
+it('新服务器剪贴板为空时结束加载', async () => {
+  jest
+    .mocked(WebDAVClient.prototype.getClipboard)
+    .mockResolvedValue({ type: 'Text', text: '', hasData: false });
+  await configService.setActiveServerById('b');
+  await task.onConfigChanged();
+  await flush();
+  expect(clipboardSyncState.getState()).toMatchObject({
+    remoteContent: { text: '' },
+    loadingRemote: false,
+  });
+});
+
+it('暂停订阅时已读过新服务器内容，恢复后相同内容仍会显示', async () => {
+  await getClipboardSyncService().stop();
+  await configService.setActiveServerById('b');
+  jest.mocked(WebDAVClient.prototype.getClipboard).mockResolvedValue(profile('B'));
+  await remoteClipboardMonitor.fetchLatest();
+  expect(clipboardSyncState.getState().loadingRemote).toBe(true);
+
+  await getClipboardSyncService().start();
+  await task.onForeground();
+  await flush();
+  expect(clipboardSyncState.getState()).toMatchObject({
+    remoteContent: { text: 'B' },
+    loadingRemote: false,
+  });
+});
+
+it('加载中取消选择服务器，清空卡片并停止加载', async () => {
+  await configService.setActiveServerById('b');
+  await configService.setActiveServerById(null);
+  expect(clipboardSyncState.getState()).toMatchObject({
+    remoteContent: null,
+    loadingRemote: false,
+  });
+});
