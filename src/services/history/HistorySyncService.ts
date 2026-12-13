@@ -75,6 +75,8 @@ export class HistorySyncService {
   private queueStop?: Promise<void>;
   private initializationFailed = false;
   private selectionChanged = new AbortController();
+  private historyCleared = new AbortController();
+  private recordOperations = new AbortController();
   private initializing: Promise<boolean> | null = null;
   private pendingBind: Promise<boolean> | null = null;
   private lastSyncTime: number | null = null;
@@ -141,6 +143,7 @@ export class HistorySyncService {
   /** 切服先撤销旧订阅，已开始的回调继续持有旧绑定的取消信号。 */
   private detach(): void {
     this.binding?.abort();
+    this.cancelRecordOperations();
     this.binding = null;
     this.historyAPI = null;
     this.lastSyncTime = null;
@@ -184,9 +187,12 @@ export class HistorySyncService {
         this.detach();
         return false;
       }
+      // 清空后继续使用当前订阅，已解绑的回调始终使用已取消的信号。
+      const recordSignal = () => (signal.aborted ? signal : this.recordOperations.signal);
       const onRemote = (event: HistoryChangedEvent) => {
-        return this.handleNativeHistoryChanged(event, signal).catch((error) => {
-          if (!signal.aborted) {
+        const current = recordSignal();
+        return this.handleNativeHistoryChanged(event, current).catch((error) => {
+          if (!current.aborted) {
             console.error('[HistorySyncService] Remote history change failed:', error);
           }
         });
@@ -194,7 +200,7 @@ export class HistorySyncService {
       const unsubscribeRemote = historyAPI.subscribeRemoteHistoryChanged(onRemote);
       this.historyAPI = historyAPI;
       const onLocal = (items: HistoryItem[], action: HistoryChangeAction) =>
-        this.handleLocalHistoryChanged(items, action, signal);
+        this.handleLocalHistoryChanged(items, action, recordSignal());
       historyService.addChangeCallback(onLocal);
       this.unsubscribeHistory = () => {
         unsubscribeRemote();
@@ -223,9 +229,10 @@ export class HistorySyncService {
   async syncAll(
     progressCallback?: SyncProgressCallback
   ): Promise<'completed' | 'cancelled' | 'unavailable'> {
+    const cleared = this.historyCleared.signal;
     const completed = await this.whenReady(() => this.runSync(true, progressCallback));
     if (completed === null) {
-      return 'unavailable';
+      return cleared.aborted ? 'cancelled' : 'unavailable';
     }
     return completed ? 'completed' : 'cancelled';
   }
@@ -402,6 +409,25 @@ export class HistorySyncService {
   cancelAll(): void {
     this.cancelSync();
     this.cancelReorganize();
+  }
+
+  /** 清空后撤销同步、单条记录请求及传输队列，继续监听当前服务器。 */
+  cancelForHistoryClear(): void {
+    this.historyCleared.abort();
+    this.historyCleared = new AbortController();
+    this.cancelRecordOperations();
+    this.cancelReorganize();
+    // 尚在绑定时没有运行中的同步，保留初始化供清空后的新请求使用。
+    if (this.historyAPI) {
+      this.cancelSync();
+      this.syncOperationBinding = null;
+    }
+    getHistoryTransferQueue().clearQueue();
+  }
+
+  private cancelRecordOperations(): void {
+    this.recordOperations.abort();
+    this.recordOperations = new AbortController();
   }
 
   /**
@@ -892,8 +918,8 @@ export class HistorySyncService {
     hash: string,
     update: HistoryRecordUpdateDto
   ): Promise<'synced' | 'notFound' | 'conflict'> {
-    const signal = this.binding?.signal;
-    if (!this.historyAPI || !signal) {
+    const signal = this.recordOperations.signal;
+    if (!this.historyAPI || !this.binding) {
       throw new HistoryAPINotInitializedError();
     }
     const item = await this.historyStorage.getSyncSnapshot(hash, signal);
@@ -940,7 +966,12 @@ export class HistorySyncService {
     operation: () => T | Promise<T>,
     signal?: AbortSignal
   ): Promise<T | null> {
+    // 切服时可等待新客户端，清空历史则必须放弃旧记录的请求。
+    const cleared = this.historyCleared.signal;
     for (;;) {
+      if (cleared.aborted) {
+        return null;
+      }
       if (signal?.aborted || !this.unsubscribeClient) {
         throw abortError();
       }
@@ -954,12 +985,12 @@ export class HistorySyncService {
         const selection = this.selectionChanged.signal;
         let unsubscribe: (() => void) | undefined;
         const changed = new Promise<void>((resolve) => {
-          unsubscribe = subscribeToAbort([selection, signal], resolve);
+          unsubscribe = subscribeToAbort([selection, signal, cleared], resolve);
         });
         try {
           await Promise.race([pending, changed]);
         } catch (error) {
-          if (!selection.aborted) {
+          if (!selection.aborted && !cleared.aborted) {
             throw error;
           }
         } finally {

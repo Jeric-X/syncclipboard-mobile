@@ -39,6 +39,12 @@ subscribeActiveClientChange(() => {
   _downloadOp.abort();
 });
 
+/** 清空历史时，等待选服的上传也要取消。 */
+export function cancelClipboardTransfers(): void {
+  _uploadOp.abort();
+  _downloadOp.abort();
+}
+
 /**
  * 上传文件到远程剪贴板，并将内容添加到本地历史记录。
  * - 若与正在进行的上传内容相同，则继承（共享进度），等待完成。
@@ -83,7 +89,7 @@ export async function setRemoteClipboard(
     if (sig.aborted) {
       throw abortError();
     }
-    // 上传时历史可能已被清空。此时保留远端身份，首页可重新下载附件。
+    // 单条历史的附件可能已被删除，此时仍保留远端身份。
     if (historyUri) {
       const file = new File(historyUri);
       const complete = file.exists && (expectedSize === undefined || file.size === expectedSize);

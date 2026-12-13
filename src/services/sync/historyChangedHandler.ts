@@ -1,4 +1,8 @@
 import { HistoryItem } from '../../types/clipboard';
+import { getClipboardChangedHandler } from './ClipboardChangedHandler';
+import { getHistorySyncService } from '../history/HistorySyncService';
+import { cancelClipboardTransfers } from './ClipboardSyncActions';
+import { remoteClipboardMonitor } from './RemoteClipboardMonitor';
 import { clipboardSyncState } from './SyncState';
 import { useLocalClipboardStore } from '../../stores/localClipboardStore';
 import { clipboardMonitor } from '../clipboard/ClipboardMonitor';
@@ -29,8 +33,12 @@ function handleDeletedHashes(deletedHashes: Set<string>): void {
 }
 
 function handleClear(): void {
-  console.log('[HistoryChangedHandler] History cleared, resetting fileUris');
-  clipboardSyncState.updateRemoteContentFileUri(undefined);
+  // 同一文件组在服务器上可能复用不同的 ZIP，下一次同步应重新接收完整记录。
+  remoteClipboardMonitor.resetRemoteContent();
+  getClipboardChangedHandler().resetLastRemoteProfileHash();
+  cancelClipboardTransfers();
+  getHistorySyncService().cancelForHistoryClear();
+  clipboardSyncState.setRemoteContent(null);
   const local = useLocalClipboardStore.getState().currentContent;
   if (local?.fileUri) {
     useLocalClipboardStore.getState().setCurrentContentDisplay({ ...local, fileUri: undefined });

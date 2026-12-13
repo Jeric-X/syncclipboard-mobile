@@ -178,13 +178,18 @@ class RemoteClipboardMonitor {
     await this.resumeAndRefresh();
   }
 
+  /** 丢弃在途快照与各订阅者的去重记录，保留轮询和推送连接。 */
+  resetRemoteContent(): void {
+    this._fetchOp.abort();
+    this._fetchOp = new DedupedOperation<true, ClipboardContent>(() => true);
+    this.setLastContentHash(null);
+  }
+
   /** 同步撤销旧客户端的监听与请求。切服时由 Factory 负责释放旧连接。 */
   detachClient(): void {
     this.connectionVersion++;
     this.connecting = null;
-    this._fetchOp.abort();
-    this._fetchOp = new DedupedOperation<true, ClipboardContent>(() => true);
-    this.setLastContentHash(null);
+    this.resetRemoteContent();
     this._stopPolling();
     this._signalRConnected = false;
     this.signalRClient = null;
@@ -279,11 +284,13 @@ class RemoteClipboardMonitor {
    * 与轮询逻辑复用同一实现，会自动跳过内容未变化的情况。
    */
   async refresh(): Promise<void> {
-    const version = this.connectionVersion;
+    const fetchOp = this._fetchOp;
     try {
       await this.fetchLatest();
     } catch (e) {
-      if (version !== this.connectionVersion) return;
+      if (fetchOp !== this._fetchOp) {
+        return;
+      }
       if (e instanceof Error && e.name === 'AbortError') return;
       console.error('[RemoteClipboardMonitor] Failed to fetch latest:', e);
       clipboardSyncState.setSyncError({ title: '服务器连接断开' });
