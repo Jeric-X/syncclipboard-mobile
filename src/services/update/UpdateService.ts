@@ -197,7 +197,12 @@ export class UpdateService {
     this.setState({ isDownloading: true, downloadProgress: 0 });
 
     try {
-      const cached = await this.dependencies.checkCache(version, asset, source);
+      const cached = await this.dependencies.checkCache(
+        version,
+        asset,
+        source,
+        abortController.signal
+      );
       this.throwIfCancelled(abortController, this.downloadAbortController);
       const fileUri =
         cached ??
