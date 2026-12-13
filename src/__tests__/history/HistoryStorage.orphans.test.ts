@@ -220,7 +220,7 @@ test('同一附件并发保存只复制一次，复制期间仍可清理和保�
   expect(target.delete).not.toHaveBeenCalled();
 });
 
-test.each(['复制后', '事务中', '复用时'])(
+test.each(['复制后', '事务中', '复用时', '原文件已丢失时'])(
   '%s取消导入，回滚记录且仅删除本次新建的附件',
   async (when) => {
     const { connection } = await createHistorySqlite();
@@ -238,7 +238,8 @@ test.each(['复制后', '事务中', '复用时'])(
     const bytes = new Map<string, string>();
     mockAttachmentFiles(bytes);
     const reuse = when === '复用时';
-    if (reuse) {
+    const hadPath = reuse || when === '原文件已丢失时';
+    if (hadPath) {
       bytes.set(target, 'existing');
     }
     const item = createHistoryItem({
@@ -248,9 +249,12 @@ test.each(['复制后', '事务中', '复用时'])(
       text: '',
       hasData: true,
       dataName: 'photo.png',
-      fileUri: reuse ? target : undefined,
+      fileUri: hadPath ? target : undefined,
     });
     await storage.addItem(item);
+    if (!reuse) {
+      bytes.delete(target);
+    }
     const before = await storage.getItem(hash);
     const controller = new AbortController();
     jest.mocked(nativeCopyFile).mockImplementation(async (_, dest) => {
