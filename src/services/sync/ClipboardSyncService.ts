@@ -122,14 +122,7 @@ class ClipboardSyncService {
     if (!clipboardSyncState.getState().remoteContent) {
       remoteClipboardMonitor.setLastContentHash(null);
     }
-    remoteClipboardMonitor.addCallback(callback, (error) => {
-      if (error instanceof Error && error.name === 'AbortError') {
-        clipboardSyncState.setLoadingRemote(false);
-        return;
-      }
-      console.error('[ClipboardSyncService] Failed to fetch latest:', error);
-      clipboardSyncState.setState({ loadingRemote: false, syncError: { title: '服务器连接断开' } });
-    });
+    remoteClipboardMonitor.addCallback(callback);
     this._cleanups.push(() => remoteClipboardMonitor.removeCallback(callback));
   }
 

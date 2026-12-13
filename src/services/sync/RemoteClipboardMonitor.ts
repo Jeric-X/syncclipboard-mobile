@@ -20,15 +20,10 @@ import { logStartupPoint, measureStartup } from '../StartupTiming';
 /** 远程剪贴板变化回调：仅在内容哈希变化时触发 */
 export type RemoteClipboardChangedCallback = (content: ClipboardContent) => void;
 
-type RefreshErrorCallback = (error: unknown) => void;
-
 class RemoteClipboardMonitor {
   private static _instance: RemoteClipboardMonitor | null = null;
 
-  private readonly callbacks = new Map<
-    RemoteClipboardChangedCallback,
-    RefreshErrorCallback | undefined
-  >();
+  private callbacks = new Set<RemoteClipboardChangedCallback>();
   private pollingTag: string | null = null;
   private _signalRConnected = false;
   private connectionVersion = 0;
@@ -52,12 +47,8 @@ class RemoteClipboardMonitor {
     return this._instance;
   }
 
-  /** 订阅内容变化，可同时接收当前连接刷新失败或取消的通知。 */
-  addCallback(
-    callback: RemoteClipboardChangedCallback,
-    onRefreshError?: RefreshErrorCallback
-  ): void {
-    this.callbacks.set(callback, onRefreshError);
+  addCallback(callback: RemoteClipboardChangedCallback): void {
+    this.callbacks.add(callback);
   }
 
   removeCallback(callback: RemoteClipboardChangedCallback): void {
@@ -106,9 +97,7 @@ class RemoteClipboardMonitor {
   }
 
   private notifyCallbacks(content: ClipboardContent): void {
-    for (const callback of this.callbacks.keys()) {
-      callback(content);
-    }
+    this.callbacks.forEach((cb) => cb(content));
   }
 
   /**
@@ -281,10 +270,10 @@ class RemoteClipboardMonitor {
     try {
       await this.fetchLatest();
     } catch (e) {
-      if (version !== this.connectionVersion) {
-        return;
-      }
-      this.callbacks.forEach((onRefreshError) => onRefreshError?.(e));
+      if (version !== this.connectionVersion) return;
+      if (e instanceof Error && e.name === 'AbortError') return;
+      console.error('[RemoteClipboardMonitor] Failed to fetch latest:', e);
+      clipboardSyncState.setSyncError({ title: '服务器连接断开' });
     }
   }
 

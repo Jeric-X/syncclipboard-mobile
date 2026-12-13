@@ -83,7 +83,7 @@ it('改名保留卡片，切服立即清空附件和进度，新服务器内容�
   });
 });
 
-it('连续切服时旧请求失败不结束新加载，新请求失败后显示错误且不恢复旧卡片', async () => {
+it('连续切服忽略旧请求错误，新请求失败保留加载和错误提示，重试成功后展示新内容', async () => {
   jest.spyOn(console, 'error').mockImplementation(() => {});
   let fail!: (error: Error) => void;
   jest
@@ -110,19 +110,28 @@ it('连续切服时旧请求失败不结束新加载，新请求失败后显示�
   await flush();
   expect(clipboardSyncState.getState()).toMatchObject({
     remoteContent: null,
+    loadingRemote: true,
+    syncError: { title: '服务器连接断开' },
+  });
+
+  jest.mocked(WebDAVClient.prototype.getClipboard).mockResolvedValueOnce(profile('C'));
+  await remoteClipboardMonitor.refresh();
+  await flush();
+  expect(clipboardSyncState.getState()).toMatchObject({
+    remoteContent: { text: 'C' },
     loadingRemote: false,
-    syncError: expect.anything(),
+    syncError: null,
   });
 });
 
-it('当前读取被取消时结束加载，不提示连接错误', async () => {
+it('当前读取被取消时保持加载，不提示连接错误', async () => {
   await configService.setActiveServerById('b');
   const cancelled = Object.assign(new Error('cancelled'), { name: 'AbortError' });
   jest.mocked(WebDAVClient.prototype.getClipboard).mockRejectedValueOnce(cancelled);
   await remoteClipboardMonitor.refresh();
   expect(clipboardSyncState.getState()).toMatchObject({
     remoteContent: null,
-    loadingRemote: false,
+    loadingRemote: true,
     syncError: null,
   });
 });
