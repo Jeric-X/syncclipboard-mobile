@@ -1,5 +1,7 @@
 import type { ClipboardContent } from '@/types/clipboard';
 import { getAPIClient } from '../ClientFactory';
+import { WebDAVClient } from '@/api/clients/WebDAVClient';
+import { downloadVerifiedWebDAV } from './webDAVDownload';
 import type { ProgressInfo } from 'native-util';
 import type { ProgressCallback } from '../history/HistoryTransferQueue';
 import { clipboardContentToItem } from '@/utils/clipboard/convert';
@@ -13,13 +15,11 @@ import { getExistingFile } from '@/utils/fileActions';
 async function downloadAndAddToHistory(
   content: ClipboardContent,
   apiClient: ISyncClipboardAPI,
-  hasData: boolean,
   signal?: AbortSignal,
   onProgress?: DownloadProgressCallback
 ): Promise<ClipboardContent> {
-  const needsDownload = hasData && content.fileName;
-
-  if (!needsDownload) {
+  const fileName = content.fileName;
+  if (!content.hasData || !fileName) {
     return content;
   }
 
@@ -30,23 +30,25 @@ async function downloadAndAddToHistory(
       const cachedFile = getExistingFile(historyItem.fileUri);
       if (cachedFile) {
         return historyService.withCachedAttachment(historyItem, () =>
-          addDownloadedFileToHistory(content, cachedFile.uri, hasData, signal)
+          addDownloadedFileToHistory(content, cachedFile.uri, signal)
         );
       }
     }
   }
 
   // 缓存未命中，流式下载到临时目录，避免加载进内存
-  const fileName = content.fileName || 'data';
+  if (apiClient instanceof WebDAVClient) {
+    const verified = await downloadVerifiedWebDAV(apiClient, content, fileName, signal, onProgress);
+    return saveDownloadedContent(verified);
+  }
   const destUri = prepareTempFilePath(fileName);
   const fileUri = await apiClient.downloadFile(fileName, destUri, signal, onProgress);
-  return addDownloadedFileToHistory(content, fileUri, hasData, signal);
+  return addDownloadedFileToHistory(content, fileUri, signal);
 }
 
 async function addDownloadedFileToHistory(
   content: ClipboardContent,
   fileUri: string,
-  hasData: boolean,
   signal?: AbortSignal
 ): Promise<ClipboardContent> {
   // 如果 profileHash 为空，下载完成后重新计算
@@ -65,11 +67,12 @@ async function addDownloadedFileToHistory(
         : content.localClipboardHash,
   };
 
-  // 写入历史记录
+  return saveDownloadedContent(updatedContent);
+}
+
+async function saveDownloadedContent(updatedContent: ClipboardContent): Promise<ClipboardContent> {
   try {
     const item = clipboardContentToItem(updatedContent, {
-      hasData,
-      profileHash: profileHash || '',
       syncStatus: HistorySyncStatus.Synced,
     });
     const storedItem = await historyService.addItem(item);
@@ -93,7 +96,6 @@ export async function downloadForStorage(
     const updatedContent = await downloadAndAddToHistory(
       remoteContent,
       apiClient,
-      remoteContent.hasData,
       signal,
       (info: ProgressInfo) => {
         if (progress) {

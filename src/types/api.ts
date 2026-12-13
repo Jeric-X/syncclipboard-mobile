@@ -18,6 +18,9 @@ export interface ProfileDto {
   /** Profile SHA256 哈希值（遵循服务器规则，用于去重和验证） */
   hash?: string;
 
+  /** 远端附件本身的 SHA-256，文件组对应 ZIP 字节。 */
+  transferDataHash?: string;
+
   /** 预览文本或完整文本内容 */
   text: string;
 
