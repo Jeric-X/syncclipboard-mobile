@@ -364,43 +364,16 @@ async function runCopyJob(
   }
 }
 
-export async function nativeCalculateFileHash(
+// 总量未知时比例和总量均为 0，仍报告已读字节。读完后按实际长度报告 1，包括空文件。
+type HashProgress = (progress: number, bytesRead: number, totalBytes: number) => void;
+
+/** 计算文件 SHA-256，返回大写十六进制摘要。 */
+export function nativeCalculateFileHash(
   fileUri: string,
   signal?: AbortSignal,
-  onProgress?: (progress: number) => void
+  onProgress?: HashProgress
 ): Promise<string> {
-  const nativeModule = getNativeUtilModule();
-  let jobId: string;
-  let progressSub: EventSubscription | null = null;
-  const abortHandler = () => nativeModule.cancelJob(jobId);
-
-  try {
-    if (onProgress) {
-      progressSub = nativeModule.addListener('onHashProgress', (event: HashProgressEvent) => {
-        if (jobId && event.jobId === jobId) {
-          onProgress(event.progress);
-        }
-      });
-    }
-    jobId = nativeModule.startCalculateFileHash(fileUri);
-    signal?.addEventListener('abort', abortHandler);
-    const result = await nativeModule.waitForJob(jobId);
-    return result;
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      ((error as { code?: string }).code === 'CANCELLED' ||
-        error.message === 'Operation was cancelled')
-    ) {
-      const abortError = new Error('Operation was aborted');
-      abortError.name = 'AbortError';
-      throw abortError;
-    }
-    throw error;
-  } finally {
-    signal?.removeEventListener('abort', abortHandler);
-    progressSub?.remove();
-  }
+  return runDigestJob((module) => module.startCalculateFileHash(fileUri), signal, onProgress);
 }
 
 /**
@@ -414,11 +387,12 @@ export function nativeCalculateStringMD5Base64(data: string): string {
  * 计算文件的 MD5 并返回 Base64 编码（用于 Content-MD5 header）
  * 使用原生异步计算，支持取消
  */
-export async function nativeCalculateFileMD5Base64(
+export function nativeCalculateFileMD5Base64(
   fileUri: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onProgress?: HashProgress
 ): Promise<string> {
-  return runDigestJob((module) => module.startCalculateFileMD5Base64(fileUri), signal);
+  return runDigestJob((module) => module.startCalculateFileMD5Base64(fileUri), signal, onProgress);
 }
 
 /** 原生任务返回「大写 SHA-256:UTF-8 字节数」，两者来自同一份编码。 */
@@ -442,37 +416,55 @@ export async function nativeCalculateTextHash(text: string, signal?: AbortSignal
   return { hash: match[1], byteLength: Number(match[2]) };
 }
 
+function digestAbortError() {
+  return Object.assign(new Error('Operation was aborted'), { name: 'AbortError' });
+}
+
 async function runDigestJob(
   start: (module: NativeUtilModuleType) => string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onProgress?: HashProgress
 ): Promise<string> {
   if (signal?.aborted) {
-    throw Object.assign(new Error('Operation was aborted'), { name: 'AbortError' });
+    throw digestAbortError();
   }
   const nativeModule = getNativeUtilModule();
-  const jobId = start(nativeModule);
+  let jobId: string | undefined;
+  let progressSub: EventSubscription | undefined;
   const abortHandler = () => {
-    void nativeModule.cancelJob(jobId).catch(() => undefined);
+    if (jobId) {
+      void nativeModule.cancelJob(jobId).catch(() => undefined);
+    }
   };
-  signal?.addEventListener('abort', abortHandler);
 
   try {
+    if (onProgress) {
+      progressSub = nativeModule.addListener('onHashProgress', (event: HashProgressEvent) => {
+        if (jobId && event.jobId === jobId && !signal?.aborted) {
+          onProgress(event.progress, event.bytesRead, event.totalBytes);
+        }
+      });
+    }
+    jobId = start(nativeModule);
+    signal?.addEventListener('abort', abortHandler);
     const result = await nativeModule.waitForJob(jobId);
-    return result;
+    if (!signal?.aborted) {
+      return result;
+    }
   } catch (error) {
-    if (
+    const cancelled =
       error instanceof Error &&
       ((error as { code?: string }).code === 'CANCELLED' ||
-        error.message === 'Operation was cancelled')
-    ) {
-      const abortError = new Error('Operation was aborted');
-      abortError.name = 'AbortError';
-      throw abortError;
+        error.message === 'Operation was cancelled');
+    if (!signal?.aborted && !cancelled) {
+      throw error;
     }
-    throw error;
   } finally {
+    jobId = undefined;
     signal?.removeEventListener('abort', abortHandler);
+    progressSub?.remove();
   }
+  throw digestAbortError();
 }
 
 export async function nativeUploadFile(

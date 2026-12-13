@@ -26,7 +26,7 @@ enum NativeHash {
   }
 
   static func fileDigest<H: HashFunction>(
-    _ file: URL, using algorithm: H.Type, progress: ((Int64, Int64) -> Void)? = nil
+    _ file: URL, using algorithm: H.Type, progress: (Int64, Int64) -> Void
   ) throws -> H.Digest {
     try Task.checkCancellation()
     guard file.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
@@ -43,12 +43,16 @@ enum NativeHash {
       try Task.checkCancellation()
       let chunk = try autoreleasepool { try handle.read(upToCount: 1024 * 1024) }
       guard let chunk, !chunk.isEmpty else { break }
+      try Task.checkCancellation()
       hash.update(data: chunk)
       bytesRead += Int64(chunk.count)
-      if totalBytes > 0 { progress?(bytesRead, totalBytes) }
+      if totalBytes == 0 || bytesRead < totalBytes { progress(bytesRead, totalBytes) }
     }
     try Task.checkCancellation()
-    return hash.finalize()
+    let digest = hash.finalize()
+    try Task.checkCancellation()
+    progress(bytesRead, bytesRead)
+    return digest
   }
 }
 
@@ -72,10 +76,7 @@ final class HashProgressObserver {
 
 extension NativeUtilModule {
   func startFileMD5(_ file: URL) -> String {
-    startFileJob("FileMD5") { _ in
-      let digest = try NativeHash.fileDigest(file, using: Insecure.MD5.self)
-      return Data(digest).base64EncodedString()
-    }
+    startFileDigest("FileMD5", file, using: Insecure.MD5.self) { Data($0).base64EncodedString() }
   }
 
   func startTextSHA256(_ value: String, _ escaped: Bool) -> String {
@@ -83,16 +84,26 @@ extension NativeUtilModule {
   }
 
   func startFileSHA256(_ file: URL) -> String {
-    startFileJob("FileSHA256") { [weak self] jobId in
-      let digest = try NativeHash.fileDigest(file, using: SHA256.self) { bytesRead, totalBytes in
+    startFileDigest("FileSHA256", file, using: SHA256.self) { digest in
+      digest.map { String(format: "%02X", $0) }.joined()
+    }
+  }
+
+  private func startFileDigest<H: HashFunction>(
+    _ operation: String, _ file: URL, using algorithm: H.Type, encode: @escaping (H.Digest) -> String
+  ) -> String {
+    startFileJob(operation) { [weak self] jobId in
+      let digest = try NativeHash.fileDigest(file, using: algorithm) { bytesRead, totalBytes in
         // Expo starts observing asynchronously. A short job can finish before that notification.
-        guard let self, bytesRead == totalBytes || self.hashProgress.isObserved else { return }
+        let finished = bytesRead == totalBytes
+        guard let self, finished || self.hashProgress.isObserved else { return }
+        let fraction = totalBytes > 0 ? Double(bytesRead) / Double(totalBytes) : 0
         self.sendEvent("onHashProgress", [
-          "jobId": jobId, "progress": min(1, Double(bytesRead) / Double(totalBytes)),
+          "jobId": jobId, "progress": finished ? 1.0 : fraction,
           "bytesRead": bytesRead, "totalBytes": totalBytes
         ])
       }
-      return digest.map { String(format: "%02X", $0) }.joined()
+      return encode(digest)
     }
   }
 }
