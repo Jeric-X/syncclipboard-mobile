@@ -1,5 +1,5 @@
 import { SyncClipboardClient } from '@/api/clients/SyncClipboardClient';
-import { abortByUser } from '@/utils/DedupedOperation';
+import { abortByUser, DedupedOperation } from '@/utils/DedupedOperation';
 import { RecordNotFoundError } from '@/errors';
 import { getAPIClient } from '@/services/ClientFactory';
 import {
@@ -292,6 +292,20 @@ it('历史上传失败后剪贴板提前重试，被新内容取代时仍保留�
   finish();
   expect(await first).toMatchObject({ name: 'AbortError' });
   await expect(retry.awaiter).resolves.toMatchObject({ profileHash: 'A' });
+});
+
+it('其他共享操作默认不转发加入者的手动取消', async () => {
+  const refresh = new DedupedOperation<string, string>((a, b) => a === b);
+  const controller = new AbortController();
+  const run = jest.fn(async (signal: AbortSignal) => {
+    await nextTurn();
+    return signal.aborted ? 'cancelled' : 'fresh';
+  });
+  const owner = refresh.execute('remote', undefined, null, run);
+  const joined = refresh.execute('remote', undefined, controller.signal, run);
+  abortByUser(controller);
+  await expect(Promise.all([owner, joined])).resolves.toEqual(['fresh', 'fresh']);
+  expect(run).toHaveBeenCalledTimes(1);
 });
 
 it('首次失败后，加入自动重试的上传等待本次结果', async () => {

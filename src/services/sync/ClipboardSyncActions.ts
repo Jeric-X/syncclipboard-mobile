@@ -44,7 +44,9 @@ export function isSameDownload(a: ClipboardContent, b: ClipboardContent): boolea
 
 let uploadHasServer = false;
 let currentLocalUpload: { content: ClipboardContent } | null = null;
-const _uploadOp = new DedupedOperation<ClipboardContent, boolean, ProgressInfo>(isSameContent);
+const _uploadOp = new DedupedOperation<ClipboardContent, boolean, ProgressInfo>(isSameContent, {
+  shareCancellation: 'user',
+});
 const _downloadOp = new DedupedOperation<ClipboardContent, ClipboardContent | null, ProgressDetail>(
   isSameDownload,
   { onProgress: (info) => clipboardSyncState.setDownloadProgress(info), shareCancellation: true }

@@ -33,7 +33,8 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
     private readonly isSame: (a: TContent, b: TContent) => boolean,
     private readonly options: {
       onProgress?: (info: TProgress) => void;
-      shareCancellation?: boolean;
+      /** true 共享所有取消，user 仅共享用户主动取消，默认只监听创建者。 */
+      shareCancellation?: boolean | 'user';
     } = {}
   ) {}
 
@@ -58,13 +59,14 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
     }
     const existing = this._content && this.isSame(content, this._content) ? this._promise : null;
     const controller = existing && this._controller ? this._controller : new AbortController();
-    const disconnect = subscribeToAbort([externalSignal], () => {
+    const signals = !existing || this.options.shareCancellation ? [externalSignal] : [];
+    const disconnect = subscribeToAbort(signals, () => {
       if (this._controller !== controller) {
         return;
       }
       if (externalSignal && wasCancelledByUser(externalSignal)) {
         this.cancelByUser(content);
-      } else if (!existing || this.options.shareCancellation) {
+      } else if (!existing || this.options.shareCancellation === true) {
         this.abort();
       }
     });
