@@ -18,6 +18,7 @@ jest.mock('@/services/notification/ForegroundNotification', () => ({}));
 jest.mock('@/utils/clipboardProxy', () => ({}));
 jest.mock('@/services/history/HistoryService', () => ({
   historyService: {
+    addChangeCallback: jest.fn(),
     addRemoteContent: jest.fn(async () => ({})),
   },
 }));

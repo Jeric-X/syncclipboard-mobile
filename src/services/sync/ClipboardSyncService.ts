@@ -35,6 +35,9 @@ class ClipboardSyncService {
   private readonly _cleanups: Array<() => void> = [];
 
   private constructor() {
+    // 暂停自动同步时历史传输仍可继续，附件也可能被删除。两种通知都只订阅一次。
+    historyService.addChangeCallback(createHistoryChangedHandler());
+    getHistoryTransferQueue().onTaskStatusChanged(createTransferQueueChangedHandler());
     // 远端复制可能在监听暂停后才完成，恢复监听时仍需识别其来源。
     localClipboard.registerRemoteCopiedCallback((content) => {
       const hash = content.profileHash || content.text;
@@ -67,8 +70,6 @@ class ClipboardSyncService {
     this._registerBgDownloadChecker();
     this._subscribeToRemoteClipboard();
     this._subscribeToClipboardChanges();
-    this._subscribeToHistoryChanges();
-    this._subscribeToTransferQueue();
   }
 
   async stop(): Promise<void> {
@@ -120,22 +121,6 @@ class ClipboardSyncService {
     };
     clipboardMonitor.addCallback(callback);
     this._cleanups.push(() => clipboardMonitor.removeCallback(callback));
-  }
-
-  private _subscribeToHistoryChanges(): void {
-    const handler = createHistoryChangedHandler();
-    historyService.addChangeCallback(handler);
-    this._cleanups.push(() => historyService.removeChangeCallback(handler));
-  }
-
-  private _subscribeToTransferQueue(): void {
-    const queue = getHistoryTransferQueue();
-    const handler = createTransferQueueChangedHandler();
-    queue.onTaskStatusChanged(handler);
-    this._cleanups.push(() => {
-      queue.offTaskStatusChanged(handler);
-      clipboardSyncState.clearDownloadState();
-    });
   }
 }
 
