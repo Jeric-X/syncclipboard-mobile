@@ -272,17 +272,123 @@ describe('ConfigStorage', () => {
     }
   });
 
-  it.each(['reset', 'import'])('%s 完整替换配置，不保留旧可选字段', async (operation) => {
-    mockGetItem.mockResolvedValue(null);
-    mockSetItem.mockResolvedValue(undefined);
-    await configStorage.initialize();
+  it.each(['reset', 'replace'])('%s 完整替换配置，不保留旧可选字段', async (operation) => {
     await configStorage.updateConfig({ needsHistoryReorganize: true });
     if (operation === 'reset') {
-      await configStorage.resetConfig();
+      await configService.resetConfig();
     } else {
-      await configService.importConfig(JSON.stringify(DEFAULT_APP_CONFIG));
+      await configStorage.replaceConfig(DEFAULT_APP_CONFIG);
     }
     expect((await configStorage.getConfig()).needsHistoryReorganize).toBeUndefined();
+  });
+
+  describe('本机历史整理标记', () => {
+    const initial = {
+      servers: [
+        { id: 'a', type: 'syncclipboard', url: 'https://a.example' },
+        { id: 'b', type: 'webdav', url: 'https://b.example' },
+      ],
+      activeServerIndex: 0,
+      enableHistorySync: true,
+      needsHistoryReorganize: false,
+    };
+
+    beforeEach(async () => {
+      mockGetItem.mockResolvedValue(JSON.stringify(initial));
+      await configStorage.initialize();
+      mockSetItem.mockClear();
+    });
+
+    const changes = [
+      { name: '手动切服', save: () => configService.setActiveServer(1) },
+      { name: '自动切服', save: () => configService.setActiveServerById('b') },
+      {
+        name: '导入配置切服',
+        save: () =>
+          configService.importConfig(JSON.stringify({ ...initial, activeServerIndex: 1 })),
+      },
+      {
+        name: '关闭历史同步',
+        save: () => configService.updateModule('history', { enableHistorySync: false }),
+      },
+      {
+        name: '导入配置关闭历史同步',
+        save: () =>
+          configService.importConfig(JSON.stringify({ ...initial, enableHistorySync: false })),
+      },
+    ];
+
+    it.each(changes)('「$name」时与整理标记只写入一次', async ({ save }) => {
+      const saved = await save();
+      expect(mockSetItem).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(mockSetItem.mock.calls[0][1])).toMatchObject({
+        activeServerIndex: saved.activeServerIndex,
+        enableHistorySync: saved.enableHistorySync,
+        needsHistoryReorganize: true,
+      });
+      expect(saved.needsHistoryReorganize).toBe(true);
+    });
+
+    it.each(changes)('「$name」保存失败保留原配置和标记', async ({ save }) => {
+      mockSetItem.mockRejectedValueOnce(new Error('disk full'));
+      await expect(save()).rejects.toThrow('disk full');
+      expect(await configService.getConfig()).toMatchObject(initial);
+    });
+
+    it.each([true, false])('活动账号不变时导入仍保留本机标记 %s', async (pending) => {
+      await configStorage.updateConfig({ needsHistoryReorganize: pending });
+      const imported = { ...initial, needsHistoryReorganize: !pending };
+      const saved = await configService.importConfig(JSON.stringify(imported));
+      expect(saved.needsHistoryReorganize).toBe(pending);
+    });
+
+    it('重选当前服务器、改密或编辑非活动服务器不会触发整理', async () => {
+      await configService.setActiveServerById('a');
+      await configService.updateServer(0, { password: 'new' });
+      await configService.updateServer(1, { url: 'https://other.example' });
+      expect((await configService.getConfig()).needsHistoryReorganize).toBe(false);
+    });
+
+    it('导入文件没有整理标记时仍保留本机待整理状态', async () => {
+      await configStorage.updateConfig({ needsHistoryReorganize: true });
+      const saved = await configService.importConfig(
+        JSON.stringify({ servers: initial.servers, activeServerIndex: 0, enableHistorySync: true })
+      );
+      expect(saved.needsHistoryReorganize).toBe(true);
+    });
+
+    it('整理取消、普通模块写入和清除失败均保留标记，整理成功才清除', async () => {
+      const config = await configService.setActiveServer(1);
+      const cancelled = new AbortController();
+      cancelled.abort();
+      await configService.completeHistoryReorganization(cancelled.signal);
+      await configService.completeHistoryReorganization();
+      const stale = { ...config, needsHistoryReorganize: false };
+      await configService.updateModule('history', stale);
+      expect((await configService.getConfig()).needsHistoryReorganize).toBe(true);
+
+      const signal = new AbortController().signal;
+      mockSetItem.mockRejectedValueOnce(new Error('disk full'));
+      await expect(configService.completeHistoryReorganization(signal)).rejects.toThrow(
+        'disk full'
+      );
+      expect((await configService.getConfig()).needsHistoryReorganize).toBe(true);
+      await configService.completeHistoryReorganization(signal);
+      expect((await configService.getConfig()).needsHistoryReorganize).toBe(false);
+    });
+
+    it('恢复历史同步后允许跳过整理并清除标记', async () => {
+      await configService.updateModule('history', { enableHistorySync: false });
+      await configService.updateModule('history', { enableHistorySync: true });
+      expect((await configService.getConfig()).needsHistoryReorganize).toBe(true);
+      await configService.completeHistoryReorganization();
+      expect((await configService.getConfig()).needsHistoryReorganize).toBe(false);
+    });
+
+    it('删除活动服务器后需要整理', async () => {
+      const saved = await configService.deleteServer(0);
+      expect(saved.needsHistoryReorganize).toBe(true);
+    });
   });
 
   it('并发规则更新基于队列中的最新规则，不撤销另一条规则的编辑', async () => {

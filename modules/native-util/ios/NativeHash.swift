@@ -7,6 +7,24 @@ enum NativeHash {
     Data(Insecure.MD5.hash(data: Data(text.utf8))).base64EncodedString()
   }
 
+  static func textSHA256(_ value: String, _ escaped: Bool) throws -> String {
+    try Task.checkCancellation()
+    var text = escaped ? try JSONDecoder().decode(String.self, from: Data(value.utf8)) : value
+    return try text.withUTF8 { bytes in
+      let buffer = UnsafeRawBufferPointer(bytes)
+      var hash = SHA256()
+      let chunkSize = 64 * 1024
+      for offset in stride(from: 0, to: bytes.count, by: chunkSize) {
+        try Task.checkCancellation()
+        let end = min(offset + chunkSize, bytes.count)
+        hash.update(bufferPointer: UnsafeRawBufferPointer(rebasing: buffer[offset..<end]))
+      }
+      try Task.checkCancellation()
+      let hex = hash.finalize().map { String(format: "%02X", $0) }.joined()
+      return "\(hex):\(bytes.count)"
+    }
+  }
+
   static func fileDigest<H: HashFunction>(
     _ file: URL, using algorithm: H.Type, progress: ((Int64, Int64) -> Void)? = nil
   ) throws -> H.Digest {
@@ -58,6 +76,10 @@ extension NativeUtilModule {
       let digest = try NativeHash.fileDigest(file, using: Insecure.MD5.self)
       return Data(digest).base64EncodedString()
     }
+  }
+
+  func startTextSHA256(_ value: String, _ escaped: Bool) -> String {
+    startFileJob("TextSHA256") { _ in try NativeHash.textSHA256(value, escaped) }
   }
 
   func startFileSHA256(_ file: URL) -> String {

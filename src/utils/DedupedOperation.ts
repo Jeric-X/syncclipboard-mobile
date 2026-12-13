@@ -1,19 +1,5 @@
 import { abortError, subscribeToAbort } from './async';
 
-// React Native 不能保证保留 AbortSignal.reason，按信号记录用户主动取消。
-const userCancellations = new WeakSet<AbortSignal>();
-
-/** 只在用户主动停止任务时调用，页面卸载和内容替换仍使用普通 abort。 */
-export function abortByUser(controller: AbortController): void {
-  userCancellations.add(controller.signal);
-  controller.abort();
-}
-
-/** 此信号是否因用户主动停止而取消。 */
-export function wasCancelledByUser(signal: AbortSignal): boolean {
-  return userCancellations.has(signal);
-}
-
 /**
  * 对异步操作进行去重：内容相同时继承前次调用，不同时取消前次调用。
  * 支持多个调用者共享同一次操作的进度回调。
@@ -33,8 +19,7 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
     private readonly isSame: (a: TContent, b: TContent) => boolean,
     private readonly options: {
       onProgress?: (info: TProgress) => void;
-      /** true 共享所有取消，user 仅共享用户主动取消，默认只监听创建者。 */
-      shareCancellation?: boolean | 'user';
+      shareCancellation?: boolean;
     } = {}
   ) {}
 
@@ -61,13 +46,7 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
     const controller = existing && this._controller ? this._controller : new AbortController();
     const signals = !existing || this.options.shareCancellation ? [externalSignal] : [];
     const disconnect = subscribeToAbort(signals, () => {
-      if (this._controller !== controller) {
-        return;
-      }
-      if (externalSignal && wasCancelledByUser(externalSignal)) {
-        userCancellations.add(controller.signal);
-        this.abort();
-      } else if (!existing || this.options.shareCancellation === true) {
+      if (this._controller === controller) {
         this.abort();
       }
     });
@@ -144,13 +123,6 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
       this.replaced.add(signal);
     }
     this.abort();
-  }
-
-  /** 仅结束匹配内容的当前操作，不向外重复发出手动取消。 */
-  abortIfSame(content: TContent): void {
-    if (this._content !== null && this.isSame(content, this._content)) {
-      this.abort();
-    }
   }
 
   /** 取消当前正在进行的操作（如有） */

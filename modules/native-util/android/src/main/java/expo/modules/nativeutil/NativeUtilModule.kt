@@ -100,6 +100,10 @@ class NativeUtilModule : Module() {
             startJob { FileHash.md5Base64(fileUri, it) }
         }
 
+        Function("startCalculateTextHash") { value: String, escaped: Boolean ->
+            startJob { FileHash.textSHA256(value, escaped, it) }
+        }
+
         Function("startCalculateFileHash") { fileUri: String ->
             startJob(EVENT_HASH_PROGRESS) { FileHash.sha256(fileUri, it) }
         }

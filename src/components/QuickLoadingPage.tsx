@@ -18,7 +18,7 @@ import {
   ScrollView,
   useWindowDimensions,
 } from 'react-native';
-import { abortByUser } from '@/utils/DedupedOperation';
+import { cancelUploadLocalClipboard } from '@/services/sync/ClipboardSyncActions';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from 'react-i18next';
@@ -132,7 +132,8 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
   // 取消任务
   const handleCancel = useCallback(() => {
     if (abortControllerRef.current) {
-      abortByUser(abortControllerRef.current);
+      cancelUploadLocalClipboard(abortControllerRef.current.signal);
+      abortControllerRef.current.abort();
     }
     onComplete();
   }, [onComplete]);

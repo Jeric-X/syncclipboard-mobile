@@ -10,12 +10,14 @@
 
 import { configStorage } from '../storage/ConfigStorage';
 import { DEFAULT_APP_CONFIG, type AppConfig } from '../types/storage';
+import { isHistorySyncEnabled } from '../utils/config';
 import { migrateAppConfig } from '../utils/configMigration';
 import { createStableId } from '../utils/id';
 import type { ServerConfig } from '../types/api';
 
 import {
   CONFIG_MODULE_FIELDS,
+  pickModuleUpdates,
   type ConfigModule,
   type ConfigModuleUpdates,
 } from '../types/configModules';
@@ -34,18 +36,22 @@ function moduleConfig<K extends ConfigModule>(module: K, config: AppConfig): Mod
   ) as ModuleConfig<K>;
 }
 
-function needsHistoryFullSync(previous: AppConfig, next: AppConfig): boolean | undefined {
-  const server = next.servers[next.activeServerIndex];
-  if (server?.type !== 'syncclipboard') {
-    return undefined;
-  }
-
+// 两个标记都属于本机历史，不能从导入文件继承。改密不改变历史所属账号。
+function historyFlags(previous: AppConfig, next: AppConfig) {
   const oldServer = previous.servers[previous.activeServerIndex];
-  // 改密会刷新认证，历史游标仍属于同一服务器和账号。
+  const server = next.servers[next.activeServerIndex];
   const accountFields = ['id', 'type', 'url', 'username'] as const;
-  const changed = accountFields.some((key) => server[key] !== oldServer?.[key]);
-  // 同一账号沿用本机标记，导入配置中携带的标记不代表本机历史状态。
-  return changed || previous.needsHistoryFullSync;
+  const changed = accountFields.some((key) => server?.[key] !== oldServer?.[key]);
+  // 整理可能移除仅远端可用的记录，再次开启同步时必须忽略旧游标。
+  const disabled = previous.enableHistorySync && !next.enableHistorySync;
+  const invalidateHistory = changed || disabled;
+  return {
+    needsHistoryReorganize: invalidateHistory || previous.needsHistoryReorganize,
+    needsHistoryFullSync:
+      server?.type === 'syncclipboard'
+        ? invalidateHistory || previous.needsHistoryFullSync
+        : undefined,
+  };
 }
 
 function parseImportedConfig(json: string): AppConfig {
@@ -185,7 +191,20 @@ class ConfigServiceClass {
     module: K,
     updates: ConfigModuleUpdates<K>
   ): Promise<AppConfig> {
+    if (module === 'history') {
+      return this.writeWithHistoryFlags(() => pickModuleUpdates(module, updates));
+    }
     return this.write(() => configStorage.updateModule(module, updates));
+  }
+
+  /** 整理成功或恢复同步后清除标记，提交前再次确认未取消或仍可同步。 */
+  async completeHistoryReorganization(signal?: AbortSignal): Promise<void> {
+    await this.write(async (current) => {
+      const completed = signal ? !signal.aborted : isHistorySyncEnabled(current);
+      if (completed && current.needsHistoryReorganize) {
+        await configStorage.updateConfig({ needsHistoryReorganize: false });
+      }
+    });
   }
 
   /** 与切服共用写入队列，旧同步只能清除其绑定仍有效时的标记。 */
@@ -211,26 +230,26 @@ class ConfigServiceClass {
     return this.write(() => configStorage.resetConfig());
   }
 
-  // ─── 服务器管理 ──────────────────────────────────────────────
-
-  /** 服务器变更和本机待全量状态在同一次配置提交中生效。 */
-  private writeServerChange(
+  /** 服务器或历史设置变更和本机历史标记在同一次配置提交中生效。 */
+  private writeWithHistoryFlags(
     change: (current: AppConfig) => Partial<AppConfig>
   ): Promise<AppConfig> {
     return this.write((current) => {
       const updates = change(current);
       return configStorage.updateConfig({
         ...updates,
-        needsHistoryFullSync: needsHistoryFullSync(current, { ...current, ...updates }),
+        ...historyFlags(current, { ...current, ...updates }),
       });
     });
   }
+
+  // ─── 服务器管理 ──────────────────────────────────────────────
 
   /**
    * 添加服务器配置
    */
   async addServer(server: ServerConfig): Promise<AppConfig> {
-    return this.writeServerChange((config) => {
+    return this.writeWithHistoryFlags((config) => {
       const usedIds = new Set(config.servers.map((item) => item.id));
       const requestedId = server.id?.trim();
       const id = requestedId && !usedIds.has(requestedId) ? requestedId : createStableId('server');
@@ -241,7 +260,7 @@ class ConfigServiceClass {
 
   /** 更新指定服务器，保留不可变的 ID；不回写其他模块。 */
   async updateServer(index: number, updates: Partial<ServerConfig>): Promise<AppConfig> {
-    return this.writeServerChange((config) => {
+    return this.writeWithHistoryFlags((config) => {
       if (index < 0 || index >= config.servers.length) {
         throw new Error(`Invalid server index: ${index}`);
       }
@@ -254,7 +273,7 @@ class ConfigServiceClass {
 
   /** 删除服务器并修复相关引用。 */
   async deleteServer(index: number): Promise<AppConfig> {
-    return this.writeServerChange((config) => {
+    return this.writeWithHistoryFlags((config) => {
       if (index < 0 || index >= config.servers.length) {
         throw new Error(`Invalid server index: ${index}`);
       }
@@ -283,7 +302,7 @@ class ConfigServiceClass {
 
   /** 仅更新当前服务器选择。 */
   async setActiveServer(index: number): Promise<AppConfig> {
-    return this.writeServerChange((config) => {
+    return this.writeWithHistoryFlags((config) => {
       if (index < -1 || index >= config.servers.length) {
         throw new Error(`Invalid server index: ${index}`);
       }
@@ -293,13 +312,13 @@ class ConfigServiceClass {
 
   /** 使用稳定 ID 设置当前服务器；null 表示不使用服务器。 */
   async setActiveServerById(serverId: string | null): Promise<AppConfig> {
-    return this.writeServerChange((config) => {
+    return this.writeWithHistoryFlags((config) => {
       const index =
         serverId === null ? -1 : config.servers.findIndex((server) => server.id === serverId);
       if (serverId !== null && index < 0) {
         throw new Error(`Invalid server id: ${serverId}`);
       }
-      return { activeServerIndex: index, needsHistoryReorganize: true };
+      return { activeServerIndex: index };
     });
   }
 
@@ -317,7 +336,7 @@ class ConfigServiceClass {
       const imported = parseImportedConfig(json);
       return configStorage.replaceConfig({
         ...imported,
-        needsHistoryFullSync: needsHistoryFullSync(current, imported),
+        ...historyFlags(current, imported),
       });
     });
   }

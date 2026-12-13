@@ -96,6 +96,9 @@ export class HistorySyncService {
         return;
       }
       this.enabled = enableHistorySync;
+      if (enableHistorySync) {
+        this.cancelReorganize();
+      }
       this.notifySelectionChanged();
       if (!this.started) {
         return;

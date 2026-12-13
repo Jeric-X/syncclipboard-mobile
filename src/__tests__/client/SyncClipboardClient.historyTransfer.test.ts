@@ -62,7 +62,9 @@ jest.mock('@/services/history/HistoryService', () => ({
 jest.mock('@/services/sync/RemoteClipboardMonitor', () => ({
   remoteClipboardMonitor: { addCallback: jest.fn() },
 }));
-jest.mock('@/services/clipboard/ClipboardMonitor', () => ({ clipboardMonitor: {} }));
+jest.mock('@/services/clipboard/ClipboardMonitor', () => ({
+  clipboardMonitor: { addCallback: jest.fn() },
+}));
 jest.mock('@/services/clipboard/LocalClipboard', () => ({ localClipboard: {} }));
 jest.mock('@/services/client/StorageClient', () => ({
   uploadForStorage: jest.fn(),

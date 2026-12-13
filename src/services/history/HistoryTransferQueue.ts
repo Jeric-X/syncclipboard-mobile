@@ -3,8 +3,7 @@
  * 历史记录传输队列 - 管理数据上传/下载任务
  */
 
-import { abortError, subscribeToAbort } from '@/utils/async';
-import { wasCancelledByUser } from '@/utils/DedupedOperation';
+import { abortError } from '@/utils/async';
 import type { IHistoryAPI } from '@/api/history';
 import { HistoryAPINotInitializedError, RecordNotFoundError } from '@/errors';
 import { HistoryStorage } from '../../storage/HistoryStorage';
@@ -191,47 +190,33 @@ export class HistoryTransferQueue {
     immediate?: { progress?: ProgressCallback; signal?: AbortSignal }
   ): { task: TransferTask; reused: boolean } {
     const signal = immediate?.signal;
-    const join = (task: TransferTask) => {
-      if (!immediate) {
-        task.requestedByHistory = true;
-        return task;
-      }
-      if (immediate.progress) {
-        task.externalProgressReporter = immediate.progress;
-      }
-      if (type === 'upload' && signal) {
-        const disconnect = subscribeToAbort([signal], () => {
-          if (task.externalProgressReporter === immediate.progress) {
-            task.externalProgressReporter = undefined;
-          }
-          // 替换剪贴板或关闭页面不会撤销历史页的上传请求。
-          if (task.requestedByHistory && !wasCancelledByUser(signal)) {
-            return;
-          }
-          if (this.findTask(profileId, type) === task) {
-            this.cancelTask(profileId, type);
-          }
-        });
-        void task.awaiter.then(disconnect, disconnect);
-      }
-      return task;
-    };
-    const existing = this.findTask(profileId, type);
     if (signal?.aborted) {
       throw abortError();
     }
+    const existing = this.findTask(profileId, type);
+    const task = existing ?? this.createTask(profileId, type, displayName);
+    if (!immediate) {
+      task.requestedByHistory = true;
+    } else if (immediate.progress) {
+      task.externalProgressReporter = immediate.progress;
+    }
+    // 退出剪贴板请求只停止没有历史页请求的上传。手动取消直接走 cancelTask。
+    if (type === 'upload' && signal) {
+      const cancel = () => {
+        if (!task.requestedByHistory && this.findTask(profileId, type) === task) {
+          this.cancelTask(profileId, type);
+        }
+      };
+      signal.addEventListener('abort', cancel, { once: true });
+    }
     if (existing) {
-      return { task: join(existing), reused: true };
+      return { task, reused: true };
     }
 
-    const retries = this.takeScheduledRetries(profileId, type);
-    for (const retry of retries) {
+    for (const retry of this.takeScheduledRetries(profileId, type)) {
+      task.requestedByHistory ||= retry.requestedByHistory;
       retry.status = 'cancelled';
       this.notifyStatusChanged(retry);
-    }
-    const task = join(this.createTask(profileId, type, displayName));
-    if (retries.some((retry) => retry.requestedByHistory)) {
-      task.requestedByHistory = true;
     }
     if (immediate) {
       if (type === 'download') {
@@ -268,36 +253,23 @@ export class HistoryTransferQueue {
       return false;
     }
 
-    // 先移除旧任务，允许取消回调立即重提同一附件。
+    // 先移除再通知，允许取消后立即重试。
+    this.activeTasks.delete(this.getTaskKey(profileId, type));
     const pendingIndex = this.pendingTasks.indexOf(task);
     if (pendingIndex >= 0) {
       this.pendingTasks.splice(pendingIndex, 1);
     }
-    this.activeTasks.delete(this.getTaskKey(profileId, type));
-    task.status = 'cancelled';
-    task.userCancelled = true;
     if (type === 'upload' || pendingIndex >= 0) {
       this.taskCompletionResolvers.get(task)?.reject(abortError());
       this.taskCompletionResolvers.delete(task);
     }
+
     task.abortController.abort();
+    task.status = 'cancelled';
+    task.userCancelled = true;
     this.notifyStatusChanged(task);
 
     return true;
-  }
-
-  /** 排队、传输和等待重试期间，首页都需要保留取消入口。 */
-  getUploadTask(profileId: string): TransferTask | undefined {
-    const current = this.findTask(profileId, 'upload');
-    if (current) {
-      return current;
-    }
-    for (const task of this.retryTimers.keys()) {
-      if (task.type === 'upload' && task.profileId === profileId) {
-        return task;
-      }
-    }
-    return undefined;
   }
 
   /**
@@ -454,7 +426,7 @@ export class HistoryTransferQueue {
             this.retryTimers.delete(task);
             if (task.status === 'waitForRetry') {
               if (task.type === 'upload') {
-                // 上一轮等待已失败，重试必须有自己的等待结果和取消信号。
+                // 上一次的等待结果已经失败，重试需要自己的 Promise。
                 const retry = this.createTask(task.profileId, task.type, task.displayName);
                 retry.failureCount = task.failureCount;
                 retry.requestedByHistory = task.requestedByHistory;
@@ -516,11 +488,10 @@ export class HistoryTransferQueue {
 
     await api.downloadData(task.profileId, destinationUri, signal, (info) => {
       task.bytesTransferred = info.bytesTransferred;
-      // 优先使用响应长度；未提供有效长度时，用历史记录的文件大小兜底。
+      // Group 记录的是原文件总大小，不能用来估算 ZIP 传输进度。
+      const fallbackSize = item.type === 'Group' ? 0 : (item.size ?? 0);
       const totalBytes =
-        Number.isFinite(info.totalBytes) && info.totalBytes > 0
-          ? info.totalBytes
-          : (item.size ?? 0);
+        Number.isFinite(info.totalBytes) && info.totalBytes > 0 ? info.totalBytes : fallbackSize;
       task.totalBytes = Number.isFinite(totalBytes) && totalBytes > 0 ? totalBytes : 0;
       task.progress =
         task.totalBytes > 0

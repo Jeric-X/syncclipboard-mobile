@@ -41,7 +41,7 @@ export class ClipboardMonitor {
   // iOS 的自动读取只在真正进入前台时发起一次，系统粘贴授权可能异步返回。
   private readonly readOncePerForeground = Platform.OS === 'ios';
   private isChecking: boolean = false;
-  private recheckAfterReconnect = false;
+  private recheckPending = false;
   private checkGeneration: number = 0;
   private notifiedWhileStopped?: WeakSet<ClipboardChangeCallback>;
 
@@ -129,7 +129,7 @@ export class ClipboardMonitor {
 
   async stopMonitoring(): Promise<void> {
     this.monitoringGeneration++;
-    this.recheckAfterReconnect = false;
+    this.recheckPending = false;
     // 停止轮询与事件监听
     this.checkGeneration++;
     this.stopPolling();
@@ -216,7 +216,8 @@ export class ClipboardMonitor {
         () => {
           if (!isCurrent()) return;
           console.log('[ClipboardMonitor] Shizuku primary-clip event received');
-          // 系统回调只表示“可能变更”；读取并使用既有哈希逻辑去重。
+          // 事件模式没有轮询兜底，异步计算摘要期间的连续变化合并为一次补读。
+          this.recheckPending = true;
           void this.checkClipboard();
         },
         () => {
@@ -228,7 +229,7 @@ export class ClipboardMonitor {
           this.stopPolling();
           console.log('[ClipboardMonitor] Shizuku primary-clip event listener restored');
           // 重新注册不会补发断线期间的事件；已有读取在途时，结束后补读。
-          this.recheckAfterReconnect = true;
+          this.recheckPending = true;
           void this.checkClipboard();
         }
       );
@@ -301,7 +302,7 @@ export class ClipboardMonitor {
     // 互斥锁：如果上一次检查还在进行中（大图片 hash 计算耗时），跳过本次
     if (this.isChecking) return;
     this.isChecking = true;
-    this.recheckAfterReconnect = false;
+    this.recheckPending = false;
     const gen = this.checkGeneration;
     try {
       const content = await measureStartup('local.readContent', () =>
@@ -329,8 +330,8 @@ export class ClipboardMonitor {
       console.error('[ClipboardMonitor] Failed to check clipboard:', error);
     } finally {
       this.isChecking = false;
-      if (this.recheckAfterReconnect) {
-        this.recheckAfterReconnect = false;
+      if (this.recheckPending) {
+        this.recheckPending = false;
         void this.checkClipboard();
       }
     }
@@ -405,7 +406,7 @@ export class ClipboardMonitor {
    */
   handleForeground(): void {
     if (!this.isMonitoring) return;
-    if (this.readOncePerForeground) this.recheckAfterReconnect = this.isChecking;
+    if (this.readOncePerForeground) this.recheckPending = this.isChecking;
     void this.checkClipboard();
     if (
       !this.readOncePerForeground &&

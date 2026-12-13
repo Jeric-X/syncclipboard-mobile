@@ -24,42 +24,49 @@ async function handleUploadTask(task: TransferTask): Promise<void> {
   const localProfileId = getProfileId(local.type, local.profileHash);
   if (task.profileId !== localProfileId) return;
 
-  if (task.status === 'running' || task.status === 'pending' || task.status === 'waitForRetry') {
-    clipboardSyncState.setUploadingClipboard(true);
-    if (task.status === 'running' && task.progress >= 0) {
-      clipboardSyncState.setUploadProgress({
-        progress: task.progress / 100,
-        bytesTransferred: task.bytesTransferred,
-        totalBytes: task.totalBytes || 0,
-      });
-    }
+  if (task.status === 'running' && task.progress >= 0) {
+    clipboardSyncState.setUploadProgress(local, {
+      progress: task.progress / 100,
+      bytesTransferred: task.bytesTransferred,
+      totalBytes: task.totalBytes || 0,
+    });
+  } else if (
+    task.status === 'running' ||
+    task.status === 'pending' ||
+    task.status === 'waitForRetry'
+  ) {
+    clipboardSyncState.setUploadProgress(local, null);
   } else {
-    clipboardSyncState.setUploadingClipboard(false);
-    clipboardSyncState.setUploadProgress(null);
+    clipboardSyncState.clearUploadState(local);
   }
 }
 
 async function handleDownloadTask(task: TransferTask): Promise<void> {
   const currentRemote = clipboardSyncState.getState().remoteContent;
-  if (!currentRemote?.profileHash) return;
+  if (!currentRemote?.profileHash) {
+    return;
+  }
 
   const profileId = getProfileId(currentRemote.type, currentRemote.profileHash);
-  if (task.profileId !== profileId) return;
+  if (task.profileId !== profileId) {
+    return;
+  }
 
-  if (task.status === 'running' || task.status === 'pending' || task.status === 'waitForRetry') {
-    clipboardSyncState.setDownloadingRemote(true);
-    if (task.status === 'running' && task.progress >= 0) {
-      clipboardSyncState.setDownloadProgress({
-        progress: task.progress / 100,
-        bytesTransferred: task.bytesTransferred,
-        totalBytes: task.totalBytes || 0,
-      });
-    }
+  if (task.status === 'running') {
+    clipboardSyncState.setDownloadProgress(currentRemote, {
+      progress: task.progress < 0 ? -1 : task.progress / 100,
+      bytesTransferred: task.bytesTransferred,
+      totalBytes: task.totalBytes || 0,
+    });
+    return;
+  }
+  if (task.status === 'pending' || task.status === 'waitForRetry') {
+    clipboardSyncState.setDownloadProgress(currentRemote, null);
     return;
   }
 
   // 先结束当前任务的进度，避免等待读取历史后清掉新下载的进度。
-  clipboardSyncState.clearDownloadState();
+  clipboardSyncState.clearDownloadState(currentRemote);
   if (task.status !== 'completed' || !currentRemote.hasData || !currentRemote.fileName) {
     return;
   }

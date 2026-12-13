@@ -265,6 +265,25 @@ test('冷启动绑定不会查询历史，历史页先全量，失败保留标�
   expect(mockAPI.queryRecords.mock.lastCall?.[0]).toHaveProperty('modifiedAfter');
 });
 
+test.each(['import', 'settings'])(
+  '%s 关闭历史同步并整理后，重新开启会忽略旧游标',
+  async (source) => {
+    const original = await configService.getConfig();
+    if (source === 'import') {
+      await configService.importConfig(JSON.stringify({ ...original, enableHistorySync: false }));
+    } else {
+      await configService.updateModule('history', { enableHistorySync: false });
+    }
+    await configService.completeHistoryReorganization(new AbortController().signal);
+    await configService.updateModule('history', { enableHistorySync: true });
+    mockStorage.getLastSyncTime.mockResolvedValue(100);
+    await historySyncTask.start();
+    await getHistorySyncService().syncIncremental();
+    expect(mockAPI.queryRecords.mock.calls[0][0]).not.toHaveProperty('modifiedAfter');
+    expect((await configService.getConfig()).needsHistoryFullSync).toBe(false);
+  }
+);
+
 test('增量查询进行中，手动全量请求等待后重新查询全部历史', async () => {
   mockStorage.getLastSyncTime.mockResolvedValue(100);
   await historySyncTask.start();
@@ -566,7 +585,11 @@ test('配置存储的普通写入不推导待全量标记，服务切服只写�
   save.mockClear();
   const update = jest.spyOn(configStorage, 'updateConfig');
   await configService.setActiveServer(0);
-  expect(update).toHaveBeenCalledWith({ activeServerIndex: 0, needsHistoryFullSync: true });
+  expect(update).toHaveBeenCalledWith({
+    activeServerIndex: 0,
+    needsHistoryFullSync: true,
+    needsHistoryReorganize: true,
+  });
   expect(save).toHaveBeenCalledTimes(1);
   const stored = JSON.parse(save.mock.calls[0][1]);
   expect(stored).toMatchObject({ activeServerIndex: 0, needsHistoryFullSync: true });

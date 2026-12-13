@@ -10,46 +10,24 @@ import { networkAutoSwitchService } from '../NetworkAutoSwitchService';
 import { configService } from '../ConfigService';
 import { remoteClipboardMonitor } from './RemoteClipboardMonitor';
 import { clipboardSyncState } from './SyncState';
+import { isSameContent, isSameDownload } from './clipboardTransfer';
 import { clipboardMonitor } from '../clipboard/ClipboardMonitor';
 import { localClipboard } from '../clipboard/LocalClipboard';
 import { abortError, SingletonTask, waitAsync } from '@/utils/async';
-import { DedupedOperation, wasCancelledByUser } from '@/utils/DedupedOperation';
+import { DedupedOperation } from '@/utils/DedupedOperation';
 import { File } from 'expo-file-system';
 import i18n from '@/i18n';
 import { setJustUploadedHash, setJustSetLocalHash } from './JustSetHash';
 
-/** 比较两个 ClipboardContent 是否代表相同内容（用于去重继承判断） */
-function isSameContent(a: ClipboardContent, b: ClipboardContent): boolean {
-  if (a.type !== b.type) return false;
-  if (a.profileHash && b.profileHash) return a.profileHash === b.profileHash;
-  if (a.type === 'Text') return a.text === b.text;
-  return a.fileName === b.fileName && a.fileSize === b.fileSize;
-}
-
-/** 附件缺少哈希时，区分同一段预览文字对应的内联文本和文件。 */
-export function isSameDownload(a: ClipboardContent, b: ClipboardContent): boolean {
-  // 附件哈希出现或消失时，即使同名同尺寸也要重新下载。
-  if ((a.hasData || b.hasData) && Boolean(a.profileHash) !== Boolean(b.profileHash)) {
-    return false;
-  }
-  if (a.profileHash && b.profileHash) {
-    return a.type === b.type && a.profileHash === b.profileHash;
-  }
-  return (
-    isSameContent(a, b) &&
-    a.hasData === b.hasData &&
-    (!a.hasData || (a.fileName === b.fileName && a.fileSize === b.fileSize))
-  );
-}
+export { isSameDownload };
 
 let uploadHasServer = false;
-let currentLocalUpload: { content: ClipboardContent } | null = null;
-const _uploadOp = new DedupedOperation<ClipboardContent, boolean, ProgressInfo>(isSameContent, {
-  shareCancellation: 'user',
-});
+// 同一次上传可由首页和快捷页共同等待；手动取消时按调用方找到附件。
+const uploadCallers = new Map<AbortSignal, ClipboardContent>();
+const _uploadOp = new DedupedOperation<ClipboardContent, boolean, ProgressInfo>(isSameContent);
 const _downloadOp = new DedupedOperation<ClipboardContent, ClipboardContent | null, ProgressDetail>(
   isSameDownload,
-  { onProgress: (info) => clipboardSyncState.setDownloadProgress(info), shareCancellation: true }
+  { shareCancellation: true }
 );
 const downloadTask = new SingletonTask();
 
@@ -81,20 +59,8 @@ export async function setRemoteClipboard(
   if (signal.aborted) {
     throw abortError();
   }
-  return _uploadOp.execute(content, onProgress, signal, async (sig, notify) => {
-    // 快捷页可能在选服或保存期间点取消，此时还没有加入历史队列。
-    if (content.hasData && content.profileHash) {
-      const id = getProfileId(content.type, content.profileHash);
-      sig.addEventListener(
-        'abort',
-        () => {
-          if (wasCancelledByUser(sig)) {
-            getHistoryTransferQueue().cancelTask(id, 'upload');
-          }
-        },
-        { once: true }
-      );
-    }
+  const result = _uploadOp.execute(content, onProgress, signal, async (sig, notify) => {
+    uploadCallers.clear();
     uploadHasServer = false;
     await waitAsync(networkAutoSwitchService.ensureCurrentServer(), sig);
     if (sig.aborted) {
@@ -130,6 +96,8 @@ export async function setRemoteClipboard(
     }
     return true;
   });
+  uploadCallers.set(signal, content);
+  return result.finally(() => uploadCallers.delete(signal));
 }
 
 /**
@@ -141,84 +109,31 @@ export async function uploadLocalClipboard(content?: ClipboardContent | null): P
   const actualContent = content ?? clipboardMonitor.getLastContent();
   if (!actualContent) return false;
   const controller = new AbortController();
-  const upload = { content: actualContent };
-  currentLocalUpload = upload;
-  clipboardSyncState.setUploadingClipboard(true);
-  clipboardSyncState.setUploadProgress(null);
+  clipboardSyncState.setUploadProgress(actualContent, null);
   try {
     return await setRemoteClipboard(actualContent, controller.signal, (info) => {
-      clipboardSyncState.setUploadProgress(info);
+      clipboardSyncState.setUploadProgress(actualContent, info);
     });
   } finally {
-    if (currentLocalUpload === upload) {
-      currentLocalUpload = null;
-      releaseUploadCard();
-    }
+    clipboardSyncState.clearUploadState(actualContent);
   }
 }
 
-/** 剪贴板请求退出后，卡片仍可取消独立运行或等待重试的历史上传。 */
-function releaseUploadCard(): void {
-  const queue = getHistoryTransferQueue();
-  const syncDisplayedUpload = () => {
-    const displayed = clipboardMonitor.getLastContent();
-    if (!displayed?.profileHash) {
-      return false;
-    }
-    const task = queue.getUploadTask(getProfileId(displayed.type, displayed.profileHash));
-    if (!task) {
-      return false;
-    }
-    if (task.status === 'running' && task.progress >= 0) {
-      clipboardSyncState.setUploadProgress({
-        progress: task.progress / 100,
-        bytesTransferred: task.bytesTransferred,
-        totalBytes: task.totalBytes ?? 0,
-      });
-    } else {
-      clipboardSyncState.setUploadProgress(null);
-    }
-    return true;
-  };
-  const clear = () => {
-    clipboardSyncState.setUploadingClipboard(false);
-    clipboardSyncState.setUploadProgress(null);
-  };
-  if (!syncDisplayedUpload()) {
-    clear();
+/** 首页按卡片内容取消，快捷页只取消自己的上传。 */
+export function cancelUploadLocalClipboard(caller?: AbortSignal): void {
+  const activeUpload = uploadCallers.values().next().value;
+  const content = caller
+    ? uploadCallers.get(caller)
+    : (clipboardMonitor.getLastContent() ?? activeUpload);
+  if (!content) {
     return;
   }
-  const clearIfIdle = () => {
-    if (!currentLocalUpload && syncDisplayedUpload()) {
-      return;
-    }
-    queue.offTaskStatusChanged(clearIfIdle);
-    clipboardMonitor.removeCallback(clearIfIdle);
-    if (!currentLocalUpload) {
-      clear();
-    }
-  };
-  queue.onTaskStatusChanged(clearIfIdle);
-  clipboardMonitor.addCallback(clearIfIdle);
-}
-
-/** 取消当前正在进行的本地上传（如有） */
-export function cancelUploadLocalClipboard(): void {
-  // 卡片可能已经切换到另一个历史上传，优先取消当前显示的附件。
-  const displayed = clipboardMonitor.getLastContent();
-  const queue = getHistoryTransferQueue();
-  const displayedTask = displayed?.profileHash
-    ? queue.getUploadTask(getProfileId(displayed.type, displayed.profileHash))
-    : undefined;
-  const target = displayedTask ? displayed : (currentLocalUpload?.content ?? displayed);
-  if (!target) {
-    return;
+  if (content.profileHash) {
+    getHistoryTransferQueue().cancelTask(getProfileId(content.type, content.profileHash), 'upload');
   }
-  // 只取消一次，避免取消回调中重新提交的同一附件也被中断。
-  if (target.profileHash) {
-    queue.cancelTask(getProfileId(target.type, target.profileHash), 'upload');
+  if (activeUpload && isSameContent(activeUpload, content)) {
+    _uploadOp.abort();
   }
-  _uploadOp.abortIfSame(target);
 }
 
 /** 共享下载期间，远端剪贴板已换成其他内容。 */
@@ -295,16 +210,22 @@ async function downloadCurrentContent(
               }
             }
           }
-          clipboardSyncState.setDownloadingRemote(true);
-          clipboardSyncState.setDownloadProgress(null);
+          clipboardSyncState.setDownloadProgress(actualContent, null);
+          const reportProgress = (info: ProgressDetail) => {
+            if (token.aborted) {
+              return;
+            }
+            clipboardSyncState.setDownloadProgress(actualContent, info);
+            notify(info);
+          };
           try {
             await waitAsync(networkAutoSwitchService.ensureCurrentServer(), token);
             if (token.aborted) {
               throw abortError();
             }
-            return await getClientService().downloadData(actualContent, notify, token);
+            return await getClientService().downloadData(actualContent, reportProgress, token);
           } finally {
-            clipboardSyncState.clearDownloadState();
+            clipboardSyncState.clearDownloadState(actualContent);
           }
         }, shared);
         const displayed = clipboardSyncState.getState().remoteContent;

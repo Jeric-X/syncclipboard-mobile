@@ -34,6 +34,7 @@ import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
 import { useHistoryStore } from '@/stores/historyStore';
 import { useSettingsStore } from '@/stores';
+import { configService } from '@/services/ConfigService';
 import { historyStorage } from '@/storage';
 import { useTransferQueueStore } from '@/stores/transferQueueStore';
 import { useHistoryDisplaySettings } from '@/hooks/useHistoryDisplaySettings';
@@ -671,7 +672,7 @@ export function HistoryScreen() {
         return;
       }
       console.log('[HistoryScreen] History reorganization completed');
-      await useSettingsStore.getState().updateModule('history', { needsHistoryReorganize: false });
+      await configService.completeHistoryReorganization(abortController.signal);
     } catch (error) {
       if (abortController.signal.aborted) {
         console.log('[HistoryScreen] History reorganization cancelled');
@@ -712,13 +713,20 @@ export function HistoryScreen() {
         if (!canContinue()) {
           return;
         }
-        const currentConfig = useSettingsStore.getState().config;
-        if (currentConfig?.needsHistoryReorganize) {
+        // 等待已提交的切服或开关写入，避免按旧配置清理本地记录。
+        const currentConfig = await configService.getConfig();
+        if (!canContinue()) {
+          return;
+        }
+        if (currentConfig.needsHistoryReorganize) {
           if (isHistorySyncEnabled(currentConfig)) {
             console.log('[HistoryScreen] Skipped history reorganization (sync re-enabled)');
-            await useSettingsStore
-              .getState()
-              .updateModule('history', { needsHistoryReorganize: false });
+            try {
+              await configService.completeHistoryReorganization();
+            } catch (error) {
+              // 清除失败时下次聚焦再试，不阻止本次同步。
+              console.warn('[HistoryScreen] Failed to clear reorganization flag:', error);
+            }
           } else {
             reorganizationDone.current = reorganizeHistory();
             await reorganizationDone.current;

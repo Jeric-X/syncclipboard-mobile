@@ -3,7 +3,12 @@ import { nativeSetClipboardImageFromFile } from 'native-util';
 import { LocalClipboard } from '@/services/clipboard/LocalClipboard';
 import { HistoryDatabase } from '@/storage/HistoryDatabase';
 import { HistoryStorage, historyStorage } from '@/storage/HistoryStorage';
-import { calculateFileHash, calculateFileHashes, calculateTextHash } from '@/utils/hash';
+import {
+  calculateFileHash,
+  calculateFileHashes,
+  calculateTextHash,
+  calculateTextHashAndSize,
+} from '@/utils/hash';
 import { getHistoryFileUri } from '@/utils/fileStorage';
 import * as clipboardProxy from '@/utils/clipboardProxy';
 import { clipboardContentToItem, historyItemToContent } from '@/utils/clipboard/convert';
@@ -25,6 +30,7 @@ jest.mock('@/storage/HistoryStorage', () => ({
 jest.mock('@/utils/hash', () => ({
   calculateFileHash: jest.fn(),
   calculateTextHash: jest.fn(),
+  calculateTextHashAndSize: jest.fn(),
   calculateFileHashes: jest.fn(),
 }));
 jest.mock('@/utils/fileStorage', () => ({
@@ -115,11 +121,12 @@ test.each([false, true])(
 test('a URI copied as actual text is still read as text', async () => {
   jest.mocked(clipboardProxy.hasStringAsync).mockResolvedValueOnce(true);
   jest.mocked(historyStorage.getItemByLocalHash).mockResolvedValue(null);
-  jest.mocked(calculateTextHash).mockResolvedValue('text-profile');
+  jest.mocked(calculateTextHashAndSize).mockResolvedValue({ hash: 'text-profile', byteLength: 29 });
 
   await expect(new LocalClipboard().getClipboardContent()).resolves.toMatchObject({
     type: 'Text',
     text: 'content://clipboard/photo.png',
+    profileHash: 'text-profile',
   });
   expect(clipboardProxy.hasImageAsync).not.toHaveBeenCalled();
 });

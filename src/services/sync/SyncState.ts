@@ -5,6 +5,8 @@
 
 import type { ClipboardContent } from '../../types/clipboard';
 import type { ProgressDetail } from '../../types/progress';
+import { useLocalClipboardStore } from '../../stores/localClipboardStore';
+import { isSameContent, isSameDownload } from './clipboardTransfer';
 
 /** ClipboardSyncService 向外暴露的同步状态 */
 export interface ClipboardSyncState {
@@ -48,36 +50,52 @@ class ClipboardSyncStateManager {
     this._listeners.forEach((l) => l(this._state));
   }
 
+  private matchesRemote(content: ClipboardContent): boolean {
+    const current = this._state.remoteContent;
+    return !!current && isSameDownload(current, content);
+  }
+
   setRemoteContent(content: ClipboardContent | null): void {
-    this.setState({ remoteContent: content });
+    if (content && this.matchesRemote(content)) {
+      this.setState({ remoteContent: content });
+    } else {
+      this.setState({ remoteContent: content, downloadingRemote: false, downloadProgress: null });
+    }
   }
 
   setLoadingRemote(loading: boolean): void {
     this.setState({ loadingRemote: loading });
   }
 
-  setUploadingClipboard(uploading: boolean): void {
-    this.setState({ uploadingClipboard: uploading });
+  private matchesLocal(content: ClipboardContent): boolean {
+    const current = useLocalClipboardStore.getState().currentContent;
+    return !!current && isSameContent(current, content);
   }
 
-  setUploadProgress(progress: ProgressDetail | null): void {
-    this.setState({ uploadProgress: progress });
+  setUploadProgress(content: ClipboardContent, progress: ProgressDetail | null): void {
+    if (this.matchesLocal(content)) {
+      this.setState({ uploadingClipboard: true, uploadProgress: progress });
+    }
   }
 
-  clearUploadState(): void {
+  clearUploadState(content?: ClipboardContent): void {
+    if (content && !this.matchesLocal(content)) {
+      return;
+    }
     this.setState({ uploadingClipboard: false, uploadProgress: null });
   }
 
-  setDownloadingRemote(downloading: boolean): void {
-    this.setState({ downloadingRemote: downloading });
+  setDownloadProgress(content: ClipboardContent, progress: ProgressDetail | null): void {
+    if (this.matchesRemote(content)) {
+      this.setState({ downloadingRemote: true, downloadProgress: progress });
+    }
   }
 
-  setDownloadProgress(progress: ProgressDetail | null): void {
-    this.setState({ downloadProgress: progress });
-  }
-
-  /** 同时清除 downloadingRemote 和 downloadProgress */
-  clearDownloadState(): void {
+  /** 仅清理当前卡片的下载进度，服务停止时可无条件清理。 */
+  clearDownloadState(content?: ClipboardContent): void {
+    if (content && !this.matchesRemote(content)) {
+      return;
+    }
     this.setState({ downloadingRemote: false, downloadProgress: null });
   }
 
@@ -100,3 +118,18 @@ class ClipboardSyncStateManager {
 }
 
 export const clipboardSyncState = new ClipboardSyncStateManager();
+
+// 本地卡片切换后立即移除旧进度，同一内容刷新时保留进度。
+useLocalClipboardStore.subscribe(({ currentContent }, previous) => {
+  if (!clipboardSyncState.getState().uploadingClipboard) {
+    return;
+  }
+  if (
+    currentContent &&
+    previous.currentContent &&
+    isSameContent(currentContent, previous.currentContent)
+  ) {
+    return;
+  }
+  clipboardSyncState.clearUploadState();
+});
