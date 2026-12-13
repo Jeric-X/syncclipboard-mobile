@@ -92,6 +92,7 @@ export interface NativeUtilModuleType {
   resetSharingState(): boolean;
   calculateStringMD5Base64(data: string): string;
   startCalculateFileMD5Base64(fileUri: string): string;
+  startCalculateTextHash(value: string, escaped: boolean): string;
   startCalculateFileHash(fileUri: string): string;
   waitForJob(jobId: string): Promise<string>;
   cancelJob(jobId: string): Promise<void>;
@@ -408,13 +409,42 @@ export async function nativeCalculateFileMD5Base64(
   fileUri: string,
   signal?: AbortSignal
 ): Promise<string> {
+  return runDigestJob((module) => module.startCalculateFileMD5Base64(fileUri), signal);
+}
+
+/** 原生任务返回「大写 SHA-256:UTF-8 字节数」，两者来自同一份编码。 */
+export async function nativeCalculateTextHash(text: string, signal?: AbortSignal) {
+  // Expo 的字符串桥接会在 NUL 处截断，iOS 还会去掉开头的 BOM。仅这两种情况用 JSON 转义。
+  const result = await runDigestJob((module) => {
+    const escaped = text.startsWith('\uFEFF') || text.includes('\0');
+    if (!escaped) {
+      return module.startCalculateTextHash(text, false);
+    }
+    // Swift JSONDecoder 拒绝孤立代理码元。优先匹配完整代理对，剩余码元按 TextEncoder 替换。
+    const wellFormed = text.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\uD800-\uDFFF]/g, (match) =>
+      match.length === 2 ? match : '\uFFFD'
+    );
+    return module.startCalculateTextHash(JSON.stringify(wellFormed), true);
+  }, signal);
+  const match = /^([A-F0-9]{64}):(\d+)$/.exec(result);
+  if (!match) {
+    throw new Error('Invalid native text hash result');
+  }
+  return { hash: match[1], byteLength: Number(match[2]) };
+}
+
+async function runDigestJob(
+  start: (module: NativeUtilModuleType) => string,
+  signal?: AbortSignal
+): Promise<string> {
   if (signal?.aborted) {
     throw Object.assign(new Error('Operation was aborted'), { name: 'AbortError' });
   }
   const nativeModule = getNativeUtilModule();
-  const jobId = nativeModule.startCalculateFileMD5Base64(fileUri);
-
-  const abortHandler = () => nativeModule.cancelJob(jobId);
+  const jobId = start(nativeModule);
+  const abortHandler = () => {
+    void nativeModule.cancelJob(jobId).catch(() => undefined);
+  };
   signal?.addEventListener('abort', abortHandler);
 
   try {

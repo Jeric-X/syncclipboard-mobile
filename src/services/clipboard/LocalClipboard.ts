@@ -9,7 +9,7 @@ import * as ClipboardProxy from '@/utils/clipboardProxy';
 import * as FileSystem from 'expo-file-system';
 import { ClipboardContent } from '@/types';
 import { isLocalFileReady } from '@/types/clipboard';
-import { calculateTextHash, calculateFileHash } from '@/utils/hash';
+import { calculateTextHash, calculateTextHashAndSize, calculateFileHash } from '@/utils/hash';
 import { abortError } from '@/utils/async';
 import { isTextInvalid } from '@/utils/index';
 import { historyStorage, recordedAttachmentUri } from '../../storage/HistoryStorage';
@@ -45,30 +45,10 @@ function previewText(text: string): string {
   return text.slice(0, end) + '...';
 }
 
-/** 只计数字节，缓存命中时无需分配完整的 UTF-8 数组。 */
-function utf8ByteLength(text: string): number {
-  let bytes = 0;
-  for (let index = 0; index < text.length; index++) {
-    const point = text.codePointAt(index)!;
-    if (point < 0x80) {
-      bytes++;
-    } else if (point < 0x800) {
-      bytes += 2;
-    } else if (point <= 0xffff) {
-      // 未配对的代理码元按 TextEncoder 的替换字符 U+FFFD 计算。
-      bytes += 3;
-    } else {
-      bytes += 4;
-      index++;
-    }
-  }
-  return bytes;
-}
-
 /** 长文本与按原名保存的普通附件分目录，避免同名文件相互覆盖。 */
-function cacheLongText(text: string, fileName: string): FileSystem.File {
+function cacheLongText(text: string, fileName: string, byteLength: number): FileSystem.File {
   const file = new FileSystem.File(getLongTextCacheDirectory(), fileName);
-  if (file.exists && file.size === utf8ByteLength(text)) {
+  if (file.exists && file.size === byteLength) {
     return file;
   }
 
@@ -146,8 +126,8 @@ export class LocalClipboard {
    * 获取文本内容（从已获取的文本字符串构建）
    */
   async getTextContentFromString(text: string, signal?: AbortSignal): Promise<ClipboardContent> {
-    const profileHash = await measureStartup('local.textHash', () =>
-      calculateTextHash(text, signal)
+    const { hash: profileHash, byteLength } = await measureStartup('local.textHash', () =>
+      calculateTextHashAndSize(text, signal)
     );
     const timestamp = Date.now();
 
@@ -195,7 +175,7 @@ export class LocalClipboard {
       try {
         // 生成文件名
         const fileName = `${profileHash}.txt`;
-        const tempFile = cacheLongText(text, fileName);
+        const tempFile = cacheLongText(text, fileName, byteLength);
 
         return {
           type: 'Text',
