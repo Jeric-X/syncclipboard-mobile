@@ -438,7 +438,8 @@ export function HistoryScreen() {
 
   // 切页或被浮层覆盖时保留多选，让当前可交互的界面处理返回键。
   const overlayActive = React.useContext(NavigationOverlayActiveContext);
-  const handlesBack = Platform.OS === 'android' && isMultiSelectMode && !covered && !overlayActive;
+  const handlesBack =
+    Platform.OS === 'android' && isMultiSelectMode && !covered && !overlayActive && !wordPickerText;
   useFocusEffect(
     useCallback(() => {
       if (!handlesBack) {

@@ -134,7 +134,7 @@ jest.mock('@/components/HistoryImageGrid', () => ({}));
 jest.mock('@/components/HistoryListItem', () => ({ HistoryListItem: 'HistoryRow' }));
 jest.mock('@/components/TransferQueueModal', () => ({ TransferQueueModal: () => null }));
 jest.mock('@/components/MessageToast', () => ({ MessageToast: () => null }));
-jest.mock('@/screens/WordPickerScreen', () => ({}));
+jest.mock('@/screens/WordPickerScreen', () => ({ WordPickerScreen: 'WordPicker' }));
 
 beforeEach(() => {
   AppState.currentState = 'active';
@@ -158,9 +158,10 @@ function page(covered = false, closeOverlay?: () => void) {
 }
 
 it.each([
-  { scenario: '切到其他页面', focused: false, covered: false, overlay: false },
-  { scenario: '被快捷卡片覆盖', focused: true, covered: true, overlay: false },
-  { scenario: '传输队列被快捷卡片覆盖', focused: true, covered: true, overlay: true },
+  { scenario: '切到其他页面', focused: false, covered: false, overlay: null },
+  { scenario: '被快捷卡片覆盖', focused: true, covered: true, overlay: null },
+  { scenario: '传输队列被快捷卡片覆盖', focused: true, covered: true, overlay: 'queue' },
+  { scenario: '打开分词后切页', focused: false, covered: false, overlay: 'picker' },
 ])(
   'Android 历史多选在$scenario时让出返回键，恢复后按返回退出多选',
   async ({ focused, covered, overlay }) => {
@@ -191,7 +192,10 @@ it.each([
       await act(async () => row().onLongPress(item));
       expect(handlers.size).toBe(1);
 
-      const closeOverlay = overlay ? jest.fn() : undefined;
+      if (overlay === 'picker') {
+        await act(async () => row().onWordPick('分词'));
+      }
+      const closeOverlay = overlay === 'queue' ? jest.fn() : undefined;
       if (closeOverlay) {
         await act(async () => screen.update(page(false, closeOverlay)));
       }
@@ -201,6 +205,10 @@ it.each([
 
       mockFocused = true;
       await act(async () => screen.update(page(false, closeOverlay)));
+      if (overlay === 'picker') {
+        expect(handlers.size).toBe(0);
+        await act(async () => screen.root.findByType('WordPicker').props.onComplete());
+      }
       if (closeOverlay) {
         await act(async () => {
           [...handlers].reverse().some((handler) => handler());
