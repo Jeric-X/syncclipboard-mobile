@@ -130,17 +130,30 @@ it.each([
   });
 });
 
-it('剪贴板加入历史下载后没有新进度，任务结束仍能清理', async () => {
-  const active: TransferTask = { ...task, status: 'running', progress: 90 };
-  await handle(active);
-  active.externalProgressReporter = jest.fn();
-  active.status = 'completed';
-  await handle(active);
-  expect(clipboardSyncState.getState()).toMatchObject({
-    downloadingRemote: false,
-    downloadProgress: null,
-  });
-});
+it.each([false, true])(
+  '剪贴板加入历史下载后没有新进度，任务结束仍能清理（此前已加入：%s）',
+  async (joined) => {
+    const active: TransferTask = {
+      ...task,
+      status: 'running',
+      progress: 90,
+      externalProgressReporter: joined ? jest.fn() : undefined,
+    };
+    await handle(active);
+    const previous = active.externalProgressReporter;
+    active.externalProgressReporter = jest.fn();
+    if (previous) {
+      clipboardSyncState.clearDownloadState(previous);
+      expect(clipboardSyncState.getState().downloadingRemote).toBe(true);
+    }
+    active.status = 'completed';
+    await handle(active);
+    expect(clipboardSyncState.getState()).toMatchObject({
+      downloadingRemote: false,
+      downloadProgress: null,
+    });
+  }
+);
 
 it.each([false, true])(
   '卡片切换后历史下载结束只清理自己的进度（新任务接手：%s）',

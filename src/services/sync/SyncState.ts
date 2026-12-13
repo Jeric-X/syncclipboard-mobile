@@ -5,9 +5,6 @@
 
 import type { ClipboardContent } from '../../types/clipboard';
 import type { ProgressDetail } from '../../types/progress';
-import type { ProgressCallback, TransferTask } from '../history/HistoryTransferQueue';
-
-type DownloadOwner = ProgressCallback | TransferTask;
 
 /** ClipboardSyncService 向外暴露的同步状态 */
 export interface ClipboardSyncState {
@@ -32,7 +29,7 @@ class ClipboardSyncStateManager {
     uploadProgress: null,
     syncError: null,
   };
-  private downloadOwner?: DownloadOwner;
+  private ownsDownload?: (source: object) => boolean;
   private _listeners = new Set<ClipboardSyncStateListener>();
 
   /** 获取当前状态快照 */
@@ -72,37 +69,27 @@ class ClipboardSyncStateManager {
     this.setState({ uploadingClipboard: false, uploadProgress: null });
   }
 
-  /** 两个下载入口共用卡片，只有新任务接手时才重置百分比。 */
-  beginDownload(owner: DownloadOwner): void {
-    if (this.downloadOwner === owner) {
+  /** 共用下载的回调可以更换，更新和清理时才读取当前回调。 */
+  beginDownload(owner: object, getSharedOwner?: () => object | undefined): void {
+    if (this.ownsDownload?.(owner)) {
       return;
     }
-    this.downloadOwner = owner;
+    this.ownsDownload = (source) => source === owner || source === getSharedOwner?.();
     this.setState({ downloadingRemote: true, downloadProgress: null });
   }
 
-  /** 剪贴板加入已有历史下载时，队列只更新回调，任务本身保持不变。 */
-  private ownsDownload(owner: DownloadOwner): boolean {
-    const current = this.downloadOwner;
-    if (current === owner) {
-      return true;
+  setDownloadProgress(owner: object, progress: ProgressDetail): void {
+    if (this.ownsDownload?.(owner)) {
+      this.setState({ downloadProgress: progress });
     }
-    return typeof current === 'object' && current.externalProgressReporter === owner;
-  }
-
-  setDownloadProgress(owner: DownloadOwner, progress: ProgressDetail): void {
-    if (!this.ownsDownload(owner)) {
-      return;
-    }
-    this.setState({ downloadProgress: progress });
   }
 
   /** 任务退出只清理自己的进度，服务停止时可无条件清理。 */
-  clearDownloadState(owner?: DownloadOwner): void {
-    if (owner && !this.ownsDownload(owner)) {
+  clearDownloadState(owner?: object): void {
+    if (owner && !this.ownsDownload?.(owner)) {
       return;
     }
-    this.downloadOwner = undefined;
+    this.ownsDownload = undefined;
     this.setState({ downloadingRemote: false, downloadProgress: null });
   }
 

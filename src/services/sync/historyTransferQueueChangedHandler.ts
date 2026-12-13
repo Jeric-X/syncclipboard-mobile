@@ -54,7 +54,7 @@ async function handleDownloadTask(task: TransferTask): Promise<void> {
   if (task.profileId !== profileId) return;
 
   if (active) {
-    clipboardSyncState.beginDownload(task);
+    clipboardSyncState.beginDownload(task, () => task.externalProgressReporter);
     if (task.status === 'running' && task.progress >= 0) {
       clipboardSyncState.setDownloadProgress(task, {
         progress: task.progress / 100,
