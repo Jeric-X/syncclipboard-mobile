@@ -19,7 +19,7 @@ import java.io.OutputStream
  * 可写入文件系统位置的统一句柄。
  *
  * 内部封装 SAF (DocumentFile) 和 MediaStore 两种写入路径，对调用方完全透明。
- * 当目标为 Downloads 根目录且 SAF 写入文件失败时，自动回退到 MediaStore API。
+ * 当目标位于 Downloads 目录树内且 SAF 创建文件失败时，自动回退到 MediaStore API。
  *
  * 使用示例:
  * ```
@@ -91,7 +91,7 @@ class WritableLocation internal constructor(
          * - `content://` — SAF tree URI（通过 [DocumentFile.fromTreeUri] 打开）
          * - `file://` 或纯路径 — 本地文件系统路径（通过 [DocumentFile.fromFile] 打开）
          *
-         * 自动检测目标是否为 Downloads 根目录，以启用 MediaStore 回退。
+         * 自动检测目标是否位于 Downloads 目录树内，以启用 MediaStore 回退。
          *
          * @param context Android Context
          * @param uri     目标目录 URI
@@ -163,15 +163,6 @@ internal class SafTreeStrategy(
     private val rootDocId: String
 ) : WriteStrategy {
 
-    /** 当前路径是否位于 Downloads 目录树内，决定 SAF 创建失败时是否回退 MediaStore */
-    private val underDownloadRoot: Boolean = run {
-        val full = "$rootDocId/$relativePath".trimEnd('/')
-        full.equals("primary:Download", ignoreCase = true) ||
-            full.startsWith("primary:Download/", ignoreCase = true) ||
-            full.equals("downloads", ignoreCase = true) ||
-            full.startsWith("downloads/", ignoreCase = true)
-    }
-
     override val isDirectory: Boolean get() = doc.isDirectory
     override val name: String? get() = doc.name
     override fun exists(): Boolean = doc.exists()
@@ -226,11 +217,12 @@ internal class SafTreeStrategy(
         } catch (_: Exception) {
             NativeLogger.w("FileOperations", "SAF createFile failed for '$name' at '$relativePath'")
         }
-        if (underDownloadRoot && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            NativeLogger.d("FileOperations", "Falling back to MediaStore for '$name' at '$relativePath'")
-            return createFileViaMediaStore(context, name, mimeType, relativePath, overwrite)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return null
         }
-        return null
+        val downloadPath = mediaStoreDownloadPath(treeUri.authority, rootDocId, relativePath) ?: return null
+        NativeLogger.d("FileOperations", "Falling back to MediaStore for '$name' at '$relativePath'")
+        return createFileViaMediaStore(context, name, mimeType, downloadPath, overwrite)
     }
 
     override fun delete(): Boolean = doc.delete()
@@ -326,31 +318,55 @@ internal class FileStrategy(
 // MediaStore 工具函数
 // ═══════════════════════════════════════════════════════════════════════
 
+/** SAF 的相对路径只包含选中目录以下的部分，回退时还要保留目录树自身的路径。 */
+internal fun mediaStoreDownloadPath(authority: String?, rootDocId: String, relativePath: String): String? {
+    // 文档 ID 的含义由提供方定义，不能把第三方目录映射到本机下载目录。
+    val downloadRoot = when (authority) {
+        "com.android.externalstorage.documents" -> "primary:Download"
+        "com.android.providers.downloads.documents" -> "downloads"
+        else -> return null
+    }
+    val full = "${rootDocId.trimEnd('/')}/$relativePath"
+    val root = full.substringBefore('/')
+    if (!root.equals(downloadRoot, ignoreCase = true)) {
+        return null
+    }
+
+    val path = full.substringAfter('/')
+    val hasTraversal = path.split('/').any { it == "." || it == ".." }
+    if (hasTraversal) {
+        return null
+    }
+    return "Download/$path"
+}
+
 /**
  * 通过 [MediaStore.Downloads] 创建文件并返回可写入的 [OutputStream]。
  *
  * 返回的 OutputStream 在 close() 时会自动将 IS_PENDING 置为 0；
  * 若写入过程中发生异常则删除已创建的条目。
  *
- * @param relativePath 相对于 Downloads 的路径（不含 "Download/" 前缀），
- *                     末尾带 "/"，例如 "" 表示 Download/ 根目录，"subdir/" 表示 Download/subdir/
+ * @param fullPath MediaStore 的 RELATIVE_PATH，含 Download/ 前缀和末尾斜杠。
  */
 internal fun createFileViaMediaStore(
     context: Context,
     fileName: String,
     mimeType: String,
-    relativePath: String,
+    fullPath: String,
     overwrite: Boolean
 ): OutputStream? {
     val resolver = context.contentResolver
-    val fullPath = "Download/$relativePath"
 
     // 检查是否已存在同名文件
     val existingUri = findMediaStoreFileByPath(resolver, fileName, fullPath)
     if (existingUri != null) {
-        if (!overwrite) throw IOException("File already exists: $fileName")
-        // 删除已存在的同名文件，避免重复条目
-        resolver.delete(existingUri, null, null)
+        if (!overwrite) {
+            throw IOException("File already exists: $fileName")
+        }
+        // 删除失败时停止，避免 MediaStore 自动改名后误报覆盖成功。
+        if (resolver.delete(existingUri, null, null) != 1) {
+            throw IOException("Failed to replace file: $fileName")
+        }
     }
 
     val values = ContentValues().apply {
