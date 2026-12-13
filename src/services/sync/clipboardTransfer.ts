@@ -16,10 +16,6 @@ export function isSameContent(a: ClipboardContent, b: ClipboardContent): boolean
 
 /** 附件缺少哈希时，区分同一段预览文字对应的内联文本和文件。 */
 export function isSameDownload(a: ClipboardContent, b: ClipboardContent): boolean {
-  // 同一文件组重新打包时内容标识不变，但不能共用不同 ZIP 的下载。
-  if (a.transferDataHash !== b.transferDataHash) {
-    return false;
-  }
   // 附件哈希出现或消失时，即使同名同尺寸也要重新下载。
   if ((a.hasData || b.hasData) && Boolean(a.profileHash) !== Boolean(b.profileHash)) {
     return false;

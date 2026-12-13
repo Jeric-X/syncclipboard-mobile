@@ -8,7 +8,6 @@ import { AppState } from 'react-native';
 import type { ClipboardContent } from '../../types/clipboard';
 import type { ClipboardContentType, ProfileDto } from '../../types/api';
 import type { ProfileChangedEvent, ConnectionState } from 'signalr-client';
-import { WebDAVClient } from '../../api/clients/WebDAVClient';
 import { SyncClipboardClient } from '../../api/clients/SyncClipboardClient';
 import { setTimer, clearTimer } from 'native-timer';
 import { getAPIClient } from '../ClientFactory';
@@ -33,7 +32,6 @@ class RemoteClipboardMonitor {
   private unsubscribeSignalR: (() => void) | null = null;
   /** 上次触发回调时的内容哈希，用于过滤重复通知 */
   private _lastContentHash: string | null = null;
-  private lastTransferHash?: string;
   /** 对 fetchLatest 进行去重：并发调用共享同一次请求；配置变更时通过 abort() 取消 */
   private _fetchOp = new DedupedOperation<true, ClipboardContent>(() => true);
   /**
@@ -96,50 +94,10 @@ class RemoteClipboardMonitor {
    */
   setLastContentHash(hash: string | null): void {
     this._lastContentHash = hash;
-    this.lastTransferHash = undefined;
   }
 
   private notifyCallbacks(content: ClipboardContent): void {
     this.callbacks.forEach((cb) => cb(content));
-  }
-
-  /** 重新打包或补写摘要时保留已下载的文件，避免重复自动复制。 */
-  private notifyWebDAVAttachment(content: ClipboardContent): void {
-    const shown = clipboardSyncState.getState().remoteContent;
-    // 旧记录的本地内容标识可能是下载后补算的，远端只补写传输摘要时按实际字节识别。
-    if (!content.profileHash && content.transferDataHash && shown?.fileUri) {
-      const sameFile = shown.type === content.type && shown.fileName === content.fileName;
-      if (sameFile && shown.downloadedFileHash === content.transferDataHash) {
-        clipboardSyncState.setRemoteContent({
-          ...content,
-          profileHash: shown.profileHash,
-          localClipboardHash: shown.localClipboardHash,
-          downloadedFileHash: shown.downloadedFileHash,
-          fileUri: shown.fileUri,
-        });
-        return;
-      }
-    }
-    const sameRecord =
-      shown?.type === content.type &&
-      (shown.profileHash || shown.text) === (content.profileHash || content.text);
-    if (!sameRecord || shown.transferDataHash === content.transferDataHash) {
-      this.notifyCallbacks(content);
-      return;
-    }
-    if (shown.fileUri && content.profileHash) {
-      clipboardSyncState.setRemoteContent({
-        ...content,
-        fileUri: shown.fileUri,
-        localClipboardHash: shown.localClipboardHash,
-      });
-      return;
-    }
-    // 自动下载先与旧卡片比较，随后更新因大小限制等原因需要手动下载的卡片。
-    this.notifyCallbacks(content);
-    if (clipboardSyncState.getState().remoteContent === shown) {
-      clipboardSyncState.setRemoteContent(content);
-    }
   }
 
   /**
@@ -211,7 +169,7 @@ class RemoteClipboardMonitor {
     this.connecting = null;
     this._fetchOp.abort();
     this._fetchOp = new DedupedOperation<true, ClipboardContent>(() => true);
-    this.setLastContentHash(null);
+    this._lastContentHash = null;
     this._stopPolling();
     this._signalRConnected = false;
     this.signalRClient = null;
@@ -270,6 +228,7 @@ class RemoteClipboardMonitor {
         text: event.text,
         hasData: event.hasData,
         dataName: event.dataName,
+        transferDataHash: event.transferDataHash,
         size: event.size,
       };
       const content: ClipboardContent = profileDtoToContent(profile);
@@ -338,19 +297,9 @@ class RemoteClipboardMonitor {
       const content: ClipboardContent = profileDtoToContent(profile);
       logStartupPoint('remote.firstContent', { type: content.type, hasData: content.hasData });
       const hash = content.profileHash || content.text;
-      const isWebDAVAttachment = apiClient instanceof WebDAVClient && content.hasData;
-      if (isWebDAVAttachment) {
-        content.transferDataHash = profile.transferDataHash?.toUpperCase();
-      }
-      const transferChanged = content.transferDataHash !== this.lastTransferHash;
-      if (hash !== this._lastContentHash || transferChanged) {
+      if (hash !== this._lastContentHash) {
         this._lastContentHash = hash;
-        this.lastTransferHash = content.transferDataHash;
-        if (isWebDAVAttachment) {
-          this.notifyWebDAVAttachment(content);
-        } else {
-          this.notifyCallbacks(content);
-        }
+        this.notifyCallbacks(content);
       }
       clipboardSyncState.clearSyncError();
       return content;

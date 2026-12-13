@@ -22,6 +22,7 @@ struct ClipboardHubEvent: Decodable {
     ]
     var profile = common
     profile["dataName"] = try value("dataName", String.self)
+    profile["transferDataHash"] = try value("transferDataHash", String.self)
     self.profile = profile
     var history = common
     for flag in ["pinned", "starred", "isDeleted"] {

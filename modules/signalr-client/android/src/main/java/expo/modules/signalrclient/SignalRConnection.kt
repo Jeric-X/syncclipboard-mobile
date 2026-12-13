@@ -55,6 +55,7 @@ class SignalRConnection(
                     "text" to getJsonString(profileJson, "Text", ""),
                     "hasData" to getJsonBoolean(profileJson, "HasData", false),
                     "dataName" to getJsonStringOrNull(profileJson, "DataName"),
+                    "transferDataHash" to getJsonStringOrNull(profileJson, "TransferDataHash"),
                     "size" to getJsonLong(profileJson, "Size", 0L)
                 ))
             }

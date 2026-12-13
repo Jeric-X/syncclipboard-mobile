@@ -149,9 +149,6 @@ export interface ClipboardContent {
   /** 远端附件本身的 SHA-256，文件组对应 ZIP 字节。 */
   transferDataHash?: string;
 
-  /** 为缺少内容标识的旧记录补算时得到的附件摘要，仅用于识别当前下载副本。 */
-  downloadedFileHash?: string;
-
   /** 本地剪贴板 hash（文本内容或图片文件字节的 SHA-256，不含文件名） */
   localClipboardHash?: string;
 
