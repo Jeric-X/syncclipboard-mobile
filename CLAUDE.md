@@ -202,15 +202,13 @@ Apply these principles to shared code and to platform-specific work on the iOS d
 
 **In short: implement Android fully, but never paint yourself into an Android-only corner.**
 
-See `docs/bug-fix-workflow.md` for the TDD-style bug fix process:
+### Bug Fixes
 
-1. Reproduce & locate root cause
-2. When extraction is needed, keep feature-specific logic with its owning feature/service and use dependency injection; reserve `src/utils/` for broadly reusable utilities
-3. Write a failing test that asserts the **correct** behavior, following the test placement rules below
-4. Fix the extracted function so the test passes
-5. Update callers to use the fixed function
-6. Run lint + type-check
-7. Commit
+1. Reproduce the issue and identify the root cause.
+2. When extraction is needed, keep feature-specific logic with its owning feature or service and use dependency injection. Reserve `src/utils/` for broadly reusable utilities.
+3. Fix the root cause and update affected callers.
+4. Verify the fix and run the applicable [required validation](#required-validation). New regression tests are optional.
+5. Commit.
 
 ### Dependency Injection Pattern for Testability
 
