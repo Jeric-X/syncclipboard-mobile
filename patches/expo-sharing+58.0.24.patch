@@ -140,7 +140,7 @@ diff --git a/node_modules/expo-sharing/ios/shared/ShareIntoFileStore.swift b/nod
 +    let directory = batchURL.appendingPathComponent(UUID().uuidString, isDirectory: true)
      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
      return directory.appendingPathComponent(fileName, isDirectory: false)
-@@ -41,6 +46,19 @@
+@@ -41,6 +46,24 @@
    }
 
 -  func removeAll() {
@@ -148,14 +148,19 @@ diff --git a/node_modules/expo-sharing/ios/shared/ShareIntoFileStore.swift b/nod
 +  func publish(_ payload: [SharePayload], to defaults: UserDefaults) throws {
 +    try FileManager.default.createDirectory(at: batchURL, withIntermediateDirectories: true)
 +    try JSONEncoder().encode(payload).write(to: manifestURL, options: .atomic)
-+    // Publish the newest batch and the IDs it supersedes together. Only the app
-+    // can safely reclaim the older directories after finishing its current read.
-+    let previous = defaults.stringArray(forKey: SHARE_INTO_DEFAULTS_KEY) ?? []
-+    let pending = previous.filter { id in
-+      UUID(uuidString: id) != nil && FileManager.default.fileExists(atPath: rootURL.appendingPathComponent(id).path)
++    // Different extension processes may publish at once. Serialize only the
++    // identifier update, refreshing the shared preferences after gaining access.
++    var error: NSError?
++    NSFileCoordinator().coordinate(writingItemAt: rootURL, options: [], error: &error) { root in
++      defaults.synchronize()
++      let previous = defaults.stringArray(forKey: SHARE_INTO_DEFAULTS_KEY) ?? []
++      let pending = previous.filter { id in
++        UUID(uuidString: id) != nil && FileManager.default.fileExists(atPath: root.appendingPathComponent(id).path)
++      }
++      defaults.set([batchID.uuidString] + pending, forKey: SHARE_INTO_DEFAULTS_KEY)
++      defaults.synchronize()
 +    }
-+    defaults.set([batchID.uuidString] + pending, forKey: SHARE_INTO_DEFAULTS_KEY)
-+    defaults.synchronize()
++    if let error { throw error }
 +  }
 +
 +  func removeBatch() throws {
