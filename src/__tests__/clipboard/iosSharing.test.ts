@@ -47,7 +47,7 @@ jest.mock('expo-crypto', () => ({ randomUUID: jest.requireActual('node:crypto').
 jest.mock('expo-file-system', () => {
   const { existsSync, mkdirSync, renameSync, rmSync } =
     jest.requireActual<typeof import('node:fs')>('node:fs');
-  const { join, basename } = jest.requireActual<typeof import('node:path')>('node:path');
+  const { join, basename, dirname } = jest.requireActual<typeof import('node:path')>('node:path');
   const { fileURLToPath, pathToFileURL } =
     jest.requireActual<typeof import('node:url')>('node:url');
   class Directory {
@@ -69,6 +69,9 @@ jest.mock('expo-file-system', () => {
     uri: string;
     constructor(uri: string | Directory, name: string) {
       this.uri = typeof uri === 'string' ? uri : pathToFileURL(join(uri.path, name)).href;
+    }
+    get parentDirectory() {
+      return new Directory(dirname(fileURLToPath(this.uri)));
     }
     info() {
       return { size: 1 };
@@ -210,59 +213,66 @@ it('扩展清理失败不丢弃已接管的文件', async () => {
   expect(existsSync(fileURLToPath(share.uri!))).toBe(false);
 });
 
-it('多附件上传失败后重试仍打包同一批，取消只针对重试的上传', async () => {
-  const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
-  const previous = env.IS_REACT_ACT_ENVIRONMENT;
-  env.IS_REACT_ACT_ENVIRONMENT = true;
-  deliver('A', [
-    { shareType: 'file', value: attachment('A', 'a.txt', 'a') },
-    { shareType: 'file', value: attachment('A', 'b.txt', 'b') },
-  ]);
-  const shareData = readIosShareData()!;
-  const packed: string[][] = [];
-  const archives: string[] = [];
-  jest.mocked(nativeZipFiles).mockImplementation(async (sources, zip) => {
-    archives.push(fileURLToPath(zip));
-    writeFileSync(fileURLToPath(zip), 'zip');
-    packed.push(sources.map(read));
-  });
-  let root!: TestRenderer.ReactTestRenderer;
-  jest
-    .mocked(setRemoteClipboard)
-    .mockRejectedValueOnce(new Error('offline'))
-    .mockResolvedValueOnce(true);
-  try {
-    await act(async () => {
-      root = TestRenderer.create(
-        createElement(DirectShareReceiveScreen, { shareData, onComplete: jest.fn() })
-      );
-    });
-    const page = () => root.root.findByType(QuickLoadingPage).props as QuickLoadingPageProps;
-    const retryCancel = jest.fn();
-    await act(async () => {
-      await expect(page().task(new AbortController().signal, jest.fn())).rejects.toThrow('offline');
-    });
-    expect(existsSync(archives[0])).toBe(false);
-    await act(async () => {
-      await page().task(new AbortController().signal, retryCancel);
-    });
-    expect(packed).toEqual([
-      ['a', 'b'],
-      ['a', 'b'],
+it.each([
+  ['b.txt', ['a', 'b']],
+  ['a.txt', ['b']],
+] as const)(
+  '多附件第二项为 %s 时重试仍打包同一批，取消只针对重试的上传',
+  async (name, expected) => {
+    const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const previous = env.IS_REACT_ACT_ENVIRONMENT;
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+    deliver('A', [
+      { shareType: 'file', value: attachment('A', 'a.txt', 'a') },
+      { shareType: 'file', value: attachment('A', name, 'b') },
     ]);
-    expect(setRemoteClipboard).toHaveBeenCalledTimes(2);
-    retryCancel.mock.calls[0][0]();
-    expect(cancelClipboardTransfer).toHaveBeenCalledWith(
-      'upload',
-      jest.mocked(setRemoteClipboard).mock.calls[1][0]
-    );
-  } finally {
-    await act(async () => root?.unmount());
-    await shareData.dispose?.();
-    env.IS_REACT_ACT_ENVIRONMENT = previous;
+    const shareData = readIosShareData()!;
+    const packed: string[][] = [];
+    const archives: string[] = [];
+    jest.mocked(nativeZipFiles).mockImplementation(async (sources, zip) => {
+      archives.push(fileURLToPath(zip));
+      writeFileSync(fileURLToPath(zip), 'zip');
+      packed.push(sources.map(read));
+    });
+    let root!: TestRenderer.ReactTestRenderer;
+    jest
+      .mocked(setRemoteClipboard)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(true);
+    try {
+      await act(async () => {
+        root = TestRenderer.create(
+          createElement(DirectShareReceiveScreen, { shareData, onComplete: jest.fn() })
+        );
+      });
+      const page = () => root.root.findByType(QuickLoadingPage).props as QuickLoadingPageProps;
+      const retryCancel = jest.fn();
+      await act(async () => {
+        await expect(page().task(new AbortController().signal, jest.fn())).rejects.toThrow(
+          'offline'
+        );
+      });
+      expect(existsSync(archives[0])).toBe(false);
+      await act(async () => {
+        await page().task(new AbortController().signal, retryCancel);
+      });
+      expect(packed).toEqual([expected, expected]);
+      expect(jest.mocked(setRemoteClipboard).mock.calls[1][0].type).toBe('Group');
+      expect(existsSync(archives[1])).toBe(false);
+      expect(setRemoteClipboard).toHaveBeenCalledTimes(2);
+      retryCancel.mock.calls[0][0]();
+      expect(cancelClipboardTransfer).toHaveBeenCalledWith(
+        'upload',
+        jest.mocked(setRemoteClipboard).mock.calls[1][0]
+      );
+    } finally {
+      await act(async () => root?.unmount());
+      await shareData.dispose?.();
+      env.IS_REACT_ACT_ENVIRONMENT = previous;
+    }
+    expect(archives.some((path) => existsSync(path))).toBe(false);
   }
-  expect(archives.some((path) => existsSync(path))).toBe(false);
-});
+);
 
 it.each(['ios', 'android'])(
   '%s 单图接管后重试复用移动的附件，退出时等待上传结束',

@@ -38,6 +38,9 @@ import { useMessageStore } from '@/stores/messageStore';
 import { useErrorStore } from '@/stores/errorStore';
 import { type QuickTask, QuickLoadingPage } from '@/components/QuickLoadingPage';
 import { NavigationCoveredContext, NavigationOverlay } from '@/components/NavigationOverlay';
+import { contentFromCopiedFile } from '@/utils/clipboard/clipboardContentUtils';
+import { CLIPBOARD_TEMP_DIR } from '@/utils/fileStorage';
+import { throwIfAborted } from '@/utils/async';
 import { prepareUploadFiles } from '@/utils/prepareUploadFiles';
 import {
   setRemoteClipboard,
@@ -213,7 +216,7 @@ export function HomeScreen() {
 
   const uploadFile = useMemo(() => {
     if (fileUploadPayload) {
-      return prepareUploadFiles(fileUploadPayload, 'copy');
+      return prepareUploadFiles(fileUploadPayload, 'copy', CLIPBOARD_TEMP_DIR);
     }
     return null;
   }, [fileUploadPayload]);
@@ -238,13 +241,22 @@ export function HomeScreen() {
       setFileUploadProgress(null);
       await uploadFile.use(
         signal,
-        async (content) => {
+        async ([file]) => {
+          report('hash', null);
+          const content = await contentFromCopiedFile(
+            file.uri,
+            file.fileName,
+            signal,
+            undefined,
+            (info) => report('hash', info)
+          );
+          throwIfAborted(signal);
           setUploadPreviewUri(content.fileUri);
           onCancel(() => cancelClipboardTransfer('upload', content));
           report('preparing', null);
           await setRemoteClipboard(content, signal, { onStage: report });
         },
-        { onStage: report }
+        (info) => report('copy', info)
       );
     },
     [uploadFile, t]

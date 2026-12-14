@@ -5,7 +5,13 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { createContentFromText } from '@/utils/clipboard/clipboardContentUtils';
+import type { ClipboardContent } from '@/types/clipboard';
+import { CLIPBOARD_TEMP_DIR } from '@/utils/fileStorage';
+import {
+  contentFromCopiedFile,
+  createContentFromText,
+  withGroupContent,
+} from '@/utils/clipboard/clipboardContentUtils';
 import { prepareUploadFiles, type PreparedUpload } from '@/utils/prepareUploadFiles';
 import { throwIfAborted } from '@/utils/async';
 import { setRemoteClipboard, cancelClipboardTransfer } from '@/services/sync/ClipboardSyncActions';
@@ -61,7 +67,7 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
         if (!source) {
           throw new Error(t('shareReceive.noContent'));
         }
-        upload = prepareUploadFiles(source, 'move');
+        upload = prepareUploadFiles(source, 'move', CLIPBOARD_TEMP_DIR);
         localUpload.current = upload;
       }
       const { entries } = upload;
@@ -76,26 +82,36 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
         }
       }
 
-      await upload.use(
-        signal,
-        async (content) => {
-          setLoadingText(t('shareReceive.uploadingFile'));
-          setProgress(null);
-          onCancel(() => cancelClipboardTransfer('upload', content));
-          await setRemoteClipboard(content, signal, (info) => {
-            setProgress(info ?? null);
-          });
-        },
-        {
-          onProgress: ({ current, total }) => {
-            setLoadingText(t('shareReceive.processingFileProgress', { current, total }));
-          },
-          onZipProgress: (info) => {
-            setLoadingText(t('shareReceive.packingFiles'));
-            setProgress(info);
-          },
+      const send = async (content: ClipboardContent) => {
+        throwIfAborted(signal);
+        setLoadingText(t('shareReceive.uploadingFile'));
+        setProgress(null);
+        onCancel(() => cancelClipboardTransfer('upload', content));
+        await setRemoteClipboard(content, signal, (info) => {
+          setProgress(info ?? null);
+        });
+      };
+      await upload.use(signal, async (files) => {
+        if (shareData.type !== 'multiple') {
+          const { uri, fileName } = files[0];
+          return send(await contentFromCopiedFile(uri, fileName, signal));
         }
-      );
+        // 按分享类型判断，保留同名去重后只剩一项的文件组。
+        return withGroupContent(
+          files,
+          {
+            signal,
+            onProgress: ({ current, total }) => {
+              setLoadingText(t('shareReceive.processingFileProgress', { current, total }));
+            },
+            onZipProgress: (info) => {
+              setLoadingText(t('shareReceive.packingFiles'));
+              setProgress(info);
+            },
+          },
+          send
+        );
+      });
     },
     [shareData, t]
   );
