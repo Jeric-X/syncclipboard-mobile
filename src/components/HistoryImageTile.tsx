@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
-import { Image, Pressable, StyleSheet, View } from 'react-native';
+import { Image, Pressable, StyleSheet, View, type ViewInstance } from 'react-native';
 import { File } from 'expo-file-system';
 import { Image as ExpoImage } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -187,7 +187,7 @@ export function HistoryImageHitTarget({
   onPress,
   onLongPress,
 }: Pick<TileProps, 'item' | 'selected'> & {
-  previewRef?: React.Ref<View>;
+  previewRef?: React.Ref<ViewInstance>;
   onPress: () => void;
   onLongPress: () => void;
 }) {

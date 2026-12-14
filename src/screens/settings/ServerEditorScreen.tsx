@@ -12,6 +12,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   TextInput,
+  type TextInputInstance,
   ScrollView,
   KeyboardAvoidingView,
   Keyboard,
@@ -104,9 +105,9 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
   const [isTesting, setIsTesting] = useState(false);
   const testAbortControllerRef = useRef<AbortController | null>(null);
 
-  const urlRef = useRef<TextInput>(null);
-  const usernameRef = useRef<TextInput>(null);
-  const passwordRef = useRef<TextInput>(null);
+  const urlRef = useRef<TextInputInstance>(null);
+  const usernameRef = useRef<TextInputInstance>(null);
+  const passwordRef = useRef<TextInputInstance>(null);
 
   const [type, setType] = useState<'syncclipboard' | 'webdav' | 's3'>(
     initialConfig?.type || 'syncclipboard'
@@ -165,9 +166,9 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
     }
   }, [navigation, saved, serverId]);
 
-  const bucketNameRef = useRef<TextInput>(null);
-  const regionRef = useRef<TextInput>(null);
-  const objectPrefixRef = useRef<TextInput>(null);
+  const bucketNameRef = useRef<TextInputInstance>(null);
+  const regionRef = useRef<TextInputInstance>(null);
+  const objectPrefixRef = useRef<TextInputInstance>(null);
 
   const cancelTest = useCallback(() => {
     testAbortControllerRef.current?.abort();

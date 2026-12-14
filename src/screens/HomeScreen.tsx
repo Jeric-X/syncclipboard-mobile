@@ -4,7 +4,15 @@
  */
 
 import React, { useState, useLayoutEffect, useRef, useMemo, useCallback, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, RefreshControl, TouchableOpacity } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  type ScrollViewInstance,
+  RefreshControl,
+  TouchableOpacity,
+} from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { TabBarSafeArea } from '@/navigation/TabBarSafeArea';
 import { useNavigation } from '@react-navigation/native';
@@ -69,7 +77,7 @@ export function HomeScreen() {
   // 分词浮层独立避让底栏，避免消息消失时面板跟着移动。
   const insetForToast = !!message && !wordPickerText;
 
-  const scrollView = useRef<ScrollView>(null);
+  const scrollView = useRef<ScrollViewInstance>(null);
   const previewSession = useRef(0);
   const [imagePreview, setImagePreview] = useState<
     (Omit<React.ComponentProps<typeof HistoryImageViewer>, 'onClose'> & { session: number }) | null

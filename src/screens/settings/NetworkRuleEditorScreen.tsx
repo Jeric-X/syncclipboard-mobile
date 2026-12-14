@@ -5,6 +5,7 @@ import {
   Linking,
   Platform,
   ScrollView,
+  type ScrollViewInstance,
   StyleSheet,
   Text,
   TextInput,
@@ -112,7 +113,7 @@ export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
   const [informationWarning, setInformationWarning] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const saveRef = useRef<() => Promise<void>>(async () => {});
   const triggerSave = useCallback(() => {
     void saveRef.current();

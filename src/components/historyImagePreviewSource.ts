@@ -1,4 +1,4 @@
-import { Platform, type View, type LayoutRectangle } from 'react-native';
+import { Platform, type ViewInstance, type LayoutRectangle } from 'react-native';
 
 /** 缩略图在窗口中的可见区域，以及裁切前图片容器的尺寸与中心。 */
 export interface PreviewSource extends LayoutRectangle {
@@ -12,8 +12,8 @@ export interface PreviewSource extends LayoutRectangle {
 
 /** 只用滚动区域内可见的缩略图部分作为进出预览的动画起点。 */
 export function measurePreviewSource(
-  image: Pick<View, 'getBoundingClientRect' | 'ownerDocument'> | null | undefined,
-  viewport: Pick<View, 'getBoundingClientRect'> | null | undefined,
+  image: Pick<ViewInstance, 'getBoundingClientRect' | 'ownerDocument'> | null | undefined,
+  viewport: Pick<ViewInstance, 'getBoundingClientRect'> | null | undefined,
   radius: number,
   resizeMode: PreviewSource['resizeMode']
 ): PreviewSource | null {

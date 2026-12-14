@@ -15,6 +15,7 @@ import {
   Text,
   TouchableOpacity,
   View,
+  type ViewInstance,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useTranslation } from 'react-i18next';
@@ -42,7 +43,7 @@ export const TopRightMenu: React.FC<TopRightMenuProps> = ({ items, onClose }) =>
   const { t } = useTranslation();
   const menuButtonRef = useRef<React.ComponentRef<typeof TouchableOpacity>>(null);
   const navigation = useNavigation();
-  const containerRef = useRef<View>(null);
+  const containerRef = useRef<ViewInstance>(null);
   const openRef = useRef(false);
   const afterDismiss = useRef<(() => void) | undefined>(undefined);
   const [visible, setVisible] = useState(false);
