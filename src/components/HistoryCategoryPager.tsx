@@ -118,7 +118,7 @@ function CategoryTab({
   onPress: () => void;
 }) {
   const { theme } = useTheme();
-  const { textSecondary, primary, border } = theme.colors;
+  const { textSecondary, primary } = theme.colors;
   const selectedLabelStyle = useAnimatedStyle(() => ({
     opacity: Math.max(0, 1 - Math.abs(position.value - index)),
   }));
@@ -127,7 +127,6 @@ function CategoryTab({
       role="tab"
       accessibilityLabel={route.title}
       accessibilityState={{ selected }}
-      android_ripple={{ color: border }}
       onPress={onPress}
       style={styles.tab}
     >
