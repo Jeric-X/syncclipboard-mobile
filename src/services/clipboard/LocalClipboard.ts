@@ -328,6 +328,10 @@ export class LocalClipboard {
       console.warn('[ClipboardManager] Failed to read text via File API:', fileSystemError);
 
       const response = await fetch(fileUri);
+      // Expo fetch 在本地文件不存在时也可能返回带错误正文的 404。
+      if (!response.ok) {
+        throw new Error(`Failed to read text file (status ${response.status})`);
+      }
       return await response.text();
     }
   }

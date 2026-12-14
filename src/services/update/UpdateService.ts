@@ -137,6 +137,10 @@ export class UpdateService {
       }
       this.dependencies.cleanCache(APP_VERSION);
       return result;
+    } catch (error) {
+      // Expo fetch 取消时可能抛出普通 Error，以本次检查的取消状态为准。
+      this.throwIfCancelled(abortController, this.checkAbortController);
+      throw error;
     } finally {
       if (this.checkAbortController === abortController) {
         this.checkAbortController = null;

@@ -292,6 +292,32 @@ describe('UpdateService', () => {
       return { service: new UpdateService(dependencies), dependencies };
     }
 
+    it('取消检查时将 Expo fetch 的普通错误识别为取消，允许重新查询', async () => {
+      const { service } = createService('ios');
+      global.fetch = jest.fn(async () => {
+        service.cancelCheck();
+        throw new Error('fetch failed: The operation was aborted.');
+      });
+
+      await expect(service.checkForUpdates()).rejects.toMatchObject({ name: 'AbortError' });
+      expect(global.fetch).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ signal: expect.objectContaining({ aborted: true }) })
+      );
+      expect(service.getState().isChecking).toBe(false);
+      mockReleases([release('v2.0.0', [ipa])]);
+      await expect(service.checkForUpdates()).resolves.toMatchObject({ hasUpdate: true });
+    });
+
+    it('未取消时保留 fetch 的原始错误', async () => {
+      const { service } = createService('ios');
+      const error = new Error('fetch failed: offline');
+      global.fetch = jest.fn().mockRejectedValue(error);
+
+      await expect(service.checkForUpdates()).rejects.toBe(error);
+      expect(service.getState().isChecking).toBe(false);
+    });
+
     it('iOS 自动检查跳过草稿、测试版及仅含 APK 的发行版，且不操作 APK', async () => {
       mockReleases([
         { ...release('v5.0.0', [ipa]), draft: true },

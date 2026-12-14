@@ -9,7 +9,7 @@ jest.mock('@/utils/clipboardProxy', () => ({
 }));
 
 jest.mock('@/utils/index', () => ({
-  isTextInvalid: (text?: string | null) => !text,
+  isTextInvalid: (text?: string | null) => text == null,
 }));
 
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
@@ -18,6 +18,10 @@ import type { ClipboardContent } from '@/types/clipboard';
 const MockedFile = FileSystem.File as unknown as jest.Mock;
 
 describe('LocalClipboard.setTextContent', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   beforeEach(() => {
     jest.clearAllMocks();
   });
@@ -48,28 +52,44 @@ describe('LocalClipboard.setTextContent', () => {
     expect(Clipboard.setStringAsync).toHaveBeenCalledWith(fullText);
   });
 
-  it('falls back to fetch when File API cannot read the text file', async () => {
-    const fullText = 'fallback full text';
-    MockedFile.mockImplementation((uri: string) => ({
-      uri,
-      text: jest.fn().mockRejectedValue(new Error('file api failed')),
-    }));
-    global.fetch = jest.fn().mockResolvedValue({
-      text: jest.fn().mockResolvedValue(fullText),
-    }) as jest.Mock;
-
+  describe('when File API cannot read the text file', () => {
     const content: ClipboardContent = {
       type: 'Text',
-      text: 'fallback...',
-      fileUri: 'file://documents/fallback.txt',
-      fileName: 'fallback.txt',
+      text: '预览...',
+      fileUri: 'file:///documents/%E4%B8%AD%20%25.txt',
       hasData: true,
       profileHash: 'fallback-hash',
     };
 
-    await localClipboard.setTextContent(content);
+    beforeEach(() => {
+      MockedFile.mockImplementation((uri: string) => ({
+        uri,
+        text: jest.fn().mockRejectedValue(new Error('file api failed')),
+      }));
+    });
 
-    expect(global.fetch).toHaveBeenCalledWith(content.fileUri);
-    expect(Clipboard.setStringAsync).toHaveBeenCalledWith(fullText);
+    it('preserves UTF-8 text and the escaped file URI', async () => {
+      const fullText = '中文 😀 100% + %2F\n'.repeat(100);
+      jest
+        .spyOn(global, 'fetch')
+        .mockResolvedValue(new Response(new TextEncoder().encode(fullText)));
+
+      await expect(localClipboard.setTextContent(content)).resolves.toBe(content);
+      expect(global.fetch).toHaveBeenCalledWith(content.fileUri);
+      expect(Clipboard.setStringAsync).toHaveBeenCalledWith(fullText);
+    });
+
+    it('drops the full text hash on 404', async () => {
+      const response = new Response('File not found', { status: 404 });
+      jest.spyOn(global, 'fetch').mockResolvedValue(response);
+
+      await expect(localClipboard.setTextContent(content)).resolves.toEqual({
+        type: 'Text',
+        text: content.text,
+        hasData: false,
+      });
+      expect(response.bodyUsed).toBe(false);
+      expect(Clipboard.setStringAsync).toHaveBeenCalledWith(content.text);
+    });
   });
 });

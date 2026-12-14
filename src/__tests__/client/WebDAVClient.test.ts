@@ -1,3 +1,4 @@
+import { URL as ExpoURL } from 'expo/src/winter/url';
 import axios, { type InternalAxiosRequestConfig } from 'axios';
 import { File } from 'expo-file-system';
 import { nativeCalculateFileHash, nativeUploadFile } from 'native-util';
@@ -74,7 +75,10 @@ beforeEach(() => {
   jest.mocked(File).mockImplementation(() => ({ exists: true }) as File);
 });
 
+const originalURL = global.URL;
+
 afterEach(() => {
+  global.URL = originalURL;
   jest.restoreAllMocks();
   jest.clearAllMocks();
 });
@@ -101,6 +105,16 @@ describe('WebDAV 连接测试', () => {
   it('重定向后匹配最终请求地址的目录', async () => {
     const xml = multistatus('<d:collection/>', 200, '/storage/user/');
     await setup(207, xml, baseURL, 'https://dav.example.com/storage/user/').client.testConnection();
+  });
+
+  it('按重定向后的目录解析相对 href，区分转义斜杠和字面量 %2F', async () => {
+    global.URL = ExpoURL;
+    const target = 'https://dav.example.com/storage/%E4%B8%AD%20%25%252F/';
+    const xml = multistatus('<d:collection/>', 200, '../中 %25%252F/');
+    await setup(207, xml, baseURL, target).client.testConnection();
+
+    const other = xml.replace('%252F', '%2F');
+    await expect(setup(207, other, baseURL, target).client.testConnection()).rejects.toThrow();
   });
 
   it('路径分段比较时兼容不同编码，不把编码的斜杠当作分隔符', async () => {
