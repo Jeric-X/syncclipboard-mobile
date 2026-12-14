@@ -88,6 +88,7 @@ export type WifiLocationState =
   | 'unavailable';
 
 export interface NativeUtilModuleType {
+  startNetworkPathCheck(origin: string | null): string;
   wifiLocationPermission(request: boolean): Promise<WifiLocationState>;
   presentFilePreview(fileUri: string): Promise<boolean>;
   setNativeLogLevel(severity: number): void;
@@ -149,6 +150,38 @@ function getNativeUtilModule(): NativeUtilModuleType {
 }
 
 export const isNativeModuleAvailable = NativeUtilModule !== null;
+
+/** iOS 仅在指定目标时发起 TCP 连接。诊断失败不能覆盖原始请求错误。 */
+export async function checkNetworkPath(origin: string | null, signal: AbortSignal) {
+  if (Platform.OS !== 'ios' || signal.aborted) {
+    return null;
+  }
+  try {
+    const native = getNativeUtilModule();
+    const id = native.startNetworkPathCheck(origin);
+    const cancel = () => {
+      void native.cancelJob(id).catch(() => undefined);
+    };
+    signal.addEventListener('abort', cancel);
+    try {
+      const result = await native.waitForJob(id);
+      switch (result) {
+        case 'wifiDenied':
+        case 'cellularDenied':
+        case 'localNetworkDenied':
+        case 'vpnInactive':
+        case 'unknown':
+          return result;
+        default:
+          return null;
+      }
+    } finally {
+      signal.removeEventListener('abort', cancel);
+    }
+  } catch {
+    return null;
+  }
+}
 
 /** 同步 JS 的最低日志等级，供原生模块在下次 JS 启动前使用。 */
 export function setNativeLogLevel(severity: number): void {

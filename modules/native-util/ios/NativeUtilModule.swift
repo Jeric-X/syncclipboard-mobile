@@ -3,6 +3,7 @@ import Darwin
 import ExpoModulesCore
 import Foundation
 import ImageIO
+import Network
 import OSLog
 import Photos
 import QuickLook
@@ -179,6 +180,12 @@ public final class NativeUtilModule: Module {
       self.startTransfer(.multipart(fields, file), url: url, headers: headers)
     }
 
+    Function("startNetworkPathCheck") { (origin: String?) -> String in
+      self.startJob("NetworkPath") { _, finish in
+        self.checkNetworkPath(origin) { finish(.success($0)) }
+      }
+    }
+
     AsyncFunction("waitForJob") { (jobId: String, promise: Promise) in
       switch self.jobs[jobId] {
       case .running(let cancel, nil):
@@ -334,6 +341,64 @@ public final class NativeUtilModule: Module {
         throw error
       }
     }
+  }
+
+  // 默认只观察当前路径。用户主动检查时才连接目标，不发送 HTTP 请求或认证信息。
+  private func checkNetworkPath(_ origin: String?, complete: @escaping (String) -> Void) -> () -> Void {
+    var stop: (() -> Void)?
+    // 状态、超时和取消均在 jobQueue 上串行处理，忽略取消后的回调。
+    func finish(_ result: String) {
+      guard let cancel = stop else { return }
+      stop = nil
+      cancel()
+      complete(result)
+    }
+    func reason(_ path: NWPath?) -> String {
+      guard let path, path.status == .unsatisfied else { return "" }
+      if #available(iOS 17.0, *), path.unsatisfiedReason == .vpnInactive {
+        return "vpnInactive"
+      }
+      switch path.unsatisfiedReason {
+      case .wifiDenied: return "wifiDenied"
+      case .cellularDenied: return "cellularDenied"
+      case .localNetworkDenied: return "localNetworkDenied"
+      default: return "unknown"
+      }
+    }
+
+    if let origin {
+      // 代理或自动代理配置下，直连的结果不能代表原请求。
+      guard let url = URL(string: origin), let host = url.host,
+            let scheme = url.scheme, scheme == "http" || scheme == "https",
+            let number = UInt16(exactly: url.port ?? (scheme == "https" ? 443 : 80)),
+            number > 0, let port = NWEndpoint.Port(rawValue: number),
+            let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue(),
+            let proxies = CFNetworkCopyProxiesForURL(url as CFURL, settings).takeRetainedValue() as? [[String: Any]],
+            proxies.count == 1,
+            proxies.first?[kCFProxyTypeKey as String] as? String == kCFProxyTypeNone as String else {
+        complete("")
+        return {}
+      }
+      let connection = NWConnection(host: NWEndpoint.Host(host), port: port, using: .tcp)
+      stop = { connection.cancel() }
+      connection.stateUpdateHandler = { [weak connection] state in
+        switch state {
+        case .waiting, .failed:
+          finish(reason(connection?.currentPath))
+        case .ready, .cancelled:
+          finish("")
+        default: break
+        }
+      }
+      connection.start(queue: jobQueue)
+    } else {
+      let monitor = NWPathMonitor()
+      stop = { monitor.cancel() }
+      monitor.pathUpdateHandler = { path in finish(reason(path)) }
+      monitor.start(queue: jobQueue)
+    }
+    jobQueue.asyncAfter(deadline: .now() + .seconds(1)) { finish("") }
+    return { finish("") }
   }
 
   private func startCopyJob(_ operation: String, _ work: @escaping ((Int64, Int64) -> Void) async throws -> Void) -> String {

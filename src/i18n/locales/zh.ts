@@ -596,6 +596,18 @@ const zh = {
     testSuccess: '服务器连接测试成功！',
     connectionFailedTitle: '连接失败',
     connectionFailed: '无法连接到服务器',
+    checkNetwork: '检查网络',
+    networkHint: {
+      wifiDenied:
+        '当前 Wi-Fi 访问受限。请在设置中检查是否允许 SyncClipboard 使用无线局域网，然后重试。',
+      cellularDenied:
+        '当前蜂窝数据访问受限。请在设置中检查是否允许 SyncClipboard 使用蜂窝数据，或连接 Wi-Fi 后重试。',
+      localNetworkDenied:
+        '当前本地网络访问受限。请在系统询问时允许访问，或在设置中为 SyncClipboard 开启「本地网络」后重试。',
+      vpnInactive: '当前网络需要的 VPN 尚未连接。请连接 VPN 后重试。',
+      unknown:
+        '无法确定是否受网络权限限制。请检查服务器地址、网络连接和 SyncClipboard 的联网设置后重试。',
+    },
     confirmDeleteTitle: '确认删除',
     confirmDeleteMessage: '确定要删除服务器 "{{name}}" 吗？',
     notSet: '未设置',

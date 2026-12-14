@@ -1,10 +1,15 @@
 import React from 'react';
 // @ts-expect-error React Native 的 Jest 依赖提供 renderer，但未附带类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
-import { Alert, TextInput, TouchableOpacity } from 'react-native';
+import { Alert, Linking, Platform, TextInput, TouchableOpacity } from 'react-native';
+import { NetworkError, TimeoutError } from '@/errors';
 import { ServerEditorScreen } from '@/screens/settings/ServerEditorScreen';
 
 let mockFocused = true;
+const mockCheckNetworkPath = jest.fn();
+jest.mock('native-util', () => ({
+  checkNetworkPath: (...args: unknown[]) => mockCheckNetworkPath(...args),
+}));
 type RemoveCallback = (event: { data: { action: typeof action } }) => void;
 let mockPreventRemove: RemoveCallback | undefined;
 jest.mock('@react-navigation/native', () => ({
@@ -160,6 +165,124 @@ it('切换标签页取消连接测试，忽略迟到的结果', async () => {
   });
   expect(signal.aborted).toBe(true);
   expect(Alert.alert).not.toHaveBeenCalled();
+});
+
+function pressTest() {
+  return root.root.findAllByType(TouchableOpacity).at(-1).props.onPress();
+}
+
+function networkFailure() {
+  return new NetworkError('failed', {
+    isAxiosError: true,
+    request: { responseType: 'text', responseText: 'System error' },
+    config: { url: 'https://bucket.example.test:8443/items?signature=secret' },
+  });
+}
+
+it('所需的 VPN 未连接时提示连接 VPN，不引导修改 App 权限', async () => {
+  await mountEditor(true);
+  mockTestConnection.mockRejectedValueOnce(networkFailure());
+  mockCheckNetworkPath.mockResolvedValueOnce('vpnInactive');
+  await act(async () => pressTest());
+  expect(Alert.alert).toHaveBeenCalledWith(
+    'server.connectionFailedTitle',
+    'System error\n\nserver.networkHint.vpnInactive'
+  );
+});
+
+it.each(['wifiDenied', 'cellularDenied', 'localNetworkDenied', 'unknown'])(
+  'iOS 保留原错误并按当前网络状态提示 %s，可打开设置',
+  async (reason) => {
+    await mountEditor(true);
+    const open = jest.spyOn(Linking, 'openSettings').mockResolvedValue();
+    mockTestConnection.mockRejectedValueOnce(networkFailure());
+    mockCheckNetworkPath.mockResolvedValueOnce(reason);
+    await act(async () => pressTest());
+    expect(mockCheckNetworkPath).toHaveBeenCalledWith(null, expect.anything());
+    const alert = jest.mocked(Alert.alert).mock.lastCall;
+    expect(alert?.[1]).toBe(`System error\n\nserver.networkHint.${reason}`);
+    alert?.[2]?.find((button) => button.text === 'common.goToSettings')?.onPress?.();
+    expect(open).toHaveBeenCalled();
+  }
+);
+
+it('仅点检查网络后诊断实际端点，不传路径和凭据，取消后忽略结果', async () => {
+  await mountEditor(true);
+  let finish!: (value: string) => void;
+  mockTestConnection.mockRejectedValueOnce(networkFailure());
+  mockCheckNetworkPath.mockResolvedValueOnce(null).mockImplementationOnce(
+    () =>
+      new Promise<string>((resolve) => {
+        finish = resolve;
+      })
+  );
+  await act(async () => {
+    void pressTest();
+  });
+  expect(mockCheckNetworkPath).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    jest
+      .mocked(Alert.alert)
+      .mock.lastCall?.[2]?.find((button) => button.text === 'server.checkNetwork')
+      ?.onPress?.();
+  });
+  expect(mockCheckNetworkPath).toHaveBeenLastCalledWith(
+    'https://bucket.example.test:8443',
+    expect.anything()
+  );
+  const signal = mockCheckNetworkPath.mock.lastCall?.[1];
+  await act(async () => pressTest());
+  expect(signal.aborted).toBe(true);
+  await act(async () => finish('localNetworkDenied'));
+  expect(Alert.alert).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ['localNetworkDenied', 'localNetworkDenied'],
+  [null, 'unknown'],
+])('当前网络可用时，按目标路径结果 %s 追加说明', async (result, hint) => {
+  await mountEditor(true);
+  const failure = new NetworkError('failed', {
+    isAxiosError: true,
+    message: 'Network Error',
+    config: { baseURL: 'http://example.test/webdav', url: '/' },
+  });
+  mockTestConnection.mockRejectedValueOnce(failure);
+  mockCheckNetworkPath.mockResolvedValueOnce(null).mockResolvedValueOnce(result);
+  await act(async () => {
+    void pressTest();
+  });
+  expect(jest.mocked(Alert.alert).mock.lastCall?.[1]).toBe('Network Error');
+  await act(async () => {
+    jest
+      .mocked(Alert.alert)
+      .mock.lastCall?.[2]?.find((button) => button.text === 'server.checkNetwork')
+      ?.onPress?.();
+  });
+  expect(mockCheckNetworkPath).toHaveBeenLastCalledWith('http://example.test', expect.anything());
+  expect(jest.mocked(Alert.alert).mock.lastCall?.[1]).toBe(
+    `Network Error\n\nserver.networkHint.${hint}`
+  );
+});
+
+it.each([new TimeoutError('timeout'), new Error('401')])(
+  '非网络错误保留原提示 %s',
+  async (error) => {
+    await mountEditor(true);
+    mockTestConnection.mockRejectedValueOnce(error);
+    await act(async () => pressTest());
+    expect(Alert.alert).toHaveBeenCalledWith('server.connectionFailedTitle', error.message);
+    expect(mockCheckNetworkPath).not.toHaveBeenCalled();
+  }
+);
+
+it('Android 网络错误仍只显示原文', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  await mountEditor(true);
+  mockTestConnection.mockRejectedValueOnce(networkFailure());
+  await act(async () => pressTest());
+  expect(Alert.alert).toHaveBeenCalledWith('server.connectionFailedTitle', 'System error');
+  expect(mockCheckNetworkPath).not.toHaveBeenCalled();
 });
 
 it('新建 S3 默认使用桌面前缀，允许清空', async () => {

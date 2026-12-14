@@ -615,6 +615,18 @@ const en: DeepString<typeof zh> = {
     testSuccess: 'Server connection test successful!',
     connectionFailedTitle: 'Connection Failed',
     connectionFailed: 'Cannot connect to server',
+    checkNetwork: 'Check Network',
+    networkHint: {
+      wifiDenied:
+        'Wi-Fi access is restricted. Check that SyncClipboard can use Wi-Fi in Settings, then try again.',
+      cellularDenied:
+        'Cellular access is restricted. Allow cellular data for SyncClipboard in Settings or connect to Wi-Fi, then try again.',
+      localNetworkDenied:
+        'Local network access is restricted. Allow access when prompted or turn on Local Network for SyncClipboard in Settings, then try again.',
+      vpnInactive: 'The required VPN is disconnected. Connect to the VPN and try again.',
+      unknown:
+        'Could not determine whether network access is restricted. Check the server address, your connection, and network access for SyncClipboard in Settings, then try again.',
+    },
     confirmDeleteTitle: 'Confirm Delete',
     confirmDeleteMessage: 'Delete server "{{name}}"?',
     notSet: 'Not set',
