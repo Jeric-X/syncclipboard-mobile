@@ -7,11 +7,6 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
-    "splash": {
-      "image": "./assets/splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#ffffff"
-    },
     "locales": {
       "en": "./src/i18n/native/en.json",
       "zh-Hans": "./src/i18n/native/zh-Hans.json"
@@ -67,7 +62,6 @@
       "./plugins/build/withStaticSmsReceiver.js",
       "./plugins/build/withForegroundService.js",
       "./plugins/build/withShizukuProvider.js",
-      "./plugins/build/withDarkSplashScreen.js",
       "./plugins/build/withAbiSplits.js",
       [
         "expo-sharing",
@@ -85,6 +79,20 @@
           "android": {
             "enabled": false,
             "singleShareMimeTypes": ["*/*"]
+          }
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#ffffff",
+          "imageWidth": 200,
+          "enableFullScreenImage_legacy": true,
+          "dark": {
+            "image": "./assets/splash-icon-dark.png",
+            "backgroundColor": "#000000"
           }
         }
       ],
