@@ -1,5 +1,4 @@
 import React from 'react';
-// @ts-expect-error React Native 的 Jest 依赖提供 renderer，但未附带类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
 import { nativeZipFiles } from 'native-util';
 import { QuickLoadingPage, type QuickLoadingPageProps } from '@/components/QuickLoadingPage';
@@ -24,7 +23,7 @@ it('shows archive bytes before upload and clears them while waiting for upload p
   const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
   const previous = env.IS_REACT_ACT_ENVIRONMENT;
   env.IS_REACT_ACT_ENVIRONMENT = true;
-  let root: ReturnType<typeof TestRenderer.create>;
+  let root!: TestRenderer.ReactTestRenderer;
   let finishZip!: () => void;
   jest.mocked(nativeZipFiles).mockReturnValueOnce(
     new Promise((resolve) => {
@@ -38,7 +37,7 @@ it('shows archive bytes before upload and clears them while waiting for upload p
     })
   );
   const progress = { progress: 0.5, bytesTransferred: 1000, totalBytes: 2000 };
-  const page = (): QuickLoadingPageProps => root.root.findByType(QuickLoadingPage).props;
+  const page = () => root.root.findByType(QuickLoadingPage).props as QuickLoadingPageProps;
   try {
     await act(async () => {
       root = TestRenderer.create(
@@ -85,7 +84,7 @@ it('keeps the text upload confirmation visible briefly', async () => {
   const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
   const previous = env.IS_REACT_ACT_ENVIRONMENT;
   env.IS_REACT_ACT_ENVIRONMENT = true;
-  let root: ReturnType<typeof TestRenderer.create>;
+  let root!: TestRenderer.ReactTestRenderer;
   try {
     await act(async () => {
       root = TestRenderer.create(

@@ -80,6 +80,7 @@
     "@react-native/jest-preset": "0.88.2",
     "@types/jest": "^30.0.0",
     "@types/react": "~19.3.0",
+    "@types/react-test-renderer": "^19.3.1",
     "@types/sql.js": "^1.4.11",
     "@typescript-eslint/eslint-plugin": "^8.75.0",
     "@typescript-eslint/parser": "^8.75.0",

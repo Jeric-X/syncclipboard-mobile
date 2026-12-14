@@ -1,8 +1,8 @@
 import React from 'react';
-// @ts-expect-error react-test-renderer 未提供类型声明
+import { mockHost } from '../helpers/renderer';
 import TestRenderer, { act } from 'react-test-renderer';
 import { Image, PixelRatio, Platform, StyleSheet } from 'react-native';
-import { Gesture } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { HistoryImagePage } from '@/components/HistoryImagePage';
 import { useHistoryImagePager, type ImagePageGestures } from '@/components/useHistoryImagePager';
 import type { HistoryItem } from '@/types/clipboard';
@@ -10,7 +10,7 @@ import type { HistoryItem } from '@/types/clipboard';
 jest.mock('react-native-gesture-handler', () => ({
   GestureDetector: 'GestureDetector',
   Gesture: jest.requireActual(
-    'react-native-gesture-handler/lib/commonjs/handlers/gestures/gestureObjects'
+    'react-native-gesture-handler/lib/module/handlers/gestures/gestureObjects'
   ).GestureObjects,
 }));
 jest.mock('react-native-worklets', () => ({
@@ -80,14 +80,14 @@ function mountPager(keys: string[], touched: string, fileUri?: string) {
     };
     return renderPage(images[pageIndex], pageIndex, gestures);
   }
-  let view: ReturnType<typeof TestRenderer.create>;
+  let view!: TestRenderer.ReactTestRenderer;
   act(() => {
     view = TestRenderer.create(<Harness keys={keys} />);
   });
   pager.onContentSizeChange(keys.length * width);
   const handler = (name: string) =>
     view.root
-      .findByType('GestureDetector')
+      .findByType(GestureDetector)
       .props.gesture.toGestureArray()
       .find((gesture: { handlerName: string }) => gesture.handlerName === name).handlers;
   const pan = () => handler('PanGestureHandler');
@@ -250,7 +250,7 @@ test.each(['android', 'ios'] as const)(
     const probe = jest
       .spyOn(Image, 'getSize')
       .mockImplementation(() => Promise.reject(new Error('no metadata')));
-    let view: ReturnType<typeof TestRenderer.create>;
+    let view!: TestRenderer.ReactTestRenderer;
     try {
       const item = { profileHash: 'small', fileUri: 'file:///small.png' } as HistoryItem;
       const gestures = {
@@ -265,7 +265,7 @@ test.each(['android', 'ios'] as const)(
       expect(StyleSheet.flatten(image().props.style).opacity).toBe(0);
       const size = { width: 180, height: 90 };
       act(() => image().props.onLoad({ nativeEvent: { source: size } }));
-      const frame = view.root.findAllByType('AnimatedView').at(-1);
+      const frame = view.root.findAllByType(mockHost('AnimatedView')).at(-1)!;
       expect(StyleSheet.flatten(frame.props.style)).toMatchObject({
         width: size.width / PixelRatio.get(),
         height: size.height / PixelRatio.get(),

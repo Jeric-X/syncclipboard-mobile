@@ -1,6 +1,4 @@
-import React from 'react';
 import { StyleSheet, TouchableOpacity, View } from 'react-native';
-// @ts-expect-error React Native 的 Jest 依赖提供 renderer，但未附带类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
 import { saveContentDataToDirectory } from '@/utils/clipboard/clipboardContentUtils';
 import type { ProgressInfo } from '@/types/progress';
@@ -22,7 +20,7 @@ it('limits a multiline attachment preview even when omitting an emoji leaves onl
   const previous = env.IS_REACT_ACT_ENVIRONMENT;
   env.IS_REACT_ACT_ENVIRONMENT = true;
   const text = 'a\n'.repeat(98) + 'a...';
-  let screen: ReturnType<typeof TestRenderer.create>;
+  let screen!: TestRenderer.ReactTestRenderer;
   try {
     await act(async () => {
       screen = TestRenderer.create(
@@ -50,7 +48,7 @@ it.each([
     const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const previous = env.IS_REACT_ACT_ENVIRONMENT;
     env.IS_REACT_ACT_ENVIRONMENT = true;
-    let screen: ReturnType<typeof TestRenderer.create>;
+    let screen!: TestRenderer.ReactTestRenderer;
     try {
       await act(async () => {
         screen = TestRenderer.create(
@@ -85,7 +83,7 @@ it('文件组解压总量未知时不绘制负宽度，进度可计算后显示�
   const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
   const previous = env.IS_REACT_ACT_ENVIRONMENT;
   env.IS_REACT_ACT_ENVIRONMENT = true;
-  let screen: ReturnType<typeof TestRenderer.create>;
+  let screen!: TestRenderer.ReactTestRenderer;
   let report!: (info: ProgressInfo) => void;
   let signal!: AbortSignal;
   jest.mocked(saveContentDataToDirectory).mockImplementationOnce(
@@ -111,10 +109,7 @@ it('文件组解压总量未知时不绘制负宽度，进度可计算后显示�
     const widths = () =>
       button()
         .findAllByType(View)
-        .map(
-          (view: React.ReactElement<React.ComponentProps<typeof View>>) =>
-            StyleSheet.flatten(view.props.style)?.width
-        );
+        .map((view) => StyleSheet.flatten(view.props.style)?.width);
     await act(async () => {
       void button().props.onPress();
     });

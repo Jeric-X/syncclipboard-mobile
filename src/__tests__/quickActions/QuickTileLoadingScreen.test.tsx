@@ -1,5 +1,4 @@
 import React from 'react';
-// @ts-expect-error React Native 的 Jest 依赖提供 renderer，但未附带类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
 import {
   BackHandler,
@@ -8,6 +7,7 @@ import {
   Text,
   ToastAndroid,
   TouchableOpacity,
+  TouchableWithoutFeedback,
 } from 'react-native';
 import { DirectShareReceiveScreen } from '@/screens/DirectShareReceiveScreen';
 import { QuickTileLoadingScreen } from '@/screens/QuickTileLoadingScreen';
@@ -88,7 +88,7 @@ const complete = jest.fn();
 const testGlobal = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
 let previousActEnvironment: boolean | undefined;
 let previousPlatform: typeof Platform.OS;
-let root: ReturnType<typeof TestRenderer.create>;
+let root: TestRenderer.ReactTestRenderer;
 let backPress: () => boolean | null | undefined;
 
 const imageContent: ClipboardContent = {
@@ -109,14 +109,13 @@ beforeEach(() => {
   jest.mocked(localClipboard.setClipboardContent).mockReset().mockResolvedValue();
   jest.spyOn(ToastAndroid, 'show').mockImplementation(() => {});
   jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_event, handler) => {
-    backPress = handler;
+    backPress = () => handler({ type: 'hardwareBackPress', timeStamp: 0 });
     return { remove: jest.fn() };
   });
 });
 
 afterEach(async () => {
   await act(async () => root?.unmount());
-  root = undefined;
   jest.restoreAllMocks();
   Platform.OS = previousPlatform;
   testGlobal.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
@@ -137,7 +136,7 @@ async function render(content: ClipboardContent, replacementSignal?: AbortSignal
   });
 }
 
-function button(label: string) {
+function findButton(label: string) {
   return root.root
     .findAllByType(TouchableOpacity)
     .find(
@@ -145,9 +144,17 @@ function button(label: string) {
     );
 }
 
-function buttonLayout(node: { props: { style: unknown } }) {
+function button(label: string) {
+  const match = findButton(label);
+  if (!match) {
+    throw new Error(`未找到按钮 ${label}`);
+  }
+  return match;
+}
+
+function buttonLayout(node: TestRenderer.ReactTestInstance) {
   const { width, minWidth, flexBasis, flexGrow, flexDirection } = StyleSheet.flatten(
-    node.props.style as never
+    node.props.style
   );
   return { width, minWidth, flexBasis, flexGrow, flexDirection };
 }
@@ -187,7 +194,7 @@ it('分享被同内容快捷上传替换，仅中止旧任务，保留新上传�
     );
   });
   await act(async () => finish(true));
-  const backdrop = root.root.findByType('TouchableWithoutFeedback');
+  const backdrop = root.root.findByType(TouchableWithoutFeedback);
   await act(async () => backdrop.props.onPress());
   const [oldUpload, newUpload] = jest.mocked(setRemoteClipboard).mock.calls;
   expect(oldUpload[1].aborted).toBe(true);
@@ -308,7 +315,7 @@ it('复制失败保留预览并显示错误，允许重试成功后返回', asyn
     .mocked(localClipboard.setClipboardContent)
     .mockRejectedValueOnce(new Error('copy unavailable'));
   await render(imageContent);
-  expect(button('quickTile.copyAndReturn')).toBeDefined();
+  expect(findButton('quickTile.copyAndReturn')).toBeDefined();
   await act(async () => button('quickTile.copyAndReturn').props.onPress());
   expect(complete).not.toHaveBeenCalled();
   expect(JSON.stringify(root.toJSON())).toContain('clipboard.copyFailed');
@@ -411,11 +418,9 @@ it.each(['File', 'Group'] as const)('%s 选择目录后无需等待进度即可�
   });
   expect(buttonLayout(button('common.cancel'))).toEqual(saveLayout);
   expect(
-    root.root
-      .findAllByType(Text)
-      .some((node: { props: { children: unknown } }) => node.props.children === '50% 50 B / 100 B')
+    root.root.findAllByType(Text).some((node) => node.props.children === '50% 50 B / 100 B')
   ).toBe(true);
-  expect(button('50% 50 B / 100 B')).toBeUndefined();
+  expect(findButton('50% 50 B / 100 B')).toBeUndefined();
   await act(async () => {
     button('common.cancel').props.onPress();
     await saving;
@@ -439,8 +444,8 @@ it('带链接文字通过完整内容复制接口再次复制并返回', async (
   await render(content);
   await act(async () => jest.advanceTimersByTime(5000));
   expect(complete).not.toHaveBeenCalled();
-  expect(button('clipboard.openLink')).toBeDefined();
-  expect(button('quickTile.copyAndReturn')).toBeDefined();
+  expect(findButton('clipboard.openLink')).toBeDefined();
+  expect(findButton('quickTile.copyAndReturn')).toBeDefined();
   await act(async () => button('quickTile.copyAndReturn').props.onPress());
   expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(content, true);
   expect(complete).toHaveBeenCalledTimes(1);
@@ -453,9 +458,9 @@ it('普通文字复制成功后显示预览和自动返回提示，停留 1.2 �
   expect(JSON.stringify(root.toJSON())).toContain('普通文字');
   expect(JSON.stringify(root.toJSON())).toContain('quickTile.textCopied');
   expect(JSON.stringify(root.toJSON())).toContain('common.autoReturning');
-  expect(button('clipboard.open')).toBeUndefined();
-  expect(button('clipboard.save')).toBeUndefined();
-  expect(button('common.back')).toBeUndefined();
+  expect(findButton('clipboard.open')).toBeUndefined();
+  expect(findButton('clipboard.save')).toBeUndefined();
+  expect(findButton('common.back')).toBeUndefined();
   expect(complete).not.toHaveBeenCalled();
   await act(async () => jest.advanceTimersByTime(1199));
   expect(complete).not.toHaveBeenCalled();
@@ -467,17 +472,16 @@ it('文字预览提前退出后清理自动关闭定时器', async () => {
   jest.useFakeTimers();
   await render({ type: 'Text', text: '普通文字', timestamp: 1, hasData: false });
   await act(async () => root.unmount());
-  root = undefined;
   await act(async () => jest.advanceTimersByTime(5000));
   expect(complete).not.toHaveBeenCalled();
 });
 
 it.each(['File', 'Group'] as const)('%s 不显示图片复制操作，保留对应文件操作', async (type) => {
   await render({ ...imageContent, type });
-  expect(button('quickTile.copyAndReturn')).toBeUndefined();
-  expect(button('clipboard.save')).toBeDefined();
-  expect(Boolean(button('clipboard.open'))).toBe(type === 'File');
-  expect(Boolean(button('clipboard.share'))).toBe(type === 'File');
+  expect(findButton('quickTile.copyAndReturn')).toBeUndefined();
+  expect(findButton('clipboard.save')).toBeDefined();
+  expect(Boolean(findButton('clipboard.open'))).toBe(type === 'File');
+  expect(Boolean(findButton('clipboard.share'))).toBe(type === 'File');
   expect(complete).not.toHaveBeenCalled();
 });
 

@@ -1,31 +1,31 @@
 import React from 'react';
-// @ts-expect-error React Native 的 Jest 依赖提供 renderer，但未附带类型声明。
+import { SettingSwitch } from '@/components/settings';
 import TestRenderer, { act } from 'react-test-renderer';
 import { Alert } from 'react-native';
-import { BackgroundSettings } from '../screens/settings/BackgroundSettings';
-import { requestServiceRuntime } from '../services/ServiceRuntime';
-import { useSettingsStore } from '../stores';
+import { BackgroundSettings } from '@/screens/settings/BackgroundSettings';
+import { requestServiceRuntime } from '@/services/ServiceRuntime';
+import { useSettingsStore } from '@/stores';
 
-jest.mock('../components/settings', () => ({
+jest.mock('@/components/settings', () => ({
   SettingsSection: 'section',
   SettingSwitch: 'setting-switch',
 }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-jest.mock('../stores', () => ({ useSettingsStore: jest.fn() }));
-jest.mock('../services/ServiceRuntime', () => ({ requestServiceRuntime: jest.fn() }));
-jest.mock('../services/ConfigService', () => ({ configService: {} }));
-jest.mock('../utils/notificationPermission', () => ({ requestNotificationPermission: jest.fn() }));
+jest.mock('@/stores', () => ({ useSettingsStore: jest.fn() }));
+jest.mock('@/services/ServiceRuntime', () => ({ requestServiceRuntime: jest.fn() }));
+jest.mock('@/services/ConfigService', () => ({ configService: {} }));
+jest.mock('@/utils/notificationPermission', () => ({ requestNotificationPermission: jest.fn() }));
 jest.mock('clipboard-overlay', () => ({}));
 jest.mock('shizuku-clipboard', () => ({}));
 
 const mockEnable = jest.fn();
 const mockPause = jest.fn();
 const showMessage = jest.fn();
-let root: ReturnType<typeof TestRenderer.create>;
+let root: TestRenderer.ReactTestRenderer;
 const testGlobal = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
 let previousAct: boolean | undefined;
 function toggle() {
-  return root.root.findAllByType('setting-switch')[0];
+  return root.root.findAllByType(SettingSwitch)[0];
 }
 async function render(paused: boolean) {
   (useSettingsStore as unknown as jest.Mock).mockReturnValue({

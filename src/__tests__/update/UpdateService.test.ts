@@ -1,5 +1,4 @@
 import React from 'react';
-// @ts-expect-error React Native 的 Jest 依赖提供 renderer，但未附带类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
 import { Alert, Platform } from 'react-native';
 import { File } from 'expo-file-system';
@@ -521,7 +520,7 @@ it.each(['ios', 'android'] as const)('%s 确认更新后只执行本平台的操
   const result = platform === 'ios' ? { ...updateResult, assets: [ipaAsset] } : updateResult;
   const download = jest.spyOn(updateService, 'downloadUpdate').mockResolvedValue(file);
   const share = jest.mocked(shareFile).mockResolvedValue(undefined);
-  let root: ReturnType<typeof TestRenderer.create>;
+  let root!: TestRenderer.ReactTestRenderer;
   let show!: ReturnType<typeof useUpdateDialog>['showUpdateDialog'];
   function Dialog() {
     show = useUpdateDialog(jest.fn()).showUpdateDialog;
