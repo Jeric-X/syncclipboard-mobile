@@ -1,7 +1,7 @@
 import React from 'react';
 // @ts-expect-error React Native 的 Jest 依赖未附带 renderer 类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
-import { exitCallback, timing } from '../../../test/helpers/bottomSheet';
+import { exitCallback, timing } from '../helpers/bottomSheet';
 import Animated, { ReduceMotion } from 'react-native-reanimated';
 import { AccessibilityInfo, Modal, StyleSheet } from 'react-native';
 import { NavigationOverlayHost } from '@/components/NavigationOverlay';

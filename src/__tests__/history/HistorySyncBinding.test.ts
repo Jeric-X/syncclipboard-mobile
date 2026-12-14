@@ -13,7 +13,7 @@ import { createHistoryItem, HistorySyncStatus } from '@/types/clipboard';
 import { RecordNotFoundError, SyncConflictError } from '@/errors';
 import type { ServerConfig } from '@/types/api';
 import type { HistoryRecordDto } from '@/types/history';
-import { createHistorySqlite } from '../../../test/helpers/historySqlite';
+import { createHistorySqlite } from '../helpers/historySqlite';
 
 jest.mock('expo-modules-core', () => ({ requireNativeModule: jest.fn() }));
 jest.mock('expo-application', () => ({ nativeApplicationVersion: '1.0.0' }));

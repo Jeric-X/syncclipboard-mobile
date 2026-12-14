@@ -11,7 +11,7 @@ import type { IHistoryAPI } from '@/api/history';
 import { historyService } from '@/services/history/HistoryService';
 import { createHistoryItem } from '@/types/clipboard';
 import { HISTORY_BASE_DIR, prepareHistoryFileUri } from '@/utils/fileStorage';
-import { createHistorySqlite } from '../../../test/helpers/historySqlite';
+import { createHistorySqlite } from '../helpers/historySqlite';
 
 jest.mock('@/services/ClientFactory', () => ({ getAPIClient: jest.fn() }));
 jest.mock('@/storage', () => jest.requireActual('@/storage/HistoryStorage'));

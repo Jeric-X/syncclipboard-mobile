@@ -11,7 +11,7 @@ import { contentFromCopiedFile } from '@/utils/clipboard/clipboardContentUtils';
 import { getProfileId } from '@/utils/clipboard/profileId';
 import { HistoryStorage, historyStorage } from '@/storage/HistoryStorage';
 import { HistoryDatabase } from '@/storage/HistoryDatabase';
-import { createHistorySqlite } from '../../../test/helpers/historySqlite';
+import { createHistorySqlite } from '../helpers/historySqlite';
 import { networkAutoSwitchService } from '@/services/NetworkAutoSwitchService';
 
 const mockOptions = jest.fn();

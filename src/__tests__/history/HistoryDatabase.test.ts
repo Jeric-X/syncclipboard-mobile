@@ -1,8 +1,8 @@
-import { HistoryDatabase } from '../storage/HistoryDatabase';
-import { readLegacyHistoryChunks } from '../storage/legacyHistory';
-import { createHistorySqlite } from '../../test/helpers/historySqlite';
-import { createHistoryItem } from '../types/clipboard';
-import { STORAGE_KEYS } from '../types/storage';
+import { HistoryDatabase } from '@/storage/HistoryDatabase';
+import { readLegacyHistoryChunks } from '@/storage/legacyHistory';
+import { createHistorySqlite } from '../helpers/historySqlite';
+import { createHistoryItem } from '@/types/clipboard';
+import { STORAGE_KEYS } from '@/types/storage';
 
 const item = (hash: string, text = hash) =>
   createHistoryItem({

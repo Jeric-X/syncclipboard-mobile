@@ -1,5 +1,5 @@
 import initSqlJs, { type Database } from 'sql.js';
-import type { HistorySqlConnection } from '../../src/storage/HistoryDatabase';
+import type { HistorySqlConnection } from '@/storage/HistoryDatabase';
 
 /** 使用真正的 SQLite SQL/事务语义，避免用 mock 掩盖迁移和回滚错误。 */
 export async function createHistorySqlite() {
