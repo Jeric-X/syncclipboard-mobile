@@ -1,5 +1,4 @@
 import React from 'react';
-// @ts-expect-error React Native 的 Jest 依赖未附带 renderer 类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
 import { Text, View } from 'react-native';
 import { NavigationOverlay, NavigationOverlayHost } from '@/components/NavigationOverlay';
@@ -24,18 +23,15 @@ it('退场立即释放导航，旧预览的更新和卸载不会覆盖新预览'
       )}
     </NavigationOverlayHost>
   );
-  let tree: ReturnType<typeof TestRenderer.create>;
+  let tree: TestRenderer.ReactTestRenderer;
   try {
     act(() => {
       tree = TestRenderer.create(render('open'));
     });
     const layer = () =>
-      tree.root
-        .findAllByType(View)
-        .find(
-          (node: { props: { accessibilityViewIsModal?: boolean } }) =>
-            node.props.accessibilityViewIsModal !== undefined
-        );
+      tree.root.find(
+        (node) => node.type === View && node.props.accessibilityViewIsModal !== undefined
+      );
     expect(layer().props.pointerEvents).toBe('auto');
     act(() => tree.update(render('closing')));
     expect(layer().props.pointerEvents).toBe('none');

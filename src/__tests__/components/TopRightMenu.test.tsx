@@ -1,5 +1,4 @@
 import React from 'react';
-// @ts-expect-error React Native 的 Jest 依赖未附带 renderer 类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
 import {
   AppState,
@@ -29,7 +28,7 @@ jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } 
 const testGlobal = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
 const initialEnvironment = testGlobal.IS_REACT_ACT_ENVIRONMENT;
 const initialOS = Platform.OS;
-let root: ReturnType<typeof TestRenderer.create>;
+let root: TestRenderer.ReactTestRenderer;
 
 function openMenu(items: MenuItemConfig[], onClose = jest.fn()) {
   act(() => {
@@ -153,7 +152,7 @@ it.each(['点空白', '页面失焦', 'Android 返回'])('%s 关闭子菜单且�
     } else if (reason === '页面失焦') {
       mockNavigation.addListener.mock.calls[0][1]();
     } else {
-      expect(back.mock.calls[0][1]()).toBe(true);
+      expect(back.mock.calls[0][1]({ type: 'hardwareBackPress', timeStamp: 0 })).toBe(true);
     }
   });
   expect(root.root.findAllByType(ScrollView)).toHaveLength(0);

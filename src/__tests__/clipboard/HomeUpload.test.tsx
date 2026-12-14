@@ -1,5 +1,4 @@
 import React from 'react';
-// @ts-expect-error React Native 的 Jest 依赖提供 renderer，但未附带类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
 import { nativeCalculateFileHash, nativeCopyFile } from 'native-util';
 import { QuickLoadingPage, type QuickLoadingPageProps } from '@/components/QuickLoadingPage';
@@ -94,8 +93,8 @@ const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boole
 const previous = env.IS_REACT_ACT_ENVIRONMENT;
 let database: HistoryDatabase;
 let sqlite: Awaited<ReturnType<typeof createHistorySqlite>>;
-let root: ReturnType<typeof TestRenderer.create>;
-const page = (): QuickLoadingPageProps => root.root.findByType(QuickLoadingPage).props;
+let root: TestRenderer.ReactTestRenderer;
+const page = () => root.root.findByType(QuickLoadingPage).props as QuickLoadingPageProps;
 const copy = jest.mocked(nativeCopyFile);
 const hash = jest.mocked(nativeCalculateFileHash);
 const bytes = { progress: 0.5, bytesTransferred: 50, totalBytes: 100 };

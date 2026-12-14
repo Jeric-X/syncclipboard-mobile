@@ -1,5 +1,4 @@
 import React from 'react';
-// @ts-expect-error React Native 的 Jest 依赖提供 renderer，但未附带类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
 import { create } from 'zustand';
 import { startHeadlessRuntime } from 'foreground-service';
@@ -71,7 +70,7 @@ const mockSettingsStore = create(() => ({
 
 const testGlobal = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
 let originalActEnvironment: boolean | undefined;
-let root: ReturnType<typeof TestRenderer.create>;
+let root: TestRenderer.ReactTestRenderer;
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -273,8 +272,12 @@ it.each(['shortcut', 'download'] as const)('iOS 等待前台恢复的旧分享�
   const actions = await mountIosApp();
   const resume = delayNextStartup();
   jest.mocked(readIosShareData).mockReturnValueOnce({ type: 'text', text: 'late' });
-  await act(async () => actions.share());
-  await act(async () => actions[entry]());
+  await act(async () => {
+    await actions.share();
+  });
+  await act(async () => {
+    await actions[entry]();
+  });
   const quick = root.root.findByType(QuickTileLoadingScreen);
   await resume();
   expect(root.root.findByType(QuickTileLoadingScreen)).toBe(quick);
@@ -290,7 +293,9 @@ it.each(['shortcut', 'download'] as const)(
       void actions[entry]();
     });
     jest.mocked(readIosShareData).mockReturnValueOnce({ type: 'text', text: 'next' });
-    await act(async () => actions.share());
+    await act(async () => {
+      await actions.share();
+    });
     const share = root.root.findByType(DirectShareReceiveScreen);
     await resume();
     expect(root.root.findByType(DirectShareReceiveScreen)).toBe(share);
@@ -302,20 +307,28 @@ it('iOS 未知深链不能取消当前分享', async () => {
   jest.mocked(readIosShareData).mockReturnValueOnce({ type: 'text', text: 'current' });
   const actions = await mountIosApp();
   const share = root.root.findByType(DirectShareReceiveScreen);
-  await act(async () => actions.unknown());
+  await act(async () => {
+    await actions.unknown();
+  });
   expect(root.root.findByType(DirectShareReceiveScreen)).toBe(share);
   expect(share.props.replacementSignal.aborted).toBe(false);
 });
 
 it('iOS 空分享不打断下载，实际分享替换下载后忽略旧关闭和退后台请求', async () => {
   const actions = await mountIosApp();
-  await act(async () => actions.download());
+  await act(async () => {
+    await actions.download();
+  });
   const quick = root.root.findByType(QuickTileLoadingScreen);
   const old = quick.props;
-  await act(async () => actions.share());
+  await act(async () => {
+    await actions.share();
+  });
   expect(root.root.findByType(QuickTileLoadingScreen)).toBe(quick);
   jest.mocked(readIosShareData).mockReturnValueOnce({ type: 'text', text: 'next' });
-  await act(async () => actions.share());
+  await act(async () => {
+    await actions.share();
+  });
   expect(old.replacementSignal.aborted).toBe(true);
   const share = root.root.findByType(DirectShareReceiveScreen);
   await act(async () => old.onLoadingComplete());
@@ -343,7 +356,9 @@ it('iOS 已启动的快捷操作可在下一条深链等待恢复时先完成', 
   const actions = await mountIosApp();
   const first = root.root.findByType(QuickTileLoadingScreen);
   const resume = delayNextStartup();
-  await act(async () => actions.download());
+  await act(async () => {
+    await actions.download();
+  });
   expect(root.root.findByType(QuickTileLoadingScreen)).toBe(first);
   await act(async () => first.props.onLoadingComplete());
   await resume();
@@ -505,7 +520,9 @@ it('恢复期间卸载主导航，恢复后重新挂载且不重放冷启动深�
   expect(root.root.findByType(QuickTileLoadingScreen).props.onLoadingComplete).toBe(onComplete);
   expect(Linking.getInitialURL).toHaveBeenCalledTimes(1);
   const onUrl = subscribe.mock.calls.find(([event]) => event === 'url')![1];
-  await act(async () => onUrl({ url: 'syncclipboard://quick-upload' }));
+  await act(async () => {
+    await onUrl({ url: 'syncclipboard://quick-upload' });
+  });
   expect(root.root.findByType(QuickTileLoadingScreen).props.onLoadingComplete).not.toBe(onComplete);
 });
 

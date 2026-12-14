@@ -1,5 +1,4 @@
 import React from 'react';
-// @ts-expect-error React Native 的 Jest 依赖提供 renderer，但未附带类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
 import { TouchableOpacity } from 'react-native';
 import { HistoryListItem } from '@/components/HistoryListItem';
@@ -25,7 +24,7 @@ test('重新开启同步会再尝试下载，旧请求的失败结果不会清�
   const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
   const previous = env.IS_REACT_ACT_ENVIRONMENT;
   env.IS_REACT_ACT_ENVIRONMENT = true;
-  let root: ReturnType<typeof TestRenderer.create>;
+  let root!: TestRenderer.ReactTestRenderer;
   const image = createHistoryItem({
     type: 'Image',
     profileHash: 'abc',
@@ -91,7 +90,7 @@ it.each([
     const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const previous = env.IS_REACT_ACT_ENVIRONMENT;
     env.IS_REACT_ACT_ENVIRONMENT = true;
-    let screen: ReturnType<typeof TestRenderer.create>;
+    let screen!: TestRenderer.ReactTestRenderer;
     const cancel = jest.fn();
     const group = createHistoryItem({
       type: 'Group',

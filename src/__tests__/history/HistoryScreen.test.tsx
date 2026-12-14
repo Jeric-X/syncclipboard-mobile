@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
-// @ts-expect-error React Native 提供了 renderer，但未提供类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
+import { mockHost } from '../helpers/renderer';
 import {
   Alert,
   AppState,
@@ -10,6 +10,10 @@ import {
   TextInput,
   TouchableOpacity,
 } from 'react-native';
+import { HistoryCategoryPager } from '@/components/HistoryCategoryPager';
+import { HistoryImageViewer } from '@/components/HistoryImageViewer';
+import { WordPickerScreen } from '@/screens/WordPickerScreen';
+import { SafeAreaView } from 'react-native-screens/experimental';
 import { NavigationOverlay, NavigationOverlayHost } from '@/components/NavigationOverlay';
 import * as DocumentPicker from 'expo-document-picker';
 import { pickClipboardImage } from '@/screens/pickClipboardImage';
@@ -224,15 +228,12 @@ it.each(['addFile', 'addImage'] as const)(
         finish = () => resolve(createHistoryItem({ ...content, profileHash: 'abc' }));
       })
     );
-    let screen: ReturnType<typeof TestRenderer.create>;
+    let screen!: TestRenderer.ReactTestRenderer;
     const card = () => screen.root.findByType(QuickLoadingPage).props;
     const press = async (label: string) => {
-      const button = screen.root
-        .findAllByType(TouchableOpacity)
-        .find(
-          (node: { props: { children?: { props?: { children?: string } } } }) =>
-            node.props.children?.props?.children === label
-        );
+      const button = screen.root.find(
+        (node) => node.type === TouchableOpacity && node.props.children?.props?.children === label
+      );
       await act(async () => {
         button.props.onPress();
       });
@@ -318,9 +319,9 @@ it.each([
     const item = { type: 'Text', profileHash: 'A' };
     mockHistory.items = [item];
     mockSettings.config.needsHistoryReorganize = false;
-    let screen: ReturnType<typeof TestRenderer.create>;
+    let screen!: TestRenderer.ReactTestRenderer;
     function row() {
-      const tab = screen.root.findByType('CategoryPager');
+      const tab = screen.root.findByType(HistoryCategoryPager);
       const route = tab.props.navigationState.routes[0];
       const scene = tab.props.renderScene({ route, active: true });
       return scene.props.children.props.renderItem({ item }).props;
@@ -349,15 +350,17 @@ it.each([
       if (overlay === 'picker') {
         expect(handlers.size).toBe(0);
         // 分词面板按 onComplete 的变化重新注册返回监听，不能抢在新浮层前面。
-        const closePicker = screen.root.findByType('WordPicker').props.onComplete;
+        const closePicker = screen.root.findByType(WordPickerScreen).props.onComplete;
         await act(async () => screen.update(page(false, jest.fn())));
-        expect(screen.root.findByType('WordPicker').props.onComplete).toBe(closePicker);
+        expect(screen.root.findByType(WordPickerScreen).props.onComplete).toBe(closePicker);
         await act(async () => screen.update(page()));
         await act(async () => closePicker());
       }
       if (closeOverlay) {
         await act(async () => {
-          [...handlers].reverse().some((handler) => handler());
+          [...handlers]
+            .reverse()
+            .some((handler) => handler({ type: 'hardwareBackPress', timeStamp: 0 }));
         });
         expect(closeOverlay).toHaveBeenCalledTimes(1);
         await act(async () => screen.update(page()));
@@ -366,7 +369,7 @@ it.each([
       expect(handlers.size).toBe(1);
       const [pressBack] = handlers;
       await act(async () => {
-        expect(pressBack()).toBe(true);
+        expect(pressBack({ type: 'hardwareBackPress', timeStamp: 0 })).toBe(true);
       });
       expect(row()).toMatchObject({ isMultiSelectMode: false, isSelected: false });
       expect(handlers.size).toBe(0);
@@ -400,7 +403,7 @@ it('历史页打开时切服会请求新服务器，离开后切服只在返回�
         finish = resolve;
       })
   );
-  let screen: ReturnType<typeof TestRenderer.create>;
+  let screen!: TestRenderer.ReactTestRenderer;
   try {
     await act(async () => {
       screen = TestRenderer.create(page());
@@ -470,7 +473,7 @@ it('原服务器不支持历史同步时，等待当前网络选服后再判断�
   mockEnsureCurrentServer.mockImplementationOnce(async () => {
     mockSettings.config = { ...mockSettings.config, activeServerIndex: 1 };
   });
-  let screen: ReturnType<typeof TestRenderer.create>;
+  let screen!: TestRenderer.ReactTestRenderer;
   try {
     await act(async () => {
       screen = TestRenderer.create(<HistoryScreen />);
@@ -501,7 +504,7 @@ it('重新开启同步尚在保存时，历史页等待提交后跳过整理', a
       needsHistoryReorganize: true,
     };
   });
-  let screen: ReturnType<typeof TestRenderer.create>;
+  let screen!: TestRenderer.ReactTestRenderer;
   try {
     await act(async () => {
       screen = TestRenderer.create(<HistoryScreen />);
@@ -532,7 +535,7 @@ it.each(['success', 'failure', 'cancel', 'unmount'])(
 
     const listener = jest.fn();
     historyService.addChangeCallback(listener);
-    let screen: ReturnType<typeof TestRenderer.create>;
+    let screen!: TestRenderer.ReactTestRenderer;
     try {
       await act(async () => {
         screen = TestRenderer.create(<HistoryScreen />);
@@ -540,10 +543,7 @@ it.each(['success', 'failure', 'cancel', 'unmount'])(
       expect(
         screen.root
           .findAllByType(Text)
-          .some(
-            (node: { props: { children: unknown } }) =>
-              node.props.children === 'history.reorganizing'
-          )
+          .some((node) => node.props.children === 'history.reorganizing')
       ).toBe(true);
       expect(mockEnsureCurrentServer).not.toHaveBeenCalled();
       mockNotify([], 'delete');
@@ -603,7 +603,7 @@ it.each([true, false])(
         })
       )
       .mockResolvedValueOnce(undefined);
-    let screen: ReturnType<typeof TestRenderer.create>;
+    let screen!: TestRenderer.ReactTestRenderer;
     try {
       await act(async () => {
         screen = TestRenderer.create(<HistoryScreen />);
@@ -640,12 +640,12 @@ it('确认删除后继续预览剩余图片，删除最后一张才关闭', asyn
   mockSettings.config.needsHistoryReorganize = false;
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   const remove = jest.spyOn(historyService, 'deleteItemWithTransfers').mockResolvedValue();
-  let screen: ReturnType<typeof TestRenderer.create>;
+  let screen!: TestRenderer.ReactTestRenderer;
   try {
     await act(async () => {
       screen = TestRenderer.create(<HistoryScreen />);
     });
-    const tab = screen.root.findByType('CategoryPager');
+    const tab = screen.root.findByType(HistoryCategoryPager);
     const route = tab.props.navigationState.routes[0];
     const neighbor = tab.props.renderScene({ route, active: false });
     expect(neighbor.props.children.props.renderItem({ item: e }).props.allowAutoDownload).toBe(
@@ -659,7 +659,7 @@ it('确认删除后继续预览剩余图片，删除最后一张才关闭', asyn
     );
 
     for (const item of [e, d]) {
-      screen.root.findByType('ImagePreview').props.onDelete(item);
+      screen.root.findByType(HistoryImageViewer).props.onDelete(item);
       const confirm = alert.mock.lastCall?.[2]?.find((button) => button.style === 'destructive');
       expect(confirm).toBeDefined();
       await act(async () => confirm?.onPress?.());
@@ -667,9 +667,9 @@ it('确认删除后继续预览剩余图片，删除最后一张才关闭', asyn
       mockHistory.items = mockHistory.items.filter((entry) => entry !== item);
       await act(async () => screen.update(<HistoryScreen />));
       if (item === e) {
-        expect(screen.root.findByType('ImagePreview').props.images).toEqual([d]);
+        expect(screen.root.findByType(HistoryImageViewer).props.images).toEqual([d]);
       } else {
-        expect(screen.root.findAllByType('ImagePreview')).toHaveLength(0);
+        expect(screen.root.findAllByType(HistoryImageViewer)).toHaveLength(0);
       }
     }
   } finally {
@@ -691,14 +691,14 @@ it('新增记录由列表保持浏览位置，只有再次点击历史标签才�
   const scrollToOffset = jest.fn();
   const prepare = jest.fn();
   let offset = 0;
-  let screen: ReturnType<typeof TestRenderer.create>;
-  let list: ReturnType<typeof TestRenderer.create>;
+  let screen!: TestRenderer.ReactTestRenderer;
+  let list: TestRenderer.ReactTestRenderer;
   try {
     await act(async () => {
       screen = TestRenderer.create(<HistoryScreen />);
     });
     const currentList = () => {
-      const pager = screen.root.findByType('CategoryPager').props;
+      const pager = screen.root.findByType(HistoryCategoryPager).props;
       const route = pager.navigationState.routes[0];
       return pager.renderScene({ route, active: true }).props.children;
     };
@@ -711,7 +711,7 @@ it('新增记录由列表保持浏览位置，只有再次点击历史标签才�
         }),
       });
     });
-    const nativeList = () => list.root.findByType('NativeHistoryList').props;
+    const nativeList = () => list.root.findByType(mockHost('NativeHistoryList')).props;
     const firstKey = () => nativeList().keyExtractor(nativeList().data[0], 0);
     const topAnchor = firstKey();
     const oldKey = nativeList().keyExtractor(nativeList().data[1], 1);
@@ -775,15 +775,13 @@ it.each(['ios', 'android'] as const)(
     const item = { type: 'Text', profileHash: 'sample' };
     mockHistory.items = [item];
     mockSettings.config.needsHistoryReorganize = false;
-    let screen: ReturnType<typeof TestRenderer.create>;
+    let screen!: TestRenderer.ReactTestRenderer;
     const list = (key: string) => {
-      const pager = screen.root.findByType('CategoryPager').props;
+      const pager = screen.root.findByType(HistoryCategoryPager).props;
       return pager.renderScene({ route: { key }, active: true }).props.children.props;
     };
     const bottomInsets = () =>
-      screen.root
-        .findAllByType('NativeSafeArea')
-        .filter((view: { props: { edges: { bottom: boolean } } }) => view.props.edges.bottom);
+      screen.root.findAllByType(SafeAreaView).filter((view) => view.props.edges.bottom);
     try {
       await act(async () => {
         screen = TestRenderer.create(page());
@@ -818,9 +816,9 @@ it('仅当前历史图片分类播放动图，离开页面、被遮挡或打开�
   const image = { type: 'Image', profileHash: 'animated' };
   mockHistory.items = [image];
   mockSettings.config.needsHistoryReorganize = false;
-  let screen: ReturnType<typeof TestRenderer.create>;
+  let screen!: TestRenderer.ReactTestRenderer;
   const grid = (active = true) => {
-    const pager = screen.root.findByType('CategoryPager').props;
+    const pager = screen.root.findByType(HistoryCategoryPager).props;
     return pager.renderScene({ route: { key: 'Image' }, active }).props.children.props;
   };
   try {
@@ -839,7 +837,7 @@ it('仅当前历史图片分类播放动图，离开页面、被遮挡或打开�
     expect(grid().playAnimations).toBe(true);
     await act(async () => grid().onPressItem(image, false));
     expect(grid().playAnimations).toBe(false);
-    await act(async () => screen.root.findByType('ImagePreview').props.onClose());
+    await act(async () => screen.root.findByType(HistoryImageViewer).props.onClose());
     expect(grid().playAnimations).toBe(true);
   } finally {
     await act(async () => screen?.unmount());
@@ -857,13 +855,13 @@ it('图片分类立即显示新增图片并保留滚动位置', async () => {
   const newer = { type: 'Image', profileHash: 'new' };
   mockSettings.config.needsHistoryReorganize = false;
   mockHistory.items = [older];
-  let screen: ReturnType<typeof TestRenderer.create>;
+  let screen!: TestRenderer.ReactTestRenderer;
   try {
     await act(async () => {
       screen = TestRenderer.create(<HistoryScreen />);
     });
     const currentGrid = () => {
-      const pager = screen.root.findByType('CategoryPager').props;
+      const pager = screen.root.findByType(HistoryCategoryPager).props;
       const route = pager.navigationState.routes.find((r: { key: string }) => r.key === 'Image');
       return pager.renderScene({ route, active: true }).props.children.props;
     };
@@ -889,7 +887,7 @@ describe('文件组保存进度', () => {
   const previous = env.IS_REACT_ACT_ENVIRONMENT;
   const a = { type: 'Group', profileHash: 'A', fileUri: 'file:///A.zip' };
   const b = { type: 'Group', profileHash: 'B', fileUri: 'file:///B.zip' };
-  let screen: ReturnType<typeof TestRenderer.create>;
+  let screen!: TestRenderer.ReactTestRenderer;
 
   beforeEach(async () => {
     env.IS_REACT_ACT_ENVIRONMENT = true;
@@ -908,7 +906,7 @@ describe('文件组保存进度', () => {
   });
 
   function row(item: typeof a) {
-    const tab = screen.root.findByType('CategoryPager');
+    const tab = screen.root.findByType(HistoryCategoryPager);
     const route = tab.props.navigationState.routes[0];
     const scene = tab.props.renderScene({ route, active: true });
     return scene.props.children.props.renderItem({ item }).props;

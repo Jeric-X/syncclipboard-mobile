@@ -1,5 +1,4 @@
 import React from 'react';
-// @ts-expect-error React Native 的 Jest 依赖提供 renderer，但未附带类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
 import {
   AccessibilityInfo,
@@ -57,7 +56,7 @@ let mockTask = {
 };
 const testGlobal = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
 let previousActEnvironment: boolean | undefined;
-let root: ReturnType<typeof TestRenderer.create>;
+let root: TestRenderer.ReactTestRenderer | undefined;
 const start = jest.fn();
 const stop = jest.fn();
 
@@ -82,6 +81,13 @@ afterEach(async () => {
   testGlobal.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
 });
 
+function mountedRoot() {
+  if (!root) {
+    throw new Error('传输队列尚未挂载');
+  }
+  return root.root;
+}
+
 async function render(visible = true, covered = false) {
   await act(async () => {
     const screen = (
@@ -104,13 +110,13 @@ async function render(visible = true, covered = false) {
 
 it('获得总大小后停止滚动，改为实际进度', async () => {
   await render();
-  const bar = root.root.findByProps({ accessibilityRole: 'progressbar' });
+  const bar = mountedRoot().findByProps({ accessibilityRole: 'progressbar' });
   await act(async () => bar.props.onLayout({ nativeEvent: { layout: { width: 200 } } }));
   mockTask = { ...mockTask, progress: 50, bytesTransferred: 16384, totalBytes: 32768 };
   await render();
   expect(stop).toHaveBeenCalledTimes(1);
   expect(
-    root.root.findAll(
+    mountedRoot().findAll(
       (node: { props: { style?: StyleProp<ViewStyle> } }) =>
         StyleSheet.flatten(node.props.style)?.width === '50%'
     ).length
@@ -119,7 +125,7 @@ it('获得总大小后停止滚动，改为实际进度', async () => {
 
 it('任务结束后停止动画', async () => {
   await render();
-  const bar = root.root.findByProps({ accessibilityRole: 'progressbar' });
+  const bar = mountedRoot().findByProps({ accessibilityRole: 'progressbar' });
   await act(async () => bar.props.onLayout({ nativeEvent: { layout: { width: 200 } } }));
   mockTask = { ...mockTask, status: 'completed', progress: 100 };
   await render();
@@ -128,23 +134,18 @@ it('任务结束后停止动画', async () => {
 
 it('快捷卡片覆盖队列时保留列表实例，关闭卡片后恢复队列交互', async () => {
   await render();
-  expect(root.root.findAllByType(Modal)).toHaveLength(0);
-  const list = root.root.findByType(FlatList);
+  expect(mountedRoot().findAllByType(Modal)).toHaveLength(0);
+  const list = mountedRoot().findByType(FlatList);
   const layer = () =>
-    root.root
-      .findAllByType(View)
-      .find(
-        (node: { props: { onAccessibilityEscape?: () => void } }) =>
-          node.props.onAccessibilityEscape
-      );
+    mountedRoot().find((node) => node.type === View && !!node.props.onAccessibilityEscape);
   expect(layer().props.pointerEvents).toBe('auto');
   await render(true, true);
   expect(layer().props.pointerEvents).toBe('none');
   expect(layer().props.accessibilityElementsHidden).toBe(true);
-  expect(root.root.findByType(FlatList)).toBe(list);
+  expect(mountedRoot().findByType(FlatList)).toBe(list);
   await render();
   expect(layer().props.pointerEvents).toBe('auto');
-  expect(root.root.findByType(FlatList)).toBe(list);
+  expect(mountedRoot().findByType(FlatList)).toBe(list);
 });
 
 it('Android 只允许未被快捷卡片覆盖的队列处理返回键', async () => {
@@ -160,7 +161,7 @@ it('Android 只允许未被快捷卡片覆盖的队列处理返回键', async ()
     await render();
     expect(subscribe).toHaveBeenCalledTimes(2);
     const [, goBack] = subscribe.mock.calls[1];
-    expect(goBack()).toBe(true);
+    expect(goBack({ type: 'hardwareBackPress', timeStamp: 0 })).toBe(true);
     expect(closeQueue).toHaveBeenCalledTimes(1);
   } finally {
     Platform.OS = originalOS;
@@ -171,9 +172,9 @@ it('退场动画被其他浮层打断，队列仍能卸载并再次打开', asyn
   await render();
   await render(false);
   await act(async () => exitCallback()(false));
-  expect(root.root.findAllByType(FlatList)).toHaveLength(0);
+  expect(mountedRoot().findAllByType(FlatList)).toHaveLength(0);
   await render();
-  expect(root.root.findAllByType(FlatList)).toHaveLength(1);
+  expect(mountedRoot().findAllByType(FlatList)).toHaveLength(1);
 });
 
 it('退场尚未完成就重新打开时，旧回调不能关闭新面板', async () => {
@@ -182,7 +183,7 @@ it('退场尚未完成就重新打开时，旧回调不能关闭新面板', asyn
   const previousExit = exitCallback();
   await render();
   await act(async () => previousExit(true));
-  expect(root.root.findAllByType(FlatList)).toHaveLength(1);
+  expect(mountedRoot().findAllByType(FlatList)).toHaveLength(1);
   expect(restoreFocus).not.toHaveBeenCalled();
 });
 
@@ -198,8 +199,11 @@ it('打开队列时收起搜索键盘，快捷卡片切换不会再次收起键�
 
 it('从请求关闭直到退场结束，导航始终不能点击且不进入读屏焦点', async () => {
   const navigation = () => {
-    let node = root.root.findByProps({ testID: 'navigation' });
+    let node = mountedRoot().findByProps({ testID: 'navigation' });
     while (node.props.pointerEvents === undefined) {
+      if (!node.parent) {
+        throw new Error('未找到导航交互层');
+      }
       node = node.parent;
     }
     return node;
@@ -216,9 +220,9 @@ it('从请求关闭直到退场结束，导航始终不能点击且不进入读�
 it('减少动态效果时直接显示和关闭面板', async () => {
   jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
   await render();
-  expect(root.root.findAllByType(FlatList)).toHaveLength(1);
+  expect(mountedRoot().findAllByType(FlatList)).toHaveLength(1);
   await render(false);
-  expect(root.root.findAllByType(FlatList)).toHaveLength(0);
+  expect(mountedRoot().findAllByType(FlatList)).toHaveLength(0);
   expect(timing).not.toHaveBeenCalled();
 });
 
