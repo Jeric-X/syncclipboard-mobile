@@ -3,7 +3,7 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { NavigationContainer, DefaultTheme, DarkTheme } from '@react-navigation/native';
 import {
   createNativeBottomTabNavigator,
@@ -167,6 +167,7 @@ function AndroidTabs() {
         },
         tabBarActiveTintColor: theme.colors.tabBarActive,
         tabBarInactiveTintColor: theme.colors.tabBarInactive,
+        tabBarButton: (props) => <Pressable {...props} android_ripple={undefined} />,
         tabBarIcon: ({ color, size }) => (
           <Ionicons name={tabIcons[route.name]} size={size} color={color} />
         ),
