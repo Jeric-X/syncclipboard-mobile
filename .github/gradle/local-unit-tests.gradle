@@ -1,16 +1,29 @@
 // 按项目目录收集仓库内的测试，避免执行 node_modules 中第三方库自身的测试。
-gradle.projectsEvaluated {
+gradle.projectsLoaded {
     def root = gradle.rootProject
     def modulesDir = new File(root.projectDir.parentFile, 'modules').canonicalFile.toPath()
     def androidDir = root.projectDir.canonicalFile.toPath()
+    def localProjects = root.subprojects.findAll { project ->
+        def directory = project.projectDir.canonicalFile.toPath()
+        directory.startsWith(modulesDir) || directory.startsWith(androidDir)
+    }
+
+    // AGP 9 默认只为测试构建类型（通常为 debug）创建单测任务。
+    localProjects.each { project ->
+        ['com.android.library', 'com.android.application'].each { pluginId ->
+            project.pluginManager.withPlugin(pluginId) {
+                def components = project.androidComponents
+                components.beforeVariants(components.selector().withBuildType('release')) { variant ->
+                    variant.hostTests['UnitTest'].enable = true
+                }
+            }
+        }
+    }
 
     root.tasks.register('testLocalReleaseUnitTest') {
         group = 'verification'
         description = 'Runs Release unit tests for all repository Android modules.'
-        dependsOn root.subprojects.findAll { project ->
-            def directory = project.projectDir.canonicalFile.toPath()
-            directory.startsWith(modulesDir) || directory.startsWith(androidDir)
-        }.collect { project ->
+        dependsOn localProjects.collect { project ->
             project.tasks.findByName('testReleaseUnitTest')
         }.findAll { it != null }
     }
