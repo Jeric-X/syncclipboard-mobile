@@ -15,7 +15,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import { exitCallback, timing } from '../../../test/helpers/bottomSheet';
+import { exitCallback, timing } from '../helpers/bottomSheet';
 import { NavigationOverlayHost } from '@/components/NavigationOverlay';
 import { TransferQueueModal } from '@/components/TransferQueueModal';
 

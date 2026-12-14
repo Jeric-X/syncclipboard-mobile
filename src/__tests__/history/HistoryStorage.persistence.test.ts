@@ -2,7 +2,7 @@ import { configService } from '../../services/ConfigService';
 import { configStorage } from '../../storage/ConfigStorage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { HistoryDatabase, type HistorySqlConnection } from '../../storage/HistoryDatabase';
-import { createHistorySqlite } from '../../../test/helpers/historySqlite';
+import { createHistorySqlite } from '../helpers/historySqlite';
 import { HistoryStorage } from '../../storage/HistoryStorage';
 import { createHistoryItem, HistorySyncStatus } from '../../types/clipboard';
 import { STORAGE_KEYS } from '../../types/storage';

@@ -1,6 +1,6 @@
 import { HistoryDatabase } from '@/storage/HistoryDatabase';
 import { createHistoryItem } from '@/types/clipboard';
-import { createHistorySqlite } from '../../../test/helpers/historySqlite';
+import { createHistorySqlite } from '../helpers/historySqlite';
 
 const androidRoot = 'file:///data/user/0/com.jericx.syncclipboardmobile/files/clipboards/history';
 const iosRoot = 'file:///var/mobile/Containers/Data/Application/OLD/Documents/clipboards/history';

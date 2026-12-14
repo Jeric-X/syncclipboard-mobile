@@ -2,7 +2,7 @@ import React from 'react';
 // @ts-expect-error react-test-renderer 未提供类型声明
 import TestRenderer, { act } from 'react-test-renderer';
 import { BackHandler, Platform } from 'react-native';
-import { exitCallback, timing } from '../../../test/helpers/bottomSheet';
+import { exitCallback, timing } from '../helpers/bottomSheet';
 import { BottomSheetOverlay } from '@/components/BottomSheetOverlay';
 import { WordPickerScreen } from '@/screens/WordPickerScreen';
 

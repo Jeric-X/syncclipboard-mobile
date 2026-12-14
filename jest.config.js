@@ -13,8 +13,10 @@ module.exports = {
   testEnvironment: 'node',
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json', 'node'],
   testMatch: ['**/__tests__/**/*.[jt]s?(x)', '**/?(*.)+(spec|test).[tj]s?(x)'],
+  testPathIgnorePatterns: ['/node_modules/', '<rootDir>/src/__tests__/helpers/'],
   collectCoverageFrom: [
     'src/**/*.{ts,tsx}',
+    '!src/__tests__/helpers/**',
     '!src/**/*.d.ts',
     '!src/**/index.ts',
   ],

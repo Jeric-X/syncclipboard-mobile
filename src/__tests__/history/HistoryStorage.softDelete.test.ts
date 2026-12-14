@@ -1,4 +1,4 @@
-import { createHistorySqlite } from '../../../test/helpers/historySqlite';
+import { createHistorySqlite } from '../helpers/historySqlite';
 import { HistoryDatabase } from '../../storage/HistoryDatabase';
 import { HistoryStorage } from '../../storage/HistoryStorage';
 import { createHistoryItem, HistorySyncStatus } from '../../types/clipboard';

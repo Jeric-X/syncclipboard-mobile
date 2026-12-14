@@ -3,10 +3,10 @@
  * 验证历史记录插入、更新后排序行为符合预期
  */
 
-import { HistoryDatabase } from '../storage/HistoryDatabase';
-import { createHistorySqlite } from '../../test/helpers/historySqlite';
-import { HistoryStorage } from '../storage/HistoryStorage';
-import { HistoryItem, HistorySyncStatus } from '../types/clipboard';
+import { HistoryDatabase } from '@/storage/HistoryDatabase';
+import { createHistorySqlite } from '../helpers/historySqlite';
+import { HistoryStorage } from '@/storage/HistoryStorage';
+import { HistoryItem, HistorySyncStatus } from '@/types/clipboard';
 
 jest.mock('expo-modules-core', () => ({ requireNativeModule: jest.fn() }));
 jest.mock('@react-native-async-storage/async-storage', () => ({
@@ -28,7 +28,7 @@ jest.mock('expo-file-system', () => ({
   })),
 }));
 
-jest.mock('../utils/fileStorage', () => ({
+jest.mock('@/utils/fileStorage', () => ({
   initFileStorage: jest.fn().mockResolvedValue(undefined),
   HISTORY_BASE_DIR: { exists: false },
   getHistoryFileDir: jest.fn().mockReturnValue({
@@ -38,15 +38,15 @@ jest.mock('../utils/fileStorage', () => ({
   }),
 }));
 
-jest.mock('../storage/ConfigStorage', () => ({
+jest.mock('@/storage/ConfigStorage', () => ({
   configStorage: {
     getConfig: jest.fn().mockResolvedValue({ maxHistoryItems: 1000 }),
   },
 }));
 
 // cleanupByCount 中有 dynamic import，需要 mock 整个类型模块
-jest.mock('../types/clipboard', () => {
-  const actual = jest.requireActual('../types/clipboard');
+jest.mock('@/types/clipboard', () => {
+  const actual = jest.requireActual('@/types/clipboard');
   return actual;
 });
 
