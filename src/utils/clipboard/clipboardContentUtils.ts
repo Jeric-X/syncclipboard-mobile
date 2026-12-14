@@ -91,7 +91,7 @@ export interface MultipleFileEntry {
 
 export async function createContentFromMultipleFiles(
   entries: MultipleFileEntry[],
-  options?: CreateContentFromFileOptions
+  options?: CreateContentFromFileOptions & { zipDirectory?: Directory }
 ): Promise<ClipboardContent> {
   if (!entries || entries.length === 0) {
     throw new Error('No files provided for group content');
@@ -138,7 +138,9 @@ export async function createContentFromMultipleFiles(
   const timestamp = Date.now();
   const randomPart = Math.random().toString(36).substring(2, 8);
   const zipFileName = `File_${timestamp}_${randomPart}.zip`;
-  const zipPath = prepareTempFilePath(zipFileName);
+  const zipPath = options?.zipDirectory
+    ? new File(options.zipDirectory, zipFileName).uri
+    : prepareTempFilePath(zipFileName);
 
   // Group 协议大小是原文件总字节数，ZIP 传输进度由上传、下载端独立上报。
   const totalSize = groupEntries.reduce((size, entry) => size + entry.length, 0);

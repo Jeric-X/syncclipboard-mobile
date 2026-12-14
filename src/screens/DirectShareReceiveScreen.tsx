@@ -3,20 +3,18 @@
  * 处理系统分享入口传递的文字和文件
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  createContentFromText,
-  createContentFromMultipleFiles,
-} from '@/utils/clipboard/clipboardContentUtils';
-import { SharedUploadFile } from '@/services/clipboard/sharedUploadFile';
+import { createContentFromText } from '@/utils/clipboard/clipboardContentUtils';
+import { prepareUploadFiles, type PreparedUpload } from '@/utils/prepareUploadFiles';
+import { throwIfAborted } from '@/utils/async';
 import { setRemoteClipboard, cancelClipboardTransfer } from '@/services/sync/ClipboardSyncActions';
 import { type QuickTask, QuickLoadingPage } from '@/components/QuickLoadingPage';
 import type { ProgressInfo } from 'native-util';
 import type { ShareData } from '@/QuickActionApp';
 
 interface DirectShareReceiveScreenProps {
-  shareData: ShareData;
+  shareData: ShareData & { upload?: PreparedUpload };
   onComplete: () => void;
   replacementSignal?: AbortSignal;
 }
@@ -32,19 +30,14 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
   const [previewText, setPreviewText] = useState<string | undefined>(undefined);
   const [previewImage, setPreviewImage] = useState<string | undefined>(undefined);
 
-  const sharedFile = useMemo(() => {
-    if (shareData.type === 'file' && shareData.uri) {
-      const name = shareData.fileName || extractFileNameFromUri(shareData.uri);
-      return new SharedUploadFile(shareData.uri, name);
-    }
-    return null;
-  }, [shareData]);
-
+  // 已由接收入口接管的附件随请求释放。此处只负责本页面接管的原生暂存文件。
+  const localUpload = useRef<PreparedUpload | undefined>(undefined);
   useEffect(
     () => () => {
-      void sharedFile?.dispose();
+      void localUpload.current?.dispose();
+      localUpload.current = undefined;
     },
-    [sharedFile]
+    [shareData]
   );
 
   const task = useCallback<QuickTask>(
@@ -59,45 +52,41 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
         return;
       }
 
-      // Handle file share
-      if (sharedFile) {
-        const mimeType = shareData.mimeType || 'application/octet-stream';
-
-        setProgress(null);
-        setLoadingText(t('shareReceive.uploadingFile'));
-        setPreviewText(sharedFile.fileName);
-
-        // If it's an image, set preview
-        if (mimeType.startsWith('image/')) {
-          setPreviewImage((previous) => previous ?? shareData.uri);
+      // 等待挂载完成再移动，避免已取消的首次挂载消费暂存文件。
+      await Promise.resolve();
+      throwIfAborted(signal);
+      let upload = shareData.upload ?? localUpload.current;
+      if (!upload) {
+        const source = getShareFiles(shareData);
+        if (!source) {
+          throw new Error(t('shareReceive.noContent'));
         }
+        upload = prepareUploadFiles(source, 'move');
+        localUpload.current = upload;
+      }
+      const { entries } = upload;
+      setProgress(null);
+      setPreviewText(entries.map(({ fileName }) => fileName).join(', '));
+      if (shareData.type === 'multiple') {
+        setLoadingText(t('shareReceive.processingMultipleFiles', { count: entries.length }));
+      } else {
+        setLoadingText(t('shareReceive.uploadingFile'));
+        if (shareData.mimeType?.startsWith('image/')) {
+          setPreviewImage(entries[0].uri);
+        }
+      }
 
-        await sharedFile.use(signal, async (content) => {
-          if (mimeType.startsWith('image/')) {
-            setPreviewImage(content.fileUri);
-          }
+      await upload.use(
+        signal,
+        async (content) => {
+          setLoadingText(t('shareReceive.uploadingFile'));
+          setProgress(null);
           onCancel(() => cancelClipboardTransfer('upload', content));
           await setRemoteClipboard(content, signal, (info) => {
             setProgress(info ?? null);
           });
-        });
-        return;
-      }
-
-      // Handle multiple files — create Group content from all files
-      if (shareData.type === 'multiple' && shareData.uris && shareData.uris.length > 0) {
-        const entries = shareData.uris.map((uri, i) => ({
-          uri,
-          fileName: shareData.fileNames?.[i] ?? extractFileNameFromUri(uri),
-        }));
-
-        const fileListText = entries.map((e) => e.fileName).join(', ');
-        setLoadingText(t('shareReceive.processingMultipleFiles', { count: entries.length }));
-        setPreviewText(fileListText);
-        setProgress(null);
-
-        const content = await createContentFromMultipleFiles(entries, {
-          signal,
+        },
+        {
           onProgress: ({ current, total }) => {
             setLoadingText(t('shareReceive.processingFileProgress', { current, total }));
           },
@@ -105,20 +94,10 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
             setLoadingText(t('shareReceive.packingFiles'));
             setProgress(info);
           },
-        });
-
-        setLoadingText(t('shareReceive.uploadingFile'));
-        setProgress(null);
-        onCancel(() => cancelClipboardTransfer('upload', content));
-        await setRemoteClipboard(content, signal, (info) => {
-          setProgress(info ?? null);
-        });
-        return;
-      }
-
-      throw new Error(t('shareReceive.noContent'));
+        }
+      );
     },
-    [shareData, sharedFile, t]
+    [shareData, t]
   );
 
   const showTextUploadConfirmation = shareData.type === 'text';
@@ -138,6 +117,18 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
     />
   );
 };
+
+function getShareFiles(data: ShareData) {
+  if (data.type === 'file' && data.uri) {
+    return { uri: data.uri, fileName: data.fileName || extractFileNameFromUri(data.uri) };
+  }
+  if (data.type === 'multiple' && data.uris?.length) {
+    return data.uris.map((uri, index) => ({
+      uri,
+      fileName: data.fileNames?.[index] ?? extractFileNameFromUri(uri),
+    }));
+  }
+}
 
 /**
  * Extract file name from URI

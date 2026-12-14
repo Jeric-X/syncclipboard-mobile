@@ -4,7 +4,7 @@ import { historyService } from '@/services/history/HistoryService';
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, copyFileSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { nativeCalculateFileHash, nativeCopyFile } from 'native-util';
-import { SharedUploadFile } from '@/services/clipboard/sharedUploadFile';
+import { prepareUploadFiles } from '@/utils/prepareUploadFiles';
 import {
   calculateDirectorySize,
   clearDirectory,
@@ -91,8 +91,8 @@ jest.mock('expo-file-system', () => {
 });
 
 const source = join(CLIPBOARD_TEMP_DIR.uri, '..', 'source.png');
-const makeShare = () => new SharedUploadFile(source, 'photo.png');
-const read = (share: SharedUploadFile) =>
+const makeShare = () => prepareUploadFiles({ uri: source, fileName: 'photo.png' }, 'copy');
+const read = (share: ReturnType<typeof makeShare>) =>
   share.use(new AbortController().signal, async (content) => content);
 beforeEach(() => {
   jest.clearAllMocks();
@@ -103,6 +103,40 @@ beforeEach(() => {
   jest.mocked(nativeCalculateFileHash).mockImplementation(async (uri) => readFileSync(uri, 'hex'));
 });
 afterAll(() => rmSync(join(CLIPBOARD_TEMP_DIR.uri, '..'), { recursive: true, force: true }));
+
+it('defers copying picker files, reports progress and removes a cancelled copy', async () => {
+  writeFileSync(source, 'abc');
+  const upload = makeShare();
+  expect(nativeCopyFile).not.toHaveBeenCalled();
+  const abort = new AbortController();
+  const onStage = jest.fn();
+  const progress = { progress: 0.5, bytesTransferred: 1, totalBytes: 2 };
+  jest.mocked(nativeCopyFile).mockImplementationOnce(async (src, dest, _signal, report) => {
+    copyFileSync(src, dest);
+    report?.(progress);
+    abort.abort();
+    report?.(progress);
+  });
+  const send = jest.fn();
+  await expect(upload.use(abort.signal, send, { onStage })).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  expect(onStage.mock.calls).toEqual([
+    ['copy', null],
+    ['copy', progress],
+  ]);
+  expect(send).not.toHaveBeenCalled();
+  expect(readdirSync(CLIPBOARD_TEMP_DIR.uri)).toEqual([]);
+  expect(readFileSync(source, 'utf8')).toBe('abc');
+});
+
+it('rejects a provider URI in move mode without touching the original', () => {
+  expect(() =>
+    prepareUploadFiles({ uri: 'content://provider/original', fileName: 'a' }, 'move')
+  ).toThrow('staged file');
+  expect(nativeCopyFile).not.toHaveBeenCalled();
+  expect(readdirSync(CLIPBOARD_TEMP_DIR.uri)).toEqual([]);
+});
 
 it('reuses only the completed copy, rehashes its current bytes, and keeps a new share isolated', async () => {
   writeFileSync(source, 'AAA');

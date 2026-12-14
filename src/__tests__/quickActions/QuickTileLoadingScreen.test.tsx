@@ -72,7 +72,7 @@ jest.mock('@/utils/clipboard/clipboardContentUtils', () => ({
   saveContentDataToDirectory: jest.fn(),
 }));
 jest.mock('@/services/sync/SyncFileSaveService', () => ({ saveSyncFileToUserPath: jest.fn() }));
-jest.mock('@/services/clipboard/sharedUploadFile', () => ({}));
+jest.mock('@/utils/prepareUploadFiles', () => ({}));
 jest.mock('@/services/clipboard/LocalClipboard', () => ({
   localClipboard: { setClipboardContent: jest.fn(), getClipboardContent: jest.fn() },
 }));

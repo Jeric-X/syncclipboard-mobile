@@ -38,7 +38,7 @@ import { useMessageStore } from '@/stores/messageStore';
 import { useErrorStore } from '@/stores/errorStore';
 import { type QuickTask, QuickLoadingPage } from '@/components/QuickLoadingPage';
 import { NavigationCoveredContext, NavigationOverlay } from '@/components/NavigationOverlay';
-import { SharedUploadFile } from '@/services/clipboard/sharedUploadFile';
+import { prepareUploadFiles } from '@/utils/prepareUploadFiles';
 import {
   setRemoteClipboard,
   uploadLocalClipboard,
@@ -213,7 +213,7 @@ export function HomeScreen() {
 
   const uploadFile = useMemo(() => {
     if (fileUploadPayload) {
-      return new SharedUploadFile(fileUploadPayload.uri, fileUploadPayload.fileName);
+      return prepareUploadFiles(fileUploadPayload, 'copy');
     }
     return null;
   }, [fileUploadPayload]);
@@ -244,7 +244,7 @@ export function HomeScreen() {
           report('preparing', null);
           await setRemoteClipboard(content, signal, { onStage: report });
         },
-        report
+        { onStage: report }
       );
     },
     [uploadFile, t]

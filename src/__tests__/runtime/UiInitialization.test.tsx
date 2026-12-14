@@ -7,7 +7,7 @@ import { SyncDirection } from '@/types/sync';
 import { moveTaskToBack } from 'native-util';
 import { Linking, Platform } from 'react-native';
 import App from '../../../App';
-import { readIosShareData } from '@/services/clipboard/iosSharing';
+import { readIosShareData } from '@/utils/iosSharing';
 import QuickActionApp from '@/QuickActionApp';
 import { AppNavigator } from '@/navigation/AppNavigator';
 import { DirectShareReceiveScreen } from '@/screens/DirectShareReceiveScreen';
@@ -26,7 +26,7 @@ jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) =>
 jest.mock('@/i18n', () => ({ t: (key: string) => key }));
 jest.mock('@/navigation/AppNavigator', () => ({ AppNavigator: 'AppNavigator' }));
 jest.mock('@/screens/QuickTileLoadingScreen', () => ({ QuickTileLoadingScreen: 'QuickTile' }));
-jest.mock('@/services/clipboard/iosSharing', () => ({ readIosShareData: jest.fn() }));
+jest.mock('@/utils/iosSharing', () => ({ readIosShareData: jest.fn() }));
 jest.mock('@/screens/DirectShareReceiveScreen', () => ({
   DirectShareReceiveScreen: 'DirectShare',
 }));

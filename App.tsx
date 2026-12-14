@@ -13,7 +13,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ThemeProvider } from './src/contexts/ThemeContext';
 import { I18nProvider } from './src/contexts/I18nContext';
 import '@/i18n';
-import { readIosShareData, type IosShareData } from './src/services/clipboard/iosSharing';
+import { readIosShareData, type IosShareData } from './src/utils/iosSharing';
 import { DirectShareReceiveScreen } from './src/screens/DirectShareReceiveScreen';
 import { NavigationOverlayHost } from './src/components/NavigationOverlay';
 import { AppNavigator } from './src/navigation/AppNavigator';

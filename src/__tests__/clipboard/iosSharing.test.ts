@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
-import { nativeZipFiles } from 'native-util';
+import { nativeCopyFile, nativeZipFiles } from 'native-util';
 import { QuickLoadingPage, type QuickLoadingPageProps } from '@/components/QuickLoadingPage';
 import { DirectShareReceiveScreen } from '@/screens/DirectShareReceiveScreen';
 import { cancelClipboardTransfer, setRemoteClipboard } from '@/services/sync/ClipboardSyncActions';
@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { Alert } from 'react-native';
 import { clearSharedPayloads, getSharedPayloads } from 'expo-sharing';
-import { createIosShareReader } from '@/services/clipboard/iosSharing';
+import { createIosShareReader } from '@/utils/iosSharing';
 
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('@/components/QuickLoadingPage', () => ({ QuickLoadingPage: 'LoadingPage' }));
@@ -28,10 +28,17 @@ jest.mock('@/services/sync/ClipboardSyncActions', () => ({
 }));
 jest.mock('@/services/clipboard/LocalClipboard', () => ({}));
 jest.mock('@/utils/fileActions', () => ({}));
-jest.mock('@/utils/fileStorage', () => ({ prepareTempFilePath: (name: string) => name }));
+jest.mock('@/utils/fileStorage', () => ({
+  get CLIPBOARD_TEMP_DIR() {
+    return mockRoot;
+  },
+  prepareTempFilePath: (name: string) => 'file://' + mockRoot + '/' + name,
+}));
 jest.mock('native-util', () => ({
   nativeCalculateFileHash: jest.fn().mockResolvedValue('file-hash'),
   nativeZipFiles: jest.fn(),
+  nativeCopyFile: jest.fn(),
+  nativeCalculateTextHash: jest.fn().mockResolvedValue({ hash: 'text-hash' }),
 }));
 
 jest.mock('expo-sharing', () => ({ getSharedPayloads: jest.fn(), clearSharedPayloads: jest.fn() }));
@@ -60,8 +67,8 @@ jest.mock('expo-file-system', () => {
   }
   class File {
     uri: string;
-    constructor(uri: string) {
-      this.uri = uri;
+    constructor(uri: string | Directory, name: string) {
+      this.uri = typeof uri === 'string' ? uri : pathToFileURL(join(uri.path, name)).href;
     }
     info() {
       return { size: 1 };
@@ -89,6 +96,7 @@ let mockRoot: string;
 beforeEach(() => {
   readIosShareData = createIosShareReader();
   jest.clearAllMocks();
+  jest.mocked(setRemoteClipboard).mockReset();
   jest.mocked(getSharedPayloads).mockReset();
   jest.mocked(clearSharedPayloads).mockReset();
   mockRoot = mkdtempSync(join(tmpdir(), 'ios-share-'));
@@ -128,7 +136,7 @@ it('启动时回收上一个进程留下的接收目录，不清除其他缓存'
   expect(clearSharedPayloads).not.toHaveBeenCalled();
 });
 
-it('清理会删除扩展源文件，多文件仍保留最后一个 NFC 同名附件及原始顺序', () => {
+it('清理会删除扩展源文件，多文件仍保留最后一个 NFC 同名附件及原始顺序', async () => {
   const first = attachment('A', 'café.txt', 'first');
   const last = attachment('A', 'cafe\u0301.txt', 'last');
   const image = attachment('A', '图.png', 'image');
@@ -143,11 +151,11 @@ it('清理会删除扩展源文件，多文件仍保留最后一个 NFC 同名�
   expect(share.type).toBe('multiple');
   expect(share.fileNames).toEqual(['cafe\u0301.txt', '图.png']);
   expect(share.uris!.map(read)).toEqual(['last', 'image']);
-  share.dispose?.();
+  await share.dispose?.();
   expect(share.uris!.some((uri) => existsSync(fileURLToPath(uri)))).toBe(false);
 });
 
-it('A 被 B 替换和取消均只回收本批，B 同名图片仍可读', () => {
+it('A 被 B 替换和取消均只回收本批，B 同名图片仍可读', async () => {
   const a = attachment('A', '图 #1.png', 'A');
   const b = attachment('B', '图 #1.png', 'B');
   deliver('A', [{ shareType: 'image', value: a }]);
@@ -157,10 +165,10 @@ it('A 被 B 替换和取消均只回收本批，B 同名图片仍可读', () => 
   const next = readIosShareData()!;
   expect(read(first.uri!)).toBe('A');
   expect(next).toMatchObject({ type: 'file', fileName: '图 #1.png', mimeType: 'image/*' });
-  first.dispose?.();
+  await first.dispose?.();
   expect(existsSync(fileURLToPath(first.uri!))).toBe(false);
   expect(read(next.uri!)).toBe('B');
-  next.dispose?.();
+  await next.dispose?.();
   expect(existsSync(fileURLToPath(next.uri!))).toBe(false);
 });
 
@@ -187,7 +195,7 @@ it('第二份附件接管失败时清理部分结果并报告失败，下一批�
   expect(read(readIosShareData()!.uri!)).toBe('two');
 });
 
-it('扩展清理失败不丢弃已接管的文件', () => {
+it('扩展清理失败不丢弃已接管的文件', async () => {
   const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
   const value = attachment('A', 'a.txt', 'ready');
   jest.mocked(getSharedPayloads).mockReturnValueOnce([{ shareType: 'file', value }]);
@@ -198,7 +206,7 @@ it('扩展清理失败不丢弃已接管的文件', () => {
   expect(read(share.uri!)).toBe('ready');
   expect(warning).toHaveBeenCalled();
   expect(Alert.alert).not.toHaveBeenCalled();
-  share.dispose?.();
+  await share.dispose?.();
   expect(existsSync(fileURLToPath(share.uri!))).toBe(false);
 });
 
@@ -212,7 +220,10 @@ it('多附件上传失败后重试仍打包同一批，取消只针对重试的�
   ]);
   const shareData = readIosShareData()!;
   const packed: string[][] = [];
-  jest.mocked(nativeZipFiles).mockImplementation(async (sources) => {
+  const archives: string[] = [];
+  jest.mocked(nativeZipFiles).mockImplementation(async (sources, zip) => {
+    archives.push(fileURLToPath(zip));
+    writeFileSync(fileURLToPath(zip), 'zip');
     packed.push(sources.map(read));
   });
   let root!: TestRenderer.ReactTestRenderer;
@@ -231,6 +242,7 @@ it('多附件上传失败后重试仍打包同一批，取消只针对重试的�
     await act(async () => {
       await expect(page().task(new AbortController().signal, jest.fn())).rejects.toThrow('offline');
     });
+    expect(existsSync(archives[0])).toBe(false);
     await act(async () => {
       await page().task(new AbortController().signal, retryCancel);
     });
@@ -246,7 +258,68 @@ it('多附件上传失败后重试仍打包同一批，取消只针对重试的�
     );
   } finally {
     await act(async () => root?.unmount());
-    shareData.dispose?.();
+    await shareData.dispose?.();
     env.IS_REACT_ACT_ENVIRONMENT = previous;
   }
+  expect(archives.some((path) => existsSync(path))).toBe(false);
 });
+
+it.each(['ios', 'android'])(
+  '%s 单图接管后重试复用移动的附件，退出时等待上传结束',
+  async (platform) => {
+    const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const previous = env.IS_REACT_ACT_ENVIRONMENT;
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+    const uri = attachment('A', 'a #1.png', 'photo');
+    const input = { type: 'file' as const, uri, fileName: 'a #1.png', mimeType: 'image/png' };
+    deliver('A', [{ shareType: 'image', value: uri }]);
+    const ios = platform === 'ios' ? readIosShareData() : undefined;
+    const shareData = ios ?? input;
+    let root!: TestRenderer.ReactTestRenderer;
+    let finish!: (ok: boolean) => void;
+    const pending = new Promise<boolean>((resolve) => {
+      finish = resolve;
+    });
+    jest
+      .mocked(setRemoteClipboard)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockReturnValueOnce(pending);
+    try {
+      await act(async () => {
+        root = TestRenderer.create(
+          createElement(DirectShareReceiveScreen, { shareData, onComplete: jest.fn() })
+        );
+      });
+      const page = () => root.root.findByType(QuickLoadingPage).props as QuickLoadingPageProps;
+      await act(async () => {
+        await expect(page().task(new AbortController().signal, jest.fn())).rejects.toThrow(
+          'offline'
+        );
+      });
+      const moved = jest.mocked(setRemoteClipboard).mock.calls[0][0].fileUri!;
+      expect(existsSync(fileURLToPath(uri))).toBe(false);
+      expect(read(moved)).toBe('photo');
+      expect(page().previewImage).toBe(moved);
+      if (ios) {
+        expect(moved).toBe(ios.uri);
+      }
+      let task!: Promise<void>;
+      await act(async () => {
+        task = page().task(new AbortController().signal, jest.fn());
+      });
+      expect(jest.mocked(setRemoteClipboard).mock.calls[1][0].fileUri).toBe(moved);
+      expect(nativeCopyFile).not.toHaveBeenCalled();
+      await act(async () => root.unmount());
+      const cleanup = ios?.dispose?.();
+      await Promise.resolve();
+      expect(read(moved)).toBe('photo');
+      finish(true);
+      await Promise.all([task, cleanup]);
+      expect(existsSync(fileURLToPath(moved))).toBe(false);
+    } finally {
+      finish(true);
+      await act(async () => root?.unmount());
+      env.IS_REACT_ACT_ENVIRONMENT = previous;
+    }
+  }
+);
