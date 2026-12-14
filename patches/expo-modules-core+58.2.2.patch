@@ -1,7 +1,11 @@
 diff --git a/node_modules/expo-modules-core/ios/Utilities/Utilities.swift b/node_modules/expo-modules-core/ios/Utilities/Utilities.swift
 --- a/node_modules/expo-modules-core/ios/Utilities/Utilities.swift
 +++ b/node_modules/expo-modules-core/ios/Utilities/Utilities.swift
-@@ -102,6 +102,192 @@
+@@ -109,14 +109,200 @@
+ internal func performSynchronouslyOnMainThread<Result>(_ closure: () throws -> Result) rethrows -> Result {
+   if Thread.isMainThread {
+     return try closure()
+   }
    return try DispatchQueue.main.sync(execute: closure)
  }
 
@@ -194,3 +198,7 @@ diff --git a/node_modules/expo-modules-core/ios/Utilities/Utilities.swift b/node
  /**
   A collection of utility functions for various Expo Modules common tasks.
   */
+ public struct Utilities {
+   /**
+    Converts a `String` to a `URL`.
+    */
