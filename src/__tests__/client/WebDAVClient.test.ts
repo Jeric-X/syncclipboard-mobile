@@ -40,6 +40,7 @@ function setup(
   createStatus = 201
 ) {
   const requests: InternalAxiosRequestConfig[] = [];
+  const headers: Record<string, string | string[]> = {};
   class TestClient extends WebDAVClient {
     constructor() {
       super({ baseURL: url, username: 'user', password: 'password', deletePreviousFilesOnPush });
@@ -58,7 +59,7 @@ function setup(
           request: { responseURL },
           status: code,
           data,
-          headers: {},
+          headers,
           statusText: '',
         };
         if (!config.validateStatus?.(code)) {
@@ -68,7 +69,7 @@ function setup(
       };
     }
   }
-  return { client: new TestClient(), requests };
+  return { client: new TestClient(), requests, headers };
 }
 
 beforeEach(() => {
@@ -81,6 +82,17 @@ afterEach(() => {
   global.URL = originalURL;
   jest.restoreAllMocks();
   jest.clearAllMocks();
+});
+
+it('服务器版本只采用非空字符串响应头', async () => {
+  const { client, headers } = setup(200);
+  await expect(client.getVersion()).resolves.toBe('Unknown WebDAV Server');
+  headers.server = '';
+  await expect(client.getVersion()).resolves.toBe('Unknown WebDAV Server');
+  headers.server = 'DAV/1.0';
+  await expect(client.getVersion()).resolves.toBe('DAV/1.0');
+  headers.server = ['DAV/1.0'];
+  await expect(client.getVersion()).resolves.toBe('Unknown WebDAV Server');
 });
 
 describe('WebDAV 连接测试', () => {
