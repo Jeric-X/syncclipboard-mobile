@@ -58,7 +58,7 @@ export class ClipboardChangedHandler {
       windowMs: STARTUP_BASELINE_WINDOW_MS,
       hadPreviousHash: previousHash !== null,
       useBaseline,
-      appState: AppState.currentState,
+      appState: AppState.currentState ?? null,
     });
     return useBaseline;
   }

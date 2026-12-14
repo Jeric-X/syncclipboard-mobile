@@ -1,13 +1,6 @@
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import {
-  AppState,
-  StyleSheet,
-  Linking,
-  ToastAndroid,
-  StatusBar,
-  View,
-  Platform,
-} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { AppState, StyleSheet, Linking, ToastAndroid, StatusBar, Platform } from 'react-native';
 import * as QuickActions from 'expo-quick-actions';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ThemeProvider } from './src/contexts/ThemeContext';
@@ -172,7 +165,7 @@ export default function App() {
           return url;
         }
         await new Promise((resolve) => setTimeout(resolve, 500));
-        return await Linking.getInitialURL();
+        return (await Linking.getInitialURL()) ?? null;
       } catch {
         console.warn('[App] Failed to read the initial URL, continuing normal startup');
         return null;
@@ -246,24 +239,24 @@ export default function App() {
           <ThemedStatusBar />
           <HomeNavigation mode={appMode} covered={!!card} />
           {card?.kind === 'share' && (
-            <View style={StyleSheet.absoluteFill}>
+            <SafeAreaView style={StyleSheet.absoluteFill}>
               <DirectShareReceiveScreen
                 key={card.key}
                 replacementSignal={card.replacement?.signal}
                 shareData={card.data}
                 onComplete={closeCard}
               />
-            </View>
+            </SafeAreaView>
           )}
           {card && card.kind !== 'share' && (
-            <View accessibilityViewIsModal style={StyleSheet.absoluteFill}>
+            <SafeAreaView accessibilityViewIsModal style={StyleSheet.absoluteFill}>
               <QuickTileLoadingScreen
                 key={card.key}
                 replacementSignal={card.replacement?.signal}
                 direction={card.direction}
                 onLoadingComplete={closeCard}
               />
-            </View>
+            </SafeAreaView>
           )}
         </I18nProvider>
       </ThemeProvider>
@@ -282,12 +275,7 @@ function HomeNavigation({ mode, covered }: { mode: AppMode; covered: boolean }) 
 
 function ThemedStatusBar() {
   const { theme } = useTheme();
-  return (
-    <StatusBar
-      barStyle={theme.isDark ? 'light-content' : 'dark-content'}
-      backgroundColor={theme.colors.surface}
-    />
-  );
+  return <StatusBar barStyle={theme.isDark ? 'light-content' : 'dark-content'} />;
 }
 
 const styles = StyleSheet.create({

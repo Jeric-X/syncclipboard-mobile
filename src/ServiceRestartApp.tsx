@@ -7,6 +7,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, View, Text, BackHandler, StatusBar, Platform } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { I18nProvider } from './contexts/I18nContext';
@@ -63,15 +64,15 @@ function ServiceRestartContent({ systemTheme }: ServiceRestartAppProps) {
   }
 
   return (
-    <View style={styles.container}>
-      <StatusBar backgroundColor="transparent" translucent barStyle="light-content" />
+    <SafeAreaView style={styles.container}>
+      <StatusBar barStyle="light-content" />
       <View style={[styles.card, isDark ? styles.cardDark : styles.cardLight]}>
         {result === 'restored' && <Text style={styles.icon}>✓</Text>}
         <Text style={[styles.text, isDark ? styles.textDark : styles.textLight]}>
           {t(result === 'restored' ? 'syncStatus.serviceRestored' : 'common.operationFailed')}
         </Text>
       </View>
-    </View>
+    </SafeAreaView>
   );
 }
 

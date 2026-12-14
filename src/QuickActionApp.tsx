@@ -12,6 +12,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, StatusBar, Platform, BackHandler } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { I18nProvider } from './contexts/I18nContext';
@@ -93,26 +94,21 @@ export default function QuickActionApp({
     incomingShare = { type: 'text', text };
   }
 
-  if (incomingShare) {
-    return (
-      <GestureHandlerRootView style={styles.container}>
-        <I18nProvider>
-          <ThemeProvider systemColorSchemeOverride={systemTheme}>
-            <StatusBar backgroundColor="transparent" translucent barStyle="light-content" />
-            <DirectShareReceiveScreen shareData={incomingShare} onComplete={handleComplete} />
-          </ThemeProvider>
-        </I18nProvider>
-      </GestureHandlerRootView>
-    );
-  }
-
-  // Quick tile mode: download/upload
   return (
     <GestureHandlerRootView style={styles.container}>
       <I18nProvider>
         <ThemeProvider systemColorSchemeOverride={systemTheme}>
-          <StatusBar backgroundColor="transparent" translucent barStyle="light-content" />
-          <QuickTileLoadingScreen direction={syncDirection} onLoadingComplete={handleComplete} />
+          <StatusBar barStyle="light-content" />
+          <SafeAreaView style={styles.container}>
+            {incomingShare ? (
+              <DirectShareReceiveScreen shareData={incomingShare} onComplete={handleComplete} />
+            ) : (
+              <QuickTileLoadingScreen
+                direction={syncDirection}
+                onLoadingComplete={handleComplete}
+              />
+            )}
+          </SafeAreaView>
         </ThemeProvider>
       </I18nProvider>
     </GestureHandlerRootView>

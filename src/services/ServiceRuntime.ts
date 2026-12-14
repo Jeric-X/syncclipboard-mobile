@@ -125,7 +125,7 @@ export function startServiceRuntime(): Promise<void> {
     logStartupPoint('runtime.entry', {
       entryUptimeMs: Math.round(entryUptimeMs),
       loggerInitMs: Math.round(getStartupElapsedMs() - entryUptimeMs),
-      appState: AppState.currentState,
+      appState: AppState.currentState ?? null,
       sessionId: initializingSessionId,
     });
     await measureStartup('runtime.loadConfig', () => configService.getConfig());
