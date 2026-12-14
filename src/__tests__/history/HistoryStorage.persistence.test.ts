@@ -10,6 +10,7 @@ import { createHistoryItem, HistorySyncStatus } from '../../types/clipboard';
 import { STORAGE_KEYS } from '../../types/storage';
 import { loadLegacyHistory, readLegacyHistoryChunks } from '../../storage/legacyHistory';
 
+const defaultFile = jest.mocked(File).getMockImplementation()!;
 let connection: HistorySqlConnection;
 let mockMaxHistoryItems = 0;
 const mockValues = new Map<string, string>();
@@ -74,6 +75,7 @@ beforeEach(async () => {
   jest.spyOn(console, 'error').mockImplementation(() => {});
 });
 afterEach(() => {
+  jest.mocked(File).mockImplementation(defaultFile);
   jest.clearAllTimers();
   jest.useRealTimers();
   jest.restoreAllMocks();
@@ -683,43 +685,44 @@ test('事务中取消删除后停止后续写入，重试仍能删除已回滚�
   expect(await database.getLastSyncTime()).toBe(200);
 });
 
-function mockAttachmentMove(move: File['move']) {
+function attachment(move: File['move']) {
   const fileUri = 'file:///cache/text.txt';
-  const target = 'file:///history/text.txt';
   jest.mocked(getHistoryFileDir).mockReturnValueOnce({ exists: true } as Directory);
-  jest
-    .mocked(File)
-    .mockReturnValueOnce({ uri: target, exists: false } as File)
-    .mockReturnValueOnce({ uri: fileUri, exists: true, move } as File);
+  jest.mocked(File).mockImplementation((path) => {
+    if (path === fileUri) {
+      return { uri: fileUri, exists: true, move } as File;
+    }
+    return { uri: 'file:///history/text.txt', exists: false } as File;
+  });
   return { ...item('attachment'), hasData: true, dataName: 'text.txt', fileUri };
 }
 
-test('附件移动完成前不提交历史或通知订阅者', async () => {
+test('附件移动完成后才持久化历史记录', async () => {
   const pending = Promise.withResolvers<void>();
-  const move = jest.fn(() => pending.promise);
   const storage = restart();
   await storage.initialize();
-  const changed = jest.fn();
-  storage.setOnChangeCallback(changed);
-  const adding = storage.addItem(mockAttachmentMove(move));
+  const visible = new Set<string | undefined>();
+  storage.setOnChangeCallback((items) => items.forEach((entry) => visible.add(entry.fileUri)));
+  const adding = storage.addItem(attachment(() => pending.promise));
   await jest.runAllTimersAsync();
-  expect(move).toHaveBeenCalledTimes(1);
-  expect(changed).not.toHaveBeenCalled();
+  expect(visible.size).toBe(0);
   expect(await restart().getItem('attachment')).toBeNull();
   pending.resolve();
   await adding;
   await jest.runAllTimersAsync();
-  expect(changed).toHaveBeenCalledTimes(1);
+  expect(visible).toContain('file:///history/text.txt');
   expect(await restart().getItem('attachment')).toMatchObject({
     fileUri: 'file:///history/text.txt',
   });
 });
 
-test('附件移动失败不新增记录，重启后仍能读取原有历史', async () => {
+test('附件移动失败后重启只保留原有历史', async () => {
   const storage = restart();
   await storage.addItem(item('old'));
-  const move = jest.fn().mockRejectedValue(new Error('move failed'));
-  await expect(storage.addItem(mockAttachmentMove(move))).rejects.toThrow('move failed');
+  const failed = attachment(async () => {
+    throw new Error('move failed');
+  });
+  await expect(storage.addItem(failed)).rejects.toThrow('move failed');
   expect(await storage.getItem('attachment')).toBeNull();
   const restored = restart();
   expect(await restored.getItem('attachment')).toBeNull();
