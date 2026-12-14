@@ -6,6 +6,7 @@ import {
   Text,
   TouchableOpacity,
   View,
+  type ViewInstance,
 } from 'react-native';
 import { BottomSheetOverlay } from './BottomSheetOverlay';
 import { Check, ChevronDown } from 'react-native-feather';
@@ -33,7 +34,7 @@ export const ServerSelect = ({
   const { theme } = useTheme();
   const { t } = useTranslation();
   const [visible, setVisible] = useState(false);
-  const field = useRef<View>(null);
+  const field = useRef<ViewInstance>(null);
   const closing = useRef(false);
   const pendingServer = useRef<string | undefined>(undefined);
   const selectedServer = servers.find((server) => server.id === selectedServerId);

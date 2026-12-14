@@ -172,7 +172,7 @@ export default function App() {
           return url;
         }
         await new Promise((resolve) => setTimeout(resolve, 500));
-        return await Linking.getInitialURL();
+        return (await Linking.getInitialURL()) ?? null;
       } catch {
         console.warn('[App] Failed to read the initial URL, continuing normal startup');
         return null;
@@ -282,12 +282,7 @@ function HomeNavigation({ mode, covered }: { mode: AppMode; covered: boolean }) 
 
 function ThemedStatusBar() {
   const { theme } = useTheme();
-  return (
-    <StatusBar
-      barStyle={theme.isDark ? 'light-content' : 'dark-content'}
-      backgroundColor={theme.colors.surface}
-    />
-  );
+  return <StatusBar barStyle={theme.isDark ? 'light-content' : 'dark-content'} />;
 }
 
 const styles = StyleSheet.create({

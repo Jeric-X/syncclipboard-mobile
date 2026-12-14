@@ -7,7 +7,9 @@ import React, { useEffect, useState, useCallback, useMemo, useRef, useLayoutEffe
 import {
   AppState,
   View,
+  type ViewInstance,
   Text,
+  type TextInstance,
   StyleSheet,
   TextInput,
   TouchableOpacity,
@@ -196,8 +198,8 @@ export function HistoryScreen() {
   const { message, showMessage, clearMessage } = useMessageStore();
   const { setError } = useErrorStore();
   const isDebugMode = config?.debugMode ?? false;
-  const queueButton = useRef<View>(null);
-  const historyHeading = useRef<Text>(null);
+  const queueButton = useRef<ViewInstance>(null);
+  const historyHeading = useRef<TextInstance>(null);
   const restoreQueueFocus = useCallback(() => {
     const target = queueButton.current ?? historyHeading.current;
     if (target && navigation.isFocused()) {
@@ -969,8 +971,8 @@ export function HistoryScreen() {
     return result;
   }, [sortedItems]);
 
-  const previewNodes = useRef(new Map<string, View>());
-  const sceneViewport = useRef<View>(null);
+  const previewNodes = useRef(new Map<string, ViewInstance>());
+  const sceneViewport = useRef<ViewInstance>(null);
   const activeCategory = tabRoutes[tabIndex].key;
   const activeCategoryRef = useRef(activeCategory);
   useLayoutEffect(() => {

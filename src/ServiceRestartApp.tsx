@@ -64,7 +64,7 @@ function ServiceRestartContent({ systemTheme }: ServiceRestartAppProps) {
 
   return (
     <View style={styles.container}>
-      <StatusBar backgroundColor="transparent" translucent barStyle="light-content" />
+      <StatusBar barStyle="light-content" />
       <View style={[styles.card, isDark ? styles.cardDark : styles.cardLight]}>
         {result === 'restored' && <Text style={styles.icon}>✓</Text>}
         <Text style={[styles.text, isDark ? styles.textDark : styles.textLight]}>

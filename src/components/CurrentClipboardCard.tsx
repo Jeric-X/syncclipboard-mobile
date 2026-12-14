@@ -6,6 +6,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   View,
+  type ViewInstance,
   Text,
   StyleSheet,
   TouchableOpacity,
@@ -34,7 +35,7 @@ interface DownloadProgress {
 
 export interface ClipboardImagePreview {
   content: ClipboardContent;
-  thumbnail: View;
+  thumbnail: ViewInstance;
   onSave: () => void;
   onShare: () => void;
   onCopy?: () => void;
@@ -67,7 +68,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   const { t } = useTranslation();
   const { config } = useSettingsStore();
   const { showMessage } = useMessageStore();
-  const thumbnailRef = useRef<View>(null);
+  const thumbnailRef = useRef<ViewInstance>(null);
   const isDebugMode = config?.debugMode ?? false;
   const [, setUpdateTrigger] = useState(0);
 
