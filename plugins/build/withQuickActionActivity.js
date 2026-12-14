@@ -8,12 +8,11 @@ const config_plugins_1 = require("expo/config-plugins");
  * without showing the main app UI.
  */
 function addQuickActionActivity(androidManifest) {
-    const { manifest } = androidManifest;
-    if (!Array.isArray(manifest.application)) {
-        console.warn('withQuickActionActivity: No application array in manifest?');
+    const application = androidManifest.manifest.application?.[0];
+    if (!application) {
+        console.warn('withQuickActionActivity: No application element in AndroidManifest.xml');
         return androidManifest;
     }
-    const application = manifest.application[0];
     if (!application.activity) {
         application.activity = [];
     }

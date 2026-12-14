@@ -5,12 +5,11 @@ const config_plugins_1 = require("expo/config-plugins");
  * Adds Quick Settings Tile service to AndroidManifest.xml
  */
 function addQuickSettingsTileService(androidManifest) {
-    const { manifest } = androidManifest;
-    if (!Array.isArray(manifest.application)) {
-        console.warn('withQuickSettingsTile: No application array in manifest?');
+    const application = androidManifest.manifest.application?.[0];
+    if (!application) {
+        console.warn('withQuickSettingsTile: No application element in AndroidManifest.xml');
         return androidManifest;
     }
-    const application = manifest.application[0];
     if (!application.service) {
         application.service = [];
     }

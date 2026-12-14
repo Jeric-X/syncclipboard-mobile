@@ -14,14 +14,11 @@ import {
 function addServiceRestartActivity(
   androidManifest: AndroidConfig.Manifest.AndroidManifest
 ): AndroidConfig.Manifest.AndroidManifest {
-  const { manifest } = androidManifest;
-
-  if (!Array.isArray(manifest.application)) {
-    console.warn('withServiceRestartActivity: No application array in manifest?');
+  const application = androidManifest.manifest.application?.[0];
+  if (!application) {
+    console.warn('withServiceRestartActivity: No application element in AndroidManifest.xml');
     return androidManifest;
   }
-
-  const application = manifest.application[0];
 
   if (!application.activity) {
     application.activity = [];
