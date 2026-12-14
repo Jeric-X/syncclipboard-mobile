@@ -1,7 +1,15 @@
 diff --git a/node_modules/expo-sharing/ios/SharingModule.swift b/node_modules/expo-sharing/ios/SharingModule.swift
 --- a/node_modules/expo-sharing/ios/SharingModule.swift
 +++ b/node_modules/expo-sharing/ios/SharingModule.swift
-@@ -34,18 +34,17 @@
+@@ -5,4 +5,7 @@
+   private let stagingSessionId = UUID().uuidString
+   private var completedStagedDirectories: [URL] = []
++
++  private var readBatch: ShareIntoFileStore?
++  private let consumedBatchKey = "expo-sharing.consumedBatch"
+
+   private var appGroupId: String {
+@@ -34,18 +37,17 @@
        activityController.title = options.dialogTitle
 
        // weak self = self to avoid warnings
@@ -27,7 +35,7 @@ diff --git a/node_modules/expo-sharing/ios/SharingModule.swift b/node_modules/ex
        }
 
        guard let currentViewcontroller = appContext?.utilities?.currentViewController() else {
-@@ -54,6 +53,14 @@
+@@ -54,6 +56,14 @@
        }
 
        configurePopoverIfNeeded(activityController, from: currentViewcontroller, anchor: options.anchor)
@@ -43,3 +51,200 @@ diff --git a/node_modules/expo-sharing/ios/SharingModule.swift b/node_modules/ex
 +      }
      }
      .runOnQueue(.main)
+@@ -62,10 +72,11 @@
+
+     Function("getSharedPayloads") {
+-      let rawPayloads = try getSharePayloads(appGroupId: appGroupId)
++      let (batch, rawPayloads) = try getSharePayloads(appGroupId: appGroupId, reclaimSuperseded: true)
++      readBatch = batch
+       return rawPayloads.map { ExpoSharePayload(from: $0).toDictionary() }
+     }
+
+     AsyncFunction("getResolvedSharedPayloadsAsync") {
+-      let rawPayloads = try getSharePayloads(appGroupId: appGroupId)
++      let (_, rawPayloads) = try getSharePayloads(appGroupId: appGroupId)
+
+       return try await withThrowingTaskGroup(of: (Int, ExpoResolvedSharePayload).self) { [weak self] group in
+@@ -91,6 +102,9 @@
+
+     Function("clearSharedPayloads") {
+-      try UserDefaults(suiteName: appGroupId)?.removeObject(forKey: SHARE_INTO_DEFAULTS_KEY)
+-      try ShareIntoFileStore(appGroupId: appGroupId)?.removeAll()
++      guard let batch = readBatch else { return }
++      readBatch = nil
++      // A failed directory removal must not deliver this share again on resume.
++      UserDefaults.standard.set(batch.batchID.uuidString, forKey: consumedBatchKey)
++      try batch.removeBatch()
+     }
+   }
+@@ -123,14 +137,30 @@
+   }
+
+-  private func getSharePayloads(appGroupId: String) -> [SharePayload] {
+-    let userDefaults = UserDefaults(suiteName: appGroupId)
+-
+-    guard let data = userDefaults?.data(forKey: SHARE_INTO_DEFAULTS_KEY),
+-    let rawPayloads = try? JSONDecoder().decode([SharePayload].self, from: data)
+-    else {
+-      return []
+-    }
+-
+-    return rawPayloads
++  private func getSharePayloads(appGroupId: String, reclaimSuperseded: Bool = false) throws -> (ShareIntoFileStore?, [SharePayload]) {
++    guard let ids = UserDefaults(suiteName: appGroupId)?.stringArray(forKey: SHARE_INTO_DEFAULTS_KEY),
++          let id = ids.first,
++          id != UserDefaults.standard.string(forKey: consumedBatchKey),
++          let batchID = UUID(uuidString: id),
++          let store = ShareIntoFileStore(appGroupId: appGroupId, batchID: batchID),
++          FileManager.default.fileExists(atPath: store.manifestURL.path) else {
++      return (nil, [])
++    }
++    // Only the synchronous receiver owns cleanup. Never enumerate the cache:
++    // the extension can already be preparing or publishing another batch.
++    if reclaimSuperseded {
++      for oldID in ids.dropFirst().compactMap(UUID.init(uuidString:)) where oldID != batchID {
++        try? ShareIntoFileStore(appGroupId: appGroupId, batchID: oldID)?.removeBatch()
++      }
++    }
++    // Leave the manifest untouched if storage is temporarily inaccessible.
++    let data = try Data(contentsOf: store.manifestURL)
++    do {
++      return (store, try JSONDecoder().decode([SharePayload].self, from: data))
++    } catch {
++      // Manifests are published atomically and never rewritten. Report a broken batch once.
++      UserDefaults.standard.set(id, forKey: consumedBatchKey)
++      try? store.removeBatch()
++      throw error
++    }
+   }
+
+diff --git a/node_modules/expo-sharing/ios/shared/ShareIntoFileStore.swift b/node_modules/expo-sharing/ios/shared/ShareIntoFileStore.swift
+--- a/node_modules/expo-sharing/ios/shared/ShareIntoFileStore.swift
++++ b/node_modules/expo-sharing/ios/shared/ShareIntoFileStore.swift
+@@ -14,5 +14,10 @@
+   let rootURL: URL
+
+-  init?(appGroupId: String) {
++  let batchID: UUID
++  var batchURL: URL { rootURL.appendingPathComponent(batchID.uuidString, isDirectory: true) }
++  var manifestURL: URL { batchURL.appendingPathComponent("payload.json") }
++
++  init?(appGroupId: String, batchID: UUID) {
++    self.batchID = batchID
+     guard let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) else {
+       return nil
+@@ -22,5 +27,5 @@
+
+   func makeDestination(fileName: String) throws -> URL {
+-    let directory = rootURL.appendingPathComponent(UUID().uuidString, isDirectory: true)
++    let directory = batchURL.appendingPathComponent(UUID().uuidString, isDirectory: true)
+     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+     return directory.appendingPathComponent(fileName, isDirectory: false)
+@@ -41,6 +46,24 @@
+   }
+
+-  func removeAll() {
+-    try? FileManager.default.removeItem(at: rootURL)
++  func publish(_ payload: [SharePayload], to defaults: UserDefaults) throws {
++    try FileManager.default.createDirectory(at: batchURL, withIntermediateDirectories: true)
++    try JSONEncoder().encode(payload).write(to: manifestURL, options: .atomic)
++    // Different extension processes may publish at once. Serialize only the
++    // identifier update, refreshing the shared preferences after gaining access.
++    var error: NSError?
++    NSFileCoordinator().coordinate(writingItemAt: rootURL, options: [], error: &error) { root in
++      defaults.synchronize()
++      let previous = defaults.stringArray(forKey: SHARE_INTO_DEFAULTS_KEY) ?? []
++      let pending = previous.filter { id in
++        UUID(uuidString: id) != nil && FileManager.default.fileExists(atPath: root.appendingPathComponent(id).path)
++      }
++      defaults.set([batchID.uuidString] + pending, forKey: SHARE_INTO_DEFAULTS_KEY)
++      defaults.synchronize()
++    }
++    if let error { throw error }
++  }
++
++  func removeBatch() throws {
++    try FileManager.default.removeItem(at: batchURL)
+   }
+ }
+diff --git a/node_modules/expo-sharing/plugin/template-files/ios/ShareIntoViewController.swift b/node_modules/expo-sharing/plugin/template-files/ios/ShareIntoViewController.swift
+--- a/node_modules/expo-sharing/plugin/template-files/ios/ShareIntoViewController.swift
++++ b/node_modules/expo-sharing/plugin/template-files/ios/ShareIntoViewController.swift
+@@ -23,4 +23,10 @@
+   }
+
++  private var started = false
++  nonisolated private let batchID = UUID()
++  nonisolated private var fileStore: ShareIntoFileStore? {
++    ShareIntoFileStore(appGroupId: appGroupId, batchID: batchID)
++  }
++
+   // MARK: - Lifecycle
+
+@@ -41,4 +47,7 @@
+
+   private func handleShare() {
++    // viewWillAppear and didSelectPost must not publish the same directory twice.
++    guard !started else { return }
++    started = true
+     guard let items = extensionContext?.inputItems as? [NSExtensionItem] else {
+       self.extensionContext?.completeRequest(returningItems: nil)
+@@ -51,8 +60,8 @@
+       }.value
+
+-      if !payload.isEmpty {
+-        saveToUserDefaults(payload)
++      if !payload.isEmpty && publish(payload) {
+         openParentApp()
+       } else {
++        try? fileStore?.removeBatch()
+         self.extensionContext?.completeRequest(returningItems: nil, completionHandler: nil)
+       }
+@@ -62,5 +71,5 @@
+   nonisolated private func processInputItems(_ items: [NSExtensionItem]) async -> [SharePayload] {
+     var results: [SharePayload] = []
+-    ShareIntoFileStore(appGroupId: appGroupId)?.removeStaleFiles()
++    fileStore?.removeStaleFiles()
+
+     for item in items {
+@@ -77,15 +86,15 @@
+   }
+
+-  private func saveToUserDefaults(_ payload: [SharePayload]) {
+-    guard let userDefaults = UserDefaults(suiteName: appGroupId) else {
+-      print("Error: Expo-sharing could not initialize UserDefaults with group: \(appGroupId)")
+-      return
+-    }
+-
+-    if let encoded = try? JSONEncoder().encode(payload) {
+-      userDefaults.set(encoded, forKey: SHARE_INTO_DEFAULTS_KEY)
+-      userDefaults.synchronize()
+-    } else {
+-      print("Error: Expo-sharing has failed to serialize shared data to JSON")
++  private func publish(_ payload: [SharePayload]) -> Bool {
++    guard let fileStore, let defaults = UserDefaults(suiteName: appGroupId) else {
++      print("Error: Expo-sharing could not initialize the share container")
++      return false
++    }
++    do {
++      try fileStore.publish(payload, to: defaults)
++      return true
++    } catch {
++      print("Error publishing shared files: \(error)")
++      return false
+     }
+   }
+@@ -204,5 +213,5 @@
+   private func copyAndProcessFile(url: URL, type: ShareType) -> SharePayload? {
+     let fileName = safeShareFileName(url.lastPathComponent, fallback: UUID().uuidString)
+-    guard let destinationURL = try? ShareIntoFileStore(appGroupId: appGroupId)?.makeDestination(fileName: fileName) else {
++    guard let destinationURL = try? fileStore?.makeDestination(fileName: fileName) else {
+       return nil
+     }
+@@ -234,5 +243,5 @@
+
+   private func saveDataToAppGroup(data: Data, fileName: String, type: ShareType, mimeType: String?) -> SharePayload? {
+-    guard let destinationURL = try? ShareIntoFileStore(appGroupId: appGroupId)?.makeDestination(fileName: fileName) else {
++    guard let destinationURL = try? fileStore?.makeDestination(fileName: fileName) else {
+       return nil
+     }

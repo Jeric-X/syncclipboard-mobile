@@ -3,20 +3,24 @@
  * 处理系统分享入口传递的文字和文件
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { ClipboardContent } from '@/types/clipboard';
+import { CLIPBOARD_TEMP_DIR } from '@/utils/fileStorage';
 import {
+  contentFromCopiedFile,
   createContentFromText,
-  createContentFromMultipleFiles,
+  withGroupContent,
 } from '@/utils/clipboard/clipboardContentUtils';
-import { SharedUploadFile } from '@/services/clipboard/sharedUploadFile';
+import { createTempFileBatch, type TempFileBatch } from '@/utils/file/createTempFileBatch';
+import { throwIfAborted } from '@/utils/async';
 import { setRemoteClipboard, cancelClipboardTransfer } from '@/services/sync/ClipboardSyncActions';
 import { type QuickTask, QuickLoadingPage } from '@/components/QuickLoadingPage';
 import type { ProgressInfo } from 'native-util';
 import type { ShareData } from '@/QuickActionApp';
 
 interface DirectShareReceiveScreenProps {
-  shareData: ShareData;
+  shareData: ShareData & { fileBatch?: TempFileBatch };
   onComplete: () => void;
   replacementSignal?: AbortSignal;
 }
@@ -32,19 +36,14 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
   const [previewText, setPreviewText] = useState<string | undefined>(undefined);
   const [previewImage, setPreviewImage] = useState<string | undefined>(undefined);
 
-  const sharedFile = useMemo(() => {
-    if (shareData.type === 'file' && shareData.uri) {
-      const name = shareData.fileName || extractFileNameFromUri(shareData.uri);
-      return new SharedUploadFile(shareData.uri, name);
-    }
-    return null;
-  }, [shareData]);
-
+  // 已由接收入口接管的附件随请求释放。此处只负责本页面接管的原生暂存文件。
+  const localBatch = useRef<TempFileBatch | undefined>(undefined);
   useEffect(
     () => () => {
-      void sharedFile?.dispose();
+      void localBatch.current?.dispose();
+      localBatch.current = undefined;
     },
-    [sharedFile]
+    [shareData]
   );
 
   const task = useCallback<QuickTask>(
@@ -59,66 +58,62 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
         return;
       }
 
-      // Handle file share
-      if (sharedFile) {
-        const mimeType = shareData.mimeType || 'application/octet-stream';
-
-        setProgress(null);
-        setLoadingText(t('shareReceive.uploadingFile'));
-        setPreviewText(sharedFile.fileName);
-
-        // If it's an image, set preview
-        if (mimeType.startsWith('image/')) {
-          setPreviewImage((previous) => previous ?? shareData.uri);
+      // 等待挂载完成再移动，避免已取消的首次挂载消费暂存文件。
+      await Promise.resolve();
+      throwIfAborted(signal);
+      let fileBatch = shareData.fileBatch ?? localBatch.current;
+      if (!fileBatch) {
+        const source = getShareFiles(shareData);
+        if (!source) {
+          throw new Error(t('shareReceive.noContent'));
         }
-
-        await sharedFile.use(signal, async (content) => {
-          if (mimeType.startsWith('image/')) {
-            setPreviewImage(content.fileUri);
-          }
-          onCancel(() => cancelClipboardTransfer('upload', content));
-          await setRemoteClipboard(content, signal, (info) => {
-            setProgress(info ?? null);
-          });
-        });
-        return;
+        fileBatch = createTempFileBatch(source, 'move', CLIPBOARD_TEMP_DIR);
+        localBatch.current = fileBatch;
+      }
+      const { entries } = fileBatch;
+      setProgress(null);
+      setPreviewText(entries.map(({ fileName }) => fileName).join(', '));
+      if (shareData.type === 'multiple') {
+        setLoadingText(t('shareReceive.processingMultipleFiles', { count: entries.length }));
+      } else {
+        setLoadingText(t('shareReceive.uploadingFile'));
+        if (shareData.mimeType?.startsWith('image/')) {
+          setPreviewImage(entries[0].uri);
+        }
       }
 
-      // Handle multiple files — create Group content from all files
-      if (shareData.type === 'multiple' && shareData.uris && shareData.uris.length > 0) {
-        const entries = shareData.uris.map((uri, i) => ({
-          uri,
-          fileName: shareData.fileNames?.[i] ?? extractFileNameFromUri(uri),
-        }));
-
-        const fileListText = entries.map((e) => e.fileName).join(', ');
-        setLoadingText(t('shareReceive.processingMultipleFiles', { count: entries.length }));
-        setPreviewText(fileListText);
-        setProgress(null);
-
-        const content = await createContentFromMultipleFiles(entries, {
-          signal,
-          onProgress: ({ current, total }) => {
-            setLoadingText(t('shareReceive.processingFileProgress', { current, total }));
-          },
-          onZipProgress: (info) => {
-            setLoadingText(t('shareReceive.packingFiles'));
-            setProgress(info);
-          },
-        });
-
+      const send = async (content: ClipboardContent) => {
+        throwIfAborted(signal);
         setLoadingText(t('shareReceive.uploadingFile'));
         setProgress(null);
         onCancel(() => cancelClipboardTransfer('upload', content));
         await setRemoteClipboard(content, signal, (info) => {
           setProgress(info ?? null);
         });
-        return;
-      }
-
-      throw new Error(t('shareReceive.noContent'));
+      };
+      await fileBatch.use(signal, async (files) => {
+        if (shareData.type !== 'multiple') {
+          const { uri, fileName } = files[0];
+          return send(await contentFromCopiedFile(uri, fileName, signal));
+        }
+        // 按分享类型判断，保留同名去重后只剩一项的文件组。
+        return withGroupContent(
+          files,
+          {
+            signal,
+            onProgress: ({ current, total }) => {
+              setLoadingText(t('shareReceive.processingFileProgress', { current, total }));
+            },
+            onZipProgress: (info) => {
+              setLoadingText(t('shareReceive.packingFiles'));
+              setProgress(info);
+            },
+          },
+          send
+        );
+      });
     },
-    [shareData, sharedFile, t]
+    [shareData, t]
   );
 
   const showTextUploadConfirmation = shareData.type === 'text';
@@ -138,6 +133,18 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
     />
   );
 };
+
+function getShareFiles(data: ShareData) {
+  if (data.type === 'file' && data.uri) {
+    return { uri: data.uri, fileName: data.fileName || extractFileNameFromUri(data.uri) };
+  }
+  if (data.type === 'multiple' && data.uris?.length) {
+    return data.uris.map((uri, index) => ({
+      uri,
+      fileName: data.fileNames?.[index] ?? extractFileNameFromUri(uri),
+    }));
+  }
+}
 
 /**
  * Extract file name from URI

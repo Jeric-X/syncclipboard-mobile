@@ -38,7 +38,10 @@ import { useMessageStore } from '@/stores/messageStore';
 import { useErrorStore } from '@/stores/errorStore';
 import { type QuickTask, QuickLoadingPage } from '@/components/QuickLoadingPage';
 import { NavigationCoveredContext, NavigationOverlay } from '@/components/NavigationOverlay';
-import { SharedUploadFile } from '@/services/clipboard/sharedUploadFile';
+import { contentFromCopiedFile } from '@/utils/clipboard/clipboardContentUtils';
+import { CLIPBOARD_TEMP_DIR } from '@/utils/fileStorage';
+import { throwIfAborted } from '@/utils/async';
+import { createTempFileBatch } from '@/utils/file/createTempFileBatch';
 import {
   setRemoteClipboard,
   uploadLocalClipboard,
@@ -211,23 +214,23 @@ export function HomeScreen() {
     }
   }, [clearError, fileUploadPayload, showMessage, t]);
 
-  const uploadFile = useMemo(() => {
+  const fileBatch = useMemo(() => {
     if (fileUploadPayload) {
-      return new SharedUploadFile(fileUploadPayload.uri, fileUploadPayload.fileName);
+      return createTempFileBatch(fileUploadPayload, 'copy', CLIPBOARD_TEMP_DIR);
     }
     return null;
   }, [fileUploadPayload]);
 
   useEffect(
     () => () => {
-      void uploadFile?.dispose();
+      void fileBatch?.dispose();
     },
-    [uploadFile]
+    [fileBatch]
   );
 
   const fileUploadTask = useCallback<QuickTask>(
     async (signal, onCancel) => {
-      if (!uploadFile) {
+      if (!fileBatch) {
         throw new Error(t('home.noFileToUpload'));
       }
       const report = (stage: keyof typeof uploadLabels, progress: ProgressInfo | null) => {
@@ -236,18 +239,27 @@ export function HomeScreen() {
         }
       };
       setFileUploadProgress(null);
-      await uploadFile.use(
+      await fileBatch.use(
         signal,
-        async (content) => {
+        async ([file]) => {
+          report('hash', null);
+          const content = await contentFromCopiedFile(
+            file.uri,
+            file.fileName,
+            signal,
+            undefined,
+            (info) => report('hash', info)
+          );
+          throwIfAborted(signal);
           setUploadPreviewUri(content.fileUri);
           onCancel(() => cancelClipboardTransfer('upload', content));
           report('preparing', null);
           await setRemoteClipboard(content, signal, { onStage: report });
         },
-        report
+        (info) => report('copy', info)
       );
     },
-    [uploadFile, t]
+    [fileBatch, t]
   );
 
   const handleFileUploadComplete = useCallback(() => {

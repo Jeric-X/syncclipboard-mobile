@@ -13,9 +13,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ThemeProvider } from './src/contexts/ThemeContext';
 import { I18nProvider } from './src/contexts/I18nContext';
 import '@/i18n';
-import { readIosShareData } from './src/utils/iosSharing';
+import { readIosShareData, type IosShareData } from './src/utils/iosSharing';
 import { DirectShareReceiveScreen } from './src/screens/DirectShareReceiveScreen';
-import type { ShareData } from './src/QuickActionApp';
 import { NavigationOverlayHost } from './src/components/NavigationOverlay';
 import { AppNavigator } from './src/navigation/AppNavigator';
 import { QuickTileLoadingScreen } from './src/screens/QuickTileLoadingScreen';
@@ -65,7 +64,7 @@ function isShareIntentUrl(url: string | null): boolean {
 type AppMode = 'checking' | 'home';
 
 type CardRequest =
-  | { kind: 'share'; data: ShareData }
+  | { kind: 'share'; data: IosShareData }
   | { kind: 'shortcut'; direction: SyncDirection }
   | { kind: 'link'; direction: SyncDirection; exitAfterSync: boolean };
 
@@ -76,6 +75,8 @@ export default function App() {
   // 分享和快捷操作共用一个位置。请求序号在等待前台前分配，当前卡片按实例取消和关闭。
   const latestRequest = useRef(0);
   const activeCard = useRef<ActiveCard | null>(null);
+  // 从收到分享起持有附件，包含等待前台、尚未挂载卡片的时间。
+  const releaseShare = useRef<(() => void) | undefined>(undefined);
   const [card, setCard] = useState<ActiveCard | null>(null);
   const handledLaunchShortcut = useRef(false);
   const { config, loadConfig, isLoaded } = useSettingsStore();
@@ -98,6 +99,18 @@ export default function App() {
       setExcludeFromRecents(true);
     }
   }, [isLoaded, config?.hideFromRecents]);
+
+  useEffect(
+    () => () => {
+      if (releaseShare.current) {
+        latestRequest.current++;
+      }
+      activeCard.current?.replacement?.abort();
+      releaseShare.current?.();
+      releaseShare.current = undefined;
+    },
+    []
+  );
 
   const replaceCard = useCallback((next: ActiveCard | null) => {
     const previous = activeCard.current;
@@ -125,6 +138,8 @@ export default function App() {
       if (replaceNow) {
         replaceCard(null);
       }
+      releaseShare.current?.();
+      releaseShare.current = request.kind === 'share' ? request.data.dispose : undefined;
       await requestServiceRuntime('ui');
       showCard(request, key);
     },
@@ -231,6 +246,10 @@ export default function App() {
       return;
     }
     activeCard.current = null;
+    if (card.kind === 'share') {
+      releaseShare.current?.();
+      releaseShare.current = undefined;
+    }
     setCard(null);
     const shouldExit =
       card.kind === 'link' && card.exitAfterSync && card.key === latestRequest.current;

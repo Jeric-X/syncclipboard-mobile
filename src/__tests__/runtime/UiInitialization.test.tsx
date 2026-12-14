@@ -408,7 +408,11 @@ it('iOS 收到分享后忽略迟到的冷启动下载链接', async () => {
 it('分享页仍打开时再次收到同一组文件会挂载新的接收页', async () => {
   Platform.OS = 'ios';
   const subscribe = jest.spyOn(Linking, 'addEventListener');
-  const shareData = { type: 'multiple' as const, uris: ['file:///one', 'file:///two'] };
+  const shareData = {
+    type: 'multiple' as const,
+    uris: ['file:///one', 'file:///two'],
+    dispose: jest.fn(),
+  };
   jest.mocked(readIosShareData).mockReturnValueOnce(shareData);
   await act(async () => {
     root = TestRenderer.create(<App />);
@@ -416,16 +420,38 @@ it('分享页仍打开时再次收到同一组文件会挂载新的接收页', a
   const first = root.root.findByType(DirectShareReceiveScreen);
   const onUrl = subscribe.mock.calls.find(([event]) => event === 'url')![1];
   const closeFirst = first.props.onComplete;
-  const nextDelivery = { ...shareData };
+  const nextDelivery = { ...shareData, dispose: jest.fn() };
   await act(async () => {
     jest.mocked(readIosShareData).mockReturnValueOnce(nextDelivery);
     onUrl({ url: 'syncclipboard://expo-sharing' });
   });
   const second = root.root.findByType(DirectShareReceiveScreen);
   expect(second).not.toBe(first);
+  expect(shareData.dispose).toHaveBeenCalledTimes(1);
   expect(second.props.shareData).toBe(nextDelivery);
   await act(async () => closeFirst());
   expect(root.root.findByType(DirectShareReceiveScreen)).toBe(second);
+  expect(nextDelivery.dispose).not.toHaveBeenCalled();
+  await act(async () => second.props.onComplete());
+  expect(nextDelivery.dispose).toHaveBeenCalledTimes(1);
+});
+
+it('分享尚在等待前台就被替换时立即释放附件，迟到的启动回调不再释放', async () => {
+  const actions = await mountIosApp();
+  const resume = delayNextStartup();
+  const dispose = jest.fn();
+  jest.mocked(readIosShareData).mockReturnValueOnce({ type: 'file', uri: 'file:///a', dispose });
+  await act(async () => {
+    actions.share();
+  });
+  expect(dispose).not.toHaveBeenCalled();
+  await act(async () => {
+    actions.download();
+  });
+  expect(dispose).toHaveBeenCalledTimes(1);
+  await resume();
+  expect(dispose).toHaveBeenCalledTimes(1);
+  expect(root.root.findAllByType(DirectShareReceiveScreen)).toHaveLength(0);
 });
 
 it('主界面已挂载时新收到的深链也等待本次运行时请求', async () => {

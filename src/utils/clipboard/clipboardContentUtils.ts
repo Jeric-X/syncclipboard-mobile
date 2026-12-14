@@ -1,9 +1,11 @@
+import { randomUUID } from 'expo-crypto';
 import { File, Directory } from 'expo-file-system';
 import { nativeCopyFile, nativeUnzipFile, nativeZipFiles } from 'native-util';
 import { throwIfAborted } from '@/utils/async';
 import { calculateFileHash, calculateFileHashes, calculateGroupHash } from '@/utils/hash';
 import type { GroupEntry } from '@/utils/hash';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
+import type { FileEntry } from '@/utils/file/createTempFileBatch';
 import { prepareTempFilePath } from '@/utils/fileStorage';
 import { copyFileToDirectory } from '@/utils/fileActions';
 import type { ClipboardContent } from '@/types/clipboard';
@@ -52,8 +54,9 @@ export async function contentFromCopiedFile(
   onProgress?: (info: ProgressInfo) => void
 ): Promise<ClipboardContent> {
   const contentType = getSingleFileProfileType(fileName);
+  let hashing = true;
   const report = (progress: number, bytesTransferred: number, totalBytes: number) => {
-    if (!signal?.aborted) {
+    if (hashing && !signal?.aborted) {
       onProgress?.({ progress, bytesTransferred, totalBytes });
     }
   };
@@ -62,7 +65,9 @@ export async function contentFromCopiedFile(
     fileName,
     signal,
     onProgress ? report : undefined
-  );
+  ).finally(() => {
+    hashing = false;
+  });
   const resolvedSize = fileSize ?? new File(tempPath).size;
 
   return {
@@ -79,19 +84,40 @@ export async function contentFromCopiedFile(
   };
 }
 
-/**
- * 多文件条目，用于 createContentFromMultipleFiles
- */
-export interface MultipleFileEntry {
-  /** 文件内容 URI（file:// 格式） */
-  uri: string;
-  /** 文件名（仅文件名，不含路径） */
-  fileName: string;
+export type MultipleFileEntry = FileEntry;
+
+/** 分享附件只在本次上传中需要 ZIP，重试使用保留下来的源文件重新打包。 */
+export async function withGroupContent<T>(
+  entries: MultipleFileEntry[],
+  options: CreateContentFromFileOptions,
+  read: (content: ClipboardContent) => Promise<T>
+): Promise<T> {
+  if (!entries.length) {
+    throw new Error('No files provided for group content');
+  }
+  const directory = new Directory(new File(entries[0].uri).parentDirectory, randomUUID());
+  directory.create();
+  try {
+    const content = await createContentFromMultipleFiles(entries, {
+      ...options,
+      zipDirectory: directory,
+    });
+    throwIfAborted(options.signal);
+    return await read(content);
+  } finally {
+    try {
+      if (directory.exists) {
+        directory.delete();
+      }
+    } catch (error) {
+      console.warn('[withGroupContent] Failed to remove archive:', error);
+    }
+  }
 }
 
 export async function createContentFromMultipleFiles(
   entries: MultipleFileEntry[],
-  options?: CreateContentFromFileOptions
+  options?: CreateContentFromFileOptions & { zipDirectory?: Directory }
 ): Promise<ClipboardContent> {
   if (!entries || entries.length === 0) {
     throw new Error('No files provided for group content');
@@ -138,7 +164,9 @@ export async function createContentFromMultipleFiles(
   const timestamp = Date.now();
   const randomPart = Math.random().toString(36).substring(2, 8);
   const zipFileName = `File_${timestamp}_${randomPart}.zip`;
-  const zipPath = prepareTempFilePath(zipFileName);
+  const zipPath = options?.zipDirectory
+    ? new File(options.zipDirectory, zipFileName).uri
+    : prepareTempFilePath(zipFileName);
 
   // Group 协议大小是原文件总字节数，ZIP 传输进度由上传、下载端独立上报。
   const totalSize = groupEntries.reduce((size, entry) => size + entry.length, 0);
