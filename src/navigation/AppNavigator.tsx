@@ -119,6 +119,8 @@ function NativeTabs() {
         <View style={[styles.scene, { backgroundColor: theme.colors.background }]}>{children}</View>
       )}
       screenOptions={({ route }) => ({
+        // 延续升级前的按需挂载，避免冷启动时提前查询历史记录。
+        lazy: true,
         headerShown: true,
         headerShadowVisible: false,
         // 旧版 iOS 使用系统默认材质时，切换主题后要重新选中标签才会更新背景。
