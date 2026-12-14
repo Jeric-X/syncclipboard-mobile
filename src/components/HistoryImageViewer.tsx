@@ -327,8 +327,6 @@ export function HistoryImageViewer({
                   {
                     backgroundColor: theme.colors.surface,
                     borderColor: theme.colors.divider,
-                    paddingLeft: insets.left + 8,
-                    paddingRight: insets.right + 8,
                     paddingBottom: insets.bottom,
                   },
                 ]}
@@ -408,6 +406,7 @@ const styles = StyleSheet.create({
   toolbar: {
     flexDirection: 'row',
     alignItems: 'center',
+    paddingHorizontal: 8,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   actions: { flexGrow: 1, justifyContent: 'flex-end' },

@@ -1,6 +1,13 @@
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { AppState, StyleSheet, Linking, ToastAndroid, StatusBar, Platform } from 'react-native';
+import {
+  AppState,
+  StyleSheet,
+  Linking,
+  ToastAndroid,
+  StatusBar,
+  View,
+  Platform,
+} from 'react-native';
 import * as QuickActions from 'expo-quick-actions';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ThemeProvider } from './src/contexts/ThemeContext';
@@ -239,24 +246,24 @@ export default function App() {
           <ThemedStatusBar />
           <HomeNavigation mode={appMode} covered={!!card} />
           {card?.kind === 'share' && (
-            <SafeAreaView style={StyleSheet.absoluteFill}>
+            <View style={StyleSheet.absoluteFill}>
               <DirectShareReceiveScreen
                 key={card.key}
                 replacementSignal={card.replacement?.signal}
                 shareData={card.data}
                 onComplete={closeCard}
               />
-            </SafeAreaView>
+            </View>
           )}
           {card && card.kind !== 'share' && (
-            <SafeAreaView accessibilityViewIsModal style={StyleSheet.absoluteFill}>
+            <View accessibilityViewIsModal style={StyleSheet.absoluteFill}>
               <QuickTileLoadingScreen
                 key={card.key}
                 replacementSignal={card.replacement?.signal}
                 direction={card.direction}
                 onLoadingComplete={closeCard}
               />
-            </SafeAreaView>
+            </View>
           )}
         </I18nProvider>
       </ThemeProvider>
