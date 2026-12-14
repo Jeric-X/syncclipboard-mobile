@@ -542,7 +542,8 @@ export function HistoryCategoryPager({
 
 const styles = StyleSheet.create({
   pager: { flex: 1 },
-  tabBar: { flexDirection: 'row' },
+  // 指示条只在分类栏内置顶，避免穿透分词等页面浮层。
+  tabBar: { flexDirection: 'row', isolation: 'isolate' },
   tab: { flex: 1, minHeight: 48, padding: 10, alignItems: 'center', justifyContent: 'center' },
   selectedLabel: { position: 'absolute', top: 0, start: 0, end: 0 },
   label: { fontSize: 14, fontWeight: '500', margin: 4 },

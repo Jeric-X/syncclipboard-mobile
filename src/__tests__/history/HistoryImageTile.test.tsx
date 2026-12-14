@@ -975,6 +975,24 @@ function animatedTranslate(node: { props: { style: unknown[] } }) {
     (hook.mock.calls[call][0]() as { transform: { translateX: number }[] }).transform[0].translateX;
 }
 
+test('历史分类指示条的层级限制在分类栏内，不覆盖分词面板', () => {
+  let view: ReturnType<typeof TestRenderer.create>;
+  act(() => {
+    view = TestRenderer.create(
+      <HistoryCategoryPager
+        navigationState={{ index: 0, routes: [{ key: 'All' }, { key: 'Text' }] }}
+        initialWidth={320}
+        nativePaging
+        onIndexChange={jest.fn()}
+        renderScene={() => null}
+      />
+    );
+  });
+  const tabs = view.root.findByProps({ role: 'tablist' });
+  expect(StyleSheet.flatten(tabs.props.style).isolation).toBe('isolate');
+  act(() => view.unmount());
+});
+
 test('图片页横拖途中加入第二指时立即回正，短拖松手在 UI 线程回弹', () => {
   const routes = ['Text', 'Image', 'File'].map((key) => ({ key }));
   const selected = jest.fn();
