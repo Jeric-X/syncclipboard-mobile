@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import Animated, {
   Easing,
+  ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
@@ -104,7 +105,7 @@ export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
         setPresent(false);
       }
     };
-    const transition = (reduceMotion: boolean) => {
+    const transition = (reduceMotion?: boolean) => {
       if (!current) {
         return;
       }
@@ -114,20 +115,24 @@ export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
         complete();
         return;
       }
-      const duration = visible ? 300 : 250;
+      const timing = {
+        duration: visible ? 300 : 250,
+        // 系统已返回当前偏好时，避免再次读取 Reanimated 启动时缓存的值。
+        reduceMotion: reduceMotion === false ? ReduceMotion.Never : ReduceMotion.System,
+      };
       const fade = Easing.inOut(Easing.ease);
       if (visible) {
-        slide.value = withTiming(0, { duration, easing: Easing.out(Easing.cubic) });
-        backdrop.value = withTiming(1, { duration, easing: fade });
+        slide.value = withTiming(0, { ...timing, easing: Easing.out(Easing.cubic) });
+        backdrop.value = withTiming(1, { ...timing, easing: fade });
       } else {
-        backdrop.value = withTiming(0, { duration, easing: fade });
-        slide.value = withTiming(1, { duration, easing: Easing.in(Easing.cubic) }, () => {
+        backdrop.value = withTiming(0, { ...timing, easing: fade });
+        slide.value = withTiming(1, { ...timing, easing: Easing.in(Easing.cubic) }, () => {
           // 即使外部浮层中断了动画，也要完成仍有效的关闭请求。
           scheduleOnRN(complete);
         });
       }
     };
-    void AccessibilityInfo.isReduceMotionEnabled().then(transition, () => transition(false));
+    void AccessibilityInfo.isReduceMotionEnabled().then(transition, () => transition());
     return () => {
       current = false;
     };

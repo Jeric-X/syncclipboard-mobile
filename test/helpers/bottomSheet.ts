@@ -5,6 +5,7 @@ jest.mock('react-native-worklets', () => ({ scheduleOnRN: (fn: () => void) => fn
 jest.mock('react-native-reanimated', () => ({
   __esModule: true,
   default: { View: 'AnimatedSheetView' },
+  ReduceMotion: { Never: 'never', System: 'system' },
   Easing: jest.requireActual('react-native').Easing,
   useSharedValue: (value: number) => jest.requireActual('react').useRef({ value }).current,
   // 读取样式时使用最新共享值，模拟不触发 React 重渲染的 UI 线程更新。

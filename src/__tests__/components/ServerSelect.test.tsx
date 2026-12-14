@@ -2,7 +2,7 @@ import React from 'react';
 // @ts-expect-error React Native 的 Jest 依赖未附带 renderer 类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
 import { exitCallback, timing } from '../../../test/helpers/bottomSheet';
-import Animated from 'react-native-reanimated';
+import Animated, { ReduceMotion } from 'react-native-reanimated';
 import { AccessibilityInfo, Modal, StyleSheet } from 'react-native';
 import { NavigationOverlayHost } from '@/components/NavigationOverlay';
 import { ServerSelect } from '@/components/ServerSelect';
@@ -117,4 +117,23 @@ it('减少动态效果时，点关闭取消后可再次选服', async () => {
     root.root.findByProps({ testID: 'server-select-option-b' }).props.onPress()
   );
   expect(select.mock.calls).toEqual([['b']]);
+});
+
+it('运行中关闭减少动态效果后，面板和遮罩都按最新系统设置播放动画', async () => {
+  const preference = jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
+  await open(jest.fn());
+  await layoutSheet();
+  expect(timing).not.toHaveBeenCalled();
+
+  preference.mockResolvedValue(false);
+  await act(async () =>
+    root.root.findByProps({ accessibilityLabel: 'common.close' }).props.onPress()
+  );
+  await act(async () => exitCallback()(true));
+  await act(async () => root.root.findByProps({ testID: 'server-select' }).props.onPress());
+  await layoutSheet();
+  expect(timing).toHaveBeenCalledTimes(4);
+  for (const [, config] of timing.mock.calls) {
+    expect(config?.reduceMotion).toBe(ReduceMotion.Never);
+  }
 });
