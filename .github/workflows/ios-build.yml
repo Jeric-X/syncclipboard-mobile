@@ -12,12 +12,15 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - id: node
+        uses: actions/setup-node@v6
         with:
-          node-version: '22'
+          node-version: '26.x'
+          check-latest: true
           cache: npm
 
-      - run: npm ci
+      - name: Install dependencies (Node ${{ steps.node.outputs.node-version }})
+        run: npm ci
       - run: npm run prebuild:ios -- --no-install
       - run: pod install --project-directory=ios
 
