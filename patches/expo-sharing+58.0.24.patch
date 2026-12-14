@@ -1,0 +1,45 @@
+diff --git a/node_modules/expo-sharing/ios/SharingModule.swift b/node_modules/expo-sharing/ios/SharingModule.swift
+--- a/node_modules/expo-sharing/ios/SharingModule.swift
++++ b/node_modules/expo-sharing/ios/SharingModule.swift
+@@ -34,18 +34,17 @@
+       activityController.title = options.dialogTitle
+
+       // weak self = self to avoid warnings
+-      activityController.completionWithItemsHandler = { [weak self = self] _, _, _, _ in
++      activityController.completionWithItemsHandler = { [weak self = self] _, _, _, error in
+         if let stagedDirectory {
+           self?.completedStagedDirectories.append(stagedDirectory)
+         }
+
+-        // Resolve unconditionally. UIActivityViewController invokes this once
+-        // on dismissal for every (activityType, completed) permutation. The
+-        // previous implementation only resolved two of four cases, leaking
+-        // the promise when the user picked an activity and then cancelled
+-        // its follow-up dialog (e.g. tapped Print, then cancelled the print
+-        // dialog: activityType != nil, completed == false).
+-        promise.resolve(nil)
++        // Cancelling a selected activity also completes the share request.
++        if let error {
++          promise.reject(error)
++        } else {
++          promise.resolve(nil)
++        }
+       }
+
+       guard let currentViewcontroller = appContext?.utilities?.currentViewController() else {
+@@ -54,6 +53,14 @@
+       }
+
+       configurePopoverIfNeeded(activityController, from: currentViewcontroller, anchor: options.anchor)
+-      currentViewcontroller.present(activityController, animated: true)
++      Task { @MainActor in
++        do {
++          try await ModalPresentation.present(activityController, from: currentViewcontroller)
++        } catch {
++          activityController.completionWithItemsHandler = nil
++          self.removeStagedItems([stagedDirectory].compactMap { $0 })
++          promise.reject(error)
++        }
++      }
+     }
+     .runOnQueue(.main)
