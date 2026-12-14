@@ -3,6 +3,7 @@ import {
   AccessibilityInfo,
   BackHandler,
   Keyboard,
+  Platform,
   Pressable,
   StyleSheet,
   useWindowDimensions,
@@ -73,7 +74,7 @@ export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
   }, [mounted, onDismiss]);
 
   useEffect(() => {
-    if (!inline || !mounted) {
+    if (Platform.OS !== 'android' || !inline || !mounted) {
       return;
     }
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
