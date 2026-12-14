@@ -17,9 +17,11 @@ import {
   Keyboard,
   BackHandler,
   Platform,
+  Linking,
   Alert,
 } from 'react-native';
 import axios from 'axios';
+import { checkNetworkPath } from 'native-util';
 import { NetworkError, TimeoutError } from '@/errors';
 import { ThemedSwitch } from '@/components/settings/ThemedSwitch';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -56,6 +58,27 @@ function getConnectionTestErrorMessage(error: unknown): string | undefined {
     return error;
   }
   return error instanceof Error ? error.message : undefined;
+}
+
+// S3 可能把桶名加到主机名中。只传实际请求的协议、主机和端口，不传凭据及签名。
+function connectionTestOrigin(error: unknown): string | null {
+  if (Platform.OS !== 'ios' || !(error instanceof NetworkError)) {
+    return null;
+  }
+  const cause = error.originalError;
+  if (!axios.isAxiosError(cause) || cause.response || !cause.config?.url) {
+    return null;
+  }
+  try {
+    const { baseURL, url } = cause.config;
+    const target = new URL(axios.getUri({ baseURL, url }));
+    if (target.protocol === 'https:' || target.protocol === 'http:') {
+      return target.origin;
+    }
+  } catch {
+    // 无法确定目标时保留原错误。
+  }
+  return null;
 }
 
 type Props = NativeStackScreenProps<SettingsStackParamList, 'ServerEditor'>;
@@ -231,6 +254,51 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
     return true;
   };
 
+  const showConnectionFailure = async (error: unknown, signal: AbortSignal) => {
+    const title = t('server.connectionFailedTitle');
+    const message = getConnectionTestErrorMessage(error) || t('server.connectionFailed');
+    console.error('[ServerEditorScreen] Test failed:', message);
+    const origin = connectionTestOrigin(error);
+    if (!origin) {
+      Alert.alert(title, message);
+      return;
+    }
+
+    let reason = await checkNetworkPath(null, signal);
+    if (signal.aborted) {
+      return;
+    }
+    if (!reason) {
+      const checkTarget = await new Promise<boolean>((resolve) => {
+        Alert.alert(title, message, [
+          { text: t('common.confirm'), style: 'cancel', onPress: () => resolve(false) },
+          { text: t('server.checkNetwork'), onPress: () => resolve(true) },
+        ]);
+      });
+      if (!checkTarget || signal.aborted) {
+        return;
+      }
+      reason = await checkNetworkPath(origin, signal);
+      if (signal.aborted) {
+        return;
+      }
+    }
+
+    const hint = t(`server.networkHint.${reason ?? 'unknown'}`);
+    const detail = `${message}\n\n${hint}`;
+    if (reason === 'vpnInactive') {
+      Alert.alert(title, detail);
+      return;
+    }
+    Alert.alert(title, detail, [
+      { text: t('common.confirm'), style: 'cancel' },
+      {
+        text: t('common.goToSettings'),
+        onPress: () => Linking.openSettings().catch(() => Alert.alert(t('common.operationFailed'))),
+      },
+    ]);
+  };
+
   const handleTestConnection = async () => {
     if (testAbortControllerRef.current) {
       cancelTest();
@@ -284,9 +352,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
         console.log('[ServerEditorScreen] Test cancelled');
         return;
       }
-      const message = getConnectionTestErrorMessage(error) || t('server.connectionFailed');
-      console.error('[ServerEditorScreen] Test failed:', message);
-      Alert.alert(t('server.connectionFailedTitle'), message);
+      await showConnectionFailure(error, controller.signal);
     } finally {
       if (testAbortControllerRef.current === controller) {
         setIsTesting(false);
