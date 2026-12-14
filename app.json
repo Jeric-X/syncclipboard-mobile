@@ -20,6 +20,7 @@
       "icon": "./assets/SyncClipboard.icon",
       "bundleIdentifier": "com.jericx.syncclipboardmobile",
       "buildNumber": "1",
+      "deploymentTarget": "16.4",
       "supportsTablet": true,
       "infoPlist": {
         "UIApplicationShortcutItems": [
@@ -87,7 +88,6 @@
           }
         }
       ],
-      ["expo-build-properties", { "ios": { "deploymentTarget": "15.1" } }],
       "expo-localization",
       "expo-sqlite"
     ]
