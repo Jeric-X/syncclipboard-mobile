@@ -521,7 +521,7 @@ export class HistoryStorage {
             if (target.exists) {
               target.delete();
             }
-            source.move(target);
+            await source.move(target);
           }
           processedItem.fileUri = target.uri;
         }

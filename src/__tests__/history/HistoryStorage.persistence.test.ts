@@ -1,3 +1,5 @@
+import { Directory, File } from 'expo-file-system';
+import { getHistoryFileDir } from '@/utils/fileStorage';
 import { configService } from '../../services/ConfigService';
 import { configStorage } from '../../storage/ConfigStorage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -679,4 +681,47 @@ test('事务中取消删除后停止后续写入，重试仍能删除已回滚�
   await database.save([], 200);
   expect(await restart().getCount()).toBe(0);
   expect(await database.getLastSyncTime()).toBe(200);
+});
+
+function mockAttachmentMove(move: File['move']) {
+  const fileUri = 'file:///cache/text.txt';
+  const target = 'file:///history/text.txt';
+  jest.mocked(getHistoryFileDir).mockReturnValueOnce({ exists: true } as Directory);
+  jest
+    .mocked(File)
+    .mockReturnValueOnce({ uri: target, exists: false } as File)
+    .mockReturnValueOnce({ uri: fileUri, exists: true, move } as File);
+  return { ...item('attachment'), hasData: true, dataName: 'text.txt', fileUri };
+}
+
+test('附件移动完成前不提交历史或通知订阅者', async () => {
+  const pending = Promise.withResolvers<void>();
+  const move = jest.fn(() => pending.promise);
+  const storage = restart();
+  await storage.initialize();
+  const changed = jest.fn();
+  storage.setOnChangeCallback(changed);
+  const adding = storage.addItem(mockAttachmentMove(move));
+  await jest.runAllTimersAsync();
+  expect(move).toHaveBeenCalledTimes(1);
+  expect(changed).not.toHaveBeenCalled();
+  expect(await restart().getItem('attachment')).toBeNull();
+  pending.resolve();
+  await adding;
+  await jest.runAllTimersAsync();
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(await restart().getItem('attachment')).toMatchObject({
+    fileUri: 'file:///history/text.txt',
+  });
+});
+
+test('附件移动失败不新增记录，重启后仍能读取原有历史', async () => {
+  const storage = restart();
+  await storage.addItem(item('old'));
+  const move = jest.fn().mockRejectedValue(new Error('move failed'));
+  await expect(storage.addItem(mockAttachmentMove(move))).rejects.toThrow('move failed');
+  expect(await storage.getItem('attachment')).toBeNull();
+  const restored = restart();
+  expect(await restored.getItem('attachment')).toBeNull();
+  expect(await restored.getItem('old')).toMatchObject({ text: 'old' });
 });

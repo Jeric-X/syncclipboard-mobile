@@ -46,14 +46,18 @@ function previewText(text: string): string {
 }
 
 /** 长文本与按原名保存的普通附件分目录，避免同名文件相互覆盖。 */
-function cacheLongText(text: string, fileName: string, byteLength: number): FileSystem.File {
+async function cacheLongText(
+  text: string,
+  fileName: string,
+  byteLength: number
+): Promise<FileSystem.File> {
   const file = new FileSystem.File(getLongTextCacheDirectory(), fileName);
   if (file.exists && file.size === byteLength) {
     return file;
   }
 
   const bytes = new TextEncoder().encode(text);
-  file.write(bytes);
+  await file.write(bytes);
   if (file.size !== bytes.length) {
     throw new Error('Incomplete long text cache write');
   }
@@ -175,7 +179,7 @@ export class LocalClipboard {
       try {
         // 生成文件名
         const fileName = `${profileHash}.txt`;
-        const tempFile = cacheLongText(text, fileName, byteLength);
+        const tempFile = await cacheLongText(text, fileName, byteLength);
 
         return {
           type: 'Text',
@@ -243,7 +247,7 @@ export class LocalClipboard {
       } else {
         // 重命名为 hash 命名
         try {
-          new File(randomTempFilePath).move(hashTempFile);
+          await new File(randomTempFilePath).move(hashTempFile);
         } catch {
           tempFilePath = randomTempFilePath;
         }
