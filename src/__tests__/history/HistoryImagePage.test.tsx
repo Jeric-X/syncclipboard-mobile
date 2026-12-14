@@ -14,6 +14,7 @@ jest.mock('react-native-gesture-handler', () => ({
   ).GestureObjects,
 }));
 jest.mock('react-native-worklets', () => ({
+  scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args),
   scheduleOnUI: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args),
 }));
 jest.mock('react-native-reanimated', () => ({
@@ -31,6 +32,7 @@ jest.mock('react-native-reanimated', () => ({
     },
   }),
   cancelAnimation: jest.fn(),
+  withTiming: (target: number) => target,
   clamp: (value: number, low: number, high: number) => Math.max(low, Math.min(high, value)),
 }));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Icon' }));
@@ -95,6 +97,7 @@ function mountPager(keys: string[], touched: string, fileUri?: string) {
     pan().onTouchesDown({ numberOfTouches }, { fail: jest.fn() });
   return {
     scroll,
+    close: view.root.findByType(HistoryImagePage).props.onClose,
     gestures: pager.pageGestures,
     start() {
       down(1);
@@ -109,12 +112,12 @@ function mountPager(keys: string[], touched: string, fileUri?: string) {
     secondFinger() {
       down(2);
     },
-    move(dx: number) {
-      pan().onUpdate({ translationX: dx, translationY: 0, numberOfPointers: 1 });
+    move(dx: number, dy = 0) {
+      pan().onUpdate({ translationX: dx, translationY: dy, numberOfPointers: 1 });
     },
-    release(dx: number, velocityX: number, success = true) {
+    release(dx: number, velocityX: number, success = true, dy = 0) {
       pan().onFinalize(
-        { translationX: dx, translationY: 0, velocityX, numberOfPointers: 1 },
+        { translationX: dx, translationY: dy, velocityX, numberOfPointers: 1 },
         success
       );
     },
@@ -212,6 +215,21 @@ test('第一页向外拖动时插入新首图，后续只移动手指新增的�
   page.layout(5);
   page.move(101);
   expect(page.scroll).toHaveBeenLastCalledWith(399, 400, null);
+  page.unmount();
+});
+
+test('纵拖退出大图预览，第二指接管时取消返回且不翻页', () => {
+  const page = mountPager(pageKeys, 'b');
+  page.start();
+  page.move(0, 100);
+  page.secondFinger();
+  page.release(0, 0, true, 100);
+  expect(page.close).not.toHaveBeenCalled();
+  page.start();
+  page.move(0, 100);
+  page.release(0, 0, true, 100);
+  expect(page.close).toHaveBeenCalledTimes(1);
+  expect(page.scroll).not.toHaveBeenCalled();
   page.unmount();
 });
 

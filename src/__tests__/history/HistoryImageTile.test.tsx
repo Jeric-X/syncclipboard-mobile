@@ -30,7 +30,7 @@ import {
 } from '@/components/HistoryGridLayer';
 import { anchoredOffset, gridGeometry } from '@/components/historyGridMotion';
 import { GridThumbnailDisplay, HistoryImage } from '@/components/HistoryImageTile';
-import { HistoryImageGrid } from '@/components/HistoryImageGrid';
+import { HistoryImageGrid, type HistoryGridScrollRef } from '@/components/HistoryImageGrid';
 import { HistoryCategoryPager, useCategorySwipe } from '@/components/HistoryCategoryPager';
 import { gridTouchSample, useHistoryGridTouch } from '@/components/useHistoryGridTouch';
 import type { HistoryItem } from '@/types/clipboard';
@@ -72,7 +72,7 @@ jest.mock('react-native-reanimated', () => ({
   useSharedValue: (initial: number) =>
     jest.requireActual('react').useRef({ value: initial }).current,
   ReduceMotion: { Never: 'never' },
-  useAnimatedRef: () => jest.requireActual('react').useRef(jest.fn()).current,
+  useAnimatedRef: () => jest.requireActual('react').useRef(null),
   scrollTo: jest.fn(),
   cancelAnimation: jest.fn(),
   withTiming: jest.fn((value: number) => value),
@@ -556,11 +556,65 @@ test('首次横拖可以中途改为缩放，第三指抬起后仍屏蔽分类�
   act(() => view.unmount());
 });
 
+test('图片分类把长按和点按绑定到同一视口，长按选中图片后不触发翻页或预览', () => {
+  const select = jest.fn();
+  const preview = jest.fn();
+  const changePage = jest.fn();
+  let view!: TestRenderer.ReactTestRenderer;
+  act(() => {
+    view = TestRenderer.create(
+      <HistoryCategoryPager
+        navigationState={{ index: 0, routes: [{ key: 'Image' }, { key: 'File' }] }}
+        initialWidth={320}
+        nativePaging={false}
+        onIndexChange={changePage}
+        renderScene={({ route }) =>
+          route.key === 'Image' ? (
+            <HistoryImageGrid
+              data={[item]}
+              initialColumns={3}
+              playAnimations
+              refreshing={false}
+              renderItem={() => null}
+              ListEmptyComponent={() => null}
+              onColumnsChange={jest.fn()}
+              onPressItem={preview}
+              onLongPressItem={select}
+            />
+          ) : null
+        }
+      />
+    );
+  });
+  const [pager, viewport] = view.root.findAllByType(GestureDetector);
+  const pan = pager.props.gesture.handlers;
+  const composition = viewport.props.gesture;
+  composition.prepare();
+  const [, hold, tap] = composition.toGestureArray();
+  expect(tap.config.requireToFail).toContain(hold);
+  const point = { x: 30, y: 30, absoluteX: 130, absoluteY: 100 };
+  const down = { allTouches: [point] };
+  const manager = { fail: jest.fn(), activate: jest.fn() };
+  pan.onTouchesDown(down);
+  hold.handlers.onTouchesDown(down, manager);
+  expect(manager.fail).not.toHaveBeenCalled();
+  hold.handlers.onStart();
+  pan.onTouchesMove({ allTouches: [{ ...point, absoluteX: 40 }] }, manager);
+  expect(manager.activate).not.toHaveBeenCalled();
+  expect(select).toHaveBeenCalledWith(item);
+  expect(preview).not.toHaveBeenCalled();
+  expect(changePage).not.toHaveBeenCalled();
+  act(() => view.unmount());
+});
+
 test('视觉图层与点击区域同属原生滚动内容', () => {
+  const activeListRef = React.createRef<HistoryGridScrollRef>();
+  const scrollTo = jest.fn();
   let view!: TestRenderer.ReactTestRenderer;
   act(() => {
     view = TestRenderer.create(
       <HistoryImageGrid
+        activeListRef={activeListRef}
         data={[item]}
         initialColumns={3}
         playAnimations
@@ -572,12 +626,15 @@ test('视觉图层与点击区域同属原生滚动内容', () => {
         onColumnsChange={jest.fn()}
         onPressItem={jest.fn()}
         onLongPressItem={jest.fn()}
-      />
+      />,
+      { createNodeMock: ({ type }) => (type === 'NativeGridScroll' ? { scrollTo } : null) }
     );
   });
   const content = view.root.findByType(mockHost('NativeGridScroll'));
   expect(content.findAllByType(HistoryGridLayer)).toHaveLength(1);
   expect(content.findByProps({ testID: 'hit-target' })).toBeDefined();
+  activeListRef.current!.scrollToOffset({ offset: 120, animated: true });
+  expect(scrollTo).toHaveBeenCalledWith({ y: 120, animated: true });
   act(() => view.unmount());
 });
 

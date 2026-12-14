@@ -10,7 +10,8 @@ import {
   AppState,
   Platform,
   RefreshControl,
-  ScrollView,
+  type ScrollView,
+  type ScrollViewInstance,
   StyleSheet,
   View,
   useWindowDimensions,
@@ -136,18 +137,7 @@ export function HistoryImageGrid({
   // 松手时与图片层的位置在同一次属性更新中提交。
   const scrollProps = useAnimatedProps(() => ({ contentOffset: { x: 0, y: alignedOffset.value } }));
   const preloadLead = useSharedValue(height);
-  const scrollComponent = useRef<ScrollView | null>(null);
-  const scroll = useAnimatedRef<NonNullable<ReturnType<ScrollView['getNativeScrollRef']>>>();
-  const attachScroll = useCallback(
-    (node: ScrollView | null) => {
-      scrollComponent.current = node;
-      const host = node?.getNativeScrollRef();
-      if (host) {
-        scroll(host);
-      }
-    },
-    [scroll]
-  );
+  const scroll = useAnimatedRef<ScrollViewInstance>();
   const count = data.length;
   const anchor = useSharedValue<GridAnchor | null>(null);
   const {
@@ -174,9 +164,9 @@ export function HistoryImageGrid({
     activeListRef,
     () => ({
       scrollToOffset: ({ offset, animated = false }) =>
-        scrollComponent.current?.scrollTo({ y: offset, animated }),
+        scroll.current?.scrollTo({ y: offset, animated }),
     }),
-    []
+    [scroll]
   );
 
   const layout = useDerivedValue(() => gridGeometry(viewport.value.width, density.value, count));
@@ -540,7 +530,7 @@ export function HistoryImageGrid({
     <Animated.ScrollView
       contentInsetAdjustmentBehavior={contentInsetAdjustmentBehavior}
       pinchGestureEnabled={false}
-      ref={attachScroll}
+      ref={scroll}
       animatedProps={scrollProps}
       onScroll={onScroll}
       onContentSizeChange={(_, height) => {
