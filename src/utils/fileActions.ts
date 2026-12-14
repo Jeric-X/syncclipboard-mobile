@@ -246,5 +246,5 @@ async function saveImageAsset(fileUri: string): Promise<void> {
     throw new Error('Media library permission denied');
   }
 
-  await MediaLibrary.createAssetAsync(fileUri);
+  await MediaLibrary.Asset.create(fileUri);
 }
