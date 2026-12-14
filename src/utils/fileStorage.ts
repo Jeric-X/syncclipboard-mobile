@@ -125,7 +125,7 @@ export async function saveHistoryFile(
     const uint8Array = new Uint8Array(data);
 
     // 写入文件
-    file.write(uint8Array);
+    await file.write(uint8Array);
 
     console.log('[FileStorage] History file saved:', file.uri);
     return file.uri;
@@ -253,7 +253,7 @@ export async function saveFile(
     const uint8Array = new Uint8Array(data);
 
     // 写入文件
-    file.write(uint8Array);
+    await file.write(uint8Array);
 
     console.log('[FileStorage] File saved:', file.uri);
     return file.uri;
