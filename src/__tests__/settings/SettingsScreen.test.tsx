@@ -1,5 +1,5 @@
 import React from 'react';
-// @ts-expect-error React Native 的 Jest 依赖提供 renderer，但未附带类型声明。
+import { mockHost } from '../helpers/renderer';
 import TestRenderer, { act } from 'react-test-renderer';
 import { Platform } from 'react-native';
 import { SettingsScreen } from '@/screens/settings/SettingsScreen';
@@ -57,7 +57,7 @@ const mainModules = ['ServerSettings', 'ShortcutSettings', 'AppearanceSettings',
 const testGlobal = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
 let previousActEnvironment: boolean | undefined;
 let previousPlatform: typeof Platform.OS;
-let root: ReturnType<typeof TestRenderer.create>;
+let root: TestRenderer.ReactTestRenderer;
 const navigate = jest.fn();
 
 function screen(section?: SettingsDetailSection) {
@@ -89,19 +89,23 @@ it('一级页面只挂载常用模块，入口位于服务器之后并跳转到�
   await act(async () => {
     root = TestRenderer.create(screen());
   });
-  for (const name of mainModules) expect(root.root.findAllByType(name)).toHaveLength(1);
-  for (const [, name] of details) expect(root.root.findAllByType(name)).toHaveLength(0);
-  const entries = root.root.findAllByType('SettingItem');
+  for (const name of mainModules) expect(root.root.findAllByType(mockHost(name))).toHaveLength(1);
+  for (const [, name] of details) expect(root.root.findAllByType(mockHost(name))).toHaveLength(0);
+  const entries = root.root.findAllByType(mockHost('SettingItem'));
   expect(entries).toHaveLength(details.length);
   for (const [index, [section]] of details.entries()) {
     expect(entries[index].props.label).toBe(`settings.${section}`);
     await act(async () => entries[index].props.onPress());
     expect(navigate).toHaveBeenLastCalledWith('SettingsDetail', { section });
   }
-  const content = root.toJSON().children[0].children[0].children;
-  expect(content[0].type).toBe('ServerSettings');
-  expect(content[1].props.title).toBe('settings.generalSection');
-  expect(content[1].children[0].props.label).toBe('settings.syncAndHistorySection');
+  const tree = root.toJSON();
+  const content = 'children.0.children.0.children';
+  expect(tree).toHaveProperty(`${content}.0.type`, 'ServerSettings');
+  expect(tree).toHaveProperty(`${content}.1.props.title`, 'settings.generalSection');
+  expect(tree).toHaveProperty(
+    `${content}.1.children.0.props.label`,
+    'settings.syncAndHistorySection'
+  );
 });
 
 it.each(['ios', 'android'] as const)(
@@ -112,15 +116,13 @@ it.each(['ios', 'android'] as const)(
       root = TestRenderer.create(screen());
     });
     const bottomEdges = () =>
-      root.root
-        .findAllByType('SafeAreaView')
-        .map((view: { props: { edges: { bottom: boolean } } }) => view.props.edges.bottom);
+      root.root.findAllByType(mockHost('SafeAreaView')).map((view) => view.props.edges.bottom);
     expect(bottomEdges()).toEqual(platform === 'ios' ? [false, true] : []);
     await act(async () =>
-      root.root.findByType('ServerSettings').props.showMessage('已保存', 'success')
+      root.root.findByType(mockHost('ServerSettings')).props.showMessage('已保存', 'success')
     );
     expect(bottomEdges()).toEqual(platform === 'ios' ? [true, false] : []);
-    await act(async () => root.root.findByType('MessageToast').props.onMessageShown());
+    await act(async () => root.root.findByType(mockHost('MessageToast')).props.onMessageShown());
     expect(bottomEdges()).toEqual(platform === 'ios' ? [false, true] : []);
   }
 );
@@ -129,14 +131,16 @@ it.each(details)('%s 只挂载所属模块，消息由页面统一展示', async
   await act(async () => {
     root = TestRenderer.create(screen(section));
   });
-  expect(root.root.findAllByType(expected)).toHaveLength(1);
-  for (const name of mainModules) expect(root.root.findAllByType(name)).toHaveLength(0);
+  expect(root.root.findAllByType(mockHost(expected))).toHaveLength(1);
+  for (const name of mainModules) expect(root.root.findAllByType(mockHost(name))).toHaveLength(0);
   for (const [, name] of details) {
-    if (name !== expected) expect(root.root.findAllByType(name)).toHaveLength(0);
+    if (name !== expected) expect(root.root.findAllByType(mockHost(name))).toHaveLength(0);
   }
   if (section !== 'permissionsSection') {
-    await act(async () => root.root.findByType(expected).props.showMessage('已保存', 'success'));
-    expect(root.root.findByType('MessageToast').props.message).toEqual({
+    await act(async () =>
+      root.root.findByType(mockHost(expected)).props.showMessage('已保存', 'success')
+    );
+    expect(root.root.findByType(mockHost('MessageToast')).props.message).toEqual({
       text: '已保存',
       type: 'success',
     });
@@ -144,8 +148,8 @@ it.each(details)('%s 只挂载所属模块，消息由页面统一展示', async
   await act(async () => {
     root.update(screen());
   });
-  expect(root.root.findAllByType(expected)).toHaveLength(0);
-  expect(root.root.findAllByType('ServerSettings')).toHaveLength(1);
+  expect(root.root.findAllByType(mockHost(expected))).toHaveLength(0);
+  expect(root.root.findAllByType(mockHost('ServerSettings'))).toHaveLength(1);
 });
 
 it.each(['15.1', '16.0.2', '16.1', '26.5'])(
@@ -159,8 +163,8 @@ it.each(['15.1', '16.0.2', '16.1', '26.5'])(
         root = TestRenderer.create(screen());
       });
       const labels = root.root
-        .findAllByType('SettingItem')
-        .map((item: { props: { label: string } }) => item.props.label);
+        .findAllByType(mockHost('SettingItem'))
+        .map((item) => item.props.label);
       expect(labels).toEqual([
         'settings.syncAndHistorySection',
         'settings.permissionsSection',
@@ -168,7 +172,7 @@ it.each(['15.1', '16.0.2', '16.1', '26.5'])(
         'settings.logsAndDebugSection',
       ]);
       await act(async () => root.update(screen('permissionsSection')));
-      expect(root.root.findAllByType('PermissionsSettings')).toHaveLength(1);
+      expect(root.root.findAllByType(mockHost('PermissionsSettings'))).toHaveLength(1);
     } finally {
       Object.defineProperty(Platform, 'Version', originalVersion);
     }
@@ -180,10 +184,10 @@ it('配置服务器后，自动切换入口位于同步和历史记录之前并�
   await act(async () => {
     root = TestRenderer.create(screen());
   });
-  const [autoSwitch, sync] = root.root.findAllByType('SettingItem');
+  const [autoSwitch, sync] = root.root.findAllByType(mockHost('SettingItem'));
   expect(autoSwitch.props.label).toBe('networkAutoSwitch.title');
   expect(sync.props.label).toBe('settings.syncAndHistorySection');
-  expect(autoSwitch.findByType('ThemedSwitch').props.value).toBe(true);
+  expect(autoSwitch.findByType(mockHost('ThemedSwitch')).props.value).toBe(true);
   await act(async () => autoSwitch.props.onPress());
   expect(navigate).toHaveBeenCalledWith('NetworkAutoSwitch');
 });
@@ -195,7 +199,7 @@ it.each(['android', 'ios'] as const)(
     await act(async () => {
       root = TestRenderer.create(screen());
     });
-    const list = root.root.findByType('ServerSettings');
+    const list = root.root.findByType(mockHost('ServerSettings'));
     await act(async () => list.props.onAdd());
     expect(navigate).toHaveBeenLastCalledWith('ServerEditor');
     await act(async () => list.props.onEdit('server-1'));
@@ -219,7 +223,9 @@ it('从其他标签返回设置后才显示保存成功', async () => {
     setParams.mockImplementation(() => root.update(screen()));
     await act(async () => root.update(<SettingsScreen {...props} />));
     expect(setParams).toHaveBeenCalledWith({ serverSaved: undefined });
-    expect(root.root.findByType('MessageToast').props.message.text).toBe('settings.serverUpdated');
+    expect(root.root.findByType(mockHost('MessageToast')).props.message.text).toBe(
+      'settings.serverUpdated'
+    );
   } finally {
     mockFocused = true;
   }

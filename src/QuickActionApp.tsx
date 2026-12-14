@@ -98,7 +98,7 @@ export default function QuickActionApp({
       <GestureHandlerRootView style={styles.container}>
         <I18nProvider>
           <ThemeProvider systemColorSchemeOverride={systemTheme}>
-            <StatusBar backgroundColor="transparent" translucent barStyle="light-content" />
+            <StatusBar barStyle="light-content" />
             <DirectShareReceiveScreen shareData={incomingShare} onComplete={handleComplete} />
           </ThemeProvider>
         </I18nProvider>
@@ -111,7 +111,7 @@ export default function QuickActionApp({
     <GestureHandlerRootView style={styles.container}>
       <I18nProvider>
         <ThemeProvider systemColorSchemeOverride={systemTheme}>
-          <StatusBar backgroundColor="transparent" translucent barStyle="light-content" />
+          <StatusBar barStyle="light-content" />
           <QuickTileLoadingScreen direction={syncDirection} onLoadingComplete={handleComplete} />
         </ThemeProvider>
       </I18nProvider>

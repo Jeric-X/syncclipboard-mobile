@@ -1,20 +1,11 @@
-import { Platform, type View } from 'react-native';
+import { Platform, type ViewInstance } from 'react-native';
 import { measurePreviewSource } from '@/components/historyImagePreviewSource';
 
 function viewAt(x: number, y: number, width: number, height: number) {
+  const rect = { x, y, width, height, left: x, right: x + width, top: y, bottom: y + height };
   return {
     ownerDocument: null,
-    getBoundingClientRect: () => ({
-      x,
-      y,
-      width,
-      height,
-      left: x,
-      right: x + width,
-      top: y,
-      bottom: y + height,
-      toJSON: () => ({ x, y, width, height }),
-    }),
+    getBoundingClientRect: () => ({ ...rect, toJSON: () => rect }),
   };
 }
 
@@ -31,7 +22,9 @@ test.each([
   Platform.OS = os;
   const image = {
     ...viewAt(10, 160, 96, 96),
-    ownerDocument: { documentElement: viewAt(rootX, rootY, 400, 800) } as View['ownerDocument'],
+    ownerDocument: {
+      documentElement: viewAt(rootX, rootY, 400, 800),
+    } as ViewInstance['ownerDocument'],
   };
   const viewport = viewAt(0, 180, 400, 500);
   expect(measurePreviewSource(image, viewport, 4, 'cover')).toEqual({

@@ -256,7 +256,6 @@ export function HistoryImageViewer({
           <StatusBar
             hidden={!controlsVisible}
             barStyle={theme.isDark ? 'light-content' : 'dark-content'}
-            backgroundColor="transparent"
           />
         )}
         <Animated.View

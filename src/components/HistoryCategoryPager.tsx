@@ -8,13 +8,22 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { I18nManager, Text, Pressable, Keyboard, ScrollView, StyleSheet, View } from 'react-native';
+import {
+  I18nManager,
+  Text,
+  Pressable,
+  Keyboard,
+  ScrollView,
+  type ScrollViewInstance,
+  StyleSheet,
+  View,
+} from 'react-native';
 import {
   Gesture,
   GestureDetector,
   State,
   type GestureType,
-  type ComposedGesture,
+  type LegacyComposedGesture,
 } from 'react-native-gesture-handler';
 import Reanimated, {
   cancelAnimation,
@@ -46,7 +55,7 @@ interface CategorySwipe {
 const SwipeContext = createContext<CategorySwipe | null>(null);
 export const useCategorySwipe = () => useContext(SwipeContext);
 
-type PageGesture = GestureType | ComposedGesture;
+type PageGesture = GestureType | LegacyComposedGesture;
 type AttachGesture = (gesture: PageGesture) => () => void;
 const ImageGestureContext = createContext<AttachGesture | null>(null);
 
@@ -109,7 +118,7 @@ function CategoryTab({
   onPress: () => void;
 }) {
   const { theme } = useTheme();
-  const { textSecondary, primary, border } = theme.colors;
+  const { textSecondary, primary } = theme.colors;
   const selectedLabelStyle = useAnimatedStyle(() => ({
     opacity: Math.max(0, 1 - Math.abs(position.value - index)),
   }));
@@ -118,7 +127,6 @@ function CategoryTab({
       role="tab"
       accessibilityLabel={route.title}
       accessibilityState={{ selected }}
-      android_ripple={{ color: border }}
       onPress={onPress}
       style={styles.tab}
     >
@@ -165,16 +173,7 @@ export function HistoryCategoryPager({
       return new Set(previous).add(index);
     });
   }, [index]);
-  const native = useAnimatedRef<NonNullable<ReturnType<ScrollView['getNativeScrollRef']>>>();
-  const attachScroll = useCallback(
-    (view: ScrollView | null) => {
-      const host = view?.getNativeScrollRef();
-      if (host) {
-        native(host);
-      }
-    },
-    [native]
-  );
+  const native = useAnimatedRef<ScrollViewInstance>();
   const physical = physicalIndex(index);
   // 所有触摸分类共用同一个目标页。即使 React 还在渲染上一页，连续滑动也从最新目标接续。
   const page = useSharedValue(physical);
@@ -464,7 +463,7 @@ export function HistoryCategoryPager({
               }
             >
               <ScrollView
-                ref={attachScroll}
+                ref={native}
                 style={styles.pages}
                 horizontal
                 pagingEnabled

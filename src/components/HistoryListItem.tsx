@@ -4,7 +4,16 @@
  */
 
 import React, { useState, forwardRef, useMemo, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, Pressable, Image, TouchableOpacity, Linking } from 'react-native';
+import {
+  View,
+  type ViewInstance,
+  Text,
+  StyleSheet,
+  Pressable,
+  Image,
+  TouchableOpacity,
+  Linking,
+} from 'react-native';
 import { Copy, Download, Share, Link2, Scissors } from 'react-native-feather';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { hasImageAttachment, HistoryImageHitTarget } from './HistoryImageTile';
@@ -35,7 +44,7 @@ interface HistoryListItemProps {
   onDownload?: (item: HistoryItem) => void;
   onUpload?: (item: HistoryItem) => void;
   onWordPick?: (text: string) => void;
-  previewRef?: React.Ref<View>;
+  previewRef?: React.Ref<ViewInstance>;
   onPreviewImage?: (item: HistoryItem) => void;
   thumbnail?: boolean;
   showFullImage?: boolean;

@@ -1,5 +1,5 @@
 import React from 'react';
-// @ts-expect-error react-test-renderer 未提供类型声明
+import { mockHost } from '../helpers/renderer';
 import TestRenderer, { act } from 'react-test-renderer';
 import {
   AppState,
@@ -10,7 +10,7 @@ import {
   StyleSheet,
   View,
 } from 'react-native';
-import { State, type GestureTouchEvent } from 'react-native-gesture-handler';
+import { GestureDetector, State, type GestureTouchEvent } from 'react-native-gesture-handler';
 import {
   scrollTo,
   useAnimatedReaction,
@@ -30,7 +30,7 @@ import {
 } from '@/components/HistoryGridLayer';
 import { anchoredOffset, gridGeometry } from '@/components/historyGridMotion';
 import { GridThumbnailDisplay, HistoryImage } from '@/components/HistoryImageTile';
-import { HistoryImageGrid } from '@/components/HistoryImageGrid';
+import { HistoryImageGrid, type HistoryGridScrollRef } from '@/components/HistoryImageGrid';
 import { HistoryCategoryPager, useCategorySwipe } from '@/components/HistoryCategoryPager';
 import { gridTouchSample, useHistoryGridTouch } from '@/components/useHistoryGridTouch';
 import type { HistoryItem } from '@/types/clipboard';
@@ -46,9 +46,9 @@ jest.mock('react-native-worklets', () => ({
 }));
 jest.mock('react-native-gesture-handler', () => ({
   GestureDetector: 'GestureDetector',
-  State: jest.requireActual('react-native-gesture-handler/lib/commonjs/State').State,
+  State: jest.requireActual('react-native-gesture-handler/lib/module/State').State,
   Gesture: jest.requireActual(
-    'react-native-gesture-handler/lib/commonjs/handlers/gestures/gestureObjects'
+    'react-native-gesture-handler/lib/module/handlers/gestures/gestureObjects'
   ).GestureObjects,
 }));
 jest.mock('@react-native-async-storage/async-storage', () =>
@@ -72,7 +72,7 @@ jest.mock('react-native-reanimated', () => ({
   useSharedValue: (initial: number) =>
     jest.requireActual('react').useRef({ value: initial }).current,
   ReduceMotion: { Never: 'never' },
-  useAnimatedRef: () => jest.requireActual('react').useRef(jest.fn()).current,
+  useAnimatedRef: () => jest.requireActual('react').useRef(null),
   scrollTo: jest.fn(),
   cancelAnimation: jest.fn(),
   withTiming: jest.fn((value: number) => value),
@@ -105,7 +105,7 @@ test.each(['motion.GIF', 'image.png', undefined])(
   (dataName) => {
     const record = { ...item, dataName };
     const display = { report: jest.fn(), layerFade: false, play: true };
-    let view: ReturnType<typeof TestRenderer.create>;
+    let view!: TestRenderer.ReactTestRenderer;
     act(() => {
       view = TestRenderer.create(
         <GridThumbnailDisplay.Provider value={display}>
@@ -147,7 +147,7 @@ test('更换附件时停止旧动图，旧回调不能使新附件提前就绪�
   const oldImage = mockAnimation();
   const newImage = mockAnimation();
   const gif = { source: { isAnimated: true } };
-  let view: ReturnType<typeof TestRenderer.create>;
+  let view!: TestRenderer.ReactTestRenderer;
   act(() => {
     view = TestRenderer.create(thumbnail('file:///old'), {
       createNodeMock: ({ props }: React.ReactElement<{ source: { uri: string } }>) =>
@@ -208,7 +208,7 @@ test('屏外预载不播放，按可见行暂停和恢复，迟到的加载和�
     viewWindow,
     width: 200,
   } as unknown as React.ComponentProps<typeof HistoryGridLayer>;
-  let view: ReturnType<typeof TestRenderer.create>;
+  let view!: TestRenderer.ReactTestRenderer;
   act(() => {
     view = TestRenderer.create(<HistoryGridLayer {...props} />, {
       createNodeMock: ({ props: image }: React.ReactElement<{ source?: { uri: string } }>) =>
@@ -292,7 +292,7 @@ test('实际列宽连续变化时新旧动图使用独立视图，加载后不�
     } as unknown as React.ComponentProps<typeof HistoryGridLayer>;
     return <HistoryGridLayer {...props} />;
   };
-  let view: ReturnType<typeof TestRenderer.create>;
+  let view!: TestRenderer.ReactTestRenderer;
   act(() => {
     view = TestRenderer.create(layer(300), {
       createNodeMock: ({ type }: React.ReactElement) =>
@@ -335,7 +335,7 @@ test('换列等待就绪和交叉淡化时只有主图层播放，隐藏网格�
     />
   );
   jest.mocked(useAnimatedReaction).mockClear();
-  let view: ReturnType<typeof TestRenderer.create>;
+  let view!: TestRenderer.ReactTestRenderer;
   act(() => {
     view = TestRenderer.create(grid(true), {
       createNodeMock: ({ type }: React.ReactElement) =>
@@ -385,7 +385,7 @@ test('图片分类保持焦点时退后台暂停，后台加载完成的动图�
   const listener = jest.mocked(AppState.addEventListener);
   listener.mockClear();
   let next = 0;
-  let view: ReturnType<typeof TestRenderer.create>;
+  let view!: TestRenderer.ReactTestRenderer;
   act(() => {
     view = TestRenderer.create(
       <HistoryImageGrid
@@ -455,7 +455,7 @@ test('滚动窗口移动时只渲染新进入窗口的图片', () => {
       ))}
     </>
   );
-  let view: ReturnType<typeof TestRenderer.create>;
+  let view!: TestRenderer.ReactTestRenderer;
   act(() => {
     view = TestRenderer.create(window(0));
   });
@@ -495,7 +495,7 @@ test('首次横拖可以中途改为缩放，第三指抬起后仍屏蔽分类�
     controller = useHistoryGridTouch(actions);
     return null;
   }
-  let view: ReturnType<typeof TestRenderer.create>;
+  let view!: TestRenderer.ReactTestRenderer;
   act(() => {
     view = TestRenderer.create(<Harness />);
   });
@@ -556,11 +556,65 @@ test('首次横拖可以中途改为缩放，第三指抬起后仍屏蔽分类�
   act(() => view.unmount());
 });
 
+test('图片分类把长按和点按绑定到同一视口，长按选中图片后不触发翻页或预览', () => {
+  const select = jest.fn();
+  const preview = jest.fn();
+  const changePage = jest.fn();
+  let view!: TestRenderer.ReactTestRenderer;
+  act(() => {
+    view = TestRenderer.create(
+      <HistoryCategoryPager
+        navigationState={{ index: 0, routes: [{ key: 'Image' }, { key: 'File' }] }}
+        initialWidth={320}
+        nativePaging={false}
+        onIndexChange={changePage}
+        renderScene={({ route }) =>
+          route.key === 'Image' ? (
+            <HistoryImageGrid
+              data={[item]}
+              initialColumns={3}
+              playAnimations
+              refreshing={false}
+              renderItem={() => null}
+              ListEmptyComponent={() => null}
+              onColumnsChange={jest.fn()}
+              onPressItem={preview}
+              onLongPressItem={select}
+            />
+          ) : null
+        }
+      />
+    );
+  });
+  const [pager, viewport] = view.root.findAllByType(GestureDetector);
+  const pan = pager.props.gesture.handlers;
+  const composition = viewport.props.gesture;
+  composition.prepare();
+  const [, hold, tap] = composition.toGestureArray();
+  expect(tap.config.requireToFail).toContain(hold);
+  const point = { x: 30, y: 30, absoluteX: 130, absoluteY: 100 };
+  const down = { allTouches: [point] };
+  const manager = { fail: jest.fn(), activate: jest.fn() };
+  pan.onTouchesDown(down);
+  hold.handlers.onTouchesDown(down, manager);
+  expect(manager.fail).not.toHaveBeenCalled();
+  hold.handlers.onStart();
+  pan.onTouchesMove({ allTouches: [{ ...point, absoluteX: 40 }] }, manager);
+  expect(manager.activate).not.toHaveBeenCalled();
+  expect(select).toHaveBeenCalledWith(item);
+  expect(preview).not.toHaveBeenCalled();
+  expect(changePage).not.toHaveBeenCalled();
+  act(() => view.unmount());
+});
+
 test('视觉图层与点击区域同属原生滚动内容', () => {
-  let view: ReturnType<typeof TestRenderer.create>;
+  const activeListRef = React.createRef<HistoryGridScrollRef>();
+  const scrollTo = jest.fn();
+  let view!: TestRenderer.ReactTestRenderer;
   act(() => {
     view = TestRenderer.create(
       <HistoryImageGrid
+        activeListRef={activeListRef}
         data={[item]}
         initialColumns={3}
         playAnimations
@@ -572,18 +626,21 @@ test('视觉图层与点击区域同属原生滚动内容', () => {
         onColumnsChange={jest.fn()}
         onPressItem={jest.fn()}
         onLongPressItem={jest.fn()}
-      />
+      />,
+      { createNodeMock: ({ type }) => (type === 'NativeGridScroll' ? { scrollTo } : null) }
     );
   });
-  const content = view.root.findByType('NativeGridScroll');
+  const content = view.root.findByType(mockHost('NativeGridScroll'));
   expect(content.findAllByType(HistoryGridLayer)).toHaveLength(1);
   expect(content.findByProps({ testID: 'hit-target' })).toBeDefined();
+  activeListRef.current!.scrollToOffset({ offset: 120, animated: true });
+  expect(scrollTo).toHaveBeenCalledWith({ y: 120, animated: true });
   act(() => view.unmount());
 });
 
 test('Android 启用下拉刷新时，位置更新直接绑定到内层滚动容器', () => {
   const platform = jest.replaceProperty(Platform, 'OS', 'android');
-  let view: ReturnType<typeof TestRenderer.create>;
+  let view!: TestRenderer.ReactTestRenderer;
   try {
     act(() => {
       view = TestRenderer.create(
@@ -629,7 +686,7 @@ test('两指同向上下移动只传递指距，松开一指后重新判定纵�
     touch = useHistoryGridTouch(actions).touch;
     return null;
   }
-  let view: ReturnType<typeof TestRenderer.create>;
+  let view!: TestRenderer.ReactTestRenderer;
   act(() => {
     view = TestRenderer.create(<Harness />);
   });
@@ -658,7 +715,7 @@ test('iOS 网格在底栏上方露出末行后，原列数松手仍停留在末�
   const platform = jest.replaceProperty(Platform, 'OS', 'ios');
   const animationFrame = jest.spyOn(global, 'requestAnimationFrame').mockImplementation(() => 1);
   const records = Array.from({ length: 30 }, (_, i) => ({ ...item, profileHash: String(i) }));
-  let view: ReturnType<typeof TestRenderer.create>;
+  let view!: TestRenderer.ReactTestRenderer;
   try {
     act(() => {
       view = TestRenderer.create(
@@ -676,12 +733,12 @@ test('iOS 网格在底栏上方露出末行后，原列数松手仍停留在末�
         />
       );
     });
-    const scroll = view.root.findByType('NativeGridScroll');
+    const scroll = view.root.findByType(mockHost('NativeGridScroll'));
     const frame = view.root.findByType(View);
     frame.props.onLayout({ nativeEvent: { layout: { width: 300, height: 500 } } });
     scroll.props.onContentSizeChange(300, 1000);
-    const safeArea = view.root.findByType('NativeSafeArea');
-    expect(StyleSheet.flatten(safeArea.props.style)).toMatchObject(StyleSheet.absoluteFillObject);
+    const safeArea = view.root.findByType(mockHost('NativeSafeArea'));
+    expect(StyleSheet.flatten(safeArea.props.style)).toMatchObject(StyleSheet.absoluteFill);
     safeArea.props.onLayout({ nativeEvent: { layout: { height: 420 } } });
     const actions = jest.mocked(useHistoryGridTouch).mock.lastCall![0];
     scroll.props.onScroll({ contentOffset: { y: 580 } });
@@ -706,7 +763,7 @@ test('双指移动和吸附期间不驱动原生滚动，吸附结束只对齐�
   }));
   jest.mocked(useAnimatedReaction).mockClear();
   jest.mocked(scrollTo).mockClear();
-  let view: ReturnType<typeof TestRenderer.create>;
+  let view!: TestRenderer.ReactTestRenderer;
   act(() => {
     view = TestRenderer.create(
       <HistoryImageGrid
@@ -722,7 +779,7 @@ test('双指移动和吸附期间不驱动原生滚动，吸附结束只对齐�
       />
     );
   });
-  const scroll = view.root.findByType('NativeGridScroll');
+  const scroll = view.root.findByType(mockHost('NativeGridScroll'));
   scroll.props.onContentSizeChange(750, 25000);
   scroll.props.onScroll({ contentOffset: { y: 900 } });
   const actions = jest.mocked(useHistoryGridTouch).mock.lastCall![0];
@@ -763,7 +820,7 @@ test.each([
   [24, 5],
   [75, 4],
 ])('起始三列、双指间距从 100 变到 %i 时松手吸附到 %i 列', (distance, columns) => {
-  let view: ReturnType<typeof TestRenderer.create>;
+  let view!: TestRenderer.ReactTestRenderer;
   act(() => {
     view = TestRenderer.create(
       <HistoryImageGrid
@@ -808,18 +865,18 @@ test('调整格宽和松手时保持原生图片的解码尺寸，只缩放整�
     viewWindow,
     width: 300,
   } as unknown as React.ComponentProps<typeof HistoryGridLayer>;
-  let view: ReturnType<typeof TestRenderer.create>;
+  let view!: TestRenderer.ReactTestRenderer;
   act(() => {
     view = TestRenderer.create(<HistoryGridLayer {...props} />);
   });
-  const plane = view.root.findAllByType('AnimatedThumbnail')[1];
-  const cell = view.root.findAllByType('AnimatedThumbnail')[2];
+  const plane = view.root.findAllByType(mockHost('AnimatedThumbnail'))[1];
+  const cell = view.root.findAllByType(mockHost('AnimatedThumbnail'))[2];
   viewWindow.value.offset = 300;
   viewport.value.size = 90;
   act(() => view.update(<HistoryGridLayer {...props} />));
-  expect(view.root.findAllByType('AnimatedThumbnail')[2]).toBe(cell);
+  expect(view.root.findAllByType(mockHost('AnimatedThumbnail'))[2]).toBe(cell);
   expect(StyleSheet.flatten(cell.props.style)).toMatchObject({ width: 100, height: 100 });
-  const clip = view.root.findAllByType('AnimatedThumbnail')[0];
+  const clip = view.root.findAllByType(mockHost('AnimatedThumbnail'))[0];
   expect(StyleSheet.flatten(clip.props.style).transform).toEqual([{ translateY: 225 }]);
   expect(StyleSheet.flatten(plane.props.style).transform).toEqual([
     { translateY: -225 },
@@ -861,7 +918,7 @@ test('换列等到当前可见缩略图已显示，解码失败显示占位，�
     viewWindow: { value: { offset: 0, height: 100, lead: 0, correction: 0 } },
     width: 200,
   } as unknown as React.ComponentProps<typeof HistoryGridLayer>;
-  let view: ReturnType<typeof TestRenderer.create>;
+  let view!: TestRenderer.ReactTestRenderer;
   act(() => {
     view = TestRenderer.create(<HistoryGridLayer {...props} />);
   });
@@ -891,7 +948,7 @@ test('中途换目标保留底图；按合成后的可见比例决定命中，�
     result = useGridCrossfade(3);
     return null;
   }
-  let view: ReturnType<typeof TestRenderer.create>;
+  let view!: TestRenderer.ReactTestRenderer;
   act(() => {
     view = TestRenderer.create(<Harness />);
   });
@@ -967,7 +1024,7 @@ test('次要图层露在右侧的图片仍能点中', () => {
   expect(gridCellAtPoint(viewport, layers, 30, 120, 20)).toEqual({ columns: 3, index: 3 });
 });
 
-function animatedTranslate(node: { props: { style: unknown[] } }) {
+function animatedTranslate(node: TestRenderer.ReactTestInstance) {
   const style = node.props.style[node.props.style.length - 1];
   const hook = jest.mocked(useAnimatedStyle);
   const call = hook.mock.results.findIndex((result) => result.value === style);
@@ -976,7 +1033,7 @@ function animatedTranslate(node: { props: { style: unknown[] } }) {
 }
 
 test('历史分类指示条的层级限制在分类栏内，不覆盖分词面板', () => {
-  let view: ReturnType<typeof TestRenderer.create>;
+  let view!: TestRenderer.ReactTestRenderer;
   act(() => {
     view = TestRenderer.create(
       <HistoryCategoryPager
@@ -1001,7 +1058,7 @@ test('图片页横拖途中加入第二指时立即回正，短拖松手在 UI �
     canPressImage = useCategorySwipe()!.canPressImage;
     return null;
   }
-  let view: ReturnType<typeof TestRenderer.create>;
+  let view!: TestRenderer.ReactTestRenderer;
   act(() => {
     view = TestRenderer.create(
       <HistoryCategoryPager
@@ -1013,10 +1070,10 @@ test('图片页横拖途中加入第二指时立即回正，短拖松手在 UI �
       />
     );
   });
-  const pan = view.root.findAllByType('GestureDetector')[0].props.gesture.handlers;
+  const pan = view.root.findAllByType(GestureDetector)[0].props.gesture.handlers;
   const a = { id: 0, absoluteX: 150, absoluteY: 180 },
     b = { ...a, id: 1 };
-  const stripX = animatedTranslate(view.root.findAllByType('AnimatedThumbnail')[1]);
+  const stripX = animatedTranslate(view.root.findAllByType(mockHost('AnimatedThumbnail'))[1]);
   jest.mocked(scrollTo).mockClear();
   expect(canPressImage()).toBe(true);
   const manager = { activate: jest.fn(), fail: jest.fn() };
@@ -1078,7 +1135,7 @@ test('图片页横拖途中加入第二指时立即回正，短拖松手在 UI �
 test('连续三次横滑从全部到文件，文件的两侧仍是图片和收藏', () => {
   const routes = ['All', 'Text', 'Image', 'File', 'Favorites'].map((key) => ({ key }));
   const selected = jest.fn();
-  let view: ReturnType<typeof TestRenderer.create>;
+  let view!: TestRenderer.ReactTestRenderer;
   act(() => {
     view = TestRenderer.create(
       <HistoryCategoryPager
@@ -1090,13 +1147,13 @@ test('连续三次横滑从全部到文件，文件的两侧仍是图片和收�
       />
     );
   });
-  const [marker, strip] = view.root.findAllByType('AnimatedThumbnail');
+  const [marker, strip] = view.root.findAllByType(mockHost('AnimatedThumbnail'));
   const indicatorX = animatedTranslate(marker);
   const stripX = animatedTranslate(strip);
   expect(indicatorX()).toBe(0);
   const swipe = (dx: number) => {
     const start = indicatorX();
-    const pan = view.root.findAllByType('GestureDetector')[0].props.gesture.handlers;
+    const pan = view.root.findAllByType(GestureDetector)[0].props.gesture.handlers;
     const point = { id: 0, absoluteX: 160, absoluteY: 160, x: 160, y: 160 };
     const end = { ...point, absoluteX: 160 + dx, x: 160 + dx };
     act(() => {
@@ -1127,7 +1184,7 @@ test('连续三次横滑从全部到文件，文件的两侧仍是图片和收�
   });
   expect(selected.mock.calls).toEqual([[3]]);
   expect(indicatorX()).toBe(192);
-  expect(view.root.findAllByType('AnimatedThumbnail')[0]).toBe(marker);
+  expect(view.root.findAllByType(mockHost('AnimatedThumbnail'))[0]).toBe(marker);
   const favorite = swipe(-110);
   expect(favorite[0]).toBe(1280);
   act(() => favorite[2]!(true));
@@ -1141,7 +1198,7 @@ test('连续三次横滑从全部到文件，文件的两侧仍是图片和收�
 test('原生辅助滑动接管时忽略上次惯性的结束事件', () => {
   const selected = jest.fn();
   const routes = ['All', 'Text', 'Image', 'File'].map((key) => ({ key }));
-  let view: ReturnType<typeof TestRenderer.create>;
+  let view!: TestRenderer.ReactTestRenderer;
   act(() => {
     view = TestRenderer.create(
       <HistoryCategoryPager
@@ -1201,14 +1258,14 @@ test('在图片分类关闭读屏时原生偏移归零，页面保留图片分�
       renderScene={() => null}
     />
   );
-  let view: ReturnType<typeof TestRenderer.create>;
+  let view!: TestRenderer.ReactTestRenderer;
   act(() => {
     view = TestRenderer.create(pager(true));
   });
   jest.mocked(scrollTo).mockClear();
   act(() => view.update(pager(false)));
   expect(scrollTo).toHaveBeenCalledWith(expect.anything(), 0, 0, false);
-  expect(animatedTranslate(view.root.findAllByType('AnimatedThumbnail')[1])()).toBe(-640);
+  expect(animatedTranslate(view.root.findAllByType(mockHost('AnimatedThumbnail'))[1])()).toBe(-640);
   expect(selected).toHaveBeenLastCalledWith(2);
   act(() => view.unmount());
 });

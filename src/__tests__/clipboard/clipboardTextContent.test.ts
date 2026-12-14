@@ -46,7 +46,8 @@ beforeEach(() => {
       get size() {
         return files.get(uri)?.length || 0;
       },
-      write: (bytes: Uint8Array) => {
+      write: async (bytes: Uint8Array) => {
+        await Promise.resolve();
         files.set(uri, bytes);
       },
       text: async () => new TextDecoder().decode(files.get(uri)),
@@ -81,6 +82,12 @@ describe('long text cache', () => {
     } finally {
       encode.mockRestore();
     }
+  });
+
+  it('keeps the full text when the cache write rejects', async () => {
+    const write = jest.fn().mockRejectedValue(new Error('disk full'));
+    jest.mocked(File).mockReturnValueOnce({ uri, exists: false, write } as unknown as File);
+    expect(await createContentFromText(text)).toMatchObject({ text, hasData: false });
   });
 
   it('falls back to inline text on a short write and repairs it on retry', async () => {

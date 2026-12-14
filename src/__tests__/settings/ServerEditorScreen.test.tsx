@@ -1,5 +1,4 @@
 import React from 'react';
-// @ts-expect-error React Native 的 Jest 依赖提供 renderer，但未附带类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
 import { Alert, Linking, Platform, TextInput, TouchableOpacity } from 'react-native';
 import { NetworkError, TimeoutError } from '@/errors';
@@ -49,14 +48,14 @@ const navigation = {
   dispatch: jest.fn(),
   popTo: jest.fn(),
 };
-let root: ReturnType<typeof TestRenderer.create>;
+let root: TestRenderer.ReactTestRenderer;
 
 function attemptExit() {
   mockPreventRemove?.({ data: { action } });
   return !!mockPreventRemove;
 }
 
-async function mountEditor(editing: boolean) {
+function editor(editing: boolean) {
   const props = {
     navigation,
     route: {
@@ -65,8 +64,12 @@ async function mountEditor(editing: boolean) {
       params: editing ? { serverId: 'example' } : undefined,
     },
   } as unknown as React.ComponentProps<typeof ServerEditorScreen>;
+  return <ServerEditorScreen {...props} />;
+}
+
+async function mountEditor(editing: boolean) {
   await act(async () => {
-    root = TestRenderer.create(<ServerEditorScreen {...props} />);
+    root = TestRenderer.create(editor(editing));
   });
 }
 
@@ -158,7 +161,7 @@ it('切换标签页取消连接测试，忽略迟到的结果', async () => {
   const signal = mockTestConnection.mock.calls[0][0] as AbortSignal;
   await act(async () => {
     mockFocused = false;
-    root.update(<ServerEditorScreen {...root.root.findByType(ServerEditorScreen).props} />);
+    root.update(editor(true));
   });
   await act(async () => {
     finishTest();
@@ -168,7 +171,7 @@ it('切换标签页取消连接测试，忽略迟到的结果', async () => {
 });
 
 function pressTest() {
-  return root.root.findAllByType(TouchableOpacity).at(-1).props.onPress();
+  return root.root.findAllByType(TouchableOpacity).at(-1)!.props.onPress();
 }
 
 function networkFailure() {
@@ -289,7 +292,7 @@ it('新建 S3 默认使用桌面前缀，允许清空', async () => {
   await mountEditor(false);
   const buttons = root.root.findAllByType(TouchableOpacity);
   await act(async () => buttons[2].props.onPress());
-  const prefix = () => root.root.findAllByType(TextInput).at(-1);
+  const prefix = () => root.root.findAllByType(TextInput).at(-1)!;
   expect(prefix().props.value).toBe('syncclipboard');
   await act(async () => prefix().props.onChangeText(''));
   expect(prefix().props.value).toBe('');
@@ -309,7 +312,7 @@ it.each([
     await mountEditor(true);
     const buttons = root.root.findAllByType(TouchableOpacity);
     await act(async () => buttons[2].props.onPress());
-    expect(root.root.findAllByType(TextInput).at(-1).props.value).toBe(objectPrefix ?? '');
+    expect(root.root.findAllByType(TextInput).at(-1)!.props.value).toBe(objectPrefix ?? '');
   } finally {
     mockStore.config.servers = original;
   }

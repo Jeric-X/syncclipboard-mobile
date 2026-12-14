@@ -1,8 +1,8 @@
 import React from 'react';
-// @ts-expect-error react-test-renderer 未提供类型声明
 import TestRenderer, { act } from 'react-test-renderer';
 import { BackHandler, Platform } from 'react-native';
 import { exitCallback, timing } from '../helpers/bottomSheet';
+import Animated from 'react-native-reanimated';
 import { BottomSheetOverlay } from '@/components/BottomSheetOverlay';
 import { WordPickerScreen } from '@/screens/WordPickerScreen';
 
@@ -24,16 +24,16 @@ it.each(['android', 'ios'] as const)(
     timing.mockClear();
     const onComplete = jest.fn();
     const back = jest.spyOn(BackHandler, 'addEventListener').mockReturnValue({ remove: jest.fn() });
-    let screen: ReturnType<typeof TestRenderer.create>;
+    let screen!: TestRenderer.ReactTestRenderer;
 
     try {
       await act(async () => {
         screen = TestRenderer.create(<WordPickerScreen text="短文本" onComplete={onComplete} />);
       });
       expect(screen.root.findByType(BottomSheetOverlay).props.title).toBe('wordPicker.title');
-      const sheet = screen.root
-        .findAllByType('AnimatedSheetView')
-        .find((node: { props: { onLayout?: unknown } }) => node.props.onLayout);
+      const sheet = screen.root.find(
+        (node) => node.type === Animated.View && !!node.props.onLayout
+      );
       await act(async () => sheet.props.onLayout({ nativeEvent: { layout: { height: 500 } } }));
       expect(timing.mock.calls.map(([, config]) => config?.duration)).toEqual([300, 300]);
       timing.mockClear();
@@ -41,8 +41,8 @@ it.each(['android', 'ios'] as const)(
         if (os === 'android') {
           expect(back).toHaveBeenCalledTimes(1);
           const handleBack = back.mock.lastCall![1];
-          expect(handleBack()).toBe(true);
-          expect(handleBack()).toBe(true);
+          expect(handleBack({ type: 'hardwareBackPress', timeStamp: 0 })).toBe(true);
+          expect(handleBack({ type: 'hardwareBackPress', timeStamp: 0 })).toBe(true);
         } else {
           expect(back).not.toHaveBeenCalled();
           const close = screen.root.findByProps({ accessibilityLabel: 'common.close' }).props

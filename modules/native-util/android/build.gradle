@@ -8,9 +8,13 @@ version = '1.0.0'
 
 android {
   namespace "expo.modules.nativeutil"
+  buildFeatures {
+    buildConfig true
+  }
   defaultConfig {
     versionCode 1
     versionName "1.0.0"
+    consumerProguardFiles 'consumer-rules.pro'
   }
 }
 

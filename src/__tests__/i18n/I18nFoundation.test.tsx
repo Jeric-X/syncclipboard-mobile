@@ -1,12 +1,11 @@
 import React from 'react';
-// @ts-expect-error React Native 的 Jest 依赖提供 renderer，但未附带类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Alert } from 'react-native';
-import i18n from '../i18n';
-import { I18nProvider } from '../contexts/I18nContext';
-import { useI18n } from '../hooks/useI18n';
-import { initializeAppFoundation, setAppLanguage } from '../services/AppFoundation';
+import i18n from '@/i18n';
+import { I18nProvider } from '@/contexts/I18nContext';
+import { useI18n } from '@/hooks/useI18n';
+import { initializeAppFoundation, setAppLanguage } from '@/services/AppFoundation';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   getItem: jest.fn(),
@@ -39,8 +38,8 @@ it('UI 等待基础初始化，首次显示正确语言，多入口不重复初�
   (AsyncStorage.setItem as jest.Mock).mockResolvedValue(undefined);
   await i18n.changeLanguage('en');
   const changeLanguage = jest.spyOn(i18n, 'changeLanguage');
-  let root: ReturnType<typeof TestRenderer.create>;
-  let secondRoot: ReturnType<typeof TestRenderer.create>;
+  let root!: TestRenderer.ReactTestRenderer;
+  let secondRoot!: TestRenderer.ReactTestRenderer;
   try {
     await act(async () => {
       root = TestRenderer.create(
@@ -56,7 +55,7 @@ it('UI 等待基础初始化，首次显示正确语言，多入口不重复初�
       resolveLanguage('zh');
       await headless;
     });
-    expect(root.toJSON().children).toEqual(['已上传\nabc']);
+    expect(root.toJSON()).toHaveProperty('children', ['已上传\nabc']);
     expect(seen.every((language) => language === 'zh')).toBe(true);
     await act(async () => {
       secondRoot = TestRenderer.create(
@@ -65,7 +64,7 @@ it('UI 等待基础初始化，首次显示正确语言，多入口不重复初�
         </I18nProvider>
       );
     });
-    expect(secondRoot.toJSON().children).toEqual(['已上传\nabc']);
+    expect(secondRoot.toJSON()).toHaveProperty('children', ['已上传\nabc']);
     expect(AsyncStorage.getItem).toHaveBeenCalledTimes(1);
     expect(changeLanguage).toHaveBeenCalledTimes(1);
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
@@ -76,7 +75,7 @@ it('UI 等待基础初始化，首次显示正确语言，多入口不重复初�
         await selectLanguage('en');
       });
       expect(alert).toHaveBeenCalledWith('设置失败', '操作失败，请重试');
-      expect(root.toJSON().children).toEqual(['已上传\nabc']);
+      expect(root.toJSON()).toHaveProperty('children', ['已上传\nabc']);
     } finally {
       alert.mockRestore();
       logError.mockRestore();
@@ -84,7 +83,9 @@ it('UI 等待基础初始化，首次显示正确语言，多入口不重复初�
     await act(async () => {
       await setAppLanguage('en');
     });
-    expect(root.toJSON().children).toEqual([i18n.t('common.uploaded', { preview: 'abc' })]);
+    expect(root.toJSON()).toHaveProperty('children', [
+      i18n.t('common.uploaded', { preview: 'abc' }),
+    ]);
     expect(secondRoot.toJSON()).toEqual(root.toJSON());
     await initializeAppFoundation();
     expect(i18n.language).toBe('en');

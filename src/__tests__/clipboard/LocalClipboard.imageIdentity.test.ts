@@ -298,6 +298,39 @@ test('a WebP file import can be found when its bytes are later read from the cli
   });
 });
 
+test('repeated clipboard images leave one readable cached file', async () => {
+  const source = 'file:///temp/random.png';
+  const files = new Set<string>();
+  jest.mocked(historyStorage.getItemByLocalHash).mockResolvedValue(null);
+  jest.mocked(clipboardProxy.saveImageToFileAsync).mockImplementation(async () => {
+    files.add(source);
+    return { filePath: source, mimeType: 'image/png' };
+  });
+  jest.mocked(File).mockImplementation((path) => {
+    const uri = String(path);
+    return {
+      uri,
+      exists: files.has(uri),
+      size: files.has(uri) ? 12 : 0,
+      delete: () => files.delete(uri),
+      async move(target: File) {
+        await new Promise(setImmediate);
+        if (files.has(target.uri)) {
+          throw new Error('Target already exists');
+        }
+        files.delete(uri);
+        files.add(target.uri);
+      },
+    } as unknown as File;
+  });
+  const clipboard = new LocalClipboard();
+  const first = await clipboard.getClipboardContent();
+  const fileUri = 'file:///temp/' + fileHash.slice(0, 16) + '.png';
+  expect(first).toMatchObject({ fileUri, fileSize: 12 });
+  await expect(clipboard.getClipboardContent()).resolves.toMatchObject({ fileUri });
+  expect([...files]).toEqual([fileUri]);
+});
+
 test('keeps the inferred HEIC filename if moving the native temporary file fails', async () => {
   const source = 'file:///temp/native.png';
   const name = fileHash.slice(0, 16) + '.heic';
@@ -308,7 +341,7 @@ test('keeps the inferred HEIC filename if moving the native temporary file fails
         exists: uri === source,
         name: String(uri).split('/').pop(),
         size: 12,
-        move: () => {
+        move: async () => {
           throw new Error('move failed');
         },
       }) as unknown as File

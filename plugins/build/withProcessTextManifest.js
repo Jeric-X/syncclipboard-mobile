@@ -6,12 +6,11 @@ const config_plugins_1 = require("expo/config-plugins");
  * in the Android floating text selection toolbar as "SyncClipboard".
  */
 function addProcessTextActivity(androidManifest) {
-    const { manifest } = androidManifest;
-    if (!Array.isArray(manifest.application)) {
-        console.warn('withProcessTextManifest: No application array in manifest?');
+    const application = androidManifest.manifest.application?.[0];
+    if (!application) {
+        console.warn('withProcessTextManifest: No application element in AndroidManifest.xml');
         return androidManifest;
     }
-    const application = manifest.application[0];
     if (!application.activity) {
         application.activity = [];
     }

@@ -1,5 +1,4 @@
 import React from 'react';
-// @ts-expect-error React Native 提供 renderer，但未提供类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { STORAGE_KEYS } from '@/types/storage';
@@ -28,7 +27,7 @@ it.each([
       settings = useHistoryDisplaySettings();
       return null;
     }
-    let root: ReturnType<typeof TestRenderer.create>;
+    let root!: TestRenderer.ReactTestRenderer;
     try {
       await AsyncStorage.setItem(STORAGE_KEYS.HISTORY_DISPLAY_SETTINGS, stored);
       await act(async () => {

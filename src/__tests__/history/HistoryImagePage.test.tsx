@@ -1,8 +1,8 @@
 import React from 'react';
-// @ts-expect-error react-test-renderer 未提供类型声明
+import { mockHost } from '../helpers/renderer';
 import TestRenderer, { act } from 'react-test-renderer';
 import { Image, PixelRatio, Platform, StyleSheet } from 'react-native';
-import { Gesture } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { HistoryImagePage } from '@/components/HistoryImagePage';
 import { useHistoryImagePager, type ImagePageGestures } from '@/components/useHistoryImagePager';
 import type { HistoryItem } from '@/types/clipboard';
@@ -10,10 +10,11 @@ import type { HistoryItem } from '@/types/clipboard';
 jest.mock('react-native-gesture-handler', () => ({
   GestureDetector: 'GestureDetector',
   Gesture: jest.requireActual(
-    'react-native-gesture-handler/lib/commonjs/handlers/gestures/gestureObjects'
+    'react-native-gesture-handler/lib/module/handlers/gestures/gestureObjects'
   ).GestureObjects,
 }));
 jest.mock('react-native-worklets', () => ({
+  scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args),
   scheduleOnUI: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args),
 }));
 jest.mock('react-native-reanimated', () => ({
@@ -31,6 +32,7 @@ jest.mock('react-native-reanimated', () => ({
     },
   }),
   cancelAnimation: jest.fn(),
+  withTiming: (target: number) => target,
   clamp: (value: number, low: number, high: number) => Math.max(low, Math.min(high, value)),
 }));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Icon' }));
@@ -80,14 +82,14 @@ function mountPager(keys: string[], touched: string, fileUri?: string) {
     };
     return renderPage(images[pageIndex], pageIndex, gestures);
   }
-  let view: ReturnType<typeof TestRenderer.create>;
+  let view!: TestRenderer.ReactTestRenderer;
   act(() => {
     view = TestRenderer.create(<Harness keys={keys} />);
   });
   pager.onContentSizeChange(keys.length * width);
   const handler = (name: string) =>
     view.root
-      .findByType('GestureDetector')
+      .findByType(GestureDetector)
       .props.gesture.toGestureArray()
       .find((gesture: { handlerName: string }) => gesture.handlerName === name).handlers;
   const pan = () => handler('PanGestureHandler');
@@ -95,6 +97,7 @@ function mountPager(keys: string[], touched: string, fileUri?: string) {
     pan().onTouchesDown({ numberOfTouches }, { fail: jest.fn() });
   return {
     scroll,
+    close: view.root.findByType(HistoryImagePage).props.onClose,
     gestures: pager.pageGestures,
     start() {
       down(1);
@@ -109,12 +112,12 @@ function mountPager(keys: string[], touched: string, fileUri?: string) {
     secondFinger() {
       down(2);
     },
-    move(dx: number) {
-      pan().onUpdate({ translationX: dx, translationY: 0, numberOfPointers: 1 });
+    move(dx: number, dy = 0) {
+      pan().onUpdate({ translationX: dx, translationY: dy, numberOfPointers: 1 });
     },
-    release(dx: number, velocityX: number, success = true) {
+    release(dx: number, velocityX: number, success = true, dy = 0) {
       pan().onFinalize(
-        { translationX: dx, translationY: 0, velocityX, numberOfPointers: 1 },
+        { translationX: dx, translationY: dy, velocityX, numberOfPointers: 1 },
         success
       );
     },
@@ -215,6 +218,21 @@ test('第一页向外拖动时插入新首图，后续只移动手指新增的�
   page.unmount();
 });
 
+test('纵拖退出大图预览，第二指接管时取消返回且不翻页', () => {
+  const page = mountPager(pageKeys, 'b');
+  page.start();
+  page.move(0, 100);
+  page.secondFinger();
+  page.release(0, 0, true, 100);
+  expect(page.close).not.toHaveBeenCalled();
+  page.start();
+  page.move(0, 100);
+  page.release(0, 0, true, 100);
+  expect(page.close).toHaveBeenCalledTimes(1);
+  expect(page.scroll).not.toHaveBeenCalled();
+  page.unmount();
+});
+
 test('中断翻页并拖回原图后，第二指可以就地接管', () => {
   const page = mountPager(pageKeys, 'a');
   page.gestures.scrollX.value = 250;
@@ -250,7 +268,7 @@ test.each(['android', 'ios'] as const)(
     const probe = jest
       .spyOn(Image, 'getSize')
       .mockImplementation(() => Promise.reject(new Error('no metadata')));
-    let view: ReturnType<typeof TestRenderer.create>;
+    let view!: TestRenderer.ReactTestRenderer;
     try {
       const item = { profileHash: 'small', fileUri: 'file:///small.png' } as HistoryItem;
       const gestures = {
@@ -265,7 +283,7 @@ test.each(['android', 'ios'] as const)(
       expect(StyleSheet.flatten(image().props.style).opacity).toBe(0);
       const size = { width: 180, height: 90 };
       act(() => image().props.onLoad({ nativeEvent: { source: size } }));
-      const frame = view.root.findAllByType('AnimatedView').at(-1);
+      const frame = view.root.findAllByType(mockHost('AnimatedView')).at(-1)!;
       expect(StyleSheet.flatten(frame.props.style)).toMatchObject({
         width: size.width / PixelRatio.get(),
         height: size.height / PixelRatio.get(),

@@ -47,12 +47,11 @@ const NETWORK_SECURITY_CONFIG = `<?xml version="1.0" encoding="utf-8"?>
 </network-security-config>
 `;
 function addNetworkSecurityConfig(androidManifest) {
-    const { manifest } = androidManifest;
-    if (!Array.isArray(manifest.application)) {
-        console.warn('withNetworkSecurityConfig: No application array in manifest?');
+    const application = androidManifest.manifest.application?.[0];
+    if (!application) {
+        console.warn('withNetworkSecurityConfig: No application element in AndroidManifest.xml');
         return androidManifest;
     }
-    const application = manifest.application[0];
     application.$ = application.$ || {};
     application.$['android:networkSecurityConfig'] = '@xml/network_security_config';
     return androidManifest;

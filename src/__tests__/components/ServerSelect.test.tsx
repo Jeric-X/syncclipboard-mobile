@@ -1,5 +1,4 @@
 import React from 'react';
-// @ts-expect-error React Native 的 Jest 依赖未附带 renderer 类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
 import { exitCallback, timing } from '../helpers/bottomSheet';
 import Animated, { ReduceMotion } from 'react-native-reanimated';
@@ -15,7 +14,7 @@ jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({
 const servers = ['a', 'b'].map((id) => ({ id, type: 'webdav' as const, url: id }));
 const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
 let previous: boolean | undefined;
-let root: ReturnType<typeof TestRenderer.create>;
+let root: TestRenderer.ReactTestRenderer;
 
 beforeEach(() => {
   previous = environment.IS_REACT_ACT_ENVIRONMENT;
@@ -41,9 +40,7 @@ async function open(onSelect: (id: string) => void) {
 }
 
 function sheet() {
-  return root.root
-    .findAllByType(Animated.View)
-    .find((node: { props: { onLayout?: unknown } }) => !!node.props.onLayout);
+  return root.root.find((node) => node.type === Animated.View && !!node.props.onLayout);
 }
 
 function easingAtHalf(index: number) {
@@ -70,9 +67,9 @@ it('等待面板布局后入场，连点两个选项只在退场结束后提交�
   expect(timing.mock.calls.map(([target]) => target)).toEqual([0, 1]);
   expect(enter.duration).toBe(300);
   expect(easingAtHalf(0)).toBeCloseTo(0.875);
-  const backdrop = root.root
-    .findAllByType(Animated.View)
-    .find((node: { props: { pointerEvents?: string } }) => node.props.pointerEvents === 'none');
+  const backdrop = root.root.find(
+    (node) => node.type === Animated.View && node.props.pointerEvents === 'none'
+  );
   const shade = StyleSheet.flatten(backdrop.props.style);
   expect(shade).toMatchObject(StyleSheet.absoluteFill);
   expect(shade.transform).toBeUndefined();

@@ -1,3 +1,4 @@
+import { URL as ExpoURL } from 'expo/src/winter/url';
 import axios, { type InternalAxiosRequestConfig } from 'axios';
 import { nativeDownloadFile, nativeUploadFile } from 'native-util';
 import { S3Client, type S3ClientConfig } from '@/api/clients/S3Client';
@@ -62,7 +63,10 @@ function setup(
   return { client, requests };
 }
 
+const originalURL = global.URL;
+
 afterEach(() => {
+  global.URL = originalURL;
   jest.restoreAllMocks();
   jest.clearAllMocks();
   jest.useRealTimers();
@@ -102,6 +106,27 @@ it('按桌面 SDK 规则对端点子路径和含空路径段的对象名签名',
   // 桌面 AWSSDK.S3 3.7.414 发送 /s3%20path，签名使用 /s3%2520path。对象名仅编码一次。
   expect(jest.mocked(nativeDownloadFile).mock.calls[0][1].Authorization).toContain(
     'Signature=70148872cde02c260a6205352a821537bd335811220733723fbb87fd0e9b297e'
+  );
+});
+
+it('使用 Expo URL 对中文端点子路径和含字面量 %2F 的对象签名', async () => {
+  global.URL = ExpoURL;
+  jest.useFakeTimers().setSystemTime(new Date('2026-01-01T00:00:00Z'));
+  const { client } = setup({
+    serviceURL: 'https://storage.test:9000/中 介/%25/%2F/',
+    forcePathStyle: true,
+    objectPrefix: '目录 %2F',
+  });
+  await client.downloadFile('文 +%.txt', 'file:///download.txt');
+
+  const [url, headers] = jest.mocked(nativeDownloadFile).mock.calls[0];
+  expect(url).toBe(
+    'https://storage.test:9000/%E4%B8%AD%20%E4%BB%8B/%25/%2F/demo/' +
+      '%E7%9B%AE%E5%BD%95%20%252F/file/%E6%96%87%20%2B%25.txt'
+  );
+  // 独立计算的 SigV4 向量。端点已有转义再次编码，对象路径仅编码一次。
+  expect(headers.Authorization).toContain(
+    'Signature=e9e0c45fd041c7a3fa9bb012b5ae71b89208c7536b77ae475fe67f92067da273'
   );
 });
 

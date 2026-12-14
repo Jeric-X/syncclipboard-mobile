@@ -14,14 +14,11 @@ import {
 function addQuickActionActivity(
   androidManifest: AndroidConfig.Manifest.AndroidManifest
 ): AndroidConfig.Manifest.AndroidManifest {
-  const { manifest } = androidManifest;
-
-  if (!Array.isArray(manifest.application)) {
-    console.warn('withQuickActionActivity: No application array in manifest?');
+  const application = androidManifest.manifest.application?.[0];
+  if (!application) {
+    console.warn('withQuickActionActivity: No application element in AndroidManifest.xml');
     return androidManifest;
   }
-
-  const application = manifest.application[0];
 
   if (!application.activity) {
     application.activity = [];

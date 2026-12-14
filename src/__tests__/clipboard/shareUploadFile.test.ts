@@ -4,7 +4,8 @@ import { historyService } from '@/services/history/HistoryService';
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, copyFileSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { nativeCalculateFileHash, nativeCopyFile } from 'native-util';
-import { SharedUploadFile } from '@/services/clipboard/sharedUploadFile';
+import { contentFromCopiedFile } from '@/utils/clipboard/clipboardContentUtils';
+import { createTempFileBatch } from '@/utils/file/createTempFileBatch';
 import {
   calculateDirectorySize,
   clearDirectory,
@@ -91,9 +92,12 @@ jest.mock('expo-file-system', () => {
 });
 
 const source = join(CLIPBOARD_TEMP_DIR.uri, '..', 'source.png');
-const makeShare = () => new SharedUploadFile(source, 'photo.png');
-const read = (share: SharedUploadFile) =>
-  share.use(new AbortController().signal, async (content) => content);
+const makeShare = () =>
+  createTempFileBatch({ uri: source, fileName: 'photo.png' }, 'copy', CLIPBOARD_TEMP_DIR);
+const read = (share: ReturnType<typeof makeShare>) =>
+  share.use(new AbortController().signal, async ([file]) =>
+    contentFromCopiedFile(file.uri, file.fileName)
+  );
 beforeEach(() => {
   jest.clearAllMocks();
   clearDirectory(CLIPBOARD_TEMP_DIR);
@@ -103,6 +107,54 @@ beforeEach(() => {
   jest.mocked(nativeCalculateFileHash).mockImplementation(async (uri) => readFileSync(uri, 'hex'));
 });
 afterAll(() => rmSync(join(CLIPBOARD_TEMP_DIR.uri, '..'), { recursive: true, force: true }));
+
+it('provides only staged files and returns the callback result without hashing', async () => {
+  writeFileSync(source, 'abc');
+  const upload = makeShare();
+  const result = await upload.use(new AbortController().signal, async (files) => {
+    expect(files).toEqual([{ uri: expect.any(String), fileName: 'photo.png' }]);
+    expect(files[0].uri).not.toBe(source);
+    return readFileSync(files[0].uri, 'utf8');
+  });
+  expect(result).toBe('abc');
+  expect(nativeCalculateFileHash).not.toHaveBeenCalled();
+  await upload.dispose();
+});
+
+it('defers copying picker files, reports progress and removes a cancelled copy', async () => {
+  writeFileSync(source, 'abc');
+  const upload = makeShare();
+  expect(nativeCopyFile).not.toHaveBeenCalled();
+  const abort = new AbortController();
+  const onCopyProgress = jest.fn();
+  const progress = { progress: 0.5, bytesTransferred: 1, totalBytes: 2 };
+  jest.mocked(nativeCopyFile).mockImplementationOnce(async (src, dest, _signal, report) => {
+    copyFileSync(src, dest);
+    report?.(progress);
+    abort.abort();
+    report?.(progress);
+  });
+  const send = jest.fn();
+  await expect(upload.use(abort.signal, send, onCopyProgress)).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  expect(onCopyProgress.mock.calls).toEqual([[null], [progress]]);
+  expect(send).not.toHaveBeenCalled();
+  expect(readdirSync(CLIPBOARD_TEMP_DIR.uri)).toEqual([]);
+  expect(readFileSync(source, 'utf8')).toBe('abc');
+});
+
+it('rejects a provider URI in move mode without touching the original', () => {
+  expect(() =>
+    createTempFileBatch(
+      { uri: 'content://provider/original', fileName: 'a' },
+      'move',
+      CLIPBOARD_TEMP_DIR
+    )
+  ).toThrow('staged file');
+  expect(nativeCopyFile).not.toHaveBeenCalled();
+  expect(readdirSync(CLIPBOARD_TEMP_DIR.uri)).toEqual([]);
+});
 
 it('reuses only the completed copy, rehashes its current bytes, and keeps a new share isolated', async () => {
   writeFileSync(source, 'AAA');
@@ -181,7 +233,10 @@ it.each(['complete', 'deleted', 'truncated', 'source-cleared'])(
       }
     });
     const signal = new AbortController().signal;
-    await makeShare().use(signal, (content) => setRemoteClipboard(content, signal));
+    await makeShare().use(signal, async ([file]) => {
+      const content = await contentFromCopiedFile(file.uri, file.fileName, signal);
+      return setRemoteClipboard(content, signal);
+    });
     const remote = clipboardSyncState.getState().remoteContent;
     expect(remote?.fileName).toBe('photo.png');
     const historyReady = state === 'complete' || state === 'source-cleared';

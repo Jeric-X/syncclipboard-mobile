@@ -1,3 +1,4 @@
+import { URL as ExpoURL } from 'expo/src/winter/url';
 import axios, { type InternalAxiosRequestConfig } from 'axios';
 import { File } from 'expo-file-system';
 import { nativeCalculateFileHash, nativeUploadFile } from 'native-util';
@@ -39,6 +40,7 @@ function setup(
   createStatus = 201
 ) {
   const requests: InternalAxiosRequestConfig[] = [];
+  const headers: Record<string, string | string[]> = {};
   class TestClient extends WebDAVClient {
     constructor() {
       super({ baseURL: url, username: 'user', password: 'password', deletePreviousFilesOnPush });
@@ -57,7 +59,7 @@ function setup(
           request: { responseURL },
           status: code,
           data,
-          headers: {},
+          headers,
           statusText: '',
         };
         if (!config.validateStatus?.(code)) {
@@ -67,16 +69,30 @@ function setup(
       };
     }
   }
-  return { client: new TestClient(), requests };
+  return { client: new TestClient(), requests, headers };
 }
 
 beforeEach(() => {
   jest.mocked(File).mockImplementation(() => ({ exists: true }) as File);
 });
 
+const originalURL = global.URL;
+
 afterEach(() => {
+  global.URL = originalURL;
   jest.restoreAllMocks();
   jest.clearAllMocks();
+});
+
+it('服务器版本只采用非空字符串响应头', async () => {
+  const { client, headers } = setup(200);
+  await expect(client.getVersion()).resolves.toBe('Unknown WebDAV Server');
+  headers.server = '';
+  await expect(client.getVersion()).resolves.toBe('Unknown WebDAV Server');
+  headers.server = 'DAV/1.0';
+  await expect(client.getVersion()).resolves.toBe('DAV/1.0');
+  headers.server = ['DAV/1.0'];
+  await expect(client.getVersion()).resolves.toBe('Unknown WebDAV Server');
 });
 
 describe('WebDAV 连接测试', () => {
@@ -101,6 +117,16 @@ describe('WebDAV 连接测试', () => {
   it('重定向后匹配最终请求地址的目录', async () => {
     const xml = multistatus('<d:collection/>', 200, '/storage/user/');
     await setup(207, xml, baseURL, 'https://dav.example.com/storage/user/').client.testConnection();
+  });
+
+  it('按重定向后的目录解析相对 href，区分转义斜杠和字面量 %2F', async () => {
+    global.URL = ExpoURL;
+    const target = 'https://dav.example.com/storage/%E4%B8%AD%20%25%252F/';
+    const xml = multistatus('<d:collection/>', 200, '../中 %25%252F/');
+    await setup(207, xml, baseURL, target).client.testConnection();
+
+    const other = xml.replace('%252F', '%2F');
+    await expect(setup(207, other, baseURL, target).client.testConnection()).rejects.toThrow();
   });
 
   it('路径分段比较时兼容不同编码，不把编码的斜杠当作分隔符', async () => {

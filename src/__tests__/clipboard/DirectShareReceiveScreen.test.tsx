@@ -1,5 +1,4 @@
 import React from 'react';
-// @ts-expect-error React Native 的 Jest 依赖提供 renderer，但未附带类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
 import { nativeZipFiles } from 'native-util';
 import { QuickLoadingPage, type QuickLoadingPageProps } from '@/components/QuickLoadingPage';
@@ -14,7 +13,29 @@ jest.mock('@/services/sync/ClipboardSyncActions', () => ({
 }));
 jest.mock('@/services/clipboard/LocalClipboard', () => ({}));
 jest.mock('@/utils/fileActions', () => ({}));
-jest.mock('@/utils/fileStorage', () => ({ prepareTempFilePath: (name: string) => name }));
+jest.mock('@/utils/fileStorage', () => ({ CLIPBOARD_TEMP_DIR: 'file:///temp' }));
+jest.mock('expo-crypto', () => ({ randomUUID: () => 'batch' }));
+jest.mock('expo-file-system', () => ({
+  Directory: class {
+    name: string;
+    constructor(_parent: string, name: string) {
+      this.name = name;
+    }
+    create() {}
+  },
+  File: class {
+    uri: string;
+    constructor(uri: string) {
+      this.uri = uri;
+    }
+    moveSync(directory: { name: string }) {
+      this.uri = 'file:///temp/batch/' + directory.name + '/' + this.uri.split('/').pop();
+    }
+    info() {
+      return { size: 1000 };
+    }
+  },
+}));
 jest.mock('native-util', () => ({
   nativeCalculateFileHash: jest.fn().mockResolvedValue('file-hash'),
   nativeZipFiles: jest.fn(),
@@ -24,7 +45,7 @@ it('shows archive bytes before upload and clears them while waiting for upload p
   const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
   const previous = env.IS_REACT_ACT_ENVIRONMENT;
   env.IS_REACT_ACT_ENVIRONMENT = true;
-  let root: ReturnType<typeof TestRenderer.create>;
+  let root!: TestRenderer.ReactTestRenderer;
   let finishZip!: () => void;
   jest.mocked(nativeZipFiles).mockReturnValueOnce(
     new Promise((resolve) => {
@@ -38,7 +59,7 @@ it('shows archive bytes before upload and clears them while waiting for upload p
     })
   );
   const progress = { progress: 0.5, bytesTransferred: 1000, totalBytes: 2000 };
-  const page = (): QuickLoadingPageProps => root.root.findByType(QuickLoadingPage).props;
+  const page = () => root.root.findByType(QuickLoadingPage).props as QuickLoadingPageProps;
   try {
     await act(async () => {
       root = TestRenderer.create(
@@ -56,6 +77,10 @@ it('shows archive bytes before upload and clears them while waiting for upload p
     expect(page().loadingText).toBe('shareReceive.packingFiles');
     expect(page().progress).toEqual({ ...progress, bytesTransferred: 0, progress: 0 });
 
+    expect(jest.mocked(nativeZipFiles).mock.calls[0][0]).toEqual([
+      'file:///temp/batch/0/a.bin',
+      'file:///temp/batch/1/b.bin',
+    ]);
     const report = jest.mocked(nativeZipFiles).mock.calls[0][3];
     await act(async () => report?.(progress));
     expect(page().progress).toEqual(progress);
@@ -85,7 +110,7 @@ it('keeps the text upload confirmation visible briefly', async () => {
   const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
   const previous = env.IS_REACT_ACT_ENVIRONMENT;
   env.IS_REACT_ACT_ENVIRONMENT = true;
-  let root: ReturnType<typeof TestRenderer.create>;
+  let root!: TestRenderer.ReactTestRenderer;
   try {
     await act(async () => {
       root = TestRenderer.create(

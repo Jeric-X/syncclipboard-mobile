@@ -1,5 +1,4 @@
 import React from 'react';
-// @ts-expect-error React Native 的 Jest 依赖提供 renderer，但未附带类型声明。
 import TestRenderer, { act } from 'react-test-renderer';
 import { Alert, Platform } from 'react-native';
 import { File } from 'expo-file-system';
@@ -70,24 +69,25 @@ describe('IPA 文件下载', () => {
   ];
   function mockFile(contents = archive, exists = false) {
     const remove = jest.fn();
+    const handle = {
+      size: contents.length,
+      offset: 0,
+      async readBytes(length: number) {
+        const result = new Uint8Array(contents.slice(this.offset, this.offset + length));
+        this.offset += result.length;
+        return result;
+      },
+      close: jest.fn(),
+    };
     const file = {
       exists,
-      open: () => ({
-        size: contents.length,
-        offset: 0,
-        readBytes(length: number) {
-          const result = new Uint8Array(contents.slice(this.offset, this.offset + length));
-          this.offset += result.length;
-          return result;
-        },
-        close: jest.fn(),
-      }),
+      open: jest.fn(() => handle),
       delete: remove,
       uri: ipaFile.uri,
       parentDirectory: { create: jest.fn() },
     };
     jest.mocked(File).mockImplementationOnce(() => file as unknown as File);
-    return remove;
+    return { remove, handle, open: file.open };
   }
 
   afterEach(() => {
@@ -95,10 +95,13 @@ describe('IPA 文件下载', () => {
   });
 
   it.each(['github', 'gitee'] as const)('使用 %s 直链及独立缓存目录', async (source) => {
-    mockFile();
+    const { remove, handle } = mockFile();
     const signal = new AbortController().signal;
     const url = source === 'github' ? ipaAsset.githubDownloadUrl : ipaAsset.giteeDownloadUrl;
     const uri = await downloadUpdatePackage({ source, asset: ipaAsset, version: '2.0.0', signal });
+    expect(uri).toBe(ipaFile.uri);
+    expect(remove).not.toHaveBeenCalled();
+    expect(handle.close).toHaveBeenCalledTimes(1);
     expect(File).toHaveBeenCalledWith(expect.anything(), source, ipaAsset.name);
     expect(nativeDownloadFile).toHaveBeenCalledWith(url, {}, uri, signal, undefined);
   });
@@ -108,7 +111,7 @@ describe('IPA 文件下载', () => {
     ['截断的 IPA', archive.slice(0, -12)],
     ['错误网页', [60, 104, 116, 109]],
   ] as const)('没有哈希时拒绝分享并清理%s的下载和缓存', async (_, header) => {
-    const remove = mockFile([...header]);
+    const { remove } = mockFile([...header]);
     await expect(
       downloadUpdatePackage({
         source: 'gitee',
@@ -117,9 +120,41 @@ describe('IPA 文件下载', () => {
       })
     ).rejects.toThrow();
     expect(remove).toHaveBeenCalledTimes(1);
-    const clearCache = mockFile([...header], true);
+    const { remove: clearCache } = mockFile([...header], true);
     await expect(checkUpdateCache('2.0.0', ipaAsset, 'gitee')).resolves.toBeNull();
     expect(clearCache).toHaveBeenCalledTimes(1);
+  });
+
+  it('读取 ZIP 期间取消时关闭句柄，忽略迟到的无效结果', async () => {
+    const { remove, handle } = mockFile();
+    const controller = new AbortController();
+    jest.spyOn(handle, 'readBytes').mockImplementationOnce(async () => {
+      controller.abort();
+      return new Uint8Array();
+    });
+
+    await expect(
+      downloadUpdatePackage({
+        source: 'github',
+        asset: ipaAsset,
+        version: '2.0.0',
+        signal: controller.signal,
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(handle.close).toHaveBeenCalledTimes(1);
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('下载带摘要的 IPA 时只校验 SHA-256', async () => {
+    const { remove, open } = mockFile();
+    jest.mocked(nativeCalculateFileHash).mockResolvedValueOnce('ABC');
+    const asset = { ...ipaAsset, sha256: 'abc' };
+    await expect(
+      downloadUpdatePackage({ source: 'github', asset, version: '2.0.0' })
+    ).resolves.toBe(ipaFile.uri);
+    expect(nativeCalculateFileHash).toHaveBeenCalledWith(ipaFile.uri, undefined);
+    expect(open).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
   });
 
   it('同版本重新发布时只复用摘要匹配的 IPA', async () => {
@@ -133,7 +168,7 @@ describe('IPA 文件下载', () => {
   });
 
   it('取消缓存校验会中止原生哈希，退出后可重新校验同一文件', async () => {
-    const remove = mockFile(archive, true);
+    const { remove } = mockFile(archive, true);
     const asset = { ...ipaAsset, sha256: 'abc' };
     const dependencies = createDependencies({ platform: 'ios', checkCache: checkUpdateCache });
     const service = new UpdateService(dependencies);
@@ -162,7 +197,7 @@ describe('IPA 文件下载', () => {
   });
 
   it('取消后迟到的哈希不匹配结果不会删除缓存', async () => {
-    const remove = mockFile(archive, true);
+    const { remove } = mockFile(archive, true);
     const asset = { ...ipaAsset, sha256: 'abc' };
     const controller = new AbortController();
     jest.mocked(nativeCalculateFileHash).mockResolvedValueOnce('wrong');
@@ -186,7 +221,7 @@ describe('IPA 文件下载', () => {
   });
 
   it('校验失败删除损坏的 IPA，不返回待分享文件', async () => {
-    const remove = mockFile();
+    const { remove } = mockFile();
     jest.mocked(nativeCalculateFileHash).mockResolvedValueOnce('wrong');
     const asset = { ...ipaAsset, sha256: 'expected' };
     await expect(
@@ -256,6 +291,32 @@ describe('UpdateService', () => {
       });
       return { service: new UpdateService(dependencies), dependencies };
     }
+
+    it('取消检查时将 Expo fetch 的普通错误识别为取消，允许重新查询', async () => {
+      const { service } = createService('ios');
+      global.fetch = jest.fn(async () => {
+        service.cancelCheck();
+        throw new Error('fetch failed: The operation was aborted.');
+      });
+
+      await expect(service.checkForUpdates()).rejects.toMatchObject({ name: 'AbortError' });
+      expect(global.fetch).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ signal: expect.objectContaining({ aborted: true }) })
+      );
+      expect(service.getState().isChecking).toBe(false);
+      mockReleases([release('v2.0.0', [ipa])]);
+      await expect(service.checkForUpdates()).resolves.toMatchObject({ hasUpdate: true });
+    });
+
+    it('未取消时保留 fetch 的原始错误', async () => {
+      const { service } = createService('ios');
+      const error = new Error('fetch failed: offline');
+      global.fetch = jest.fn().mockRejectedValue(error);
+
+      await expect(service.checkForUpdates()).rejects.toBe(error);
+      expect(service.getState().isChecking).toBe(false);
+    });
 
     it('iOS 自动检查跳过草稿、测试版及仅含 APK 的发行版，且不操作 APK', async () => {
       mockReleases([
@@ -521,7 +582,7 @@ it.each(['ios', 'android'] as const)('%s 确认更新后只执行本平台的操
   const result = platform === 'ios' ? { ...updateResult, assets: [ipaAsset] } : updateResult;
   const download = jest.spyOn(updateService, 'downloadUpdate').mockResolvedValue(file);
   const share = jest.mocked(shareFile).mockResolvedValue(undefined);
-  let root: ReturnType<typeof TestRenderer.create>;
+  let root!: TestRenderer.ReactTestRenderer;
   let show!: ReturnType<typeof useUpdateDialog>['showUpdateDialog'];
   function Dialog() {
     show = useUpdateDialog(jest.fn()).showUpdateDialog;

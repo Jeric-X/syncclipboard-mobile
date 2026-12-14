@@ -106,7 +106,7 @@ export interface UpdateDownloadOptions {
 
 // 无摘要时检查 ZIP 文件头和目录结束记录，排除错误网页或传输截断。
 // ZIP 注释最长 65535 字节，仅读取末尾有限的数据，避免将整个 IPA 载入内存。
-function hasZipStructure(file: File): boolean {
+async function hasZipStructure(file: File): Promise<boolean> {
   const handle = file.open();
   try {
     const size = handle.size ?? 0;
@@ -114,7 +114,7 @@ function hasZipStructure(file: File): boolean {
     if (size < endRecordSize + 4) {
       return false;
     }
-    const header = handle.readBytes(4);
+    const header = await handle.readBytes(4);
     if (
       header.length !== 4 ||
       new DataView(header.buffer, header.byteOffset, 4).getUint32(0, true) !== 0x04034b50
@@ -124,7 +124,7 @@ function hasZipStructure(file: File): boolean {
 
     const start = Math.max(0, size - endRecordSize - 0xffff);
     handle.offset = start;
-    const tail = handle.readBytes(size - start);
+    const tail = await handle.readBytes(size - start);
     const view = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);
     for (let i = tail.length - endRecordSize; i >= 0; i--) {
       if (view.getUint32(i, true) !== 0x06054b50) {
@@ -164,7 +164,13 @@ async function verifyPackage(
     throw new Error(i18n.t('home.fileDownloadFailed'));
   }
 
-  if (ipa && !hasZipStructure(file)) {
+  if (!ipa) {
+    return;
+  }
+
+  const validZip = await hasZipStructure(file);
+  throwIfAborted(signal);
+  if (!validZip) {
     file.delete();
     throw new Error(i18n.t('home.fileDownloadFailed'));
   }

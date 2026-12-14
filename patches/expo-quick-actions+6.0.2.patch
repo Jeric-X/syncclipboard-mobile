@@ -1,0 +1,66 @@
+diff --git a/node_modules/expo-quick-actions/ios/AppDelegate.swift b/node_modules/expo-quick-actions/ios/AppDelegate.swift
+index 37558e0..f87c8d7 100644
+--- a/node_modules/expo-quick-actions/ios/AppDelegate.swift
++++ b/node_modules/expo-quick-actions/ios/AppDelegate.swift
+@@ -19,3 +19,3 @@ public class ExpoQuickActionsAppDelegate: ExpoAppDelegateSubscriber {
+   public func application(_ application: UIApplication, performActionFor shortcutItem: UIApplicationShortcutItem, completionHandler: @escaping (Bool) -> Void) {
+-    NotificationCenter.default.post(name: Notification.Name(onQuickAction), object: shortcutItem)
++    ExpoQuickActionsModule.receive(shortcutItem)
+     completionHandler(true)
+diff --git a/node_modules/expo-quick-actions/ios/ExpoQuickActionsModule.swift b/node_modules/expo-quick-actions/ios/ExpoQuickActionsModule.swift
+index 252da49..c884e72 100644
+--- a/node_modules/expo-quick-actions/ios/ExpoQuickActionsModule.swift
++++ b/node_modules/expo-quick-actions/ios/ExpoQuickActionsModule.swift
+@@ -105,8 +105,11 @@ public class ExpoQuickActionsModule: Module {
+         OnStartObserving {
+-            NotificationCenter.default.addObserver(
+-                self,
+-                selector: #selector(self.quickActionListener),
+-                name: Notification.Name(onQuickAction),
+-                object: nil
+-            )
++            DispatchQueue.main.async { [weak self] in
++                guard let self else { return }
++                Self.observer = self
++                let items = Self.pending
++                Self.pending.removeAll()
++                for item in items {
++                    self.emitAction(item)
++                }
++            }
+         }
+@@ -114,8 +117,8 @@
+         OnStopObserving {
+-            NotificationCenter.default.removeObserver(
+-                self,
+-                name: Notification.Name(onQuickAction),
+-                object: nil
+-            )
++            DispatchQueue.main.async { [weak self] in
++                if Self.observer === self {
++                    Self.observer = nil
++                }
++            }
+         }
+     }
+@@ -123,5 +126,16 @@
+-    @objc
+-    func quickActionListener(notifications: Notification) {
+-        guard let item = notifications.object as? UIApplicationShortcutItem,
+-              let action = toActionObject(item: item) else { return }
++    // UIScene forwards cold launches through performActionFor before JS subscribes.
++    // Serialize delivery and subscription changes on UIKit's queue.
++    @MainActor private static weak var observer: ExpoQuickActionsModule?
++    @MainActor private static var pending: [UIApplicationShortcutItem] = []
++
++    @MainActor static func receive(_ item: UIApplicationShortcutItem) {
++        guard let observer else {
++            pending.append(item)
++            return
++        }
++        observer.emitAction(item)
++    }
++
++    private func emitAction(_ item: UIApplicationShortcutItem) {
++        guard let action = toActionObject(item: item) else { return }
+         sendEvent(onQuickAction, action.toDictionary())

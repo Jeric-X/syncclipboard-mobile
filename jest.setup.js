@@ -2,7 +2,13 @@ jest.mock('@react-native-community/netinfo', () =>
   jest.requireActual('@react-native-community/netinfo/jest/netinfo-mock.js')
 );
 
-jest.mock('expo-modules-core', () => ({ requireNativeModule: jest.fn() }));
+jest.mock('expo-modules-core', () => ({
+  requireNativeModule: jest.fn(),
+  requireOptionalNativeModule: jest.fn(() => null),
+}));
+
+// SDK 58 的 Expo 包从 expo 入口获取原生接口，测试中复用各套用例的模块替身。
+jest.mock('expo', () => jest.requireMock('expo-modules-core'));
 
 jest.mock('expo-crypto', () => ({
   digestStringAsync: jest.fn(),
