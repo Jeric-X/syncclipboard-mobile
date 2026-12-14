@@ -15,6 +15,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { exitCallback, timing } from '../../../test/helpers/bottomSheet';
 import { NavigationOverlayHost } from '@/components/NavigationOverlay';
 import { TransferQueueModal } from '@/components/TransferQueueModal';
 
@@ -167,20 +168,22 @@ it('Android 只允许未被快捷卡片覆盖的队列处理返回键', async ()
 });
 
 it('退场动画被其他浮层打断，队列仍能卸载并再次打开', async () => {
-  let finish: ((result: { finished: boolean }) => void) | undefined;
-  jest.spyOn(Animated, 'timing').mockImplementation(() => ({
-    start: (callback) => {
-      finish = callback;
-    },
-    stop: jest.fn(),
-    reset: jest.fn(),
-  }));
   await render();
   await render(false);
-  await act(async () => finish?.({ finished: false }));
+  await act(async () => exitCallback()(false));
   expect(root.root.findAllByType(FlatList)).toHaveLength(0);
   await render();
   expect(root.root.findAllByType(FlatList)).toHaveLength(1);
+});
+
+it('退场尚未完成就重新打开时，旧回调不能关闭新面板', async () => {
+  await render();
+  await render(false);
+  const previousExit = exitCallback();
+  await render();
+  await act(async () => previousExit(true));
+  expect(root.root.findAllByType(FlatList)).toHaveLength(1);
+  expect(restoreFocus).not.toHaveBeenCalled();
 });
 
 it('打开队列时收起搜索键盘，快捷卡片切换不会再次收起键盘', async () => {
@@ -194,14 +197,6 @@ it('打开队列时收起搜索键盘，快捷卡片切换不会再次收起键�
 });
 
 it('从请求关闭直到退场结束，导航始终不能点击且不进入读屏焦点', async () => {
-  let finish: ((result: { finished: boolean }) => void) | undefined;
-  jest.spyOn(Animated, 'timing').mockImplementation(() => ({
-    start: (callback) => {
-      finish = callback;
-    },
-    stop: jest.fn(),
-    reset: jest.fn(),
-  }));
   const navigation = () => {
     let node = root.root.findByProps({ testID: 'navigation' });
     while (node.props.pointerEvents === undefined) {
@@ -213,14 +208,13 @@ it('从请求关闭直到退场结束，导航始终不能点击且不进入读�
   await render(false);
   expect(navigation().props.pointerEvents).toBe('none');
   expect(navigation().props.accessibilityElementsHidden).toBe(true);
-  await act(async () => finish?.({ finished: true }));
+  await act(async () => exitCallback()(true));
   expect(navigation().props.pointerEvents).toBe('auto');
   expect(navigation().props.accessibilityElementsHidden).toBe(false);
 });
 
 it('减少动态效果时直接显示和关闭面板', async () => {
   jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
-  const timing = jest.spyOn(Animated, 'timing');
   await render();
   expect(root.root.findAllByType(FlatList)).toHaveLength(1);
   await render(false);

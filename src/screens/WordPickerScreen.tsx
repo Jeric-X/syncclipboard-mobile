@@ -11,21 +11,14 @@ import {
   TouchableOpacity,
   ScrollView,
   ToastAndroid,
-  Animated,
-  Pressable,
-  Dimensions,
-  Easing,
-  BackHandler,
   Platform,
   Switch,
 } from 'react-native';
+import { BottomSheetOverlay } from '@/components/BottomSheetOverlay';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { Segment, useDefault } from 'segmentit';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from 'react-i18next';
-
-const SCREEN_HEIGHT = Dimensions.get('window').height;
-const SHEET_HEIGHT = SCREEN_HEIGHT * 0.75;
 
 let segmentInstance: Segment | null = null;
 
@@ -129,51 +122,6 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
     setSelected(newSelected);
   }, [tokens]);
 
-  const slideAnim = useRef(new Animated.Value(SHEET_HEIGHT)).current;
-  const backdropAnim = useRef(new Animated.Value(0)).current;
-
-  const close = useCallback(() => {
-    Animated.parallel([
-      Animated.timing(slideAnim, {
-        toValue: SHEET_HEIGHT,
-        duration: 250,
-        easing: Easing.in(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(backdropAnim, {
-        toValue: 0,
-        duration: 250,
-        useNativeDriver: true,
-      }),
-    ]).start(({ finished }) => {
-      if (finished) onComplete();
-    });
-  }, [slideAnim, backdropAnim, onComplete]);
-
-  useEffect(() => {
-    Animated.parallel([
-      Animated.timing(slideAnim, {
-        toValue: 0,
-        duration: 300,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(backdropAnim, {
-        toValue: 1,
-        duration: 300,
-        useNativeDriver: true,
-      }),
-    ]).start();
-  }, [slideAnim, backdropAnim]);
-
-  useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      close();
-      return true;
-    });
-    return () => sub.remove();
-  }, [close]);
-
   const toggleToken = useCallback((index: number) => {
     setSelected((prev) => {
       const next = new Set(prev);
@@ -203,187 +151,123 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
   }, [tokens, selected]);
 
   return (
-    <View style={styles.container}>
-      {/* 半透明背景 */}
-      <Pressable style={StyleSheet.absoluteFill} onPress={close}>
-        <Animated.View
-          style={[
-            StyleSheet.absoluteFill,
-            { backgroundColor: theme.colors.backdrop, opacity: backdropAnim },
-          ]}
-        />
-      </Pressable>
-
-      {/* 底部弹出面板 */}
-      <Animated.View
-        style={[
-          styles.sheet,
-          {
-            backgroundColor: theme.colors.surface,
-            transform: [{ translateY: slideAnim }],
-          },
-        ]}
+    <BottomSheetOverlay
+      inline
+      title={t('wordPicker.title')}
+      onDismiss={onComplete}
+      headerActions={
+        <View style={styles.headerRight}>
+          <Text style={[styles.splitAllLabel, { color: theme.colors.textSecondary }]}>
+            {t('wordPicker.byChar')}
+          </Text>
+          <Switch
+            value={splitAll}
+            onValueChange={setSplitAll}
+            trackColor={{
+              false: theme.colors.border,
+              true: theme.colors.primary + '80',
+            }}
+            thumbColor={Platform.OS === 'android' ? androidThumbColor : undefined}
+            style={styles.switchStyle}
+          />
+        </View>
+      }
+    >
+      {/* 选中预览 */}
+      <ScrollView
+        style={[styles.previewContainer, { backgroundColor: theme.colors.background }]}
+        nestedScrollEnabled
       >
-        {/* 拖动指示条 */}
-        <View style={styles.handleContainer}>
-          <View style={[styles.handle, { backgroundColor: theme.colors.border }]} />
-        </View>
+        <Text style={[styles.previewLabel, { color: theme.colors.textSecondary }]}>
+          {t('wordPicker.selectedCount', { count: selected.size })}
+        </Text>
+        <Text style={[styles.previewText, { color: theme.colors.text }]}>
+          {selected.size > 0
+            ? tokens.filter((_, i) => selected.has(i)).join('')
+            : t('wordPicker.selectionHint')}
+        </Text>
+      </ScrollView>
 
-        {/* 标题栏 */}
-        <View style={[styles.header, { borderBottomColor: theme.colors.divider }]}>
-          <Text style={[styles.headerTitle, { color: theme.colors.text }]}>
-            {t('wordPicker.title')}
-          </Text>
-          <View style={styles.headerRight}>
-            <Text style={[styles.splitAllLabel, { color: theme.colors.textSecondary }]}>
-              {t('wordPicker.byChar')}
-            </Text>
-            <Switch
-              value={splitAll}
-              onValueChange={setSplitAll}
-              trackColor={{
-                false: theme.colors.border,
-                true: theme.colors.primary + '80',
-              }}
-              thumbColor={Platform.OS === 'android' ? androidThumbColor : undefined}
-              style={styles.switchStyle}
-            />
-            <TouchableOpacity onPress={close} style={styles.closeButton}>
-              <Text style={[styles.closeButtonText, { color: theme.colors.primary }]}>
-                {t('common.close')}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {/* 选中预览 */}
-        <ScrollView
-          style={[styles.previewContainer, { backgroundColor: theme.colors.background }]}
-          nestedScrollEnabled
-        >
-          <Text style={[styles.previewLabel, { color: theme.colors.textSecondary }]}>
-            {t('wordPicker.selectedCount', { count: selected.size })}
-          </Text>
-          <Text style={[styles.previewText, { color: theme.colors.text }]}>
-            {selected.size > 0
-              ? tokens.filter((_, i) => selected.has(i)).join('')
-              : t('wordPicker.selectionHint')}
-          </Text>
-        </ScrollView>
-
-        {/* 分词区域 */}
-        <ScrollView style={styles.scrollView} contentContainerStyle={styles.tokensContainer}>
-          <View style={styles.tokensWrap}>
-            {tokens.map((token, index) => {
-              const isSelected = selected.has(index);
-              return (
-                <TouchableOpacity
-                  key={index}
-                  onPress={() => toggleToken(index)}
+      {/* 分词区域 */}
+      <ScrollView style={styles.scrollView} contentContainerStyle={styles.tokensContainer}>
+        <View style={styles.tokensWrap}>
+          {tokens.map((token, index) => {
+            const isSelected = selected.has(index);
+            return (
+              <TouchableOpacity
+                key={index}
+                onPress={() => toggleToken(index)}
+                style={[
+                  styles.token,
+                  {
+                    backgroundColor: isSelected ? theme.colors.primary : theme.colors.surface,
+                    borderColor: isSelected ? theme.colors.primary : theme.colors.border,
+                  },
+                ]}
+              >
+                <Text
                   style={[
-                    styles.token,
-                    {
-                      backgroundColor: isSelected ? theme.colors.primary : theme.colors.surface,
-                      borderColor: isSelected ? theme.colors.primary : theme.colors.border,
-                    },
+                    styles.tokenText,
+                    { color: isSelected ? theme.colors.white : theme.colors.text },
                   ]}
                 >
-                  <Text
-                    style={[
-                      styles.tokenText,
-                      { color: isSelected ? theme.colors.white : theme.colors.text },
-                    ]}
-                  >
-                    {token}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </ScrollView>
-
-        {/* 底部操作栏 */}
-        <View
-          style={[
-            styles.bottomBar,
-            { backgroundColor: theme.colors.surface, borderTopColor: theme.colors.divider },
-          ]}
-        >
-          <TouchableOpacity
-            style={[styles.bottomButton, { borderColor: theme.colors.border }]}
-            onPress={selectAll}
-          >
-            <Text style={[styles.bottomButtonText, { color: theme.colors.primary }]}>
-              {t('common.selectAll')}
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.bottomButton, { borderColor: theme.colors.border }]}
-            onPress={clearSelection}
-          >
-            <Text style={[styles.bottomButtonText, { color: theme.colors.primary }]}>
-              {t('wordPicker.clearSelection')}
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[
-              styles.bottomButton,
-              styles.copyButton,
-              {
-                backgroundColor: selected.size > 0 ? theme.colors.primary : theme.colors.disabled,
-              },
-            ]}
-            onPress={handleCopy}
-            disabled={selected.size === 0}
-          >
-            <Text
-              style={[
-                styles.bottomButtonText,
-                { color: selected.size > 0 ? theme.colors.white : theme.colors.textDisabled },
-              ]}
-            >
-              {t('common.copy')}
-            </Text>
-          </TouchableOpacity>
+                  {token}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
         </View>
-      </Animated.View>
-    </View>
+      </ScrollView>
+
+      {/* 底部操作栏 */}
+      <View
+        style={[
+          styles.bottomBar,
+          { backgroundColor: theme.colors.surface, borderTopColor: theme.colors.divider },
+        ]}
+      >
+        <TouchableOpacity
+          style={[styles.bottomButton, { borderColor: theme.colors.border }]}
+          onPress={selectAll}
+        >
+          <Text style={[styles.bottomButtonText, { color: theme.colors.primary }]}>
+            {t('common.selectAll')}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.bottomButton, { borderColor: theme.colors.border }]}
+          onPress={clearSelection}
+        >
+          <Text style={[styles.bottomButtonText, { color: theme.colors.primary }]}>
+            {t('wordPicker.clearSelection')}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[
+            styles.bottomButton,
+            styles.copyButton,
+            {
+              backgroundColor: selected.size > 0 ? theme.colors.primary : theme.colors.disabled,
+            },
+          ]}
+          onPress={handleCopy}
+          disabled={selected.size === 0}
+        >
+          <Text
+            style={[
+              styles.bottomButtonText,
+              { color: selected.size > 0 ? theme.colors.white : theme.colors.textDisabled },
+            ]}
+          >
+            {t('common.copy')}
+          </Text>
+        </TouchableOpacity>
+      </View>
+    </BottomSheetOverlay>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    height: SHEET_HEIGHT,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    overflow: 'hidden',
-  },
-  handleContainer: {
-    alignItems: 'center',
-    paddingTop: 10,
-    paddingBottom: 4,
-  },
-  handle: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-  },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-  },
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -394,14 +278,6 @@ const styles = StyleSheet.create({
   },
   switchStyle: {
     transform: [{ scaleX: 0.8 }, { scaleY: 0.8 }],
-  },
-  closeButton: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-  },
-  closeButtonText: {
-    fontSize: 16,
-    fontWeight: '500',
   },
   previewContainer: {
     maxHeight: 100,

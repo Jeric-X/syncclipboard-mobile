@@ -1,50 +1,67 @@
-import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
-  Animated,
-  Easing,
+  BackHandler,
   Keyboard,
+  Platform,
   Pressable,
   StyleSheet,
   useWindowDimensions,
   View,
-  type LayoutChangeEvent,
   Text,
   TouchableOpacity,
 } from 'react-native';
+import Animated, {
+  Easing,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { X } from 'react-native-feather';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
 import { NavigationOverlay } from './NavigationOverlay';
 
-interface BottomSheetOverlayProps {
-  visible: boolean;
-  onRequestClose: () => void;
-  title: string;
-  onDismiss?: () => void;
-  onRestoreAccessibilityFocus?: () => void;
-}
+type SheetPresentation =
+  // 页面内面板由父页面挂载，安全区由所在页面处理。
+  | { inline: true; onDismiss: () => void }
+  // 覆盖导航的面板由外部控制，退场前继续占用浮层宿主。
+  | {
+      inline?: false;
+      visible: boolean;
+      onRequestClose: () => void;
+      onDismiss?: () => void;
+      onRestoreAccessibilityFocus?: () => void;
+    };
 
-/** 底部面板开场时收起键盘，退场完成并卸载后才交还导航的交互。 */
-export function BottomSheetOverlay({
-  visible,
-  onRequestClose,
-  title,
-  onDismiss,
-  onRestoreAccessibilityFocus,
-  children,
-}: React.PropsWithChildren<BottomSheetOverlayProps>) {
+type BottomSheetOverlayProps = React.PropsWithChildren<
+  SheetPresentation & {
+    title: string;
+    headerActions?: React.ReactNode;
+  }
+>;
+
+/** 页面内和覆盖导航的底部面板共用布局、进退场和关闭时序。 */
+export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
+  const { inline, title, headerActions, children, onDismiss } = props;
   const { theme } = useTheme();
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
-  const slide = useRef(new Animated.Value(1)).current;
-  const [sheetHeight, setSheetHeight] = useState(0);
-  const distance = sheetHeight || height;
-  const translateY = useMemo(() => Animated.multiply(slide, distance), [slide, distance]);
-  const opacity = useMemo(() => Animated.subtract(1, slide), [slide]);
+  const [inlineOpen, setInlineOpen] = useState(true);
+  const visible = inline ? inlineOpen : props.visible;
   const [present, setPresent] = useState(visible);
+  const [sheetHeight, setSheetHeight] = useState(0);
+  const slide = useSharedValue(1);
+  const backdrop = useSharedValue(0);
+  const distance = sheetHeight || height;
+  const slideStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: slide.value * distance }],
+  }));
+  const backdropStyle = useAnimatedStyle(() => ({ opacity: backdrop.value }));
 
   const mounted = visible || present;
   const wasMounted = useRef(mounted);
@@ -56,6 +73,17 @@ export function BottomSheetOverlay({
     }
   }, [mounted, onDismiss]);
 
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !inline || !mounted) {
+      return;
+    }
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      setInlineOpen(false);
+      return true;
+    });
+    return () => subscription.remove();
+  }, [inline, mounted]);
+
   const ready = sheetHeight > 0;
   useLayoutEffect(() => {
     if (visible) {
@@ -63,98 +91,124 @@ export function BottomSheetOverlay({
       setPresent(true);
     }
   }, [visible]);
+
   useLayoutEffect(() => {
     if (!mounted || (visible && !ready)) {
       return;
     }
+    // 快速重开时，上一轮退场可能仍在 UI 线程排队，不能让它卸载新面板。
     let current = true;
-    let animation: Animated.CompositeAnimation | undefined;
-    const transition = (reduceMotion: boolean) => {
+    const complete = () => {
+      if (current && !visible) {
+        slide.value = 1;
+        backdrop.value = 0;
+        setSheetHeight(0);
+        setPresent(false);
+      }
+    };
+    const transition = (reduceMotion?: boolean) => {
       if (!current) {
         return;
       }
-      const target = visible ? 0 : 1;
-      const complete = () => {
-        if (current && !visible) {
-          slide.setValue(1);
-          setSheetHeight(0);
-          setPresent(false);
-        }
-      };
       if (reduceMotion) {
-        slide.setValue(target);
+        slide.value = visible ? 0 : 1;
+        backdrop.value = visible ? 1 : 0;
         complete();
         return;
       }
-      animation = Animated.timing(slide, {
-        toValue: target,
-        duration: 260,
-        easing: visible ? Easing.out(Easing.cubic) : Easing.inOut(Easing.cubic),
-        useNativeDriver: true,
-      });
-      animation.start(complete);
+      const timing = {
+        duration: visible ? 300 : 250,
+        // 系统已返回当前偏好时，避免再次读取 Reanimated 启动时缓存的值。
+        reduceMotion: reduceMotion === false ? ReduceMotion.Never : ReduceMotion.System,
+      };
+      const fade = Easing.inOut(Easing.ease);
+      if (visible) {
+        slide.value = withTiming(0, { ...timing, easing: Easing.out(Easing.cubic) });
+        backdrop.value = withTiming(1, { ...timing, easing: fade });
+      } else {
+        backdrop.value = withTiming(0, { ...timing, easing: fade });
+        slide.value = withTiming(1, { ...timing, easing: Easing.in(Easing.cubic) }, () => {
+          // 即使外部浮层中断了动画，也要完成仍有效的关闭请求。
+          scheduleOnRN(complete);
+        });
+      }
     };
-    void AccessibilityInfo.isReduceMotionEnabled().then(transition, () => transition(false));
+    void AccessibilityInfo.isReduceMotionEnabled().then(transition, () => transition());
     return () => {
       current = false;
-      animation?.stop();
     };
-  }, [mounted, visible, slide, ready]);
+  }, [mounted, visible, slide, backdrop, ready]);
 
   if (!mounted) {
     return null;
   }
 
   const requestClose = () => {
-    if (visible) {
-      onRequestClose();
+    if (inline) {
+      setInlineOpen(false);
+    } else if (visible) {
+      props.onRequestClose();
     }
   };
-  const handleLayout = (event: LayoutChangeEvent) => {
-    setSheetHeight(event.nativeEvent.layout.height);
-  };
+  const content = (
+    <View
+      pointerEvents={visible ? 'auto' : 'box-only'}
+      accessibilityElementsHidden={!visible}
+      importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
+      style={styles.container}
+    >
+      <Animated.View
+        pointerEvents="none"
+        style={[StyleSheet.absoluteFill, { backgroundColor: theme.colors.backdrop }, backdropStyle]}
+      />
+      <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={requestClose} />
+      <Animated.View
+        onLayout={(event) => setSheetHeight(event.nativeEvent.layout.height)}
+        style={[
+          styles.sheet,
+          { backgroundColor: theme.colors.surface },
+          inline
+            ? [styles.inlineSheet, { height: height * 0.75 }]
+            : { paddingBottom: Math.max(insets.bottom, 16) },
+          slideStyle,
+        ]}
+      >
+        <View style={[styles.handle, { backgroundColor: theme.colors.divider }]} />
+        <View style={styles.header}>
+          <Text style={[styles.title, { color: theme.colors.text }]}>{title}</Text>
+          {headerActions}
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={t('common.close')}
+            style={
+              inline
+                ? styles.closeTextButton
+                : [styles.closeButton, { backgroundColor: theme.colors.background }]
+            }
+            onPress={requestClose}
+          >
+            {inline ? (
+              <Text style={[styles.closeText, { color: theme.colors.primary }]}>
+                {t('common.close')}
+              </Text>
+            ) : (
+              <X color={theme.colors.textSecondary} width={20} height={20} />
+            )}
+          </TouchableOpacity>
+        </View>
+        {children}
+      </Animated.View>
+    </View>
+  );
+  if (inline) {
+    return content;
+  }
   return (
     <NavigationOverlay
       onRequestClose={requestClose}
-      onRestoreAccessibilityFocus={onRestoreAccessibilityFocus}
+      onRestoreAccessibilityFocus={props.onRestoreAccessibilityFocus}
     >
-      <View
-        pointerEvents={visible ? 'auto' : 'none'}
-        accessibilityElementsHidden={!visible}
-        importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
-        style={styles.container}
-      >
-        <Animated.View
-          pointerEvents="none"
-          style={[StyleSheet.absoluteFill, { backgroundColor: theme.colors.backdrop, opacity }]}
-        />
-        <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={requestClose} />
-        <Animated.View
-          onLayout={handleLayout}
-          style={[
-            styles.sheet,
-            {
-              backgroundColor: theme.colors.surface,
-              paddingBottom: Math.max(insets.bottom, 16),
-              transform: [{ translateY }],
-            },
-          ]}
-        >
-          <View style={[styles.handle, { backgroundColor: theme.colors.divider }]} />
-          <View style={styles.header}>
-            <Text style={[styles.title, { color: theme.colors.text }]}>{title}</Text>
-            <TouchableOpacity
-              accessibilityRole="button"
-              accessibilityLabel={t('common.close')}
-              style={[styles.closeButton, { backgroundColor: theme.colors.background }]}
-              onPress={requestClose}
-            >
-              <X color={theme.colors.textSecondary} width={20} height={20} />
-            </TouchableOpacity>
-          </View>
-          {children}
-        </Animated.View>
-      </View>
+      {content}
     </NavigationOverlay>
   );
 }
@@ -167,6 +221,7 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 24,
     paddingTop: 8,
   },
+  inlineSheet: { maxHeight: '100%' },
   handle: { width: 38, height: 4, borderRadius: 2, alignSelf: 'center', marginVertical: 4 },
   header: {
     minHeight: 60,
@@ -177,6 +232,8 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   title: { flex: 1, fontSize: 18, fontWeight: '700' },
+  closeTextButton: { paddingVertical: 8 },
+  closeText: { fontSize: 16, fontWeight: '500' },
   closeButton: {
     width: 38,
     height: 38,
