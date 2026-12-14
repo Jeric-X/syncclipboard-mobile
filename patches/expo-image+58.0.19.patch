@@ -1,0 +1,120 @@
+diff --git a/node_modules/expo-image/ios/ImageView.swift b/node_modules/expo-image/ios/ImageView.swift
+--- a/node_modules/expo-image/ios/ImageView.swift
++++ b/node_modules/expo-image/ios/ImageView.swift
+@@ -56,10 +56,18 @@
+
+   var pendingOperation: SDWebImageCombinedOperation?
+
++  private static let localImageSizes: NSCache<NSURL, NSValue> = {
++    let cache = NSCache<NSURL, NSValue>()
++    cache.countLimit = 512
++    return cache
++  }()
++  private var sizeLookup: Task<Void, Never>?
++
+   private struct SourceLoad {
+     let id: Int
+     let sourceIndex: Int
+     let isThumbnail: Bool
++    let localCoverURL: URL?
+   }
+
+   private struct RenderedImage {
+@@ -234,7 +242,11 @@
+
+     renderedImage = nil
+     latestLoadID += 1
+-    let load = SourceLoad(id: latestLoadID, sourceIndex: sourceIndex, isThumbnail: thumbnailPixelSize != nil)
++    let localCover = enforceEarlyResizing && contentFit == .cover && source.uri?.isFileURL == true
++    let load = SourceLoad(
++      id: latestLoadID, sourceIndex: sourceIndex, isThumbnail: thumbnailPixelSize != nil,
++      localCoverURL: localCover ? source.uri : nil
++    )
+
+     // Some loaders (e.g. PhotoLibraryAssetLoader) may need to know the screen scale.
+     context[ImageView.screenScaleKey] = screenScale
+@@ -252,6 +264,31 @@
+       return
+     }
+
++    if let url = load.localCoverURL, let target = thumbnailPixelSize {
++      guard target.width > 0, target.height > 0 else { return }
++      if let size = Self.localImageSizes.object(forKey: url as NSURL)?.cgSizeValue {
++        context[.imageThumbnailPixelSize] = coverThumbnailLimit(source: size, target: target)
++      } else {
++        sizeLookup = Task { [weak self] in
++          guard !Task.isCancelled else { return }
++          let size = await Task.detached(priority: .userInitiated) {
++            localImagePixelSize(url)
++          }.value
++          guard let self, !Task.isCancelled, load.id == self.latestLoadID, self.bestSource?.uri == url else { return }
++          self.sizeLookup = nil
++          if let size {
++            Self.localImageSizes.setObject(NSValue(cgSize: size), forKey: url as NSURL)
++            context[.imageThumbnailPixelSize] = coverThumbnailLimit(source: size, target: target)
++          }
++          self.loadImage(from: source, context: context, load: load)
++        }
++        return
++      }
++    }
++    loadImage(from: source, context: context, load: load)
++  }
++
++  private func loadImage(from source: ImageSource, context: SDWebImageContext, load: SourceLoad) {
+     onLoadStart([:])
+
+     pendingOperation = imageManager.loadImage(
+@@ -306,6 +343,10 @@
+     _ imageUrl: URL?,
+     load: SourceLoad
+   ) {
++    // A cancelled thumbnail can still finish after the tile has been reused or cleared.
++    if let url = load.localCoverURL {
++      guard load.id == latestLoadID, bestSource?.uri == url else { return }
++    }
+     if let error = error {
+       let code = (error as NSError).code
+
+@@ -962,6 +1003,8 @@
+   }
+
+   func cancelPendingOperation() {
++    sizeLookup?.cancel()
++    sizeLookup = nil
+     pendingOperation?.cancel()
+     pendingOperation = nil
+     pendingSVGVariablesTask?.cancel()
+diff --git a/node_modules/expo-image/ios/Utils/ImageUtils.swift b/node_modules/expo-image/ios/Utils/ImageUtils.swift
+--- a/node_modules/expo-image/ios/Utils/ImageUtils.swift
++++ b/node_modules/expo-image/ios/Utils/ImageUtils.swift
+@@ -1,5 +1,6 @@
+ // Copyright 2022-present 650 Industries. All rights reserved.
+
++import ImageIO
+ internal import SDWebImage
+ import ExpoModulesCore
+
+@@ -312,3 +313,22 @@
+     return results.compactMap { $0 }
+   }
+ }
++
++// Read only the local file header. ImageIO applies EXIF orientation when decoding a thumbnail.
++func localImagePixelSize(_ url: URL) -> CGSize? {
++  guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
++        let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
++        let width = info[kCGImagePropertyPixelWidth] as? CGFloat,
++        let height = info[kCGImagePropertyPixelHeight] as? CGFloat,
++        width > 0, height > 0 else { return nil }
++  let orientation = info[kCGImagePropertyOrientation] as? Int ?? 1
++  return (5...8).contains(orientation) ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
++}
++
++func coverThumbnailLimit(source: CGSize, target: CGSize) -> CGSize {
++  guard source.width > 0, source.height > 0 else { return target }
++  let scale = min(1, max(target.width / source.width, target.height / source.height))
++  // A square limit on the longest edge works for both raw and EXIF-rotated pixels.
++  let edge = ceil(max(source.width, source.height) * scale)
++  return CGSize(width: edge, height: edge)
++}
