@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, copyFileSy
 import { join, dirname, basename } from 'node:path';
 import { nativeCalculateFileHash, nativeCopyFile } from 'native-util';
 import { contentFromCopiedFile } from '@/utils/clipboard/clipboardContentUtils';
-import { prepareUploadFiles } from '@/utils/prepareUploadFiles';
+import { createTempFileBatch } from '@/utils/file/createTempFileBatch';
 import {
   calculateDirectorySize,
   clearDirectory,
@@ -93,7 +93,7 @@ jest.mock('expo-file-system', () => {
 
 const source = join(CLIPBOARD_TEMP_DIR.uri, '..', 'source.png');
 const makeShare = () =>
-  prepareUploadFiles({ uri: source, fileName: 'photo.png' }, 'copy', CLIPBOARD_TEMP_DIR);
+  createTempFileBatch({ uri: source, fileName: 'photo.png' }, 'copy', CLIPBOARD_TEMP_DIR);
 const read = (share: ReturnType<typeof makeShare>) =>
   share.use(new AbortController().signal, async ([file]) =>
     contentFromCopiedFile(file.uri, file.fileName)
@@ -146,7 +146,7 @@ it('defers copying picker files, reports progress and removes a cancelled copy',
 
 it('rejects a provider URI in move mode without touching the original', () => {
   expect(() =>
-    prepareUploadFiles(
+    createTempFileBatch(
       { uri: 'content://provider/original', fileName: 'a' },
       'move',
       CLIPBOARD_TEMP_DIR

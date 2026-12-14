@@ -12,7 +12,7 @@ import {
   createContentFromText,
   withGroupContent,
 } from '@/utils/clipboard/clipboardContentUtils';
-import { prepareUploadFiles, type PreparedUpload } from '@/utils/prepareUploadFiles';
+import { createTempFileBatch, type TempFileBatch } from '@/utils/file/createTempFileBatch';
 import { throwIfAborted } from '@/utils/async';
 import { setRemoteClipboard, cancelClipboardTransfer } from '@/services/sync/ClipboardSyncActions';
 import { type QuickTask, QuickLoadingPage } from '@/components/QuickLoadingPage';
@@ -20,7 +20,7 @@ import type { ProgressInfo } from 'native-util';
 import type { ShareData } from '@/QuickActionApp';
 
 interface DirectShareReceiveScreenProps {
-  shareData: ShareData & { upload?: PreparedUpload };
+  shareData: ShareData & { fileBatch?: TempFileBatch };
   onComplete: () => void;
   replacementSignal?: AbortSignal;
 }
@@ -37,11 +37,11 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
   const [previewImage, setPreviewImage] = useState<string | undefined>(undefined);
 
   // 已由接收入口接管的附件随请求释放。此处只负责本页面接管的原生暂存文件。
-  const localUpload = useRef<PreparedUpload | undefined>(undefined);
+  const localBatch = useRef<TempFileBatch | undefined>(undefined);
   useEffect(
     () => () => {
-      void localUpload.current?.dispose();
-      localUpload.current = undefined;
+      void localBatch.current?.dispose();
+      localBatch.current = undefined;
     },
     [shareData]
   );
@@ -61,16 +61,16 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
       // 等待挂载完成再移动，避免已取消的首次挂载消费暂存文件。
       await Promise.resolve();
       throwIfAborted(signal);
-      let upload = shareData.upload ?? localUpload.current;
-      if (!upload) {
+      let fileBatch = shareData.fileBatch ?? localBatch.current;
+      if (!fileBatch) {
         const source = getShareFiles(shareData);
         if (!source) {
           throw new Error(t('shareReceive.noContent'));
         }
-        upload = prepareUploadFiles(source, 'move', CLIPBOARD_TEMP_DIR);
-        localUpload.current = upload;
+        fileBatch = createTempFileBatch(source, 'move', CLIPBOARD_TEMP_DIR);
+        localBatch.current = fileBatch;
       }
-      const { entries } = upload;
+      const { entries } = fileBatch;
       setProgress(null);
       setPreviewText(entries.map(({ fileName }) => fileName).join(', '));
       if (shareData.type === 'multiple') {
@@ -91,7 +91,7 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
           setProgress(info ?? null);
         });
       };
-      await upload.use(signal, async (files) => {
+      await fileBatch.use(signal, async (files) => {
         if (shareData.type !== 'multiple') {
           const { uri, fileName } = files[0];
           return send(await contentFromCopiedFile(uri, fileName, signal));

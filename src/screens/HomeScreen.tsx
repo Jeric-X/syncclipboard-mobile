@@ -41,7 +41,7 @@ import { NavigationCoveredContext, NavigationOverlay } from '@/components/Naviga
 import { contentFromCopiedFile } from '@/utils/clipboard/clipboardContentUtils';
 import { CLIPBOARD_TEMP_DIR } from '@/utils/fileStorage';
 import { throwIfAborted } from '@/utils/async';
-import { prepareUploadFiles } from '@/utils/prepareUploadFiles';
+import { createTempFileBatch } from '@/utils/file/createTempFileBatch';
 import {
   setRemoteClipboard,
   uploadLocalClipboard,
@@ -214,23 +214,23 @@ export function HomeScreen() {
     }
   }, [clearError, fileUploadPayload, showMessage, t]);
 
-  const uploadFile = useMemo(() => {
+  const fileBatch = useMemo(() => {
     if (fileUploadPayload) {
-      return prepareUploadFiles(fileUploadPayload, 'copy', CLIPBOARD_TEMP_DIR);
+      return createTempFileBatch(fileUploadPayload, 'copy', CLIPBOARD_TEMP_DIR);
     }
     return null;
   }, [fileUploadPayload]);
 
   useEffect(
     () => () => {
-      void uploadFile?.dispose();
+      void fileBatch?.dispose();
     },
-    [uploadFile]
+    [fileBatch]
   );
 
   const fileUploadTask = useCallback<QuickTask>(
     async (signal, onCancel) => {
-      if (!uploadFile) {
+      if (!fileBatch) {
         throw new Error(t('home.noFileToUpload'));
       }
       const report = (stage: keyof typeof uploadLabels, progress: ProgressInfo | null) => {
@@ -239,7 +239,7 @@ export function HomeScreen() {
         }
       };
       setFileUploadProgress(null);
-      await uploadFile.use(
+      await fileBatch.use(
         signal,
         async ([file]) => {
           report('hash', null);
@@ -259,7 +259,7 @@ export function HomeScreen() {
         (info) => report('copy', info)
       );
     },
-    [uploadFile, t]
+    [fileBatch, t]
   );
 
   const handleFileUploadComplete = useCallback(() => {

@@ -3,10 +3,10 @@ import { Directory, Paths } from 'expo-file-system';
 import { clearSharedPayloads, getSharedPayloads, type SharePayload } from 'expo-sharing';
 import type { ShareData } from '@/QuickActionApp';
 import i18n from '@/i18n';
-import { prepareUploadFiles, type PreparedUpload } from './prepareUploadFiles';
+import { createTempFileBatch, type TempFileBatch } from './file/createTempFileBatch';
 
 /** 附件由分享请求持有，直到卡片关闭或被替换。 */
-export type IosShareData = ShareData & { upload?: PreparedUpload; dispose?: () => Promise<void> };
+export type IosShareData = ShareData & { fileBatch?: TempFileBatch; dispose?: () => Promise<void> };
 
 /** 每个主应用进程共用一个接收器，首次读取时清理上次进程未释放的附件。 */
 export function createIosShareReader(getCache = () => Paths.cache) {
@@ -62,24 +62,24 @@ function takeFiles(files: SharePayload[], incoming: Directory): IosShareData {
 
   const retained = [...byName.values()];
   const multiple = files.length > 1;
-  const upload = prepareUploadFiles(multiple ? retained : retained[0], 'move', incoming);
+  const fileBatch = createTempFileBatch(multiple ? retained : retained[0], 'move', incoming);
   if (multiple) {
     return {
       type: 'multiple',
-      uris: upload.entries.map(({ uri }) => uri),
-      fileNames: upload.entries.map(({ fileName }) => fileName),
-      upload,
-      dispose: upload.dispose,
+      uris: fileBatch.entries.map(({ uri }) => uri),
+      fileNames: fileBatch.entries.map(({ fileName }) => fileName),
+      fileBatch,
+      dispose: fileBatch.dispose,
     };
   }
   const file = files[0];
   const needsImageType = file.shareType === 'image' && !file.mimeType?.startsWith('image/');
   return {
     type: 'file',
-    ...upload.entries[0],
+    ...fileBatch.entries[0],
     mimeType: needsImageType ? 'image/*' : (file.mimeType ?? 'application/octet-stream'),
-    upload,
-    dispose: upload.dispose,
+    fileBatch,
+    dispose: fileBatch.dispose,
   };
 }
 

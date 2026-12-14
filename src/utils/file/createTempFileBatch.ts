@@ -4,19 +4,19 @@ import { nativeCopyFile, type ProgressInfo } from 'native-util';
 import { AsyncSemaphore, throwIfAborted } from '@/utils/async';
 
 /** 待准备或已准备好的文件。 */
-export interface UploadFile {
+export interface FileEntry {
   uri: string;
   fileName: string;
 }
 
-export type PreparedUpload = ReturnType<typeof prepareUploadFiles>;
+export type TempFileBatch = ReturnType<typeof createTempFileBatch>;
 
 /**
- * 选择器的文件在首次使用时异步复制。分享入口已经暂存的文件立即移走，
+ * copy 在首次使用时异步复制源文件。move 立即移走调用方持有的暂存文件，
  * 以便调用方安全地清理来源。use 持有锁直到回调结束，dispose 等待使用者退出。
  */
-export function prepareUploadFiles(
-  source: UploadFile | UploadFile[],
+export function createTempFileBatch(
+  source: FileEntry | FileEntry[],
   mode: 'copy' | 'move',
   root: Directory
 ) {
@@ -31,7 +31,7 @@ export function prepareUploadFiles(
         batch.delete();
       }
     } catch (error) {
-      console.warn('[prepareUploadFiles] Failed to remove upload directory:', error);
+      console.warn('[createTempFileBatch] Failed to remove temporary directory:', error);
     }
     batch = undefined;
   }
@@ -75,7 +75,7 @@ export function prepareUploadFiles(
     throwIfAborted(signal);
     clearBatch();
     const directory = createBatch();
-    const copies: UploadFile[] = [];
+    const copies: FileEntry[] = [];
     let copying = true;
     const report = (info: ProgressInfo) => {
       if (copying && !signal.aborted) {
@@ -88,7 +88,7 @@ export function prepareUploadFiles(
         const invalid =
           !fileName || fileName === '.' || fileName === '..' || fileName.includes('/');
         if (invalid) {
-          throw new Error('Invalid shared file name');
+          throw new Error('Invalid file name');
         }
         const file = new File(destination(directory, index), fileName);
         await nativeCopyFile(input.uri, file.uri, signal, onProgress ? report : undefined);
@@ -106,7 +106,7 @@ export function prepareUploadFiles(
 
   async function use<T>(
     signal: AbortSignal,
-    read: (files: UploadFile[]) => Promise<T>,
+    read: (files: FileEntry[]) => Promise<T>,
     onCopyProgress?: (info: ProgressInfo | null) => void
   ): Promise<T> {
     await lock.acquire(signal);
@@ -119,7 +119,7 @@ export function prepareUploadFiles(
         }
       }
       if (!batch) {
-        throw new Error('Upload files have been released');
+        throw new Error('Temporary files have been released');
       }
       throwIfAborted(signal);
       return await read(entries);

@@ -5,7 +5,7 @@ import { throwIfAborted } from '@/utils/async';
 import { calculateFileHash, calculateFileHashes, calculateGroupHash } from '@/utils/hash';
 import type { GroupEntry } from '@/utils/hash';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
-import type { UploadFile } from '@/utils/prepareUploadFiles';
+import type { FileEntry } from '@/utils/file/createTempFileBatch';
 import { prepareTempFilePath } from '@/utils/fileStorage';
 import { copyFileToDirectory } from '@/utils/fileActions';
 import type { ClipboardContent } from '@/types/clipboard';
@@ -84,7 +84,7 @@ export async function contentFromCopiedFile(
   };
 }
 
-export type MultipleFileEntry = UploadFile;
+export type MultipleFileEntry = FileEntry;
 
 /** 分享附件只在本次上传中需要 ZIP，重试使用保留下来的源文件重新打包。 */
 export async function withGroupContent<T>(
