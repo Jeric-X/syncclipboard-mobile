@@ -251,7 +251,10 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
       // WebDAV 通常会在响应头中包含服务器信息
       const response = await this.client.options('/');
       const serverHeader = response.headers['server'];
-      return serverHeader || 'Unknown WebDAV Server';
+      if (typeof serverHeader === 'string' && serverHeader.length > 0) {
+        return serverHeader;
+      }
+      return 'Unknown WebDAV Server';
     } catch (error) {
       console.error('[WebDAVClient] Failed to get version:', error);
       return 'Unknown WebDAV Server';
