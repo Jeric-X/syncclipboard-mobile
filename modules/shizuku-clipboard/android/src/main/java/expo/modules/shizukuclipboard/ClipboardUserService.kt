@@ -6,6 +6,7 @@ import android.content.ClipDescription
 import android.os.Binder
 import android.os.IBinder
 import android.os.Parcel
+import androidx.annotation.Keep
 import java.util.IdentityHashMap
 
 /**
@@ -13,8 +14,9 @@ import java.util.IdentityHashMap
  *
  * 在 Shizuku 的进程中，没有隐藏 API 限制，可以自由反射调用 IClipboard 的方法。
  * 通过 ServiceManager 获取 clipboard binder，然后反射调用 getPrimaryClip 等方法。
+ * Shizuku 在独立进程中按组件名反射调用无参构造函数。
  */
-class ClipboardUserService : IClipboardUserService.Stub() {
+class ClipboardUserService @Keep constructor() : IClipboardUserService.Stub() {
 
     companion object {
         private const val TAG = "ShizukuClipboard.UserService"

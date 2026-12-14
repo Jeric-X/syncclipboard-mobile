@@ -11,6 +11,7 @@ android {
   defaultConfig {
     versionCode 1
     versionName "1.0.0"
+    consumerProguardFiles 'consumer-rules.pro'
   }
 }
 
@@ -19,5 +20,7 @@ dependencies {
   implementation 'androidx.core:core-ktx:1.13.1'
   implementation project(':native-util')
   implementation 'com.microsoft.signalr:signalr:8.0.15'
+  // SignalR uses SLF4J 1.7. Keep its no-op logging behavior with an explicit binding for R8.
+  runtimeOnly 'org.slf4j:slf4j-nop:1.7.25'
   implementation 'com.google.code.gson:gson:2.11.0'
 }
