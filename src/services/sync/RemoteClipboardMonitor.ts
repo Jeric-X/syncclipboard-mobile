@@ -5,7 +5,7 @@
  */
 
 import { AppState } from 'react-native';
-import type { ClipboardContent } from '../../types/clipboard';
+import type { ClipboardChangeCallback, ClipboardContent } from '../../types/clipboard';
 import type { ClipboardContentType, ProfileDto } from '../../types/api';
 import type { ProfileChangedEvent, ConnectionState } from 'signalr-client';
 import { SyncClipboardClient } from '../../api/clients/SyncClipboardClient';
@@ -16,10 +16,11 @@ import { clipboardSyncState } from './SyncState';
 import { configService } from '../ConfigService';
 import { abortError, throwIfAborted } from '../../utils/async';
 import { DedupedOperation } from '../../utils/DedupedOperation';
+import { getAutoSyncSignal, notifyClipboardChange } from './autoSyncPause';
 import { logStartupPoint, measureStartup } from '../StartupTiming';
 
 /** 远程剪贴板变化回调：内容或传输哈希变化时触发 */
-export type RemoteClipboardChangedCallback = (content: ClipboardContent) => void;
+export type RemoteClipboardChangedCallback = ClipboardChangeCallback;
 
 class RemoteClipboardMonitor {
   private static _instance: RemoteClipboardMonitor | null = null;
@@ -102,7 +103,7 @@ class RemoteClipboardMonitor {
     });
   }
 
-  private handleRemoteContent(content: ClipboardContent): void {
+  private handleRemoteContent(content: ClipboardContent, readSignal?: AbortSignal): void {
     const hash = content.profileHash || content.text;
     const transferDataHash = content.transferDataHash?.toUpperCase();
     this.callbacks.forEach((last, callback) => {
@@ -111,7 +112,7 @@ class RemoteClipboardMonitor {
       }
       last.hash = hash;
       last.transferDataHash = transferDataHash;
-      callback(content);
+      notifyClipboardChange(callback, content, readSignal);
     });
   }
 
@@ -306,6 +307,7 @@ class RemoteClipboardMonitor {
    */
   async fetchLatest(signal?: AbortSignal): Promise<ClipboardContent> {
     return this._fetchOp.execute(true, undefined, signal ?? null, async (sig) => {
+      const readSignal = getAutoSyncSignal();
       const apiClient = await measureStartup('remote.getClient', () => getAPIClient());
       throwIfAborted(sig);
       const version = this.pushVersion;
@@ -323,7 +325,7 @@ class RemoteClipboardMonitor {
       if (!profile) throw new Error('No clipboard data returned');
       const content: ClipboardContent = profileDtoToContent(profile);
       logStartupPoint('remote.firstContent', { type: content.type, hasData: content.hasData });
-      this.handleRemoteContent(content);
+      this.handleRemoteContent(content, readSignal);
       clipboardSyncState.clearSyncError();
       return content;
     });

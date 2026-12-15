@@ -1,10 +1,10 @@
 /**
  * QuickLoadingPage
  * 通用"快速加载"页：执行一个异步 task，处理 loading / success / error 状态显示。
- * 纯 UI + 状态机，不含任何业务逻辑。
+ * 每次任务独立暂停自动同步，预览和错误提示不占用暂停。
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   StyleSheet,
@@ -18,6 +18,7 @@ import {
   ScrollView,
   useWindowDimensions,
 } from 'react-native';
+import { pauseAutoSync } from '@/services/sync/autoSyncPause';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from 'react-i18next';
@@ -100,7 +101,7 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
 
   // 用 ref 持有 task，避免 task 引用变化触发 useEffect 重复执行
   const taskRef = useRef(task);
-  useEffect(() => {
+  useLayoutEffect(() => {
     taskRef.current = task;
   }, [task]);
 
@@ -129,6 +130,7 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
     // 仅手动取消才按内容取消传输。替换时由队列根据任务信号保留历史页也请求过的传输。
     const abortTask = () => controller.abort();
     replacementSignal?.addEventListener('abort', abortTask);
+    const release = pauseAutoSync(signal);
     try {
       await taskRef.current(signal, (handler) => {
         cancelTransfer = handler;
@@ -143,6 +145,7 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
       setErrorMessage(err instanceof Error ? err.message : t('common.defaultError'));
       setState('error');
     } finally {
+      release();
       replacementSignal?.removeEventListener('abort', abortTask);
       if (cancelRef.current === cancel) {
         cancelRef.current = undefined;
@@ -150,7 +153,7 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
     }
   }, [onComplete, replacementSignal]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     run();
     return () => {
       // 普通卸载只中止本次任务，不按内容取消其他入口的传输。

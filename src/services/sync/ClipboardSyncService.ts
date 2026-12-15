@@ -107,13 +107,13 @@ class ClipboardSyncService {
   }
 
   private _subscribeToRemoteClipboard(): void {
-    const callback: RemoteClipboardChangedCallback = async (content) => {
+    const callback: RemoteClipboardChangedCallback = async (content, ...signals) => {
       try {
         // 首份内容已可展示，不必等待旧任务收尾或新文本计算哈希。
         if (clipboardSyncState.getState().loadingRemote) {
           clipboardSyncState.setRemoteContent(content);
         }
-        await getClipboardChangedHandler().processRemoteClipboardContent(content);
+        await getClipboardChangedHandler().processRemoteClipboardContent(content, ...signals);
       } catch (e) {
         console.error('[ClipboardSyncService] Remote change callback error:', e);
       }
@@ -127,8 +127,8 @@ class ClipboardSyncService {
   }
 
   private _subscribeToClipboardChanges(): void {
-    const callback: ClipboardChangeCallback = (content) => {
-      getClipboardChangedHandler().handleAutoUpload(content);
+    const callback: ClipboardChangeCallback = (...args) => {
+      getClipboardChangedHandler().handleAutoUpload(...args);
     };
     clipboardMonitor.addCallback(callback);
     this._cleanups.push(() => clipboardMonitor.removeCallback(callback));

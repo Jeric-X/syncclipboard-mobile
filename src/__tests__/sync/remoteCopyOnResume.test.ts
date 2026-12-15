@@ -3,6 +3,7 @@ import { configService } from '@/services/ConfigService';
 import { clipboardMonitor } from '@/services/clipboard/ClipboardMonitor';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { uploadLocalClipboard } from '@/services/sync/ClipboardSyncActions';
+import { pauseAutoSync } from '@/services/sync/autoSyncPause';
 import { getClipboardSyncService } from '@/services/sync/ClipboardSyncService';
 import type { ClipboardContent } from '@/types/clipboard';
 import { DEFAULT_APP_CONFIG } from '@/types/storage';
@@ -70,6 +71,44 @@ it.each(['退后台前', '后台退订后', '已回前台但尚未恢复订阅']
     await clipboardMonitor.triggerCheck();
     await drain();
     expect(uploadLocalClipboard).toHaveBeenCalledTimes(1);
-    expect(uploadLocalClipboard).toHaveBeenCalledWith(edited);
+    expect(uploadLocalClipboard).toHaveBeenCalledWith(edited, expect.any(AbortSignal));
   }
 );
+
+it('悬浮层中开始的本地读取在关闭后返回，只更新卡片，下一次修改正常上传', async () => {
+  const old: ClipboardContent = {
+    type: 'Text',
+    text: 'old',
+    profileHash: 'before-close',
+    hasData: false,
+  };
+  const next = { ...old, text: 'next', profileHash: 'after-close' };
+  jest
+    .spyOn(configService, 'getConfig')
+    .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
+  jest
+    .spyOn(configService, 'getActiveServer')
+    .mockResolvedValue({ id: 'server', type: 'webdav', url: 'https://example.com' });
+  const read = jest.spyOn(localClipboard, 'getClipboardContent').mockResolvedValue(null);
+  AppState.currentState = 'active';
+  await service.start();
+  await clipboardMonitor.start();
+  await drain();
+  const close = pauseAutoSync();
+  read.mockImplementationOnce(async () => {
+    close();
+    return old;
+  });
+  try {
+    await clipboardMonitor.triggerCheck();
+    await drain();
+    expect(clipboardMonitor.getLastContent()).toBe(old);
+    expect(uploadLocalClipboard).not.toHaveBeenCalled();
+    read.mockResolvedValue(next);
+    await clipboardMonitor.triggerCheck();
+    await drain();
+    expect(uploadLocalClipboard).toHaveBeenCalledWith(next, expect.any(AbortSignal));
+  } finally {
+    close();
+  }
+});

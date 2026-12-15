@@ -70,6 +70,7 @@ import {
 } from '../../services/sync/ClipboardSyncActions';
 import { localClipboard } from '../../services/clipboard/LocalClipboard';
 import { ClipboardChangedHandler } from '../../services/sync/ClipboardChangedHandler';
+import { pauseAutoSync } from '@/services/sync/autoSyncPause';
 import * as startupClock from '../../services/StartupTiming';
 
 const SYSTEM_START_TIME_MS = 2_728_733_964;
@@ -131,7 +132,7 @@ describe('ClipboardChangedHandler 启动基线窗口', () => {
 
     await handler.handleAutoUpload(content);
 
-    expect(uploadLocalClipboard).toHaveBeenCalledWith(content);
+    expect(uploadLocalClipboard).toHaveBeenCalledWith(content, expect.any(AbortSignal));
   });
 
   it('自动上传等待被取消时跳过失败日志', async () => {
@@ -143,7 +144,7 @@ describe('ClipboardChangedHandler 启动基线窗口', () => {
 
     await handler.handleAutoUpload(content);
 
-    expect(uploadLocalClipboard).toHaveBeenCalledWith(content);
+    expect(uploadLocalClipboard).toHaveBeenCalledWith(content, expect.any(AbortSignal));
     expect(logError).not.toHaveBeenCalled();
   });
 
@@ -173,7 +174,7 @@ describe('ClipboardChangedHandler 启动基线窗口', () => {
     await handler.handleAutoUpload(next);
 
     expect(uploadLocalClipboard).toHaveBeenCalledTimes(1);
-    expect(uploadLocalClipboard).toHaveBeenCalledWith(next);
+    expect(uploadLocalClipboard).toHaveBeenCalledWith(next, expect.any(AbortSignal));
   });
 
   it('两秒内建立远端基线后，新变化仍正常复制', async () => {
@@ -204,7 +205,7 @@ describe('ClipboardChangedHandler 启动基线窗口', () => {
     const next = { ...content, text: 'next', profileHash: 'next-hash' };
     await handler.handleAutoUpload(next);
 
-    expect(jest.mocked(uploadLocalClipboard).mock.calls).toEqual([[next]]);
+    expect(jest.mocked(uploadLocalClipboard).mock.calls).toEqual([[next, expect.any(AbortSignal)]]);
   });
 });
 
@@ -237,6 +238,86 @@ describe('远程图片自动复制', () => {
   afterEach(() => {
     AppState.currentState = 'active';
     jest.restoreAllMocks();
+  });
+
+  it.each(['active', 'background'] as const)(
+    '%s 时最后一个任务释放暂停后只同步新变化',
+    async (state) => {
+      AppState.currentState = state;
+      jest.mocked(configService.getConfig).mockResolvedValue({
+        ...DEFAULT_APP_CONFIG,
+        autoSync: state === 'active',
+        enableBackgroundTasks: true,
+        enableBackgroundUpload: true,
+        enableBackgroundDownload: true,
+      });
+      const closeHome = pauseAutoSync();
+      const closeShare = pauseAutoSync();
+      try {
+        await handler.handleAutoUpload(content);
+        await handler.processRemoteClipboardContent(image);
+        expect(clipboardSyncState.setRemoteContent).toHaveBeenCalledWith(image);
+        expect(historyService.addRemoteContent).toHaveBeenCalledWith(image);
+        closeShare();
+        closeShare();
+        await handler.processRemoteClipboardContent({ ...content, profileHash: 'remote' });
+        expect(uploadLocalClipboard).not.toHaveBeenCalled();
+        expect(downloadRemoteClipboard).not.toHaveBeenCalled();
+        expect(localClipboard.setClipboardContent).not.toHaveBeenCalled();
+      } finally {
+        closeShare();
+        closeHome();
+      }
+      await handler.handleAutoUpload(content);
+      expect(uploadLocalClipboard).not.toHaveBeenCalled();
+      await handler.handleAutoUpload({ ...content, profileHash: 'next' });
+      await handler.processRemoteClipboardContent(image);
+      expect(uploadLocalClipboard).toHaveBeenCalledTimes(1);
+      expect(downloadRemoteClipboard).toHaveBeenCalledTimes(1);
+      expect(localClipboard.setClipboardContent).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('在等待配置或远端历史保存时短暂打开操作卡片，迟到结果不能继续同步', async () => {
+    const previous = { ...content, profileHash: 'previous' };
+    handler.setLastLocalProfileHash(previous.profileHash);
+    const upload = handler.handleAutoUpload(content);
+    const download = handler.processRemoteClipboardContent(image);
+    const resume = pauseAutoSync();
+    resume();
+    await Promise.all([upload, download]);
+    expect(historyService.addRemoteContent).toHaveBeenCalledWith(image);
+    expect(uploadLocalClipboard).not.toHaveBeenCalled();
+    expect(downloadRemoteClipboard).not.toHaveBeenCalled();
+    expect(localClipboard.setClipboardContent).not.toHaveBeenCalled();
+    await handler.handleAutoUpload(previous);
+    expect(uploadLocalClipboard).toHaveBeenCalledWith(previous, expect.any(AbortSignal));
+  });
+
+  it('打开操作卡片取消在途的自动上传和下载，旧下载返回后不再复制', async () => {
+    let finishUpload!: (value: boolean) => void;
+    let finishDownload!: (value: ClipboardContent) => void;
+    jest.mocked(uploadLocalClipboard).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishUpload = resolve;
+      })
+    );
+    jest.mocked(downloadRemoteClipboard).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishDownload = resolve;
+      })
+    );
+    const upload = handler.handleAutoUpload(content);
+    const download = handler.processRemoteClipboardContent(image);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const resume = pauseAutoSync();
+    resume();
+    finishUpload(false);
+    finishDownload(downloadedImage);
+    await Promise.all([upload, download]);
+    expect(jest.mocked(uploadLocalClipboard).mock.calls[0][1]?.aborted).toBe(true);
+    expect(jest.mocked(downloadRemoteClipboard).mock.calls[0][2]?.aborted).toBe(true);
+    expect(localClipboard.setClipboardContent).not.toHaveBeenCalled();
   });
 
   it('默认下载并自动复制图片，重复通知不会再次复制', async () => {

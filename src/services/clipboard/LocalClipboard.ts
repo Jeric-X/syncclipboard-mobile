@@ -10,7 +10,7 @@ import * as FileSystem from 'expo-file-system';
 import { ClipboardContent } from '@/types';
 import { isLocalFileReady } from '@/types/clipboard';
 import { calculateTextHash, calculateTextHashAndSize, calculateFileHash } from '@/utils/hash';
-import { abortError } from '@/utils/async';
+import { throwIfAborted } from '@/utils/async';
 import { isTextInvalid } from '@/utils/index';
 import { historyStorage, recordedAttachmentUri } from '../../storage/HistoryStorage';
 import {
@@ -361,10 +361,8 @@ export class LocalClipboard {
         }
         // fallback to preview text
       }
-      if (signal?.aborted) {
-        throw abortError();
-      }
     }
+    throwIfAborted(signal);
     try {
       if (isTextInvalid(text)) {
         return;
@@ -428,14 +426,14 @@ export class LocalClipboard {
   async setClipboardContent(
     content: ClipboardContent,
     isFromRemote = false,
-    textReadSignal?: AbortSignal
+    signal?: AbortSignal
   ): Promise<void> {
     let written: ClipboardContent | undefined;
     await this.copyLifecycleCallbacks?.onBeforeCopy();
     try {
       switch (content.type) {
         case 'Text':
-          written = await this.setTextContent(content, textReadSignal);
+          written = await this.setTextContent(content, signal);
           break;
 
         case 'Image': {
@@ -451,6 +449,7 @@ export class LocalClipboard {
               await historyStorage.updateItem(content.profileHash, { localClipboardHash });
             }
           }
+          throwIfAborted(signal);
           await this.setImageContent(file.uri);
           this.lastCopiedImage = content.profileHash
             ? { profileHash: content.profileHash, localClipboardHash }

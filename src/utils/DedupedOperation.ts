@@ -12,6 +12,7 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
   private readonly replaced = new WeakSet<AbortSignal>();
   private _controller: AbortController | null = null;
   private _promise: Promise<TResult> | null = null;
+  private _hasIndependentCaller = false;
   private _content: TContent | null = null;
   private _callbacks = new Set<(info: TProgress) => void>();
 
@@ -32,12 +33,14 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
    * @param onProgress 进度回调；继承时同样会收到进度通知
    * @param externalSignal 外部取消信号（会被转发到内部 AbortController）；无外部信号时传 null
    * @param run 实际执行函数，接收内部 signal 和广播进度的 notify 函数
+   * @param groupSignal 此组取消时，若有独立调用者仍在等待，则保留底层任务。
    */
   async execute(
     content: TContent,
     onProgress: ((info: TProgress) => void) | undefined,
     externalSignal: AbortSignal | null | undefined,
-    run: (signal: AbortSignal, notify: (info: TProgress) => void) => Promise<TResult>
+    run: (signal: AbortSignal, notify: (info: TProgress) => void) => Promise<TResult>,
+    groupSignal?: AbortSignal
   ): Promise<TResult> {
     if (externalSignal?.aborted) {
       throw abortError();
@@ -46,6 +49,9 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
     const controller = existing && this._controller ? this._controller : new AbortController();
     const signals = !existing || this.options.shareCancellation ? [externalSignal] : [];
     const disconnect = subscribeToAbort(signals, () => {
+      if (this._hasIndependentCaller && groupSignal?.aborted) {
+        return;
+      }
       if (this._controller === controller) {
         this.abort();
       }
@@ -53,6 +59,7 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
 
     // 相同内容正在运行：继承，共享进度回调，等待完成
     if (existing) {
+      this._hasIndependentCaller ||= !groupSignal;
       const callbacks = this._callbacks;
       if (onProgress) {
         callbacks.add(onProgress);
@@ -78,6 +85,7 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
       callbacks.add(onProgress);
     }
 
+    this._hasIndependentCaller = !groupSignal;
     this._controller = controller;
     this._content = content;
 

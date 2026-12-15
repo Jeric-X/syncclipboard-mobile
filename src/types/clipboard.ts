@@ -163,9 +163,9 @@ export interface ClipboardContent {
 }
 
 /**
- * 剪贴板监听器回调
+ * 剪贴板监听器回调。跨过自动同步暂停期的读取仍通知卡片及历史，并携带已取消的信号。
  */
-export type ClipboardChangeCallback = (content: ClipboardContent) => void;
+export type ClipboardChangeCallback = (content: ClipboardContent, readSignal?: AbortSignal) => void;
 
 /**
  * 剪贴板监听器选项

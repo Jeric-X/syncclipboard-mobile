@@ -9,6 +9,7 @@ import { ClipboardContent, ClipboardChangeCallback, ClipboardMonitorOptions } fr
 import { setTimer, clearTimer } from 'native-timer';
 import { subscribeToPrimaryClipChanges } from 'shizuku-clipboard';
 import { isShizukuClipboardRequested } from '@/utils/clipboardProxy';
+import { getAutoSyncSignal, notifyClipboardChange } from '../sync/autoSyncPause';
 import { logStartupPoint, measureStartup } from '@/services/StartupTiming';
 
 /**
@@ -304,6 +305,7 @@ export class ClipboardMonitor {
     this.isChecking = true;
     this.recheckPending = false;
     const gen = this.checkGeneration;
+    const readSignal = getAutoSyncSignal();
     try {
       const content = await measureStartup('local.readContent', () =>
         this.clipboardManager.getClipboardContent()
@@ -321,9 +323,9 @@ export class ClipboardMonitor {
       if (this.hasContentChanged(content)) {
         logStartupPoint('local.firstContent', { type: content.type, hasData: content.hasData });
         this.lastContent = content;
-        this.notifyCallbacks(content);
+        this.notifyCallbacks(content, undefined, readSignal);
       } else if (this.notifiedWhileStopped) {
-        this.notifyCallbacks(content, this.notifiedWhileStopped);
+        this.notifyCallbacks(content, this.notifiedWhileStopped, readSignal);
       }
       this.notifiedWhileStopped = undefined;
     } catch (error) {
@@ -373,12 +375,13 @@ export class ClipboardMonitor {
    */
   private notifyCallbacks(
     content: ClipboardContent,
-    alreadyNotified?: WeakSet<ClipboardChangeCallback>
+    alreadyNotified?: WeakSet<ClipboardChangeCallback>,
+    readSignal?: AbortSignal
   ): void {
     this.callbacks.forEach((callback) => {
       if (alreadyNotified?.has(callback)) return;
       try {
-        callback(content);
+        notifyClipboardChange(callback, content, readSignal);
       } catch (error) {
         console.error('[ClipboardMonitor] Callback error:', error);
       }

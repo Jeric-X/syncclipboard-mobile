@@ -10,7 +10,7 @@
  * 3. Share mode (shareMode): receive shared content from other apps (Android only)
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { StyleSheet, StatusBar, Platform, BackHandler } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { ThemeProvider } from './contexts/ThemeContext';
@@ -20,6 +20,7 @@ import { DirectShareReceiveScreen } from './screens/DirectShareReceiveScreen';
 import { SyncDirection } from './types/sync';
 import { useSettingsStore } from './stores';
 import { initLogger } from './utils/Logger';
+import { pauseAutoSync } from './services/sync/autoSyncPause';
 import { requestServiceRuntime } from './services/ServiceRuntime';
 
 export interface ShareData {
@@ -51,6 +52,13 @@ export default function QuickActionApp({
   const syncDirection = direction === 'upload' ? SyncDirection.Upload : SyncDirection.Download;
   const { loadConfig, isLoaded } = useSettingsStore();
   const [runtimeReady, setRuntimeReady] = useState(Platform.OS !== 'android');
+
+  // 服务就绪后，暂停由实际运行的任务接管。
+  useLayoutEffect(() => {
+    if (!isLoaded || !runtimeReady) {
+      return pauseAutoSync();
+    }
+  }, [isLoaded, runtimeReady]);
 
   useEffect(() => {
     initLogger();

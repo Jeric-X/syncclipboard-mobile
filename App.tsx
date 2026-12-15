@@ -24,6 +24,7 @@ import { initLogger } from './src/utils/Logger';
 import { useTheme } from './src/hooks/useTheme';
 import { setDynamicShortcuts } from 'shortcut';
 import { moveTaskToBack, setExcludeFromRecents } from 'native-util';
+import { pauseAutoSync } from '@/services/sync/autoSyncPause';
 import { requestServiceRuntime, useForegroundRecovery } from './src/services/ServiceRuntime';
 
 const QUICK_UPLOAD_URL = 'syncclipboard://quick-upload';
@@ -75,6 +76,7 @@ export default function App() {
   // 分享和快捷操作共用一个位置。请求序号在等待前台前分配，当前卡片按实例取消和关闭。
   const latestRequest = useRef(0);
   const activeCard = useRef<ActiveCard | null>(null);
+  const releaseStartupPause = useRef<(() => void) | undefined>(undefined);
   // 从收到分享起持有附件，包含等待前台、尚未挂载卡片的时间。
   const releaseShare = useRef<(() => void) | undefined>(undefined);
   const [card, setCard] = useState<ActiveCard | null>(null);
@@ -102,15 +104,23 @@ export default function App() {
 
   useEffect(
     () => () => {
-      if (releaseShare.current) {
-        latestRequest.current++;
-      }
+      latestRequest.current++;
+      releaseStartupPause.current?.();
+      releaseStartupPause.current = undefined;
       activeCard.current?.replacement?.abort();
       releaseShare.current?.();
       releaseShare.current = undefined;
     },
     []
   );
+
+  // 操作卡片启动任务后自行持有暂停。旧卡片不能释放新请求的启动保护。
+  useEffect(() => {
+    if (card && card.key === latestRequest.current) {
+      releaseStartupPause.current?.();
+      releaseStartupPause.current = undefined;
+    }
+  }, [card]);
 
   const replaceCard = useCallback((next: ActiveCard | null) => {
     const previous = activeCard.current;
@@ -133,6 +143,8 @@ export default function App() {
   const requestCard = useCallback(
     async (request: CardRequest) => {
       const key = ++latestRequest.current;
+      // 等待运行时和替换旧卡片期间也不能让反向自动同步抢先写入。
+      releaseStartupPause.current ??= pauseAutoSync();
       // 连续快捷深链沿用原顺序，已启动的操作可在下一条等待前台时先完成。
       const replaceNow = request.kind !== 'link' || activeCard.current?.kind === 'share';
       if (replaceNow) {
@@ -201,6 +213,9 @@ export default function App() {
         ToastAndroid.show(`getInitialURL: ${url ?? 'null'}`, ToastAndroid.LONG);
       }
       const { isQuickTile, fromForeground, direction } = parseQuickTileUrl(url);
+      if (isQuickTile && initialKey === latestRequest.current) {
+        releaseStartupPause.current ??= pauseAutoSync();
+      }
       await requestServiceRuntime('ui');
       setAppMode('home');
       if (isQuickTile) {
