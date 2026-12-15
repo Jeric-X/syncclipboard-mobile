@@ -51,8 +51,8 @@ import {
   uploadLocalClipboard,
   cancelClipboardTransfer,
   downloadRemoteClipboard,
-  refreshMonitor,
 } from '@/services/sync/ClipboardSyncActions';
+import { getClipboardSyncService } from '@/services/sync/ClipboardSyncService';
 import type { ProgressInfo } from '@/types/progress';
 import { updateService } from '@/services/update';
 import { useUpdateDialog } from '@/hooks/useUpdateDialog';
@@ -314,7 +314,7 @@ export function HomeScreen() {
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await refreshMonitor();
+      await getClipboardSyncService().refreshMonitor();
     } finally {
       setRefreshing(false);
     }

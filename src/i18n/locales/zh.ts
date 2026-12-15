@@ -180,7 +180,7 @@ const zh = {
     syncSection: '同步设置',
     conflictWindow: '同步冲突窗口',
     conflictWindowDesc:
-      '启动或回到前台后等待指定秒数，再同步剪贴板。此后新变化立即同步。设为 0 可关闭等待。',
+      '启动、回到前台、切换服务器或下拉刷新时，等待指定秒数再判断冲突。晚到的变化立即同步。设为 0 可关闭。',
     conflictResolution: '冲突处理方式',
     conflictResolutionDesc: '首次检查只记录基准。窗口内两端都变且内容不同时，按此规则处理。',
     conflictSkip: '不处理',

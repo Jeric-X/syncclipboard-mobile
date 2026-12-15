@@ -76,23 +76,26 @@ export class ForegroundSyncWindow {
     return changed;
   }
 
-  start(config: AppConfig, apply: Apply) {
+  start(config: AppConfig, apply: Apply, reuseReads = false) {
     this.cancel();
     this.configure(config);
     if (!this.enabled || getAutoSyncSignal().aborted) {
       return;
     }
-    this.generation++;
+    // 手动刷新会复用两端已经发出的请求。切服和回前台则要隔离旧读取。
+    if (!reuseReads) {
+      this.generation++;
+    }
     const round: Round = {};
     this.round = round;
     const reads = new AbortController();
     this.reads = reads;
-    pauseAutoSync(reads.signal, undefined, () => this.cancel());
+    const resume = pauseAutoSync(reads.signal, undefined, () => this.cancel());
     this.timer = setTimeout(() => {
       this.round = undefined;
       this.reads = undefined;
-      // 截止时释放暂停并中止还在等候的读取，不影响随后选中的传输。
-      reads.abort();
+      // 截止只结束本轮判定。未完成的读取继续，由监听器按普通变化处理。
+      resume();
       if ((!round.local && !round.remote) || getAutoSyncSignal().aborted) {
         return;
       }
@@ -126,27 +129,25 @@ export class ForegroundSyncWindow {
     this.pending = undefined;
   }
 
-  get active() {
-    return !!this.round || !!this.controller;
-  }
-
   get readSignal() {
     return this.reads?.signal;
   }
 
-  /** 过期读取不能进入监听器的去重缓存，否则会吞掉窗口后的真实变化。 */
+  /** 到期后放行迟到结果，显式取消或切换目标时才丢弃旧读取。 */
   beginRead(side: Side) {
     const round = this.round;
     const generation = this.generation;
+    const signal = this.readSignal;
     if (round && round[side] === undefined) {
       round[side] = null;
     }
     return (content: ClipboardContent | null) => {
-      if (generation !== this.generation || (round && round !== this.round)) {
+      if (generation !== this.generation || signal?.aborted) {
         return false;
       }
-      if (round) {
-        round[side] = content;
+      // null 也可能表示拒绝粘贴或读取失败，沿用本轮最后一次有效结果。
+      if (this.round && content) {
+        this.round[side] = content;
       }
       return true;
     };

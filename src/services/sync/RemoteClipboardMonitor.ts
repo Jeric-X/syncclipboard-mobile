@@ -38,7 +38,7 @@ class RemoteClipboardMonitor {
   private connecting: Promise<void> | null = null;
   private signalRClient: SyncClipboardClient | null = null;
   private unsubscribeSignalR: (() => void) | null = null;
-  private pushVersion = 0;
+  private remoteVersion = 0;
   /** 对 fetchLatest 进行去重：并发调用共享同一次请求；配置变更时通过 abort() 取消 */
   private _fetchOp = new DedupedOperation<true, ClipboardContent>(() => true);
   /**
@@ -95,6 +95,11 @@ class RemoteClipboardMonitor {
     if (!this._isBgRunningEnabled()) {
       await this.disconnect();
     }
+  }
+
+  /** 只有成功发布才使正在拉取的旧快照失效。 */
+  markUploaded(): void {
+    this.remoteVersion++;
   }
 
   /** 同步上次通知的内容和传输哈希，避免重复发布。 */
@@ -267,7 +272,7 @@ class RemoteClipboardMonitor {
         transferDataHash: event.transferDataHash,
         size: event.size,
       };
-      this.pushVersion++;
+      this.remoteVersion++;
       const content = profileDtoToContent(profile);
       foregroundSyncWindow.beginRead('remote')(content);
       this.handleRemoteContent(content);
@@ -338,17 +343,17 @@ class RemoteClipboardMonitor {
         const record = foregroundSyncWindow.beginRead('remote');
         const apiClient = await measureStartup('remote.getClient', () => getAPIClient());
         throwIfAborted(sig);
-        const version = this.pushVersion;
+        const version = this.remoteVersion;
         let profile = await measureStartup('remote.getClipboard', () =>
           apiClient.getClipboard(sig)
         );
         throwIfAborted(sig);
-        // 推送和拉取重叠时，不能根据到达顺序确定文本或附件版本。
-        if (version !== this.pushVersion) {
-          const retryVersion = this.pushVersion;
+        // 拉取期间有推送或上传成功，旧响应可能过时，重新拉取一次。
+        if (version !== this.remoteVersion) {
+          const retryVersion = this.remoteVersion;
           profile = await apiClient.getClipboard(sig);
           throwIfAborted(sig);
-          if (retryVersion !== this.pushVersion) {
+          if (retryVersion !== this.remoteVersion) {
             throw abortError();
           }
         }

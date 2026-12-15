@@ -15,7 +15,6 @@ import {
   hasPriorityTransfer,
   pendingDownload,
   registerClipboardTransfers,
-  runManualSync,
   runClipboardTransfer,
   takeReservedTransfer,
 } from './autoSyncPause';
@@ -161,6 +160,7 @@ export async function setRemoteClipboard(
       sig
     );
     throwIfAborted(sig);
+    remoteClipboardMonitor.markUploaded();
     foregroundSyncWindow.confirmed(content, !fromClipboard, server);
     // 单条历史的附件可能已被删除，此时仍保留远端身份。
     if (historyUri) {
@@ -354,23 +354,6 @@ async function downloadCurrentContent(
     }
   );
   return waitAsync(download, signal);
-}
-
-/**
- * 刷新本地剪贴板和远程剪贴板监视器。
- * 等价于原 ClipboardSyncService.refreshContent()。
- */
-export async function refreshMonitor(): Promise<void> {
-  if (foregroundSyncWindow.active) {
-    return runManualSync(refreshBoth);
-  }
-  await refreshBoth();
-}
-
-async function refreshBoth(): Promise<void> {
-  await networkAutoSwitchService.ensureCurrentServer();
-  await clipboardMonitor.triggerCheck();
-  await remoteClipboardMonitor.refresh();
 }
 
 /**

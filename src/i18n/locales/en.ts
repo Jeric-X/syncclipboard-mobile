@@ -188,7 +188,7 @@ const en: DeepString<typeof zh> = {
     syncSection: 'Sync Settings',
     conflictWindow: 'Sync conflict window',
     conflictWindowDesc:
-      'Wait this many seconds on startup or return to the foreground. Later changes sync immediately. Set to 0 to disable the wait.',
+      'Wait for changes on startup, return to the foreground, server switch or pull to refresh. Later changes sync immediately. Set to 0 to disable the wait.',
     conflictResolution: 'Conflict handling',
     conflictResolutionDesc:
       'The first check only sets a baseline. This rule applies when both sides changed and their content differs.',

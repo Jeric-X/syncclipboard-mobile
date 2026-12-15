@@ -18,6 +18,7 @@ import { clipboardMonitor } from '../clipboard/ClipboardMonitor';
 import { localClipboard } from '../clipboard/LocalClipboard';
 import { clipboardSyncState } from './SyncState';
 import { subscribeActiveClientChange } from '../ClientFactory';
+import { networkAutoSwitchService } from '../NetworkAutoSwitchService';
 import { configService } from '../ConfigService';
 import type { AppConfig } from '../../types/storage';
 import { remoteClipboardMonitor } from './RemoteClipboardMonitor';
@@ -39,10 +40,26 @@ class ClipboardSyncService {
   private config?: AppConfig;
   private foreground = false;
 
-  private openWindow(config: AppConfig) {
-    foregroundSyncWindow.start(config, (source, content, signal) =>
-      getClipboardChangedHandler().applyWindowChange(source, content, signal)
+  private openWindow(config: AppConfig, reuseReads = false) {
+    foregroundSyncWindow.start(
+      config,
+      (source, content, signal) =>
+        getClipboardChangedHandler().applyWindowChange(source, content, signal),
+      reuseReads
     );
+  }
+
+  /** 下拉时复用当前窗口的截止时间，窗口外按相同配置开启一轮。 */
+  async refreshMonitor(): Promise<void> {
+    if (this.foreground && this.config && !foregroundSyncWindow.readSignal) {
+      this.openWindow(this.config, true);
+    }
+    const signal = foregroundSyncWindow.readSignal;
+    await networkAutoSwitchService.ensureCurrentServer();
+    if (signal?.aborted) {
+      return;
+    }
+    await Promise.all([clipboardMonitor.triggerCheck(), remoteClipboardMonitor.refresh()]);
   }
 
   private constructor() {
