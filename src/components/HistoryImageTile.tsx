@@ -7,7 +7,7 @@ import React, {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { Image, Pressable, StyleSheet, View, type ViewInstance } from 'react-native';
+import { Animated, Image, Pressable, StyleSheet, View, type ViewInstance } from 'react-native';
 import { File } from 'expo-file-system';
 import { Image as ExpoImage, type ImageRef } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -18,7 +18,7 @@ import type { HistoryItem } from '@/types/clipboard';
 
 export const HISTORY_TILE_PADDING = 2;
 
-const CROSSFADE = { effect: 'cross-dissolve', duration: 300 } as const;
+const CROSSFADE_MS = 300;
 export interface GridImageFrameProps {
   children: React.ReactNode;
   cellLayout: { readonly value: { size: number } };
@@ -42,22 +42,108 @@ function mayAnimate(source: ImageRef) {
   return type !== 'image/jpeg' && type !== 'image/tiff' && type !== 'application/pdf';
 }
 
-/** 位置不变的格子由原生视图交叉淡化两个已经解码的引用。 */
+interface Picture {
+  source: ImageRef;
+  slot: number;
+}
+
+interface GridPictureProps {
+  source: ImageRef;
+  play: boolean;
+  label: string;
+  onError?: () => void;
+}
+
+interface TileSwap extends Picture {
+  uri: string;
+  shown: boolean;
+  previous?: Picture;
+}
+
+// 只有实际换图的格子临时保留旧图。旧图始终不透明，新图覆盖它后再移除，避免两张图同时半透明露出白底。
 function GridThumbnail({
-  play,
   crossfade,
   source,
+  uri,
+  ...props
+}: GridPictureProps & { crossfade: boolean; uri: string }) {
+  const [swap, setSwap] = useState<TileSwap>({ source, uri, slot: 0, shown: false });
+  // 松手换清晰度时让当前淡化走完，再在已完全可见的视图上更新引用。
+  const sameFile = uri === swap.uri;
+  const upgrading = swap.previous && sameFile;
+  if (source !== swap.source && !upgrading) {
+    // 手势换向时始终从最后完整显示的图过渡到最新目标，不排队播放中间图片。
+    const base = swap.previous ?? { source: swap.source, slot: swap.slot };
+    const returning = source === base.source;
+    const hasBase = swap.shown || !!swap.previous;
+    const canFade = crossfade && !sameFile && !returning && hasBase;
+    setSwap({
+      source,
+      uri,
+      slot: canFade ? 1 - base.slot : base.slot,
+      previous: canFade ? base : undefined,
+      shown: returning || (sameFile && swap.shown),
+    });
+  }
+
+  const finish = useCallback(() => {
+    setSwap((current) => (current === swap ? { ...current, previous: undefined } : current));
+  }, [swap]);
+  return (
+    <>
+      {swap.previous && (
+        <GridPicture
+          key={swap.previous.slot}
+          label={props.label}
+          source={swap.previous.source}
+          play={false}
+        />
+      )}
+      <GridPicture
+        key={swap.slot}
+        {...props}
+        source={swap.source}
+        onShown={() => {
+          if (!swap.shown) {
+            setSwap((current) => (current === swap ? { ...current, shown: true } : current));
+          }
+        }}
+        fade={!!swap.previous}
+        onFadeComplete={swap.previous && swap.shown ? finish : undefined}
+      />
+    </>
+  );
+}
+
+function GridPicture({
+  source,
+  play,
   label,
   onError,
-}: {
-  play: boolean;
-  crossfade: boolean;
-  source: ImageRef;
-  label: string;
-  onError: () => void;
-}) {
-  // 新格子没有旧图可淡出。Android 上空视图的淡出动画可能在松手换图后继续把新图变透明。
-  const [hasDisplayed, setHasDisplayed] = useState(false);
+  onShown,
+  fade = false,
+  onFadeComplete,
+}: GridPictureProps & { onShown?: () => void; fade?: boolean; onFadeComplete?: () => void }) {
+  const {
+    theme: { colors },
+  } = useTheme();
+  const [opacity] = useState(() => new Animated.Value(fade ? 0 : 1));
+  useLayoutEffect(() => {
+    if (!onFadeComplete) {
+      return;
+    }
+    const animation = Animated.timing(opacity, {
+      toValue: 1,
+      duration: CROSSFADE_MS,
+      useNativeDriver: true,
+    });
+    animation.start(({ finished }) => {
+      if (finished) {
+        onFadeComplete();
+      }
+    });
+    return () => animation.stop();
+  }, [opacity, onFadeComplete]);
   const image = useRef<ExpoImage>(null);
   const displayed = useRef<ImageRef | null>(null);
   const active = useRef<ImageRef | null>(null);
@@ -77,27 +163,31 @@ function GridThumbnail({
   }, [play, source]);
 
   return (
-    <ExpoImage
-      ref={image}
-      accessible={false}
-      accessibilityLabel={label}
-      style={StyleSheet.absoluteFill}
-      source={source}
-      contentFit="cover"
-      allowDownscaling={false}
-      autoplay={false}
-      transition={crossfade && hasDisplayed ? CROSSFADE : 0}
-      onError={onError}
-      onDisplay={() => {
-        if (!displayed.current) {
-          setHasDisplayed(true);
-        }
-        displayed.current = source;
-        if (active.current === source) {
-          void image.current?.startAnimating().catch(() => {});
-        }
-      }}
-    />
+    // 透明图片的底色和图像作为整体淡入，避免两者分别叠加透明度。
+    <Animated.View
+      needsOffscreenAlphaCompositing={fade}
+      style={[StyleSheet.absoluteFill, { opacity }]}
+    >
+      <ExpoImage
+        ref={image}
+        accessible={false}
+        accessibilityLabel={label}
+        style={[StyleSheet.absoluteFill, { backgroundColor: colors.imagePlaceholder }]}
+        source={source}
+        contentFit="cover"
+        allowDownscaling={false}
+        autoplay={false}
+        transition={0}
+        onError={onError}
+        onDisplay={() => {
+          onShown?.();
+          displayed.current = source;
+          if (active.current === source) {
+            void image.current?.startAnimating().catch(() => {});
+          }
+        }}
+      />
+    </Animated.View>
   );
 }
 
@@ -155,6 +245,7 @@ export function HistoryImage({
           <GridThumbnail
             play={display.play}
             crossfade={display.crossfade}
+            uri={fileUri}
             source={thumbnail}
             label={label}
             onError={handleError}

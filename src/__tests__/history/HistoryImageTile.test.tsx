@@ -9,7 +9,7 @@ import {
 import type { TestInstance } from 'test-renderer';
 import { hostNode, hostNodes } from '../helpers/renderer';
 import React from 'react';
-import { AppState, Image, PixelRatio, Platform, StyleSheet, View } from 'react-native';
+import { Animated, AppState, Image, PixelRatio, Platform, StyleSheet, View } from 'react-native';
 import 'react-native-gesture-handler/jestSetup';
 import {
   GestureStateManager,
@@ -279,6 +279,18 @@ test('一次输入跨过多个布局只呈现起点和终点', () => {
   expect(gridDisplayColumns(5, 4.8, 2.3)).toBe(2);
 });
 
+// 同一个缩放框内，淡化期间旧图在下、新图在上。
+function gridPictures(view: RenderResult) {
+  const frames = new Map<TestInstance, TestInstance[]>();
+  for (const image of hostNodes(view, 'ExpoImage')) {
+    const frame = image.parent!.parent!;
+    const group = frames.get(frame) ?? [];
+    group.push(image);
+    frames.set(frame, group);
+  }
+  return Array.from(frames.values());
+}
+
 test('跨列复用预载引用和同位置原生视图，完全松手后才适配新尺寸', async () => {
   const { props, viewport, window } = gridLayer();
   jest.useFakeTimers();
@@ -297,17 +309,17 @@ test('跨列复用预载引用和同位置原生视图，完全松手后才适�
     viewport.columns = 4;
     viewport.size = 75;
     await update();
-    const current = hostNodes(view, 'ExpoImage');
-    expect(current[4]).toBe(initial[3]);
-    expect(current[4].props.transition).toEqual({ effect: 'cross-dissolve', duration: 300 });
-    expect(current[3].props.source).toBe(fourth);
-    expect(current[4].props.source).toBe(fifth);
+    const current = gridPictures(view);
+    expect(current[4][0]).toBe(initial[3]);
+    expect(current[4][0].props.source).toBe(fourth);
+    expect(current[3][0].props.source).toBe(fourth);
+    expect(current[4][1].props.source).toBe(fifth);
     viewport.columns = 3;
     viewport.trailing = true;
     viewport.size = 90;
     await update();
     const reversed = hostNodes(view, 'ExpoImage');
-    expect(reversed[3]).toBe(current[3]);
+    expect(reversed[3]).toBe(current[3][0]);
     expect(reversed[3].props.source).toBe(fourth);
     expect(reversed[4].props.source).toBe(fourth);
     expect(gridCellAtPoint(viewport, 280, 120, 40)).toEqual({ columns: 4, index: 7 });
@@ -335,7 +347,7 @@ test('跨列复用预载引用和同位置原生视图，完全松手后才适�
   }
 });
 
-test('快速从三列缩到五列时新增格子首次直接显示，松手换清晰度也不淡出', async () => {
+test('三列缩到五列时新格子直接显示，松手等前景完全覆盖旧图后再换清晰度', async () => {
   const { props, viewport, window } = gridLayer(20);
   const view = await render(<HistoryGridLayer {...props} />);
   const [read, apply] = jest.mocked(useAnimatedReaction).mock.lastCall!;
@@ -345,19 +357,52 @@ test('快速从三列缩到五列时新增格子首次直接显示，松手换�
   viewport.columns = 5;
   viewport.size = 60;
   await act(() => apply(read(), null));
-  const images = hostNodes(view, 'ExpoImage');
-  const added = images.filter((image) => !initial.includes(image));
+  const pictures = gridPictures(view);
+  const added = pictures.filter(([image]) => !initial.includes(image));
   expect(added).toHaveLength(11);
-  for (const image of added) {
-    expect(image.props.transition).toBe(0);
+  for (const group of added) {
+    expect(group).toHaveLength(1);
+    expect(group[0].props.transition).toBe(0);
+    expect(StyleSheet.flatten(group[0].parent!.props.style).opacity).toBe(1);
   }
-  expect(images[5]).toBe(initial[3]);
-  expect(images[5].props.transition.effect).toBe('cross-dissolve');
+  expect(pictures[5][0]).toBe(initial[3]);
+  expect(StyleSheet.flatten(pictures[5][1].parent!.props.style).opacity).toBe(0);
+  expect(pictures[5][1].parent!.props.needsOffscreenAlphaCompositing).toBe(true);
+  expect(pictures[5][0].parent!.props.needsOffscreenAlphaCompositing).toBe(false);
+  const images = pictures.map((group) => group[group.length - 1]);
   const previous = images.map((image) => image.props.source);
-  await act(() => added.forEach((image) => image.props.onDisplay()));
+  const complete: ((result: { finished: boolean }) => void)[] = [];
+  const timing = jest.spyOn(Animated, 'timing').mockImplementation(() => ({
+    start: (callback) => {
+      if (callback) {
+        complete.push(callback);
+      }
+    },
+    stop: jest.fn(),
+    reset: jest.fn(),
+  }));
+  await act(() => images.forEach((image) => image.props.onDisplay()));
+  expect(complete).toHaveLength(6);
+  expect(timing).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ toValue: 1, duration: 300, useNativeDriver: true })
+  );
   window.frozen = window.pinching = false;
   viewport.nativeSize = 60;
   await act(() => apply(read(), null));
+  // 高清图已经就绪，立即再次起手也不能重启尚未结束的动画。
+  window.frozen = window.pinching = true;
+  await act(() => apply(read(), null));
+  expect(complete).toHaveLength(6);
+  const held = gridPictures(view)[5];
+  expect(held[0]).toBe(initial[3]);
+  expect(held[1]).toBe(images[5]);
+  expect(held[1].props.source).toBe(previous[5]);
+  expect(StyleSheet.flatten(held[0].parent!.props.style).opacity).toBe(1);
+  window.frozen = window.pinching = false;
+  await act(() => apply(read(), null));
+  await act(() => complete.forEach((finish) => finish({ finished: true })));
+  timing.mockRestore();
   const settled = hostNodes(view, 'ExpoImage');
   expect(settled).toHaveLength(20);
   settled.forEach((image, i) => {
@@ -375,18 +420,21 @@ test('快速换图只在固定大小的视图内交叉淡化，图片外框独�
   const [read, apply] = jest.mocked(useAnimatedReaction).mock.lastCall!;
   const original = hostNodes(view, 'ExpoImage')[3];
   await act(() => original.props.onDisplay());
-  const frame = original.parent!;
+  const frame = original.parent!.parent!;
   const style = () => StyleSheet.flatten(frame.props.style);
   const initial = style();
   window.pinching = window.frozen = true;
-  for (const columns of [4, 3, 4, 3]) {
+  for (const columns of [4, 5, 3, 4, 3]) {
     viewport.columns = columns;
     viewport.size = 300 / columns;
     await act(() => apply(read(), null));
-    const image = hostNodes(view, 'ExpoImage')[columns];
-    expect(image).toBe(original);
-    expect(image.parent).toBe(frame);
-    expect(image.props.transition.effect).toBe('cross-dissolve');
+    const group = gridPictures(view)[columns];
+    expect(group[0]).toBe(original);
+    expect(group).toHaveLength(columns === 3 ? 1 : 2);
+    const target = group[group.length - 1];
+    expect(target.parent!.parent!).toBe(frame);
+    expect(target.props.source.uri).toBe(props.data[columns].fileUri);
+    expect(target.props.transition).toBe(0);
     expect(style()).toMatchObject({
       width: initial.width,
       height: initial.height,
