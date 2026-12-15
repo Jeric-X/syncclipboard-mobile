@@ -1,6 +1,16 @@
 import { useEffect, useState } from 'react';
 import { Image, I18nManager, PixelRatio, Platform, StyleSheet, View } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import {
+  GestureDetector,
+  GestureStateManager,
+  useCompetingGestures,
+  useExclusiveGestures,
+  usePanGesture,
+  usePinchGesture,
+  useSimultaneousGestures,
+  useTapGesture,
+  type GestureTouchEvent,
+} from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
   clamp,
@@ -165,20 +175,20 @@ export function HistoryImagePage({
     return pagingOwner.value !== null && pagingOwner.value !== pageKey;
   }
 
-  const pinch = Gesture.Pinch()
-    .onTouchesDown((event, manager) => {
+  const pinch = usePinchGesture({
+    enabled: !!uri,
+    block: pager,
+    onTouchesDown: (event) => {
       if (otherPageIsDragging()) {
-        manager.fail();
+        GestureStateManager.fail(event.handlerTag);
         return;
       }
       // 手指落在翻页途中露出的图片上时，这次捏合不能接管翻页。
       if (event.numberOfTouches === 2 && !isSettledPage(pageKey)) {
-        manager.fail();
+        GestureStateManager.fail(event.handlerTag);
       }
-    })
-    .blocksExternalGesture(pager)
-    .enabled(!!item.fileUri)
-    .onStart((event) => {
+    },
+    onActivate: (event) => {
       stopImageMotion();
       const origin = boundedOffset(offsetX.value, offsetY.value, scale.value);
       start.value = {
@@ -186,8 +196,8 @@ export function HistoryImagePage({
         x: event.focalX - width / 2 - origin.x,
         y: event.focalY - height / 2 - origin.y,
       };
-    })
-    .onUpdate((event) => {
+    },
+    onUpdate: (event) => {
       const maxScale = Math.max(5, fitted.value.doubleTapScale, start.value.scale);
       const next = clamp(start.value.scale * event.scale, 1, maxScale);
       const factor = next / start.value.scale;
@@ -197,7 +207,8 @@ export function HistoryImagePage({
         next
       );
       scale.value = next;
-    });
+    },
+  });
 
   // 手指从当前画面续拖，但每次有效滑动都从上次已选的目标图推进一页。
   function dragOffset(originX: number, travel: number) {
@@ -282,11 +293,11 @@ export function HistoryImagePage({
     }
   }
 
-  const pan = Gesture.Pan()
-    .blocksExternalGesture(pager)
-    .onTouchesDown((event, manager) => {
+  const pan = usePanGesture({
+    block: pager,
+    onTouchesDown: (event) => {
       if (otherPageIsDragging()) {
-        manager.fail();
+        GestureStateManager.fail(event.handlerTag);
         return;
       }
       if (event.numberOfTouches > 1) {
@@ -305,8 +316,8 @@ export function HistoryImagePage({
         coasting.value = false;
       }
       dragTarget.value = 'pending';
-    })
-    .onStart(() => {
+    },
+    onActivate: () => {
       if (dragTarget.value !== 'pending') {
         return;
       }
@@ -315,19 +326,18 @@ export function HistoryImagePage({
         origin: boundedOffset(offsetX.value, offsetY.value, scale.value),
         limit: panLimit(scale.value),
       };
-    })
-    .onUpdate((event) => {
+    },
+    onUpdate: (event) => {
       if (dragTarget.value !== null && event.numberOfPointers === 1) {
         updateDrag(event.translationX, event.translationY);
       }
-    })
-    .onFinalize((event, success) => {
-      if (success && dragTarget.value !== null) {
+    },
+    onDeactivate: (event) => {
+      if (!event.canceled && dragTarget.value !== null) {
         updateDrag(event.translationX, event.translationY);
       }
       const target = dragTarget.value;
-      dragTarget.value = null;
-      if (success && target === 'image') {
+      if (!event.canceled && target === 'image') {
         coasting.value = true;
         const limit = panLimit(scale.value);
         offsetX.value = withDecay({ velocity: event.velocityX, clamp: [-limit.x, limit.x] });
@@ -340,30 +350,40 @@ export function HistoryImagePage({
         const flick =
           Math.abs(distance) > PAGE_FLICK_MIN_DISTANCE &&
           Math.sign(distance) * event.velocityX > PAGE_FLICK_MIN_VELOCITY;
-        const turn = success && (Math.abs(distance) >= width * PAGE_TURN_WIDTH_FRACTION || flick);
+        const farEnough = Math.abs(distance) >= width * PAGE_TURN_WIDTH_FRACTION;
+        const turn = !event.canceled && (farEnough || flick);
         finishPageDrag(turn ? -Math.sign(distance) : 0, true);
       } else if (target === 'dismissUp' || target === 'dismissDown') {
-        if (success && Math.abs(dismissY.value) >= DISMISS_DISTANCE) {
+        if (!event.canceled && Math.abs(dismissY.value) >= DISMISS_DISTANCE) {
           scheduleOnRN(onClose);
         } else {
           dismissY.value = withTiming(0, { duration: 180 });
         }
       }
+    },
+    onFinalize: () => {
+      // 未激活就失败也要清理本次触摸，只有激活过的拖动才会进入 onDeactivate。
+      dragTarget.value = null;
       releaseImagePagingOwner(pagingOwner, pageKey);
-    });
-  const doubleTap = Gesture.Tap()
-    .enabled(!!uri)
-    .numberOfTaps(2)
-    .maxDelay(350)
+    },
+  });
+
+  function checkTap(event: GestureTouchEvent) {
+    'worklet';
+    if (otherPageIsDragging() || event.numberOfTouches > 1) {
+      GestureStateManager.fail(event.handlerTag);
+    }
+  }
+
+  const doubleTap = useTapGesture({
+    enabled: !!uri,
+    numberOfTaps: 2,
+    maxDelay: 350,
     // 原生双击以第一次落点为基准，给第二次落点留出指腹偏移的空间。
-    .maxDistance(48)
-    .onTouchesDown((event, manager) => {
-      if (otherPageIsDragging() || event.numberOfTouches > 1) {
-        manager.fail();
-      }
-    })
-    .onEnd((event, success) => {
-      if (!success || !hasSize) {
+    maxDistance: 48,
+    onTouchesDown: checkTap,
+    onDeactivate: (event) => {
+      if (event.canceled || !hasSize) {
         return;
       }
       const next = scale.value > 1 ? 1 : fitted.value.doubleTapScale;
@@ -375,19 +395,20 @@ export function HistoryImagePage({
       offsetX.value = withTiming(target.x, { duration: 200 });
       offsetY.value = withTiming(target.y, { duration: 200 });
       scale.value = withTiming(next, { duration: 200 });
-    });
-  const tap = Gesture.Tap()
-    .maxDistance(8)
-    .onTouchesDown((event, manager) => {
-      if (otherPageIsDragging() || event.numberOfTouches > 1) {
-        manager.fail();
-      }
-    })
-    .onEnd((_event, success) => {
-      if (success) {
+    },
+  });
+  const tap = useTapGesture({
+    maxDistance: 8,
+    onTouchesDown: checkTap,
+    onDeactivate: (event) => {
+      if (!event.canceled) {
         scheduleOnRN(onToggleControls);
       }
-    });
+    },
+  });
+  const taps = useExclusiveGestures(doubleTap, tap);
+  const movement = useSimultaneousGestures(pinch, pan);
+  const gesture = useCompetingGestures(taps, movement);
   const cropStyle = useAnimatedStyle(() => {
     const from = source.value;
     const remaining = 1 - progress.value;
@@ -426,9 +447,7 @@ export function HistoryImagePage({
     };
   });
   return (
-    <GestureDetector
-      gesture={Gesture.Race(Gesture.Exclusive(doubleTap, tap), Gesture.Simultaneous(pinch, pan))}
-    >
+    <GestureDetector gesture={gesture}>
       <View style={[styles.page, { width, height }]} collapsable={false}>
         <Animated.View style={[styles.crop, cropStyle]}>
           <Animated.View

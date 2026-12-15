@@ -2,24 +2,30 @@ import React, { act } from 'react';
 import { mockHost } from '../helpers/renderer';
 import TestRenderer from 'react-test-renderer';
 import { Image, PixelRatio, Platform, StyleSheet } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import 'react-native-gesture-handler/jestSetup';
+import {
+  GestureDetector,
+  GestureHandlerRootView,
+  GestureStateManager,
+  type GestureTouchEvent,
+  type PanGesture,
+  type PinchGesture,
+  type TapGesture,
+} from 'react-native-gesture-handler';
+import { createGestureController } from 'react-native-gesture-handler/jest-utils';
 import { HistoryImagePage } from '@/components/HistoryImagePage';
 import { useHistoryImagePager, type ImagePageGestures } from '@/components/useHistoryImagePager';
 import type { HistoryItem } from '@/types/clipboard';
 
-jest.mock('react-native-gesture-handler', () => ({
-  GestureDetector: 'GestureDetector',
-  Gesture: jest.requireActual(
-    'react-native-gesture-handler/lib/module/handlers/gestures/gestureObjects'
-  ).GestureObjects,
-}));
 jest.mock('react-native-worklets', () => ({
   scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args),
   scheduleOnUI: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args),
 }));
 jest.mock('react-native-reanimated', () => ({
   __esModule: true,
-  default: { View: 'AnimatedView' },
+  default: { View: 'AnimatedView', createAnimatedComponent: (component: unknown) => component },
+  isSharedValue: () => false,
+  useComposedEventHandler: jest.fn(),
   useAnimatedStyle: jest.fn(),
   useAnimatedReaction: jest.fn(),
   useAnimatedScrollHandler: jest.fn(),
@@ -80,46 +86,67 @@ function mountPager(keys: string[], touched: string, fileUri?: string) {
         pager.pageGestures.scrollPager(...args);
       },
     };
-    return renderPage(images[pageIndex], pageIndex, gestures);
+    return (
+      <GestureHandlerRootView>
+        {renderPage(images[pageIndex], pageIndex, gestures)}
+      </GestureHandlerRootView>
+    );
   }
   let view!: TestRenderer.ReactTestRenderer;
   act(() => {
     view = TestRenderer.create(<Harness keys={keys} />);
   });
   pager.onContentSizeChange(keys.length * width);
-  const handler = (name: string) =>
-    view.root
-      .findByType(GestureDetector)
-      .props.gesture.toGestureArray()
-      .find((gesture: { handlerName: string }) => gesture.handlerName === name).handlers;
-  const pan = () => handler('PanGestureHandler');
-  const down = (numberOfTouches: number) =>
-    pan().onTouchesDown({ numberOfTouches }, { fail: jest.fn() });
+  const composition = () => view.root.findByType(GestureDetector).props.gesture;
+  const movement = () => composition().gestures[1].gestures as [PinchGesture, PanGesture];
+  const pan = createGestureController(movement()[1]);
+  const down = (gesture: PanGesture | PinchGesture, numberOfTouches: number) => {
+    gesture.config.onTouchesDown?.({
+      handlerTag: gesture.handlerTag,
+      numberOfTouches,
+    } as GestureTouchEvent);
+  };
   return {
+    view,
     scroll,
     close: view.root.findByType(HistoryImagePage).props.onClose,
+    toggle: view.root.findByType(HistoryImagePage).props.onToggleControls,
     gestures: pager.pageGestures,
+    composition,
+    movement,
+    failBeforeActivation() {
+      pan.begin();
+      down(movement()[1], 1);
+      pan.fail();
+    },
     start() {
-      down(1);
-      pan().onStart({});
+      pan.begin();
+      down(movement()[1], 1);
+      pan.activate();
     },
     isSettled: () => pager.isCurrentPageSettled(),
     pinchFail() {
-      const fail = jest.fn();
-      handler('PinchGestureHandler').onTouchesDown({ numberOfTouches: 2 }, { fail });
-      return fail;
+      const fail = jest.spyOn(GestureStateManager, 'fail').mockImplementation(() => {});
+      try {
+        down(movement()[0], 2);
+        return fail.mock.calls.map(([tag]) => tag);
+      } finally {
+        fail.mockRestore();
+      }
     },
     secondFinger() {
-      down(2);
+      down(movement()[1], 2);
     },
     move(dx: number, dy = 0) {
-      pan().onUpdate({ translationX: dx, translationY: dy, numberOfPointers: 1 });
+      pan.update({ translationX: dx, translationY: dy });
     },
     release(dx: number, velocityX: number, success = true, dy = 0) {
-      pan().onFinalize(
-        { translationX: dx, translationY: dy, velocityX, numberOfPointers: 1 },
-        success
-      );
+      const event = { translationX: dx, translationY: dy, velocityX, velocityY: 0 };
+      if (success) {
+        pan.end(event);
+      } else {
+        pan.cancel(event);
+      }
     },
     update(next: string[]) {
       act(() => view.update(<Harness keys={next} />));
@@ -169,6 +196,55 @@ test.each([
     expect(commands.at(-1)).toEqual([expected * width, offset - dx, pageKeys[expected]]);
   }
 );
+
+test('双击优先于单击，捏合和拖动同时识别并阻止原生翻页', () => {
+  const page = mountPager(pageKeys, 'b');
+  const gesture = page.composition();
+  expect(gesture.type).toBe('RaceGesture');
+  const [taps, movement] = gesture.gestures;
+  expect(taps.type).toBe('ExclusiveGesture');
+  const [doubleTap, tap] = taps.gestures as [TapGesture, TapGesture];
+  expect(doubleTap.config.numberOfTaps).toBe(2);
+  const single = createGestureController(tap);
+  single.begin();
+  single.activate();
+  single.cancel();
+  expect(page.toggle).not.toHaveBeenCalled();
+  single.begin();
+  single.activate();
+  single.end();
+  expect(page.toggle).toHaveBeenCalledTimes(1);
+  expect(movement.type).toBe('SimultaneousGesture');
+  const [pinch, pan] = movement.gestures as [PinchGesture, PanGesture];
+  expect(pinch.config.block).toBe(page.gestures.pager);
+  expect(pan.config.block).toBe(page.gestures.pager);
+  page.unmount();
+});
+
+test('翻页途中未对齐的图片拒绝捏合，取消后释放翻页手势', () => {
+  const page = mountPager(pageKeys, 'b', 'file:///b.png');
+  page.start();
+  page.move(-125);
+  expect(page.pinchFail()).toEqual([page.movement()[0].handlerTag]);
+  page.release(-125, -900, false);
+  expect(page.gestures.pagingOwner.value).toBeNull();
+  expect(page.gestures.snapTarget.value?.hash).toBe('b');
+  page.unmount();
+});
+
+test('未激活的拖动失败和纵拖被取消均不退出，下一次松手仍可退出', () => {
+  const page = mountPager(pageKeys, 'b');
+  page.failBeforeActivation();
+  page.start();
+  page.move(0, 100);
+  page.release(0, 0, false, 100);
+  expect(page.close).not.toHaveBeenCalled();
+  expect(page.scroll).not.toHaveBeenCalled();
+  page.start();
+  page.release(0, 0, true, 100);
+  expect(page.close).toHaveBeenCalledTimes(1);
+  page.unmount();
+});
 
 test('接管翻页后被取消，回到上次选定的图片', () => {
   const commands = dragDuringSnap(0, 1, 80, -130, -1000, false);
@@ -270,14 +346,9 @@ test.each(['android', 'ios'] as const)(
       .mockImplementation(() => Promise.reject(new Error('no metadata')));
     let view!: TestRenderer.ReactTestRenderer;
     try {
-      const item = { profileHash: 'small', fileUri: 'file:///small.png' } as HistoryItem;
-      const gestures = {
-        pageKeys: ['small'],
-        pager: Gesture.Native(),
-        pagingOwner: { value: null },
-      } as unknown as ImagePageGestures;
+      view = mountPager(['small'], 'small', 'file:///small.png').view;
       await act(async () => {
-        view = TestRenderer.create(renderPage(item, 0, gestures));
+        await Promise.resolve();
       });
       const image = () => view.root.findByType(Image);
       expect(StyleSheet.flatten(image().props.style).opacity).toBe(0);
@@ -400,7 +471,7 @@ test('新首图布局前，双指仍在屏幕上已对齐的图上接管', () =>
   page.start();
   page.move(50);
   page.update(['x', ...pageKeys]);
-  expect(page.pinchFail()).not.toHaveBeenCalled();
+  expect(page.pinchFail()).toEqual([]);
   page.secondFinger();
   expect(page.gestures.scrollX.value).toBe(width);
   page.unmount();
