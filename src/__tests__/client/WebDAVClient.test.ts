@@ -114,6 +114,20 @@ describe('WebDAV 连接测试', () => {
     await expect(setup(207, other).client.testConnection()).rejects.toThrow();
   });
 
+  it('缺少最终响应地址时按实际请求目录解析 ./', async () => {
+    global.URL = ExpoURL;
+    const xml = multistatus('<d:collection/>', 200, './');
+    await setup(207, xml).client.testConnection();
+  });
+
+  it('最终响应地址为空时拒绝与工作目录同名的子目录', async () => {
+    global.URL = ExpoURL;
+    const xml = multistatus('<d:collection/>', 200, 'clip/');
+    await expect(setup(207, xml, baseURL, '').client.testConnection()).rejects.toThrow(
+      'Expected a WebDAV directory'
+    );
+  });
+
   it('重定向后匹配最终请求地址的目录', async () => {
     const xml = multistatus('<d:collection/>', 200, '/storage/user/');
     await setup(207, xml, baseURL, 'https://dav.example.com/storage/user/').client.testConnection();
