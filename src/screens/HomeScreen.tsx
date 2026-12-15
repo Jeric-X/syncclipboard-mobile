@@ -32,6 +32,7 @@ import {
   type ClipboardImagePreview,
 } from '@/components/CurrentClipboardCard';
 import { MessageToast } from '@/components/MessageToast';
+import { headerMenuOptions } from '@/navigation/headerMenuOptions';
 import { TopRightMenu, type MenuItemConfig } from '@/components/TopRightMenu';
 import { WordPickerScreen } from '@/screens/WordPickerScreen';
 import { useMessageStore } from '@/stores/messageStore';
@@ -289,9 +290,7 @@ export function HomeScreen() {
 
   // 设置标题栏菜单按钮
   useLayoutEffect(() => {
-    navigation.setOptions({
-      headerRight: () => <TopRightMenu items={menuItems} />,
-    });
+    navigation.setOptions(headerMenuOptions(<TopRightMenu items={menuItems} />));
   }, [navigation, menuItems]);
 
   // 下拉刷新：刷新本地 + 远程剪贴板内容，错误由 service 写入 errorStore
