@@ -191,6 +191,8 @@ const en: DeepString<typeof zh> = {
       'When you open the app, return to the foreground, switch servers or pull to refresh, wait for both sides to respond before choosing which way to sync.',
     invalidConflictWindow: 'Enter 0.1 to 10 seconds with at most one decimal place.',
     conflictResolution: 'Conflict handling',
+    conflictResolutionDesc:
+      'If both sides change during the wait and their contents differ, use this setting to resolve the conflict.',
     conflictSkip: 'Keep both',
     conflictLocal: 'Upload local content',
     conflictRemote: 'Download remote content',
