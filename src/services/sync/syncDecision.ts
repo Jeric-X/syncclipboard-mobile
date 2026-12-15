@@ -1,6 +1,7 @@
 import { compareHash } from '@/utils/clipboard/profileId';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { sha256 } from 'js-sha256';
+import type { ClipboardReadEvents } from '../clipboard/ClipboardReadEvents';
 import type { ServerConfig } from '@/types/api';
 import type { ClipboardContent } from '@/types/clipboard';
 import { getConflictSettings, type AppConfig } from '@/types/storage';
@@ -12,7 +13,7 @@ import { isSameContent } from './clipboardTransfer';
 const key = '@syncclipboard/foreground-sync';
 type Side = 'local' | 'remote';
 type Pair = Partial<Record<Side, string>>;
-type Round = Partial<Record<Side, ClipboardContent | null>>;
+type Round = Partial<Record<Side, ClipboardContent>>;
 type Apply = (source: Side, content: ClipboardContent, signal: AbortSignal) => Promise<void>;
 
 function targetId(server?: ServerConfig) {
@@ -48,14 +49,12 @@ function direction(local: boolean, remote: boolean, rule: ConflictResolution) {
   }
 }
 
-/** 监听器照常读取，窗口只负责暂停自动同步并在到期时判定一次。 */
-export class ForegroundSyncWindow {
+/** 监听器照常读取，等待期间暂停自动同步，到期时判定一次同步方向。 */
+export class SyncDecision {
   private target?: string;
-  private round?: Round;
   private controller?: AbortController;
   private timer?: ReturnType<typeof setTimeout>;
-  private generation = 0;
-  private reads?: AbortController;
+  private waitController?: AbortController;
   private pending?: ClipboardContent | null;
   private writes = Promise.resolve();
   private settings = getConflictSettings();
@@ -76,24 +75,53 @@ export class ForegroundSyncWindow {
     return changed;
   }
 
-  start(config: AppConfig, apply: Apply, reuseReads = false) {
+  start(
+    config: AppConfig,
+    sources: Record<Side, ClipboardReadEvents>,
+    apply: Apply,
+    reuseReads = false
+  ) {
     this.cancel();
     this.configure(config);
     if (!this.enabled || getAutoSyncSignal().aborted) {
       return;
     }
-    // 手动刷新会复用两端已经发出的请求。切服和回前台则要隔离旧读取。
+    const cancelPending = () => {
+      sources.local.cancelPending();
+      sources.remote.cancelPending();
+    };
+    // 下拉刷新可复用在途读取。回到前台和切服时只接收新一轮结果。
     if (!reuseReads) {
-      this.generation++;
+      cancelPending();
     }
     const round: Round = {};
-    this.round = round;
-    const reads = new AbortController();
-    this.reads = reads;
-    const resume = pauseAutoSync(reads.signal, undefined, () => this.cancel());
+    const waitController = new AbortController();
+    this.waitController = waitController;
+    const offLocal = sources.local.subscribe((content) => {
+      // 本机返回空值也可能是拒绝粘贴，沿用本轮最后一次有效结果。
+      if (content) {
+        round.local = content;
+      }
+    });
+    const offRemote = sources.remote.subscribe((content) => {
+      round.remote = content ?? undefined;
+    });
+    const unsubscribe = () => {
+      offLocal();
+      offRemote();
+    };
+    waitController.signal.addEventListener(
+      'abort',
+      () => {
+        unsubscribe();
+        cancelPending();
+      },
+      { once: true }
+    );
+    const resume = pauseAutoSync(waitController.signal, undefined, () => this.cancel());
     this.timer = setTimeout(() => {
-      this.round = undefined;
-      this.reads = undefined;
+      unsubscribe();
+      this.waitController = undefined;
       // 截止只结束本轮判定。未完成的读取继续，由监听器按普通变化处理。
       resume();
       if ((!round.local && !round.remote) || getAutoSyncSignal().aborted) {
@@ -106,7 +134,7 @@ export class ForegroundSyncWindow {
       void this.resolve(round, controller.signal, apply)
         .catch((error) => {
           if (!controller.signal.aborted) {
-            console.warn('[ForegroundSyncWindow] Failed to sync clipboard', error);
+            console.warn('[SyncDecision] Failed to sync clipboard', error);
           }
         })
         .finally(() => {
@@ -121,54 +149,23 @@ export class ForegroundSyncWindow {
 
   cancel() {
     clearTimeout(this.timer);
-    this.round = undefined;
-    this.reads?.abort();
-    this.reads = undefined;
+    this.waitController?.abort();
+    this.waitController = undefined;
     this.controller?.abort();
     this.controller = undefined;
     this.pending = undefined;
   }
 
-  get readSignal() {
-    return this.reads?.signal;
+  get waitSignal() {
+    return this.waitController?.signal;
   }
 
-  /** 到期后放行迟到结果，显式取消或切换目标时才丢弃旧读取。 */
-  beginRead(side: Side) {
-    const round = this.round;
-    const generation = this.generation;
-    const signal = this.readSignal;
-    if (round && round[side] === undefined) {
-      round[side] = null;
-    }
-    return (content: ClipboardContent | null) => {
-      if (generation !== this.generation || signal?.aborted) {
-        return false;
-      }
-      // null 也可能表示拒绝粘贴或读取失败，沿用本轮最后一次有效结果。
-      if (this.round && content) {
-        this.round[side] = content;
-      }
-      return true;
-    };
-  }
-
-  get needsRemoteRead() {
-    return !!this.round && this.round.remote === undefined;
-  }
-
-  resetRemote() {
-    if (this.round) {
-      delete this.round.remote;
-    }
-  }
-
-  /** 窗口外的新变化立即交给原有同步逻辑，同时记录观察到的一侧。 */
+  /** 等待期以外的新变化立即交给原有同步逻辑，同时记录观察到的一侧。 */
   onChange(side: Side, content: ClipboardContent) {
     if (this.pending === null || (this.pending && !isSameContent(this.pending, content))) {
       this.cancel();
     }
-    if (!this.round && this.enabled && !getAutoSyncSignal().aborted) {
+    if (!this.waitController && this.enabled && !getAutoSyncSignal().aborted) {
       const hash = fingerprint(content);
       if (hash) {
         this.save({ [side]: hash });
@@ -199,7 +196,7 @@ export class ForegroundSyncWindow {
         const previous = pair.local && pair.remote ? {} : await this.read(target);
         await AsyncStorage.setItem(key, JSON.stringify({ target, ...previous, ...pair }));
       })
-      .catch((error) => console.warn('[ForegroundSyncWindow] Failed to save baseline', error));
+      .catch((error) => console.warn('[SyncDecision] Failed to save baseline', error));
   }
 
   /** 仅确认完成的写入。分享上传不会改变本机剪贴板。 */
@@ -210,7 +207,7 @@ export class ForegroundSyncWindow {
     if (!this.target || (server && this.target !== targetId(server))) {
       return;
     }
-    if (this.round) {
+    if (this.waitController) {
       this.cancel();
     }
     const hash = fingerprint(content);
@@ -268,4 +265,4 @@ export class ForegroundSyncWindow {
   }
 }
 
-export const foregroundSyncWindow = new ForegroundSyncWindow();
+export const syncDecision = new SyncDecision();

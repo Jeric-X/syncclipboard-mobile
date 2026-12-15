@@ -5,7 +5,7 @@ type Transfer = { abort(): void };
 
 let automatic = new AbortController();
 let pauseCount = 0;
-let interruptWindow: (() => void) | undefined;
+let interruptSyncDecision: (() => void) | undefined;
 let priorityCount = 0;
 let transfers: Record<TransferDirection, Transfer> | undefined;
 let reserved: Transfer | undefined;
@@ -72,9 +72,9 @@ export function pauseAutoSync(
     return () => {};
   }
   pauseCount++;
-  // 先占用一次暂停，再结束冲突窗口，避免手动任务期间恢复自动同步。
-  interruptWindow?.();
-  interruptWindow = onInterrupt;
+  // 先占用一次暂停，再结束同步判定，避免手动任务期间恢复自动同步。
+  interruptSyncDecision?.();
+  interruptSyncDecision = onInterrupt;
   if (direction) {
     priorityCount++;
     if (priorityCount === 1 && transfers) {
@@ -95,8 +95,8 @@ export function pauseAutoSync(
         takeReservedTransfer()?.abort();
       }
     }
-    if (interruptWindow === onInterrupt) {
-      interruptWindow = undefined;
+    if (interruptSyncDecision === onInterrupt) {
+      interruptSyncDecision = undefined;
     }
     pauseCount--;
     if (pauseCount === 0) {
@@ -108,7 +108,7 @@ export function pauseAutoSync(
   return release;
 }
 
-/** 首页手动操作开始即打断窗口，失败和取消也释放本次暂停。 */
+/** 首页手动操作开始即打断同步判定，失败和取消也释放本次暂停。 */
 export async function runManualSync<T>(run: () => Promise<T>): Promise<T> {
   const release = pauseAutoSync();
   try {

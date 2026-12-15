@@ -27,7 +27,7 @@ import { historyService } from '../history/HistoryService';
 import { localClipboard } from '../clipboard/LocalClipboard';
 import { calculateTextHash } from '../../utils/hash';
 import { matchesClipboardHash } from './clipboardTransfer';
-import { foregroundSyncWindow } from './foregroundSyncWindow';
+import { syncDecision } from './syncDecision';
 import { getAutoSyncSignal } from './autoSyncPause';
 import { SingletonTask, subscribeToAbort, waitAsync } from '@/utils/async';
 import i18n from '@/i18n';
@@ -50,7 +50,7 @@ export class ClipboardChangedHandler {
     previousHash: string | null,
     direction: 'local' | 'remote'
   ): boolean {
-    if (foregroundSyncWindow.enabled && AppState.currentState !== 'background') {
+    if (syncDecision.enabled && AppState.currentState !== 'background') {
       return false;
     }
     if (this.checkedStartupBaseline.has(direction)) {
@@ -391,8 +391,8 @@ export class ClipboardChangedHandler {
     await this.upload(content, signal, config);
   }
 
-  /** 监听已在暂停期间完成去重，窗口判定后直接复用传输和通知。 */
-  async applyWindowChange(
+  /** 监听已在暂停期间完成去重，同步方向确定后直接复用传输和通知。 */
+  async applySyncDecision(
     source: 'local' | 'remote',
     content: ClipboardContent,
     signal: AbortSignal

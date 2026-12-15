@@ -218,7 +218,7 @@ export class LocalClipboard {
 
   /**
    * 获取图片内容
-   * @param signal 窗口到期时取消后续计算
+   * @param signal 取消读取时停止后续计算
    */
   private async getImageContent(signal?: AbortSignal): Promise<ClipboardContent> {
     try {

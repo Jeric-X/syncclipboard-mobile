@@ -5,7 +5,7 @@
 
 import { compareHash } from '@/utils/clipboard/profileId';
 import { waitAsync } from '@/utils/async';
-import { foregroundSyncWindow } from '../sync/foregroundSyncWindow';
+import { ClipboardReadEvents } from './ClipboardReadEvents';
 import { AppState, Platform } from 'react-native';
 import { LocalClipboard } from './LocalClipboard';
 import { ClipboardContent, ClipboardChangeCallback, ClipboardMonitorOptions } from '@/types';
@@ -18,6 +18,7 @@ import { logStartupPoint, measureStartup } from '@/services/StartupTiming';
  * 剪贴板监听器类
  */
 export class ClipboardMonitor {
+  readonly reads = new ClipboardReadEvents();
   private clipboardManager: LocalClipboard;
   private callbacks: Set<ClipboardChangeCallback> = new Set();
   private isMonitoring: boolean = false;
@@ -43,7 +44,7 @@ export class ClipboardMonitor {
 
   // iOS 的自动读取只在真正进入前台时发起一次，系统粘贴授权可能异步返回。
   private readonly readOncePerForeground = Platform.OS === 'ios';
-  private isChecking: boolean = false;
+  private activeRead?: AbortSignal;
   private recheckPending = false;
   private checkGeneration: number = 0;
   private notifiedWhileStopped?: WeakSet<ClipboardChangeCallback>;
@@ -303,12 +304,13 @@ export class ClipboardMonitor {
   private async checkClipboard(): Promise<void> {
     if (!this.isMonitoring) return;
     // 互斥锁：如果上一次检查还在进行中（大图片 hash 计算耗时），跳过本次
-    if (this.isChecking) return;
-    this.isChecking = true;
+    if (this.activeRead) {
+      return;
+    }
+    const signal = this.reads.signal;
+    this.activeRead = signal;
     this.recheckPending = false;
     const gen = this.checkGeneration;
-    const record = foregroundSyncWindow.beginRead('local');
-    const signal = foregroundSyncWindow.readSignal;
     try {
       const content = await waitAsync(
         measureStartup('local.readContent', () =>
@@ -318,12 +320,12 @@ export class ClipboardMonitor {
       );
 
       // 如果在 getClipboardContent 期间 setLastContent 被调用，丢弃本次结果
-      if (gen !== this.checkGeneration || !record(content)) {
+      if (gen !== this.checkGeneration || signal.aborted) {
         return;
       }
 
+      this.reads.publish(content);
       if (!content) {
-        // console.log('[ClipboardMonitor] Poll: clipboard is empty');
         return;
       }
 
@@ -337,12 +339,12 @@ export class ClipboardMonitor {
       }
       this.notifiedWhileStopped = undefined;
     } catch (error) {
-      if (signal?.aborted) {
+      if (signal.aborted) {
         return;
       }
       console.error('[ClipboardMonitor] Failed to check clipboard:', error);
     } finally {
-      this.isChecking = false;
+      this.activeRead = undefined;
       if (this.recheckPending) {
         this.recheckPending = false;
         void this.checkClipboard();
@@ -419,8 +421,8 @@ export class ClipboardMonitor {
    */
   handleForeground(): void {
     if (!this.isMonitoring) return;
-    if (this.readOncePerForeground || foregroundSyncWindow.enabled) {
-      this.recheckPending = this.isChecking;
+    if (this.activeRead && (this.readOncePerForeground || this.activeRead.aborted)) {
+      this.recheckPending = true;
     }
     void this.checkClipboard();
     if (
@@ -480,7 +482,7 @@ export class ClipboardMonitor {
     }
 
     if (written) {
-      foregroundSyncWindow.beginRead('local')(written);
+      this.reads.publish(written);
     }
     if (written && this.hasContentChanged(written)) {
       await this.setLastContent(written);

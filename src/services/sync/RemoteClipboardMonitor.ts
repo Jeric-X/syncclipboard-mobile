@@ -6,7 +6,7 @@
 
 import { compareHash } from '@/utils/clipboard/profileId';
 import { matchesClipboardHash } from './clipboardTransfer';
-import { foregroundSyncWindow } from './foregroundSyncWindow';
+import { ClipboardReadEvents } from '../clipboard/ClipboardReadEvents';
 import { AppState } from 'react-native';
 import type { ClipboardContent } from '../../types/clipboard';
 import type { ClipboardContentType, ProfileDto } from '../../types/api';
@@ -26,6 +26,7 @@ export type RemoteClipboardChangedCallback = (content: ClipboardContent) => void
 
 class RemoteClipboardMonitor {
   private static _instance: RemoteClipboardMonitor | null = null;
+  readonly reads = new ClipboardReadEvents();
 
   // 每个订阅者独立去重，恢复订阅后的首次刷新也能收到当前附件。
   private readonly callbacks = new Map<
@@ -111,6 +112,7 @@ class RemoteClipboardMonitor {
   }
 
   private handleRemoteContent(content: ClipboardContent): void {
+    this.reads.publish(content);
     const hash = content.profileHash || content.text;
     const transferDataHash = content.transferDataHash;
     this.callbacks.forEach((last, callback) => {
@@ -174,7 +176,7 @@ class RemoteClipboardMonitor {
    * 无需区分服务器类型，内部统一处理。
    */
   async resumeAndRefresh(): Promise<void> {
-    if (this.connecting || !this.isConnected()) {
+    if (!this.isConnected()) {
       await this.connect();
       return;
     }
@@ -186,21 +188,12 @@ class RemoteClipboardMonitor {
    * 重新连接并刷新。
    */
   async handleForeground(): Promise<void> {
-    const version = this.connectionVersion;
     await this.resumeAndRefresh();
-    // 如果前台刷新只加入了后台已发出的请求，本轮仍缺少独立的远端读取。
-    if (
-      version === this.connectionVersion &&
-      foregroundSyncWindow.needsRemoteRead &&
-      this.isConnected()
-    ) {
-      await this.refresh();
-    }
   }
 
   /** 丢弃在途快照与各订阅者的去重记录，保留轮询和推送连接。 */
   resetRemoteContent(): void {
-    foregroundSyncWindow.resetRemote();
+    this.reads.publish(null);
     this._fetchOp.abort();
     this._fetchOp = new DedupedOperation<true, ClipboardContent>(() => true);
     this.setLastContentHash(null);
@@ -273,9 +266,7 @@ class RemoteClipboardMonitor {
         size: event.size,
       };
       this.remoteVersion++;
-      const content = profileDtoToContent(profile);
-      foregroundSyncWindow.beginRead('remote')(content);
-      this.handleRemoteContent(content);
+      this.handleRemoteContent(profileDtoToContent(profile));
     } catch (e) {
       console.error('[RemoteClipboardMonitor] Failed to convert SignalR event:', e);
     }
@@ -308,15 +299,15 @@ class RemoteClipboardMonitor {
    */
   async refresh(): Promise<void> {
     const fetchOp = this._fetchOp;
-    const windowSignal = foregroundSyncWindow.readSignal;
+    const signal = this.reads.signal;
     try {
       await this.fetchLatest();
     } catch (e) {
       if (fetchOp !== this._fetchOp) {
         return;
       }
-      if (windowSignal?.aborted) {
-        if (!foregroundSyncWindow.readSignal && clipboardSyncState.getState().loadingRemote) {
+      if (signal.aborted) {
+        if (clipboardSyncState.getState().loadingRemote) {
           clipboardSyncState.setLoadingRemote(false);
         }
         return;
@@ -335,39 +326,32 @@ class RemoteClipboardMonitor {
    * @throws 无服务器连接或拉取失败时抛出异常
    */
   async fetchLatest(signal?: AbortSignal): Promise<ClipboardContent> {
-    return this._fetchOp.execute(
-      true,
-      undefined,
-      signal ?? foregroundSyncWindow.readSignal,
-      async (sig) => {
-        const record = foregroundSyncWindow.beginRead('remote');
-        const apiClient = await measureStartup('remote.getClient', () => getAPIClient());
+    return this._fetchOp.execute(true, undefined, signal ?? this.reads.signal, async (sig) => {
+      const readSignal = this.reads.signal;
+      const apiClient = await measureStartup('remote.getClient', () => getAPIClient());
+      throwIfAborted(sig);
+      const version = this.remoteVersion;
+      let profile = await measureStartup('remote.getClipboard', () => apiClient.getClipboard(sig));
+      throwIfAborted(sig);
+      // 拉取期间有推送或上传成功，旧响应可能过时，重新拉取一次。
+      if (version !== this.remoteVersion) {
+        const retryVersion = this.remoteVersion;
+        profile = await apiClient.getClipboard(sig);
         throwIfAborted(sig);
-        const version = this.remoteVersion;
-        let profile = await measureStartup('remote.getClipboard', () =>
-          apiClient.getClipboard(sig)
-        );
-        throwIfAborted(sig);
-        // 拉取期间有推送或上传成功，旧响应可能过时，重新拉取一次。
-        if (version !== this.remoteVersion) {
-          const retryVersion = this.remoteVersion;
-          profile = await apiClient.getClipboard(sig);
-          throwIfAborted(sig);
-          if (retryVersion !== this.remoteVersion) {
-            throw abortError();
-          }
+        if (retryVersion !== this.remoteVersion) {
+          throw abortError();
         }
-        if (!profile) throw new Error('No clipboard data returned');
-        const content: ClipboardContent = profileDtoToContent(profile);
-        if (!record(content)) {
-          return content;
-        }
-        logStartupPoint('remote.firstContent', { type: content.type, hasData: content.hasData });
-        this.handleRemoteContent(content);
-        clipboardSyncState.clearSyncError();
+      }
+      if (!profile) throw new Error('No clipboard data returned');
+      const content: ClipboardContent = profileDtoToContent(profile);
+      if (readSignal.aborted) {
         return content;
       }
-    );
+      logStartupPoint('remote.firstContent', { type: content.type, hasData: content.hasData });
+      this.handleRemoteContent(content);
+      clipboardSyncState.clearSyncError();
+      return content;
+    });
   }
 
   private _stopPolling(): void {

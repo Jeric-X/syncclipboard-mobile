@@ -8,7 +8,7 @@ import {
 import { getHistorySyncService } from '@/services/history/HistorySyncService';
 import { historyStorage } from '@/storage';
 import { getConflictSettings } from '@/types/storage';
-import { ConflictResolution, isConflictWindowMs } from '@/types/sync';
+import { ConflictResolution, isSyncWaitMs } from '@/types/sync';
 import { useSettingsStore } from '@/stores';
 import { requestNotificationPermission } from '@/utils/notificationPermission';
 import { Directory } from 'expo-file-system';
@@ -133,27 +133,27 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
 
   const { waitMs, rule } = getConflictSettings(config);
   const seconds = String(waitMs / 1000);
-  const [windowInput, setWindowInput] = useState(seconds);
-  useEffect(() => setWindowInput(seconds), [seconds]);
+  const [syncWaitInput, setSyncWaitInput] = useState(seconds);
+  useEffect(() => setSyncWaitInput(seconds), [seconds]);
 
-  const editWindow = (input: string) => {
+  const editSyncWait = (input: string) => {
     const value = input.trim().replace(',', '.');
     // 编辑时允许暂时留空或只输入小数点，失焦时再校验范围。
     if (/^\d*(?:\.\d?)?$/.test(value)) {
-      setWindowInput(value);
+      setSyncWaitInput(value);
     }
   };
 
-  const saveWindow = () => {
-    const ms = Math.round(Number(windowInput) * 1000);
-    if (!windowInput || !isConflictWindowMs(ms)) {
-      setWindowInput(seconds);
-      showMessage(t('settings.invalidConflictWindow'), 'error');
+  const saveSyncWait = () => {
+    const ms = Math.round(Number(syncWaitInput) * 1000);
+    if (!syncWaitInput || !isSyncWaitMs(ms)) {
+      setSyncWaitInput(seconds);
+      showMessage(t('settings.invalidSyncWait'), 'error');
       return;
     }
-    setWindowInput(String(ms / 1000));
+    setSyncWaitInput(String(ms / 1000));
     if (ms !== waitMs) {
-      return updateModule('sync', { conflictWindowMs: ms });
+      return updateModule('sync', { syncWaitMs: ms });
     }
   };
 
@@ -373,11 +373,11 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
         />
 
         <SettingInput
-          label={t('settings.conflictWindow')}
-          description={t('settings.conflictWindowDesc')}
-          value={windowInput}
-          onChangeText={editWindow}
-          onBlur={saveWindow}
+          label={t('settings.syncWait')}
+          description={t('settings.syncWaitDesc')}
+          value={syncWaitInput}
+          onChangeText={editSyncWait}
+          onBlur={saveSyncWait}
           unit={t('settings.unitSecond')}
           keyboardType="decimal-pad"
           placeholder="1"

@@ -9,7 +9,7 @@ import { subscribeActiveClientChange } from '../ClientFactory';
 import { networkAutoSwitchService } from '../NetworkAutoSwitchService';
 import { configService } from '../ConfigService';
 import { remoteClipboardMonitor } from './RemoteClipboardMonitor';
-import { foregroundSyncWindow } from './foregroundSyncWindow';
+import { syncDecision } from './syncDecision';
 import { clipboardSyncState } from './SyncState';
 import {
   hasPriorityTransfer,
@@ -161,7 +161,7 @@ export async function setRemoteClipboard(
     );
     throwIfAborted(sig);
     remoteClipboardMonitor.markUploaded();
-    foregroundSyncWindow.confirmed(content, !fromClipboard, server);
+    syncDecision.confirmed(content, !fromClipboard, server);
     // 单条历史的附件可能已被删除，此时仍保留远端身份。
     if (historyUri) {
       const file = new File(historyUri);
