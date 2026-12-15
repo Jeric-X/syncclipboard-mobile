@@ -2,8 +2,8 @@
  * App Navigation
  */
 
-import { useEffect, useState } from 'react';
-import { PixelRatio, Platform, StyleSheet, View } from 'react-native';
+import { useState } from 'react';
+import { Platform, StyleSheet, View } from 'react-native';
 import {
   NavigationContainer,
   DefaultTheme,
@@ -18,8 +18,6 @@ import {
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SafeAreaView } from 'react-native-screens/experimental';
 import { TabBarSafeArea } from './TabBarSafeArea';
-import { Ionicons } from '@expo/vector-icons';
-import { File, Paths } from 'expo-file-system';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from 'react-i18next';
 import { HomeScreen } from '@/screens/HomeScreen';
@@ -32,48 +30,13 @@ import { CurrentNetworkScreen } from '@/screens/settings/CurrentNetworkScreen';
 import type { SettingsStackParamList } from './types';
 
 type Tabs = { Home: undefined; History: undefined; Settings: undefined };
-const tabIcons = { Home: 'home', History: 'time', Settings: 'settings' } as const;
+// 从 Ionicons 导出的 24 pt 透明图标，由原生标签栏按选中状态着色。
+const tabIcons: Record<keyof Tabs, NativeBottomTabIcon> = {
+  Home: { type: 'image', source: require('../../assets/tabs/home.png') },
+  History: { type: 'image', source: require('../../assets/tabs/time.png') },
+  Settings: { type: 'image', source: require('../../assets/tabs/settings.png') },
+};
 const SettingsStack = createNativeStackNavigator<SettingsStackParamList>();
-
-/** 原生标签栏接收图像资源，复用已有图标字体。 */
-function useTabIcons() {
-  const [icons, setIcons] = useState<Partial<Record<keyof Tabs, NativeBottomTabIcon>>>({});
-  useEffect(() => {
-    let active = true;
-    async function loadIcon(
-      name: (typeof tabIcons)[keyof Tabs]
-    ): Promise<NativeBottomTabIcon | undefined> {
-      // Expo 每次渲染都会生成新的临时文件，按图标和屏幕密度复用同一份位图。
-      const size = 24;
-      const scale = PixelRatio.get();
-      const cached = new File(Paths.cache, `tab-ionicons-${name}-${size}@${scale}x.png`);
-      if (!cached.exists) {
-        const source = await Ionicons.getImageSource(name, size, 'black');
-        if (!source) {
-          return undefined;
-        }
-        const rendered = new File(source.uri);
-        if (cached.exists) {
-          rendered.delete();
-        } else {
-          rendered.moveSync(cached);
-        }
-      }
-      return { type: 'image', source: { uri: cached.uri, width: size, height: size, scale } };
-    }
-    Promise.all([loadIcon(tabIcons.Home), loadIcon(tabIcons.History), loadIcon(tabIcons.Settings)])
-      .then(([Home, History, Settings]) => {
-        if (active) {
-          setIcons({ Home, History, Settings });
-        }
-      })
-      .catch((error) => console.warn('加载导航图标失败', error));
-    return () => {
-      active = false;
-    };
-  }, []);
-  return icons;
-}
 
 const SettingsStackNavigator = () => {
   const { t } = useTranslation();
@@ -132,7 +95,6 @@ function NativeTabs() {
   const [NativeTab] = useState(() => createNativeBottomTabNavigator<Tabs>());
   const { theme } = useTheme();
   const { t } = useTranslation();
-  const icons = useTabIcons();
 
   const isAndroid = Platform.OS === 'android';
   const platformOptions: NativeBottomTabNavigationOptions = isAndroid
@@ -144,7 +106,7 @@ function NativeTabs() {
         tabBarRippleColor: 'transparent',
         tabBarLabelVisibilityMode: 'labeled',
         tabBarLabelStyle: { fontSize: 10, fontWeight: '400' },
-        tabBarIconSize: 25,
+        tabBarIconSize: 24,
         tabBarInactiveTintColor: theme.colors.tabBarInactive,
       }
     : {
@@ -174,7 +136,7 @@ function NativeTabs() {
         headerShadowVisible: false,
         headerTintColor: theme.colors.text,
         tabBarActiveTintColor: theme.colors.tabBarActive,
-        tabBarIcon: icons[route.name],
+        tabBarIcon: tabIcons[route.name],
       })}
     >
       <NativeTab.Screen name="Home" component={HomeScreen} options={{ title: t('nav.home') }} />
