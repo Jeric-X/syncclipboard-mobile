@@ -129,6 +129,9 @@ function HistoryImportCard({ asset, onClose }: { asset: HistoryImport; onClose: 
   );
 }
 
+// 队列的横向点击范围只延伸到菜单边界，避免两个按钮争抢角标上的点击。
+const HEADER_ACTION_GAP = 4;
+
 export function HistoryScreen() {
   const navigation = useNavigation();
   const { theme } = useTheme();
@@ -1354,44 +1357,42 @@ export function HistoryScreen() {
 
   // 设置标题栏菜单按钮
   useLayoutEffect(() => {
-    const menu = isReorganizing ? null : <TopRightMenu items={menuItems} />;
+    if (isReorganizing) {
+      navigation.setOptions(headerMenuOptions(null));
+      return;
+    }
+
     navigation.setOptions(
-      headerMenuOptions(menu, (groupedMenu) => {
-        const hasStatus = hasTasks || isSyncing;
-        if (!groupedMenu && !hasStatus) {
-          return null;
-        }
-        return (
-          <View style={styles.headerRightContainer}>
-            {hasTasks && (
-              <TouchableOpacity
-                ref={queueButton}
-                accessibilityRole="button"
-                accessibilityLabel={t('transfer.title')}
-                accessibilityValue={{ text: String(activeCount + pendingCount) }}
-                style={styles.queueButton}
-                onPress={() => setShowTransferQueue(true)}
-                hitSlop={{ top: 10, right: 5, bottom: 10, left: 5 }}
-              >
-                <List width={20} height={20} color={theme.colors.primary} />
-                <View style={[styles.queueBadge, { backgroundColor: theme.colors.primary }]}>
-                  <Text style={[styles.queueBadgeText, { color: theme.colors.white }]}>
-                    {activeCount + pendingCount}
-                  </Text>
-                </View>
-              </TouchableOpacity>
-            )}
-            {isSyncing && (
-              <Animated.View
-                style={[styles.syncIndicator, { transform: [{ rotate: syncRotationInterpolate }] }]}
-              >
-                <RefreshCw width={18} height={18} color={theme.colors.primary} />
-              </Animated.View>
-            )}
-            {groupedMenu}
-          </View>
-        );
-      })
+      headerMenuOptions(
+        <View style={styles.headerRightContainer}>
+          {isSyncing && (
+            <Animated.View
+              style={[styles.syncIndicator, { transform: [{ rotate: syncRotationInterpolate }] }]}
+            >
+              <RefreshCw width={18} height={18} color={theme.colors.primary} />
+            </Animated.View>
+          )}
+          {hasTasks && (
+            <TouchableOpacity
+              ref={queueButton}
+              accessibilityRole="button"
+              accessibilityLabel={t('transfer.title')}
+              accessibilityValue={{ text: String(activeCount + pendingCount) }}
+              style={styles.queueButton}
+              onPress={() => setShowTransferQueue(true)}
+              hitSlop={{ top: 10, right: HEADER_ACTION_GAP, bottom: 10, left: HEADER_ACTION_GAP }}
+            >
+              <List width={20} height={20} color={theme.colors.primary} />
+              <View style={[styles.queueBadge, { backgroundColor: theme.colors.primary }]}>
+                <Text style={[styles.queueBadgeText, { color: theme.colors.white }]}>
+                  {activeCount + pendingCount}
+                </Text>
+              </View>
+            </TouchableOpacity>
+          )}
+          <TopRightMenu items={menuItems} horizontalHitSlop={hasTasks ? 0 : undefined} />
+        </View>
+      )
     );
   }, [
     navigation,
@@ -1603,7 +1604,7 @@ const styles = StyleSheet.create({
   headerRightContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: HEADER_ACTION_GAP,
   },
   syncIndicator: {
     width: 28,
@@ -1612,18 +1613,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   queueButton: {
-    width: 32,
-    height: 32,
-    justifyContent: 'center',
+    flexDirection: 'row',
     alignItems: 'center',
-    marginRight: 4,
+    height: 40,
+    paddingStart: 6,
   },
   queueBadge: {
-    position: 'absolute',
-    top: -4,
-    right: -4,
+    // 角标参与按钮布局，只与图标重叠，避免 Android 裁切超出按钮的部分。
+    alignSelf: 'flex-start',
+    marginStart: -6,
     minWidth: 16,
-    height: 16,
+    minHeight: 16,
     borderRadius: 8,
     justifyContent: 'center',
     alignItems: 'center',
