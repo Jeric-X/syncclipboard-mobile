@@ -295,25 +295,18 @@ describe('远程图片自动复制', () => {
   });
 
   it('打开操作卡片取消在途的自动上传和下载，旧下载返回后不再复制', async () => {
-    let finishUpload!: (value: boolean) => void;
-    let finishDownload!: (value: ClipboardContent) => void;
-    jest.mocked(uploadLocalClipboard).mockReturnValueOnce(
-      new Promise((resolve) => {
-        finishUpload = resolve;
-      })
-    );
-    jest.mocked(downloadRemoteClipboard).mockReturnValueOnce(
-      new Promise((resolve) => {
-        finishDownload = resolve;
-      })
-    );
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    jest.mocked(uploadLocalClipboard).mockReturnValueOnce(pending.then(() => true));
+    jest.mocked(downloadRemoteClipboard).mockReturnValueOnce(pending.then(() => downloadedImage));
     const upload = handler.handleAutoUpload(content);
     const download = handler.processRemoteClipboardContent(image);
     await new Promise<void>((resolve) => setImmediate(resolve));
     const resume = pauseAutoSync();
     resume();
-    finishUpload(false);
-    finishDownload(downloadedImage);
+    finish();
     await Promise.all([upload, download]);
     expect(jest.mocked(uploadLocalClipboard).mock.calls[0][1]?.aborted).toBe(true);
     expect(jest.mocked(downloadRemoteClipboard).mock.calls[0][2]?.aborted).toBe(true);

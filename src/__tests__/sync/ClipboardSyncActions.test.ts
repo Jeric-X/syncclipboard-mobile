@@ -347,20 +347,25 @@ describe('当前剪贴板下载被新内容取代', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
+  function holdTransfer<T>(request: jest.Mock) {
+    const started = deferred<AbortSignal>();
+    const finish = deferred<T>();
+    request.mockImplementationOnce((_content, _progress, signal) => {
+      started.resolve(signal);
+      return finish.promise;
+    });
+    return { started: started.promise, finish: finish.resolve };
+  }
+
   it.each([false, true])(
     '快捷下载接管同一附件，原自动流程不再复制或同步，手动共用 %s',
     async (manual) => {
       jest
         .spyOn(configService, 'getConfig')
         .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
-      const started = deferred<AbortSignal>();
-      const finish = deferred<ClipboardContent>();
-      mockDownloadData.mockImplementationOnce((_content, _progress, signal) => {
-        started.resolve(signal);
-        return finish.promise;
-      });
+      const { started, finish } = holdTransfer<ClipboardContent>(mockDownloadData);
       const automatic = handler.processRemoteClipboardContent(image);
-      const network = await started.promise;
+      const network = await started;
       const home = manual ? downloadRemoteClipboard(image) : undefined;
       const startup = pauseAutoSync(undefined, 'download');
       const controller = new AbortController();
@@ -370,7 +375,7 @@ describe('当前剪贴板下载被新内容取代', () => {
       try {
         await automatic;
         expect(network.aborted).toBe(false);
-        finish.resolve(file);
+        finish(file);
         // 已拿到文件，快捷入口尚在读取远端元数据。
         await new Promise<void>((resolve) => setImmediate(resolve));
         await expect(
@@ -385,7 +390,7 @@ describe('当前剪贴板下载被新内容取代', () => {
         expect(mockSetRemoteClipboard).not.toHaveBeenCalled();
         expect(localClipboard.setClipboardContent).not.toHaveBeenCalled();
       } finally {
-        finish.resolve(file);
+        finish(file);
         release();
       }
       expect(getAutoSyncSignal().aborted).toBe(false);
@@ -397,20 +402,15 @@ describe('当前剪贴板下载被新内容取代', () => {
       .spyOn(configService, 'getConfig')
       .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
     const refresh = jest.spyOn(remoteClipboardMonitor, 'refresh').mockResolvedValue();
-    const started = deferred<AbortSignal>();
-    const finish = deferred<void>();
-    mockSetRemoteClipboard.mockImplementationOnce((_content, _progress, signal) => {
-      started.resolve(signal);
-      return finish.promise;
-    });
+    const { started, finish } = holdTransfer<void>(mockSetRemoteClipboard);
     const automatic = handler.handleAutoUpload(text);
-    const network = await started.promise;
+    const network = await started;
     const controller = new AbortController();
     const release = pauseAutoSync(controller.signal, 'upload');
     try {
       expect(network.aborted).toBe(false);
       const quick = setRemoteClipboard({ ...text }, controller.signal);
-      finish.resolve();
+      finish();
       await expect(quick).resolves.toBe(true);
       await automatic;
       await handler.processRemoteClipboardContent(image);
@@ -418,45 +418,35 @@ describe('当前剪贴板下载被新内容取代', () => {
       expect(mockDownloadData).not.toHaveBeenCalled();
       expect(refresh).not.toHaveBeenCalled();
     } finally {
-      finish.resolve();
+      finish();
       release();
     }
   });
 
   it('悬浮窗上传打断手动下载，旧结果不能更新卡片', async () => {
-    const started = deferred<AbortSignal>();
-    const finish = deferred<ClipboardContent>();
-    mockDownloadData.mockImplementationOnce((_content, _progress, signal) => {
-      started.resolve(signal);
-      return finish.promise;
-    });
+    const { started, finish } = holdTransfer<ClipboardContent>(mockDownloadData);
     const manual = downloadRemoteClipboard(image);
-    const network = await started.promise;
+    const network = await started;
     const release = pauseAutoSync(undefined, 'upload');
     try {
       expect(network.aborted).toBe(true);
-      finish.resolve({ ...image, fileUri: 'file:///old.png' });
+      finish({ ...image, fileUri: 'file:///old.png' });
       await expect(manual).resolves.toBeNull();
       expect(clipboardSyncState.setRemoteContent).not.toHaveBeenCalled();
     } finally {
-      finish.resolve(image);
+      finish(image);
       release();
     }
   });
 
   it.each([true, false])('在途上传已完成，悬浮窗走原上传流程，内容相同 %s', async (same) => {
-    const started = deferred<void>();
-    const finish = deferred<void>();
-    mockSetRemoteClipboard.mockImplementationOnce(() => {
-      started.resolve();
-      return finish.promise;
-    });
+    const { started, finish } = holdTransfer<void>(mockSetRemoteClipboard);
     const automatic = uploadLocalClipboard(image, getAutoSyncSignal());
-    await started.promise;
+    await started;
     const controller = new AbortController();
     const release = pauseAutoSync(controller.signal, 'upload');
     try {
-      finish.resolve();
+      finish();
       await expect(automatic).resolves.toBe(true);
       expect(clipboardSyncState.setRemoteContent).toHaveBeenCalledWith(image);
       expect(getAutoSyncSignal().aborted).toBe(true);

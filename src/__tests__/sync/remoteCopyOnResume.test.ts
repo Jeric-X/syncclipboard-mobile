@@ -25,6 +25,15 @@ jest.mock('@/services/StartupTiming', () => ({
 const service = getClipboardSyncService();
 const drain = () => new Promise<void>((resolve) => setImmediate(resolve));
 
+beforeEach(() => {
+  jest
+    .spyOn(configService, 'getConfig')
+    .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
+  jest
+    .spyOn(configService, 'getActiveServer')
+    .mockResolvedValue({ id: 'server', type: 'webdav', url: 'https://example.com' });
+});
+
 afterEach(async () => {
   AppState.currentState = 'active';
   await service.stop();
@@ -44,12 +53,6 @@ it.each(['退后台前', '后台退订后', '已回前台但尚未恢复订阅']
     };
     const edited: ClipboardContent = { ...remote, text: 'C', profileHash: timing + '-C' };
     const read = jest.spyOn(localClipboard, 'getClipboardContent').mockResolvedValue(remote);
-    jest
-      .spyOn(configService, 'getConfig')
-      .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
-    jest
-      .spyOn(configService, 'getActiveServer')
-      .mockResolvedValue({ id: 'server', type: 'webdav', url: 'https://example.com' });
     AppState.currentState = 'active';
     await clipboardMonitor.start();
     await service.start();
@@ -80,18 +83,7 @@ it.each(['退后台前', '后台退订后', '已回前台但尚未恢复订阅']
 );
 
 it('暂停期间开始的本地读取在恢复后通知 Handler 时可以自动上传', async () => {
-  const old: ClipboardContent = {
-    type: 'Text',
-    text: 'old',
-    profileHash: 'before-close',
-    hasData: false,
-  };
-  jest
-    .spyOn(configService, 'getConfig')
-    .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
-  jest
-    .spyOn(configService, 'getActiveServer')
-    .mockResolvedValue({ id: 'server', type: 'webdav', url: 'https://example.com' });
+  const old: ClipboardContent = { type: 'Text', text: 'old', hasData: false };
   const read = jest.spyOn(localClipboard, 'getClipboardContent').mockResolvedValue(null);
   AppState.currentState = 'active';
   await service.start();
@@ -113,12 +105,6 @@ it('暂停期间开始的本地读取在恢复后通知 Handler 时可以自动�
 });
 
 it('远端变化始终更新卡片和历史，恢复后收到的通知可以自动复制', async () => {
-  jest
-    .spyOn(configService, 'getConfig')
-    .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
-  jest
-    .spyOn(configService, 'getActiveServer')
-    .mockResolvedValue({ id: 'server', type: 'webdav', url: 'https://example.com' });
   const copy = jest.spyOn(localClipboard, 'setClipboardContent').mockResolvedValue();
   const history = jest
     .spyOn(historyService, 'addRemoteContent')

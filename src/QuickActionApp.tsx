@@ -10,7 +10,7 @@
  * 3. Share mode (shareMode): receive shared content from other apps (Android only)
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, StatusBar, Platform, BackHandler } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { ThemeProvider } from './contexts/ThemeContext';
@@ -53,25 +53,20 @@ export default function QuickActionApp({
   const { loadConfig, isLoaded } = useSettingsStore();
   const [runtimeReady, setRuntimeReady] = useState(Platform.OS !== 'android');
 
-  const startupPause = useRef<(() => void) | undefined>(undefined);
-  const isShare = Boolean((shareMode && shareData) || text);
-  const taskDirection = isShare ? SyncDirection.Upload : syncDirection;
-  useLayoutEffect(() => {
-    if (!isLoaded || !runtimeReady) {
-      const release = pauseAutoSync(undefined, taskDirection);
-      startupPause.current?.();
-      startupPause.current = release;
-    }
-  }, [isLoaded, runtimeReady, taskDirection]);
-  useLayoutEffect(() => () => startupPause.current?.(), []);
+  let incomingShare = shareMode ? shareData : undefined;
+  if (!incomingShare && text) {
+    incomingShare = { type: 'text', text };
+  }
 
-  // 子组件在布局阶段接管同向传输，之后才能释放启动时的暂停。
+  const isReady = isLoaded && runtimeReady;
+  const taskDirection = incomingShare ? SyncDirection.Upload : syncDirection;
+
+  // 卡片在布局阶段启动任务，之后才释放等待服务启动时的暂停。
   useEffect(() => {
-    if (isLoaded && runtimeReady) {
-      startupPause.current?.();
-      startupPause.current = undefined;
+    if (!isReady) {
+      return pauseAutoSync(undefined, taskDirection);
     }
-  }, [isLoaded, runtimeReady, taskDirection]);
+  }, [isReady, taskDirection]);
 
   useEffect(() => {
     initLogger();
@@ -105,13 +100,8 @@ export default function QuickActionApp({
     BackHandler.exitApp();
   }, []);
 
-  if (!isLoaded || !runtimeReady) {
+  if (!isReady) {
     return null;
-  }
-
-  let incomingShare = shareMode ? shareData : undefined;
-  if (!incomingShare && text) {
-    incomingShare = { type: 'text', text };
   }
 
   if (incomingShare) {

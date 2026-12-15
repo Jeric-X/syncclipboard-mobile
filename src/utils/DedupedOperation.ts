@@ -23,11 +23,6 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
     } = {}
   ) {}
 
-  /** 当前共享操作的信号，操作结束后失效。 */
-  get signal(): AbortSignal | undefined {
-    return this._controller?.signal;
-  }
-
   /**
    * 执行操作。
    * - 若与正在进行的操作内容相同，则继承（共享进度），等待完成。

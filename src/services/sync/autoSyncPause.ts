@@ -1,65 +1,18 @@
-/** 主界面和独立快捷窗口共用同一轮自动同步。手动操作使用各自的取消信号。 */
+import { subscribeToAbort } from '@/utils/async';
+
+export type TransferDirection = 'upload' | 'download';
+type Transfer = { abort(): void };
+
 let automatic = new AbortController();
 let pauseCount = 0;
 let priorityCount = 0;
-
-export type TransferDirection = 'upload' | 'download';
-interface Transfer {
-  readonly signal: AbortSignal | undefined;
-  abort(): void;
-}
-
 let transfers: Record<TransferDirection, Transfer> | undefined;
-let pending:
-  | {
-      operation: Transfer;
-      signal: AbortSignal;
-      ready: Promise<void>;
-      resume: () => void;
-    }
-  | undefined;
+let reserved: Transfer | undefined;
+let resumeDownload: (() => void) | undefined;
 
-/** 由同步服务提供共用的上传、下载操作。 */
+/** 注册剪贴板操作，供悬浮窗中断反向传输。 */
 export function registerClipboardTransfers(operations: Record<TransferDirection, Transfer>): void {
   transfers = operations;
-}
-
-/** 反向请求立即停止。同向上传可先完成，下载结果保留到悬浮窗确认内容。 */
-function prepareTransfer(direction: TransferDirection): void {
-  if (!transfers) {
-    return;
-  }
-  transfers[direction === 'upload' ? 'download' : 'upload'].abort();
-  const operation = transfers[direction];
-  const signal = operation.signal;
-  if (!signal) {
-    return;
-  }
-  let resume!: () => void;
-  const ready = new Promise<void>((resolve) => {
-    resume = resolve;
-  });
-  pending = { operation, signal, ready, resume };
-  signal.addEventListener('abort', resumeTransfer, { once: true });
-}
-
-/** 确认内容后，交给原有的去重逻辑处理仍在途的传输。 */
-export function resumeTransfer(): void {
-  if (pending) {
-    pending.signal.removeEventListener('abort', resumeTransfer);
-    pending.resume();
-    pending = undefined;
-  }
-}
-
-/** 只等待当前被保留的同向请求。 */
-export function pendingTransfer(signal?: AbortSignal): Promise<void> | undefined {
-  return pending && pending.signal === signal ? pending.ready : undefined;
-}
-
-/** 悬浮窗识别内容和执行传输期间，首页普通传输不能抢占它。 */
-export function hasPriorityTransfer(): boolean {
-  return priorityCount > 0;
 }
 
 /** Handler 收到变化时获取当前信号，暂停时中止这一轮自动同步。 */
@@ -67,7 +20,48 @@ export function getAutoSyncSignal(): AbortSignal {
   return automatic.signal;
 }
 
-/** 申请一次暂停。任务取消或调用返回的释放函数时归还，最后一个持有者退出后恢复。 */
+/** 悬浮窗工作期间，首页普通传输不能抢占它。 */
+export function hasPriorityTransfer(): boolean {
+  return priorityCount > 0;
+}
+
+/** 暂停时结束自动流程。同向传输仍可被悬浮窗复用，反向传输已单独取消。 */
+export async function runClipboardTransfer<T>(
+  signal: AbortSignal | undefined,
+  run: (transferSignal: AbortSignal) => Promise<T>
+): Promise<T> {
+  const controller = new AbortController();
+  const disconnect = subscribeToAbort([signal], () => {
+    if (!hasPriorityTransfer()) {
+      controller.abort();
+    }
+  });
+  try {
+    return await run(controller.signal);
+  } finally {
+    disconnect();
+  }
+}
+
+/** 仅当下载先完成时暂存结果，让正在读取远端信息的悬浮窗加入同一次下载。 */
+export function pendingDownload(): Promise<void> | undefined {
+  if (reserved && reserved === transfers?.download) {
+    return new Promise((resolve) => {
+      resumeDownload = resolve;
+    });
+  }
+}
+
+/** 确认内容后交给原有的传输去重逻辑。无需传输或任务提前退出时，调用方可取消旧操作。 */
+export function takeReservedTransfer(): Transfer | undefined {
+  const transfer = reserved;
+  reserved = undefined;
+  resumeDownload?.();
+  resumeDownload = undefined;
+  return transfer;
+}
+
+/** 任务结束或取消时释放，最后一个任务退出后恢复自动同步。 */
 export function pauseAutoSync(signal?: AbortSignal, direction?: TransferDirection): () => void {
   if (signal?.aborted) {
     return () => {};
@@ -75,8 +69,9 @@ export function pauseAutoSync(signal?: AbortSignal, direction?: TransferDirectio
   pauseCount++;
   if (direction) {
     priorityCount++;
-    if (priorityCount === 1) {
-      prepareTransfer(direction);
+    if (priorityCount === 1 && transfers) {
+      transfers[direction === 'upload' ? 'download' : 'upload'].abort();
+      reserved = transfers[direction];
     }
   }
   let released = false;
@@ -88,13 +83,8 @@ export function pauseAutoSync(signal?: AbortSignal, direction?: TransferDirectio
     signal?.removeEventListener('abort', release);
     if (direction) {
       priorityCount--;
-      if (priorityCount === 0 && pending) {
-        // 没有识别出内容就退出，取消仍在途的请求，已完成的上传只需释放引用。
-        const { operation, signal } = pending;
-        resumeTransfer();
-        if (operation.signal === signal) {
-          operation.abort();
-        }
+      if (priorityCount === 0) {
+        takeReservedTransfer()?.abort();
       }
     }
     pauseCount--;
