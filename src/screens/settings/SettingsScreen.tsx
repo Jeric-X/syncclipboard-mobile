@@ -74,7 +74,11 @@ export const SettingsScreen = ({ navigation, route }: Props) => {
       style={[styles.container, { backgroundColor: theme.colors.background }]}
       bottom={!!message}
     >
-      <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        style={styles.container}
+        contentContainerStyle={styles.content}
+      >
         {isMainPage && (
           <>
             <ServerSettings
@@ -109,7 +113,6 @@ export const SettingsScreen = ({ navigation, route }: Props) => {
         {section === 'permissionsSection' && <PermissionsSettings />}
         {section === 'storageSection' && <StorageSettings showMessage={showMessage} />}
         {section === 'logsAndDebugSection' && <LogsAndDebugSettings showMessage={showMessage} />}
-        <TabBarSafeArea bottom={!message} style={styles.bottomPadding} />
       </ScrollView>
       <MessageToast message={message} onMessageShown={handleMessageShown} />
     </TabBarSafeArea>
@@ -160,7 +163,6 @@ function NetworkAutoSwitchItem({ onPress }: { onPress: () => void }) {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   content: { paddingBottom: 24 },
-  bottomPadding: { flex: 0 },
   autoSwitchControls: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -191,7 +191,7 @@ export const NetworkAutoSwitchScreen = ({ navigation }: Props) => {
       style={[styles.container, { backgroundColor: theme.colors.background }]}
       edges={[]}
     >
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.content}>
         <View
           testID="network-auto-status"
           style={[
