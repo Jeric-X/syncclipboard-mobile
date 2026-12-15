@@ -8,6 +8,7 @@ import {
   type TextInputInstance,
   ScrollView,
   type ScrollViewInstance,
+  type LayoutChangeEvent,
   KeyboardAvoidingView,
   Keyboard,
   BackHandler,
@@ -100,6 +101,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
   const testAbortControllerRef = useRef<AbortController | null>(null);
 
   const formRef = useRef<ScrollViewInstance>(null);
+  const formSize = useRef({ width: 0, height: 0 });
 
   const revealFocusedInput = useCallback(() => {
     const form = formRef.current;
@@ -115,6 +117,17 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
       form.scrollTo({ y: form.scrollTop + overflow, animated: true });
     }
   }, []);
+
+  const handleFormLayout = ({ nativeEvent }: LayoutChangeEvent) => {
+    const { width, height } = nativeEvent.layout;
+    const previous = formSize.current;
+    formSize.current = { width, height };
+    const shrank = height < previous.height || width < previous.width;
+    // 收起键盘时仍可能保留焦点，避免打断用户手动滚动。
+    if (shrank) {
+      revealFocusedInput();
+    }
+  };
 
   const urlRef = useRef<TextInputInstance>(null);
   const usernameRef = useRef<TextInputInstance>(null);
@@ -470,7 +483,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
       {/* Form */}
       <ScrollView
         ref={formRef}
-        onLayout={revealFocusedInput}
+        onLayout={handleFormLayout}
         style={styles.scrollView}
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={styles.scrollContent}
@@ -578,6 +591,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
                 {t('server.name')}
               </Text>
               <TextInput
+                onFocus={revealFocusedInput}
                 editable={!isSaving}
                 style={[
                   styles.input,
@@ -608,6 +622,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
                     {t('server.bucketName')}
                   </Text>
                   <TextInput
+                    onFocus={revealFocusedInput}
                     editable={!isSaving}
                     ref={bucketNameRef}
                     style={[
@@ -635,6 +650,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
                     Access Key ID *
                   </Text>
                   <TextInput
+                    onFocus={revealFocusedInput}
                     editable={!isSaving}
                     ref={usernameRef}
                     style={[
@@ -662,6 +678,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
                     Secret Access Key *
                   </Text>
                   <TextInput
+                    onFocus={revealFocusedInput}
                     editable={!isSaving}
                     ref={passwordRef}
                     style={[
@@ -690,6 +707,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
                     {t('server.endpoint')}
                   </Text>
                   <TextInput
+                    onFocus={revealFocusedInput}
                     editable={!isSaving}
                     ref={urlRef}
                     style={[
@@ -718,6 +736,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
                     {t('server.region')}
                   </Text>
                   <TextInput
+                    onFocus={revealFocusedInput}
                     editable={!isSaving}
                     ref={regionRef}
                     style={[
@@ -745,6 +764,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
                     {t('server.objectPrefix')}
                   </Text>
                   <TextInput
+                    onFocus={revealFocusedInput}
                     editable={!isSaving}
                     ref={objectPrefixRef}
                     style={[
@@ -785,6 +805,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
                     {t('server.url')}
                   </Text>
                   <TextInput
+                    onFocus={revealFocusedInput}
                     editable={!isSaving}
                     ref={urlRef}
                     style={[
@@ -813,6 +834,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
                     {t('server.username')}
                   </Text>
                   <TextInput
+                    onFocus={revealFocusedInput}
                     editable={!isSaving}
                     ref={usernameRef}
                     style={[
@@ -840,6 +862,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
                     {t('server.password')}
                   </Text>
                   <TextInput
+                    onFocus={revealFocusedInput}
                     editable={!isSaving}
                     ref={passwordRef}
                     style={[
