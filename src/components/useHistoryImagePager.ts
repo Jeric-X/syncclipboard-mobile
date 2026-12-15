@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, I18nManager, Platform, type NativeScrollEvent } from 'react-native';
-import { Gesture } from 'react-native-gesture-handler';
+import { useNativeGesture } from 'react-native-gesture-handler';
 import {
   cancelAnimation,
   scrollTo,
@@ -117,15 +117,13 @@ export function useHistoryImagePager(images: HistoryItem[], initialHash: string,
     onEndDrag: endNativeScroll,
     onMomentumEnd: endNativeScroll,
   });
-  const pager = useMemo(
-    () =>
-      Gesture.Native().onFinalize((_event, success) => {
-        if (!success) {
-          nativeDragging.value = false;
-        }
-      }),
-    [nativeDragging]
-  );
+  const pager = useNativeGesture({
+    onFinalize: (event) => {
+      if (event.canceled) {
+        nativeDragging.value = false;
+      }
+    },
+  });
   const activeIndex = keys.indexOf(activeHash);
   const item = images[activeIndex];
   const committed = useRef({ keys, width });
