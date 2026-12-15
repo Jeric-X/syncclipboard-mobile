@@ -37,7 +37,7 @@ jest.mock('@/services/NetworkAutoSwitchService', () => ({
   networkAutoSwitchService: { selectServerForCurrentNetworkOnce: () => mockEnsureCurrentServer() },
 }));
 const mockTranslate = (key: string) => key;
-const mockSubscribeQueue = () => () => {};
+const mockSubscribeQueue = jest.fn(() => () => {});
 const mockHistory = {
   items: [] as { type: string; profileHash: string }[],
   selectedIds: new Set<string>(),
@@ -385,7 +385,7 @@ it.each([
   }
 );
 
-it('历史页打开时切服会请求新服务器，离开后切服只在返回时请求', async () => {
+it('历史页预渲染时不查询或同步，首次进入后按焦点和切服同步', async () => {
   const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
   const previous = env.IS_REACT_ACT_ENVIRONMENT;
   env.IS_REACT_ACT_ENVIRONMENT = true;
@@ -403,11 +403,27 @@ it('历史页打开时切服会请求新服务器，离开后切服只在返回�
         finish = resolve;
       })
   );
+  jest.useFakeTimers();
+  mockFocused = false;
   let screen!: TestRenderer.ReactTestRenderer;
   try {
     await act(async () => {
       screen = TestRenderer.create(page());
     });
+    await act(async () => jest.advanceTimersByTime(500));
+    mockNotify([], 'delete');
+    expect(mockHistory.handleStorageChange).not.toHaveBeenCalled();
+    expect(mockSubscribeQueue).not.toHaveBeenCalled();
+    expect(mockHistory.searchItems).not.toHaveBeenCalled();
+    expect(mockEnsureCurrentServer).not.toHaveBeenCalled();
+    expect(mockSync.syncIncremental).not.toHaveBeenCalled();
+
+    mockFocused = true;
+    await act(async () => screen.update(page()));
+    await act(async () => jest.advanceTimersByTime(500));
+    expect(mockSubscribeQueue).toHaveBeenCalledTimes(1);
+    expect(mockHistory.searchItems).toHaveBeenCalledTimes(1);
+    expect(mockEnsureCurrentServer).toHaveBeenCalledTimes(1);
     expect(mockSync.syncIncremental).toHaveBeenCalledTimes(1);
     mockSettings.config = { ...mockSettings.config, activeServerIndex: 1 };
     await act(async () => screen.update(page()));
@@ -417,8 +433,12 @@ it('历史页打开时切服会请求新服务器，离开后切服只在返回�
     mockSettings.config = { ...mockSettings.config, activeServerIndex: 0 };
     await act(async () => screen.update(page()));
     expect(mockSync.syncIncremental).toHaveBeenCalledTimes(2);
+    mockNotify([], 'delete');
+    expect(mockHistory.handleStorageChange).toHaveBeenCalledTimes(1);
     mockFocused = true;
     await act(async () => screen.update(page()));
+    await act(async () => jest.advanceTimersByTime(500));
+    expect(mockHistory.searchItems).toHaveBeenCalledTimes(1);
     expect(mockSync.syncIncremental).toHaveBeenCalledTimes(3);
     expect(appEvents.mock.calls.some(([event]) => event === 'change')).toBe(false);
     AppState.currentState = 'background';
@@ -453,6 +473,7 @@ it('历史页打开时切服会请求新服务器，离开后切服只在返回�
     finish?.();
     mockFocused = true;
     await act(async () => screen?.unmount());
+    jest.useRealTimers();
     env.IS_REACT_ACT_ENVIRONMENT = previous;
   }
 });
