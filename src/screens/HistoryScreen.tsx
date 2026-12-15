@@ -200,9 +200,10 @@ export function HistoryScreen() {
   const { setError } = useErrorStore();
   const isDebugMode = config?.debugMode ?? false;
   const queueButton = useRef<ViewInstance>(null);
-  const historyHeading = useRef<TextInstance>(null);
+  const iosHistoryHeading = useRef<TextInstance>(null);
   const restoreQueueFocus = useCallback(() => {
-    const target = queueButton.current ?? historyHeading.current;
+    // 队列按钮消失后，iOS 回到标题，Android 使用原生标题，由系统决定读屏焦点。
+    const target = queueButton.current ?? iosHistoryHeading.current;
     if (target && navigation.isFocused()) {
       AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
     }
@@ -1345,7 +1346,7 @@ export function HistoryScreen() {
   >(
     ({ children, tintColor }) => (
       <Animated.Text
-        ref={historyHeading}
+        ref={iosHistoryHeading}
         role="heading"
         aria-level={1}
         numberOfLines={1}
@@ -1361,7 +1362,7 @@ export function HistoryScreen() {
   useLayoutEffect(() => {
     const menu = isReorganizing ? null : <TopRightMenu items={menuItems} />;
     navigation.setOptions({
-      headerTitle: renderHistoryTitle,
+      headerTitle: Platform.OS === 'ios' ? renderHistoryTitle : undefined,
       ...headerMenuOptions(menu, (groupedMenu) => {
         const hasStatus = hasTasks || isSyncing;
         if (!groupedMenu && !hasStatus) {
@@ -1607,9 +1608,9 @@ const styles = StyleSheet.create({
     fontSize: 16,
   },
   headerTitle: {
-    fontSize: Platform.OS === 'ios' ? 17 : 20,
+    fontSize: 17,
     fontWeight: '600',
-    fontFamily: Platform.OS === 'ios' ? 'System' : 'sans-serif-medium',
+    fontFamily: 'System',
   },
   headerRightContainer: {
     flexDirection: 'row',
