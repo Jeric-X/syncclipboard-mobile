@@ -10,7 +10,19 @@ import type { TestInstance } from 'test-renderer';
 import { hostNode, hostNodes } from '../helpers/renderer';
 import React from 'react';
 import { AppState, Platform, StyleSheet, View } from 'react-native';
-import { State, type GestureTouchEvent } from 'react-native-gesture-handler';
+import 'react-native-gesture-handler/jestSetup';
+import {
+  GestureStateManager,
+  State,
+  useManualGesture,
+  useSimultaneousGestures,
+  type GestureTouchEvent,
+  type LongPressGesture,
+  type ManualGesture,
+  type PanGesture,
+  type TapGesture,
+} from 'react-native-gesture-handler';
+import { createGestureController } from 'react-native-gesture-handler/jest-utils';
 import {
   scrollTo,
   useAnimatedReaction,
@@ -62,6 +74,9 @@ function MockGridScroll({ ref, ...props }: { ref: React.Ref<{ scrollTo: typeof m
 beforeEach(() => {
   mockImageHandle.mockReset().mockImplementation(mockAnimation);
   mockScrollTo.mockClear();
+  jest.mocked(GestureStateManager.activate).mockClear();
+  jest.mocked(GestureStateManager.fail).mockClear();
+  jest.mocked(GestureStateManager.deactivate).mockClear();
 });
 jest.mock('@/components/useHistoryGridTouch', () => {
   const actual = jest.requireActual('@/components/useHistoryGridTouch');
@@ -72,13 +87,23 @@ jest.mock('react-native-worklets', () => ({
   scheduleOnUI: (callback: (...args: unknown[]) => void, ...args: unknown[]) => callback(...args),
   scheduleOnRN: (callback: (...args: unknown[]) => void, ...args: unknown[]) => callback(...args),
 }));
-jest.mock('react-native-gesture-handler', () => ({
-  GestureDetector: 'GestureDetector',
-  State: jest.requireActual('react-native-gesture-handler/lib/module/State').State,
-  Gesture: jest.requireActual(
-    'react-native-gesture-handler/lib/module/handlers/gestures/gestureObjects'
-  ).GestureObjects,
-}));
+jest.mock('react-native-gesture-handler', () => {
+  const actual = jest.requireActual('react-native-gesture-handler');
+  return {
+    State: actual.State,
+    usePanGesture: actual.usePanGesture,
+    useManualGesture: actual.useManualGesture,
+    useNativeGesture: actual.useNativeGesture,
+    useTapGesture: actual.useTapGesture,
+    useLongPressGesture: actual.useLongPressGesture,
+    useSimultaneousGestures: actual.useSimultaneousGestures,
+    useExclusiveGestures: actual.useExclusiveGestures,
+    GestureDetector: 'GestureDetector',
+    InterceptingGestureDetector: 'InterceptingGestureDetector',
+    VirtualGestureDetector: 'VirtualGestureDetector',
+    GestureStateManager: { activate: jest.fn(), fail: jest.fn(), deactivate: jest.fn() },
+  };
+});
 jest.mock('@react-native-async-storage/async-storage', () =>
   jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock')
 );
@@ -95,9 +120,19 @@ jest.mock('react-native-reanimated', () => ({
         ? 'RefreshControl'
         : component,
   },
+  isSharedValue: () => false,
+  useComposedEventHandler: jest.fn(),
   useAnimatedScrollHandler: (handler: { onScroll: unknown }) => handler.onScroll,
   Easing: { out: (easing: unknown) => easing, cubic: jest.fn(), quad: jest.fn() },
-  useAnimatedProps: (read: () => { contentOffset?: unknown }) => ({
+  useAnimatedProps: (
+    read: () => { contentOffset?: unknown; scrollEnabled?: boolean; enabled?: boolean }
+  ) => ({
+    get scrollEnabled() {
+      return read().scrollEnabled;
+    },
+    get enabled() {
+      return read().enabled;
+    },
     get contentOffset() {
       return read().contentOffset;
     },
@@ -481,6 +516,27 @@ test('第一指已经移动仍可加入第二指，第三指松开继续缩放�
   expect(gridTouchSample([third], [third])).toEqual({ kind: 'idle' });
 });
 
+// 控制器驱动状态变化。多指触点直接交给 Hook 的触摸回调。
+type Point = Partial<GestureTouchEvent['allTouches'][number]>;
+function touches(gesture: ManualGesture | PanGesture | TapGesture | LongPressGesture) {
+  const event = (allTouches: Point[], changedTouches: Point[], state: State = State.BEGAN) =>
+    ({
+      handlerTag: gesture.handlerTag,
+      allTouches,
+      changedTouches,
+      state,
+      numberOfTouches: allTouches.length,
+    }) as GestureTouchEvent;
+  const { config } = gesture;
+  return {
+    down: (points: Point[]) => config.onTouchesDown!(event(points, points.slice(-1))),
+    move: (points: Point[], state: State = State.BEGAN) =>
+      config.onTouchesMove!(event(points, points, state)),
+    up: (points: Point[], lifted: Point[]) => config.onTouchesUp!(event(points, lifted)),
+    cancel: (points: Point[]) => config.onTouchesCancel!(event(points, points)),
+  };
+}
+
 test('首次横拖可以中途改为缩放，第三指抬起后仍屏蔽分类，剩余一指可继续纵拖', async () => {
   const actions = {
     beginPinch: jest.fn(),
@@ -493,60 +549,54 @@ test('首次横拖可以中途改为缩放，第三指抬起后仍屏蔽分类�
   };
   const { result } = await renderHook(() => useHistoryGridTouch(actions));
   const controller = result.current;
-  const { handlers } = controller.touch;
-  const manager = {
-    activate: jest.fn(),
-    begin: jest.fn(),
-    end: jest.fn(),
-    fail: jest.fn(),
-    handlerTag: 1,
-  };
+  const { touch, native, refresh, scrollEnabled } = controller;
+  const input = touches(touch);
+  expect(native.config.enabled).toBe(scrollEnabled);
+  expect(refresh.config.enabled).toBe(scrollEnabled);
+  expect(refresh.config.block).toBe(native);
+  expect(touch.config.simultaneousWith).toEqual([native, refresh]);
   const point = (id: number, x: number, y = 80) => ({ id, x, y, absoluteX: x, absoluteY: y });
-  type Point = ReturnType<typeof point>;
-  const event = (allTouches: Point[], changedTouches: Point[] = []) =>
-    ({
-      allTouches,
-      changedTouches,
-      numberOfTouches: allTouches.length - changedTouches.length,
-    }) as GestureTouchEvent;
   const a = point(0, 95),
     b = point(1, 170),
     c = point(2, 200);
-  handlers.onTouchesDown!(event([point(0, 10)]), manager);
-  handlers.onTouchesMove!(event([a]), manager);
-  expect(controller.owned.value).toBe(true);
-  handlers.onTouchesDown!(event([a, b]), manager);
-  handlers.onTouchesDown!(event([a, b, c]), manager);
-  handlers.onTouchesUp!(event([a, b, c], [c]), manager);
-  handlers.onTouchesMove!(event([a, point(1, 140)]), manager);
-  expect(manager.activate).toHaveBeenCalledTimes(1);
+  input.down([point(0, 10)]);
+  input.move([a]);
+  expect(scrollEnabled.value).toBe(false);
+  input.down([a, b]);
+  input.down([a, b, c]);
+  input.up([a, b, c], [c]);
+  input.move([a, point(1, 140)]);
+  expect(GestureStateManager.activate).toHaveBeenCalledTimes(1);
+  expect(GestureStateManager.activate).toHaveBeenCalledWith(touch.handlerTag);
   expect(actions.movePinch).toHaveBeenLastCalledWith(45);
   expect(actions.endPinch).not.toHaveBeenCalled();
   expect(actions.scrollBy).not.toHaveBeenCalled();
-  handlers.onTouchesUp!(event([a, b], [b]), manager);
+  input.up([a, b], [b]);
   expect(actions.endPinch).toHaveBeenCalledTimes(1);
-  handlers.onTouchesMove!(event([point(0, 95, 48)]), manager);
+  input.move([point(0, 95, 48)]);
   expect(actions.scrollBy).toHaveBeenCalledWith(32);
-  handlers.onTouchesUp!(event([a], [a]), manager);
-  expect(controller.owned.value).toBe(false);
-  handlers.onTouchesDown!(event([a]), manager);
-  handlers.onTouchesDown!(event([a, b]), manager);
-  handlers.onTouchesCancelled!(event([a, b], [a, b]), manager);
-  expect(controller.owned.value).toBe(false);
+  expect(scrollEnabled.value).toBe(false);
+  input.up([a], [a]);
+  expect(scrollEnabled.value).toBe(true);
+  input.down([a]);
+  input.down([a, b]);
+  input.cancel([a, b]);
+  expect(scrollEnabled.value).toBe(true);
   expect(actions.endPinch).toHaveBeenCalledTimes(2);
-  handlers.onTouchesDown!(event([a]), manager);
-  handlers.onTouchesMove!(event([point(0, 170)]), manager);
-  handlers.onTouchesCancelled!(event([point(0, 170)], [point(0, 170)]), manager);
-  handlers.onTouchesDown!(event([point(0, 10)]), manager);
-  handlers.onTouchesMove!(event([point(0, 48)]), manager);
+  expect(GestureStateManager.deactivate).toHaveBeenCalledWith(touch.handlerTag);
+  input.down([a]);
+  input.move([point(0, 170)]);
+  input.cancel([point(0, 170)]);
+  input.down([point(0, 10)]);
+  input.move([point(0, 48)]);
   const release = point(0, 55);
-  handlers.onTouchesUp!(event([release], [release]), manager);
-  expect(controller.owned.value).toBe(false);
-  handlers.onTouchesDown!(event([a]), manager);
+  input.up([release], [release]);
+  expect(scrollEnabled.value).toBe(true);
+  input.down([a]);
   controller.consumeHold();
   expect(actions.blockPageSwipe).toHaveBeenCalled();
-  handlers.onTouchesMove!(event([point(0, 170)]), manager);
-  handlers.onTouchesUp!(event([point(0, 170)], [point(0, 170)]), manager);
+  input.move([point(0, 170)]);
+  input.up([point(0, 170)], [point(0, 170)]);
 });
 
 test('图片分类把长按和点按绑定到同一视口，长按选中图片后不触发翻页或预览', async () => {
@@ -576,24 +626,44 @@ test('图片分类把长按和点按绑定到同一视口，长按选中图片�
       }
     />
   );
-  const [pager, viewport] = hostNodes(view, 'GestureDetector');
-  const pan = pager.props.gesture.handlers;
-  const composition = viewport.props.gesture;
-  composition.prepare();
-  const [, hold, tap] = composition.toGestureArray();
-  expect(tap.config.requireToFail).toContain(hold);
-  const point = { x: 30, y: 30, absoluteX: 130, absoluteY: 100 };
-  const down = { allTouches: [point] };
-  const manager = { fail: jest.fn(), activate: jest.fn() };
-  pan.onTouchesDown(down);
-  hold.handlers.onTouchesDown(down, manager);
-  expect(manager.fail).not.toHaveBeenCalled();
-  hold.handlers.onStart();
-  pan.onTouchesMove({ allTouches: [{ ...point, absoluteX: 40 }] }, manager);
-  expect(manager.activate).not.toHaveBeenCalled();
+  const composition = hostNode(view, 'GestureDetector').props.gesture;
+  expect(composition.type).toBe('SimultaneousGesture');
+  const [pan, manual, press] = composition.gestures;
+  const native = hostNode(view, 'InterceptingGestureDetector').props.gesture;
+  expect(native.config.simultaneousWith).toBe(pan);
+  expect(manual.config.simultaneousWith).toContain(native);
+  expect(press.type).toBe('ExclusiveGesture');
+  const [hold, tap] = press.gestures as [LongPressGesture, TapGesture];
+  expect(hold.type).toBe('LongPressGestureHandler');
+  expect(tap.type).toBe('TapGestureHandler');
+  const point = { id: 0, x: 30, y: 30, absoluteX: 130, absoluteY: 100 };
+  touches(pan).down([point]);
+  touches(hold).down([point]);
+  expect(GestureStateManager.fail).not.toHaveBeenCalled();
+  const longPress = createGestureController(hold);
+  longPress.begin();
+  longPress.activate();
+  touches(pan).move([{ ...point, absoluteX: 40 }]);
+  longPress.end();
+  expect(GestureStateManager.activate).not.toHaveBeenCalled();
   expect(select).toHaveBeenCalledWith(item);
   expect(preview).not.toHaveBeenCalled();
   expect(changePage).not.toHaveBeenCalled();
+
+  const single = createGestureController(tap);
+  touches(tap).down([point, { ...point, id: 1 }]);
+  expect(GestureStateManager.fail).toHaveBeenCalledWith(tap.handlerTag);
+  touches(tap).down([point]);
+  single.begin();
+  single.activate();
+  single.cancel();
+  expect(preview).not.toHaveBeenCalled();
+  touches(tap).down([point]);
+  single.begin();
+  single.activate();
+  single.end();
+  expect(preview).toHaveBeenCalledWith(item, true);
+  expect(select).toHaveBeenCalledTimes(1);
   await view.unmount();
 });
 
@@ -644,10 +714,26 @@ test('Android 启用下拉刷新时，位置更新直接绑定到内层滚动容
       />
     );
     const scroll = hostNode(view, 'NativeGridScroll');
-    expect(scroll.parent?.type).toBe('GestureDetector');
-    expect(scroll.parent?.parent?.type).toBe('RefreshControl');
+    expect(scroll.parent?.type).toBe('RefreshControl');
+    const refresh = hostNode(view, 'VirtualGestureDetector');
+    const native = hostNode(view, 'InterceptingGestureDetector');
+    expect(scroll.parent?.parent).toBe(refresh);
+    expect(refresh.props.gesture.config.block).toBe(native.props.gesture);
     expect(scroll.props.refreshControl).toBeUndefined();
-    expect(scroll.props.animatedProps.contentOffset).toEqual({ x: 0, y: 0 });
+    const [offset, scrollProps] = scroll.props.animatedProps;
+    const refreshProps = scroll.parent!.props.animatedProps;
+    expect(offset.contentOffset).toEqual({ x: 0, y: 0 });
+    const { touch } = jest.mocked(useHistoryGridTouch).mock.results.at(-1)!.value;
+    const input = touches(touch);
+    const start = { id: 0, x: 25, y: 20 };
+    const moved = { ...start, x: 65 };
+    input.down([start]);
+    input.move([moved]);
+    expect(scrollProps.scrollEnabled).toBe(false);
+    expect(refreshProps.enabled).toBe(false);
+    input.up([moved], [moved]);
+    expect(scrollProps.scrollEnabled).toBe(true);
+    expect(refreshProps.enabled).toBe(true);
   } finally {
     if (view) {
       await view.unmount();
@@ -667,25 +753,32 @@ test('两指同向上下移动只传递指距，松开一指后重新判定纵�
     armRemainingHold: () => -1,
   };
   const { result } = await renderHook(() => useHistoryGridTouch(actions));
-  const { touch } = result.current;
-  const manager = { activate: jest.fn(), end: jest.fn(), fail: jest.fn() } as never;
+  const { touch, scrollEnabled } = result.current;
+  const input = touches(touch);
   const pts = (y: number, x = 100) => [
     { id: 0, x: 20, y },
     { id: 1, x, y },
   ];
-  const event = (allTouches: ReturnType<typeof pts>, changedTouches = allTouches) =>
-    ({ allTouches, changedTouches }) as GestureTouchEvent;
-  touch.handlers.onTouchesDown!(event(pts(200)), manager);
-  touch.handlers.onTouchesMove!(event(pts(450)), manager);
-  touch.handlers.onTouchesMove!(event(pts(90)), manager);
-  touch.handlers.onTouchesMove!(event(pts(500, 140)), manager);
+  input.down(pts(200));
+  input.move(pts(450));
+  input.move(pts(90));
+  input.move(pts(500, 140));
   expect(actions.beginPinch).toHaveBeenCalledTimes(1);
   expect(actions.beginPinch).toHaveBeenCalledWith(60, 200, 80);
   expect(actions.movePinch.mock.calls).toEqual([[80], [80], [120]]);
   expect(actions.scrollBy).not.toHaveBeenCalled();
-  touch.handlers.onTouchesUp!(event(pts(500, 140), [pts(500, 140)[1]]), manager);
-  touch.handlers.onTouchesMove!(event([pts(465)[0]]), manager);
+  input.up(pts(500, 140), [pts(500, 140)[1]]);
+  input.move([pts(465)[0]]);
   expect(actions.scrollBy).toHaveBeenCalledWith(35);
+  expect(scrollEnabled.value).toBe(false);
+  const manual = createGestureController(touch);
+  manual.begin();
+  manual.activate();
+  manual.cancel();
+  expect(scrollEnabled.value).toBe(true);
+  input.down([pts(200)[0]]);
+  input.up([pts(200)[0]], [pts(200)[0]]);
+  expect(GestureStateManager.fail).toHaveBeenCalledWith(touch.handlerTag);
 });
 
 test('iOS 网格在底栏上方露出末行后，原列数松手仍停留在末行', async () => {
@@ -723,7 +816,7 @@ test('iOS 网格在底栏上方露出末行后，原列数松手仍停留在末�
     });
     const finish = jest.mocked(withTiming).mock.lastCall![2]!;
     await act(() => finish(true));
-    expect(scroll.props.animatedProps.contentOffset.y).toBe(580);
+    expect(scroll.props.animatedProps[0].contentOffset.y).toBe(580);
   } finally {
     animationFrame.mockRestore();
     await view?.unmount();
@@ -771,12 +864,12 @@ test('双指移动和吸附期间不驱动原生滚动，吸附结束只对齐�
     const finish = jest.mocked(withTiming).mock.lastCall![2]!;
     await act(update);
     expect(scrollTo).not.toHaveBeenCalled();
-    expect(scroll.props.animatedProps.contentOffset.y).toBe(900);
+    expect(scroll.props.animatedProps[0].contentOffset.y).toBe(900);
     await act(() => finish(true));
-    const aligned = scroll.props.animatedProps.contentOffset.y;
+    const aligned = scroll.props.animatedProps[0].contentOffset.y;
     expect(aligned).toBeGreaterThan(900);
     await act(update);
-    expect(scroll.props.animatedProps.contentOffset.y).toBe(aligned);
+    expect(scroll.props.animatedProps[0].contentOffset.y).toBe(aligned);
     expect(scrollTo).not.toHaveBeenCalled();
   } finally {
     frame.mockRestore();
@@ -1011,9 +1104,10 @@ test('图片页横拖途中加入第二指时立即回正，短拖松手在 UI �
   const routes = ['Text', 'Image', 'File'].map((key) => ({ key }));
   const selected = jest.fn();
   let canPressImage!: () => boolean;
-  const imageGesture = {} as Parameters<typeof useImagePageGesture>[0];
+  let imageGesture!: ManualGesture;
   function ImageScene() {
-    useImagePageGesture(imageGesture);
+    imageGesture = useManualGesture({});
+    useImagePageGesture(useSimultaneousGestures(imageGesture));
     canPressImage = useCategorySwipe()!.canPressImage;
     return null;
   }
@@ -1026,57 +1120,63 @@ test('图片页横拖途中加入第二指时立即回正，短拖松手在 UI �
       renderScene={({ route }) => (route.key === 'Image' ? <ImageScene /> : null)}
     />
   );
-  const pan = hostNodes(view, 'GestureDetector')[0].props.gesture.handlers;
+  const gesture = hostNode(view, 'GestureDetector').props.gesture.gestures[0] as PanGesture;
+  const input = touches(gesture);
+  const pan = createGestureController(gesture);
   const a = { id: 0, absoluteX: 150, absoluteY: 180 },
     b = { ...a, id: 1 };
   const stripX = animatedTranslate(hostNodes(view, 'AnimatedThumbnail')[1]);
   jest.mocked(scrollTo).mockClear();
   expect(canPressImage()).toBe(true);
-  const manager = { activate: jest.fn(), fail: jest.fn() };
+  pan.begin();
   const lower = { ...a, absoluteY: a.absoluteY + 70 };
-  pan.onTouchesDown({ allTouches: [a] });
-  pan.onTouchesMove({ allTouches: [lower] }, manager);
-  expect(manager.fail).not.toHaveBeenCalled();
-  expect(manager.activate).not.toHaveBeenCalled();
-  pan.onTouchesDown({ allTouches: [lower, b] });
-  pan.onTouchesUp({ allTouches: [lower, b], changedTouches: [b] });
-  pan.onTouchesMove({ allTouches: [{ ...lower, absoluteX: lower.absoluteX - 40 }] }, manager);
-  expect(manager.activate).toHaveBeenCalledTimes(1);
-  pan.onFinalize();
-  pan.onTouchesDown({ allTouches: [a] });
-  pan.onTouchesDown({ allTouches: [a, b] });
-  pan.onTouchesUp({ allTouches: [a, b], changedTouches: [b] });
-  pan.onTouchesMove(
-    { allTouches: [{ ...a, absoluteX: a.absoluteX + 40 }], state: State.ACTIVE },
-    manager
-  );
-  expect(manager.activate).toHaveBeenCalledTimes(1);
-  pan.onTouchesDown({ allTouches: [a, b] });
-  pan.onTouchesUp({ allTouches: [a, b], changedTouches: [b] });
+  input.down([a]);
+  input.move([lower]);
+  expect(GestureStateManager.fail).not.toHaveBeenCalled();
+  expect(GestureStateManager.activate).not.toHaveBeenCalled();
+  input.down([lower, b]);
+  input.up([lower, b], [b]);
+  input.move([{ ...lower, absoluteX: lower.absoluteX - 40 }]);
+  expect(GestureStateManager.activate).toHaveBeenCalledTimes(1);
+  pan.cancel();
+  pan.begin();
+  input.down([a]);
+  input.down([a, b]);
+  input.up([a, b], [b]);
+  pan.activate();
+  input.move([{ ...a, absoluteX: a.absoluteX + 40 }], State.ACTIVE);
+  expect(GestureStateManager.activate).toHaveBeenCalledTimes(1);
+  input.down([a, b]);
+  input.up([a, b], [b]);
   const diagonal = { ...a, absoluteX: a.absoluteX - 48, absoluteY: a.absoluteY + 44 };
-  pan.onTouchesMove({ allTouches: [diagonal] }, manager);
-  pan.onUpdate({ ...diagonal, numberOfPointers: 1 });
-  pan.onUpdate({ ...a, absoluteX: a.absoluteX - 120, numberOfPointers: 1 });
-  expect(manager.activate).toHaveBeenCalledTimes(1);
+  input.move([diagonal]);
+  pan.update({ ...diagonal });
+  pan.update({ ...a, absoluteX: a.absoluteX - 120 });
+  expect(GestureStateManager.activate).toHaveBeenCalledTimes(1);
   expect(stripX()).toBe(-320);
-  pan.onFinalize();
-  pan.onTouchesDown({ allTouches: [a] });
-  pan.onUpdate({ absoluteX: 80, absoluteY: a.absoluteY, numberOfPointers: 1 });
+  pan.cancel();
+  pan.begin();
+  input.down([a]);
+  pan.activate();
+  pan.update({ absoluteX: 80, absoluteY: a.absoluteY });
   expect(canPressImage()).toBe(false);
-  await act(() => pan.onTouchesDown({ allTouches: [a, b] }));
+  await act(() => input.down([a, b]));
   expect(scrollTo).not.toHaveBeenCalled();
   expect(stripX()).toBe(-320);
-  pan.onUpdate({ absoluteX: 45, numberOfPointers: 2 });
-  pan.onTouchesUp({ allTouches: [a, b], changedTouches: [b] });
-  pan.onUpdate({ absoluteX: 132, absoluteY: 180, numberOfPointers: 1 });
-  await act(() => pan.onEnd({ absoluteX: 132 }, true));
-  expect(hostNodes(view, 'GestureDetector')[1].props.gesture).toBe(imageGesture);
+  const twoFingers = { absoluteX: 45, numberOfPointers: 2 };
+  pan.update(twoFingers);
+  input.up([a, b], [b]);
+  pan.update({ absoluteX: 132, absoluteY: 180 });
+  await act(() => pan.end({ absoluteX: 132 }));
+  expect(hostNode(view, 'GestureDetector').props.gesture.gestures).toContain(imageGesture);
   expect(canPressImage()).toBe(false);
-  pan.onTouchesDown({ allTouches: [a] });
-  pan.onUpdate({ absoluteX: 168, absoluteY: a.absoluteY, numberOfPointers: 1 });
+  pan.begin();
+  input.down([a]);
+  pan.activate();
+  pan.update({ absoluteX: 168, absoluteY: a.absoluteY });
   const busyJS = jest.spyOn(worklets, 'scheduleOnRN').mockImplementation(() => {});
   try {
-    await act(() => pan.onEnd({ absoluteX: 168 }, true));
+    await act(() => pan.end({ absoluteX: 168 }));
   } finally {
     busyJS.mockRestore();
   }
@@ -1106,16 +1206,19 @@ test('连续三次横滑从全部到文件，文件的两侧仍是图片和收�
   expect(indicatorX()).toBe(0);
   const swipe = async (dx: number) => {
     const start = indicatorX();
-    const pan = hostNodes(view, 'GestureDetector')[0].props.gesture.handlers;
+    const gesture = hostNode(view, 'GestureDetector').props.gesture.gestures[0] as PanGesture;
+    const input = touches(gesture);
+    const pan = createGestureController(gesture);
     const point = { id: 0, absoluteX: 160, absoluteY: 160, x: 160, y: 160 };
     const end = { ...point, absoluteX: 160 + dx, x: 160 + dx };
     await act(() => {
-      pan.onTouchesDown({ allTouches: [point], changedTouches: [point] });
-      pan.onUpdate({ absoluteX: end.absoluteX, absoluteY: end.absoluteY, numberOfPointers: 1 });
+      pan.begin();
+      input.down([point]);
+      pan.activate();
+      pan.update({ absoluteX: end.absoluteX, absoluteY: end.absoluteY });
       expect(indicatorX()).toBeCloseTo(start - dx / routes.length);
       expect(stripX()).toBeCloseTo(-indicatorX() * routes.length);
-      pan.onEnd({ absoluteX: end.absoluteX }, true);
-      pan.onFinalize();
+      pan.end({ absoluteX: end.absoluteX });
     });
     return jest.mocked(withTiming).mock.lastCall!;
   };

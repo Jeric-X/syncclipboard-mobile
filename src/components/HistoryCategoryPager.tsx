@@ -19,11 +19,13 @@ import {
   View,
 } from 'react-native';
 import {
-  Gesture,
   GestureDetector,
   State,
-  type GestureType,
-  type LegacyComposedGesture,
+  GestureStateManager,
+  useSimultaneousGestures,
+  usePanGesture,
+  type ComposedGesture,
+  type PanGesture,
 } from 'react-native-gesture-handler';
 import Reanimated, {
   cancelAnimation,
@@ -45,42 +47,46 @@ import { historyDragAxis } from './useHistoryGridTouch';
 
 const dismissKeyboard = () => Keyboard.dismiss();
 
-type PagerPan = ReturnType<typeof Gesture.Pan>;
 interface CategorySwipe {
   nativePaging: boolean;
-  pan: PagerPan;
+  pan: PanGesture;
   block: () => void;
   canPressImage: () => boolean;
 }
 const SwipeContext = createContext<CategorySwipe | null>(null);
 export const useCategorySwipe = () => useContext(SwipeContext);
 
-type PageGesture = GestureType | LegacyComposedGesture;
-type AttachGesture = (gesture: PageGesture) => () => void;
+type AttachGesture = (gesture: ComposedGesture) => () => void;
 const ImageGestureContext = createContext<AttachGesture | null>(null);
 
 /** 将图片手势绑定到固定的分页视口，让第二指落在露出的邻页时也能接管。 */
-export function useImagePageGesture(gesture: PageGesture) {
+export function useImagePageGesture(gesture: ComposedGesture) {
   const attach = useContext(ImageGestureContext);
   useLayoutEffect(() => attach?.(gesture), [attach, gesture]);
 }
 
 function PageViewport({
   children,
+  pan,
   imageActive,
 }: {
   children: React.ReactNode;
+  pan: PanGesture;
   imageActive: boolean;
 }) {
-  const [imageGesture, setImageGesture] = useState<PageGesture>();
-  const inactive = useMemo(() => Gesture.Manual().enabled(false), []);
+  const [imageGesture, setImageGesture] = useState<ComposedGesture>();
+  // 分类手势始终在同一检测器上，切页或切换读屏时只更新参与组合的图片手势。
+  const gestures = useSimultaneousGestures(
+    pan,
+    ...(imageActive && imageGesture ? [imageGesture] : [])
+  );
   const attach = useCallback<AttachGesture>((gesture) => {
     setImageGesture(gesture);
     return () => setImageGesture((current) => (current === gesture ? undefined : current));
   }, []);
   return (
     <ImageGestureContext.Provider value={attach}>
-      <GestureDetector gesture={imageActive && imageGesture ? imageGesture : inactive}>
+      <GestureDetector gesture={gestures}>
         <View style={styles.pager} collapsable={false}>
           {children}
         </View>
@@ -214,7 +220,7 @@ export function HistoryCategoryPager({
     }
   );
   const imagePage = physicalIndex(routes.findIndex((route) => route.key === 'Image'));
-  const controls = useMemo(() => {
+  const { block, canPressImage, settle } = useMemo(() => {
     const prepare = (id: number, logical: number) => {
       if (generation.value !== id) {
         return;
@@ -275,113 +281,113 @@ export function HistoryCategoryPager({
         settle(page.value, false);
       }
     };
-    const pan = Gesture.Pan()
-      .enabled(!nativePaging)
-      .manualActivation(true)
-      .onTouchesDown((e) => {
-        if (e.allTouches.length !== 1) {
-          block();
-          finger.value = null;
-          return;
-        }
-        const p = e.allTouches[0];
-        finger.value = { x: p.absoluteX, y: p.absoluteY };
-        blocked.value = false;
-        axis.value = 'none';
-      })
-      .onTouchesMove((event, manager) => {
-        'worklet';
-        if (
-          event.allTouches.length !== 1 ||
-          blocked.value ||
-          !finger.value ||
-          axis.value !== 'none'
-        ) {
-          return;
-        }
-        const point = event.allTouches[0];
-        axis.value = historyDragAxis(
-          point.absoluteX - finger.value.x,
-          point.absoluteY - finger.value.y
-        );
-        if (axis.value === 'horizontal' && event.state !== State.ACTIVE) {
-          manager.activate();
-        } else if (axis.value === 'vertical' && page.value !== imagePage) {
-          // 图片页仍需等待第二指，其他页可直接让原生列表接管。
-          manager.fail();
-        }
-      })
-      .onTouchesUp((e) => {
-        if (finger.value !== null) {
-          return;
-        }
-        const remaining = e.allTouches.filter(
-          (p) => !e.changedTouches.some((up) => up.id === p.id)
-        );
-        if (remaining.length === 1) {
-          const p = remaining[0];
-          finger.value = { x: p.absoluteX, y: p.absoluteY };
-          blocked.value = false;
-          axis.value = 'none';
-        }
-      })
-      .onUpdate((e) => {
-        if (blocked.value || !finger.value || e.numberOfPointers !== 1) {
-          return;
-        }
-        const dx = e.absoluteX - finger.value.x;
-        if (axis.value === 'none') {
-          axis.value = historyDragAxis(dx, e.absoluteY - finger.value.y);
-        }
-        if (axis.value !== 'horizontal') {
-          return;
-        }
-        if (dragOrigin.value === null) {
-          ++generation.value;
-          dragOrigin.value = animatedX.value >= 0 ? animatedX.value : page.value * width;
-          cancelAnimation(animatedX);
-        }
-        animatedX.value = Math.max(0, Math.min(last * width, dragOrigin.value - dx));
-      })
-      .onEnd((e, success) => {
-        if (!success || blocked.value || !finger.value || axis.value !== 'horizontal') {
-          return;
-        }
-        const dx = e.absoluteX - finger.value.x;
-        const step = Math.abs(dx) >= 40 ? -Math.sign(dx) : 0;
-        settle(page.value + step, true);
-        if (step !== 0) {
-          scheduleOnRN(dismissKeyboard);
-        }
-      })
-      .onFinalize(() => {
-        if (dragOrigin.value !== null) {
-          settle(page.value, true);
-        }
-        finger.value = null;
-      });
     const canPressImage = () => {
       'worklet';
       return page.value === imagePage && animatedX.value < 0 && dragOrigin.value === null;
     };
-    return { pan, block, canPressImage, settle, nativePaging };
+    return { block, canPressImage, settle };
   }, [
     animatedX,
     blocked,
     dragOrigin,
-    finger,
     generation,
     imagePage,
     last,
     native,
     nativePaging,
-    axis,
     onIndexChange,
     page,
     rtl,
     width,
   ]);
-  const { pan, settle } = controls;
+  const pan = usePanGesture({
+    enabled: !nativePaging,
+    manualActivation: true,
+    onTouchesDown: (e) => {
+      if (e.allTouches.length !== 1) {
+        block();
+        finger.value = null;
+        return;
+      }
+      const p = e.allTouches[0];
+      finger.value = { x: p.absoluteX, y: p.absoluteY };
+      blocked.value = false;
+      axis.value = 'none';
+    },
+    onTouchesMove: (event) => {
+      'worklet';
+      if (
+        event.allTouches.length !== 1 ||
+        blocked.value ||
+        !finger.value ||
+        axis.value !== 'none'
+      ) {
+        return;
+      }
+      const point = event.allTouches[0];
+      axis.value = historyDragAxis(
+        point.absoluteX - finger.value.x,
+        point.absoluteY - finger.value.y
+      );
+      if (axis.value === 'horizontal' && event.state !== State.ACTIVE) {
+        GestureStateManager.activate(event.handlerTag);
+      } else if (axis.value === 'vertical' && page.value !== imagePage) {
+        // 图片页仍需等待第二指，其他页可直接让原生列表接管。
+        GestureStateManager.fail(event.handlerTag);
+      }
+    },
+    onTouchesUp: (e) => {
+      if (finger.value !== null) {
+        return;
+      }
+      const remaining = e.allTouches.filter((p) => !e.changedTouches.some((up) => up.id === p.id));
+      if (remaining.length === 1) {
+        const p = remaining[0];
+        finger.value = { x: p.absoluteX, y: p.absoluteY };
+        blocked.value = false;
+        axis.value = 'none';
+      }
+    },
+    onUpdate: (e) => {
+      if (blocked.value || !finger.value || e.numberOfPointers !== 1) {
+        return;
+      }
+      const dx = e.absoluteX - finger.value.x;
+      if (axis.value === 'none') {
+        axis.value = historyDragAxis(dx, e.absoluteY - finger.value.y);
+      }
+      if (axis.value !== 'horizontal') {
+        return;
+      }
+      if (dragOrigin.value === null) {
+        ++generation.value;
+        dragOrigin.value = animatedX.value >= 0 ? animatedX.value : page.value * width;
+        cancelAnimation(animatedX);
+      }
+      animatedX.value = Math.max(0, Math.min(last * width, dragOrigin.value - dx));
+    },
+    onDeactivate: (e) => {
+      if (e.canceled || blocked.value || !finger.value || axis.value !== 'horizontal') {
+        return;
+      }
+      const dx = e.absoluteX - finger.value.x;
+      const step = Math.abs(dx) >= 40 ? -Math.sign(dx) : 0;
+      settle(page.value + step, true);
+      if (step !== 0) {
+        scheduleOnRN(dismissKeyboard);
+      }
+    },
+    onFinalize: () => {
+      if (dragOrigin.value !== null) {
+        settle(page.value, true);
+      }
+      finger.value = null;
+    },
+  });
+  const controls = useMemo(
+    () => ({ pan, block, canPressImage, nativePaging }),
+    [pan, block, canPressImage, nativePaging]
+  );
   // 读屏的原生滚动操作可能只产生位置更新，没有手指拖动或惯性结束事件。
   useAnimatedReaction(
     () => ({ x: nativePaging ? nativeOffset.value : -1, width }),
@@ -455,85 +461,82 @@ export function HistoryCategoryPager({
         </Reanimated.View>
       </View>
       <SwipeContext.Provider value={controls}>
-        <GestureDetector gesture={pan}>
-          <View style={styles.pager} collapsable={false}>
-            <PageViewport
-              imageActive={
-                !nativePaging && routes[index]?.key === 'Image' && (!moving || movingTo === index)
+        <PageViewport
+          pan={pan}
+          imageActive={
+            !nativePaging && routes[index]?.key === 'Image' && (!moving || movingTo === index)
+          }
+        >
+          <ScrollView
+            ref={native}
+            style={styles.pages}
+            horizontal
+            pagingEnabled
+            directionalLockEnabled
+            showsHorizontalScrollIndicator={false}
+            scrollEnabled={nativePaging}
+            scrollEventThrottle={16}
+            onContentSizeChange={(nextWidth) => {
+              if (nextWidth !== contentWidth.current) {
+                contentWidth.current = nextWidth;
+                scheduleOnUI(() => {
+                  'worklet';
+                  settle(page.value, false);
+                });
               }
-            >
-              <ScrollView
-                ref={native}
-                style={styles.pages}
-                horizontal
-                pagingEnabled
-                directionalLockEnabled
-                showsHorizontalScrollIndicator={false}
-                scrollEnabled={nativePaging}
-                scrollEventThrottle={16}
-                onContentSizeChange={(nextWidth) => {
-                  if (nextWidth !== contentWidth.current) {
-                    contentWidth.current = nextWidth;
-                    scheduleOnUI(() => {
-                      'worklet';
-                      settle(page.value, false);
-                    });
-                  }
-                }}
-                onScrollBeginDrag={() => {
-                  if (!nativePaging) {
-                    return;
-                  }
-                  nativePhase.current = 'dragging';
-                  nativeDragging.value = true;
-                  scheduleOnUI(() => {
-                    'worklet';
-                    ++generation.value;
-                    cancelAnimation(animatedX);
-                    animatedX.value = -1;
-                  });
-                  Keyboard.dismiss();
-                }}
-                onScrollEndDrag={({ nativeEvent }) => {
-                  if (nativePhase.current !== 'dragging') {
-                    return;
-                  }
-                  nativePhase.current = 'coasting';
-                  const x = nativeEvent.contentOffset.x;
-                  const target = nativeEvent.targetContentOffset?.x;
-                  const atTarget =
-                    target === undefined ? !nativeEvent.velocity?.x : Math.abs(target - x) <= 1;
-                  if (atTarget) {
-                    finishNativeDrag(x);
-                  }
-                }}
-                onMomentumScrollEnd={(event) => finishNativeDrag(event.nativeEvent.contentOffset.x)}
-              >
-                <View style={[styles.viewport, { width: nativePaging ? width * tabCount : width }]}>
-                  <Reanimated.View style={[styles.strip, { width: width * tabCount }, stripStyle]}>
-                    {orderedRoutes.map((route, page) => {
-                      const logical = physicalIndex(page);
-                      const active = index === logical;
-                      return (
-                        <View
-                          key={route.key}
-                          style={[styles.page, rtl && styles.rtlPage, { width }]}
-                          pointerEvents={active && !moving ? 'auto' : 'none'}
-                          accessibilityElementsHidden={!active}
-                          importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
-                        >
-                          {(visited.has(logical) || Math.abs(index - logical) <= 1) && (
-                            <SceneContent route={route} active={active} renderScene={renderScene} />
-                          )}
-                        </View>
-                      );
-                    })}
-                  </Reanimated.View>
-                </View>
-              </ScrollView>
-            </PageViewport>
-          </View>
-        </GestureDetector>
+            }}
+            onScrollBeginDrag={() => {
+              if (!nativePaging) {
+                return;
+              }
+              nativePhase.current = 'dragging';
+              nativeDragging.value = true;
+              scheduleOnUI(() => {
+                'worklet';
+                ++generation.value;
+                cancelAnimation(animatedX);
+                animatedX.value = -1;
+              });
+              Keyboard.dismiss();
+            }}
+            onScrollEndDrag={({ nativeEvent }) => {
+              if (nativePhase.current !== 'dragging') {
+                return;
+              }
+              nativePhase.current = 'coasting';
+              const x = nativeEvent.contentOffset.x;
+              const target = nativeEvent.targetContentOffset?.x;
+              const atTarget =
+                target === undefined ? !nativeEvent.velocity?.x : Math.abs(target - x) <= 1;
+              if (atTarget) {
+                finishNativeDrag(x);
+              }
+            }}
+            onMomentumScrollEnd={(event) => finishNativeDrag(event.nativeEvent.contentOffset.x)}
+          >
+            <View style={[styles.viewport, { width: nativePaging ? width * tabCount : width }]}>
+              <Reanimated.View style={[styles.strip, { width: width * tabCount }, stripStyle]}>
+                {orderedRoutes.map((route, page) => {
+                  const logical = physicalIndex(page);
+                  const active = index === logical;
+                  return (
+                    <View
+                      key={route.key}
+                      style={[styles.page, rtl && styles.rtlPage, { width }]}
+                      pointerEvents={active && !moving ? 'auto' : 'none'}
+                      accessibilityElementsHidden={!active}
+                      importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
+                    >
+                      {(visited.has(logical) || Math.abs(index - logical) <= 1) && (
+                        <SceneContent route={route} active={active} renderScene={renderScene} />
+                      )}
+                    </View>
+                  );
+                })}
+              </Reanimated.View>
+            </View>
+          </ScrollView>
+        </PageViewport>
       </SwipeContext.Provider>
     </View>
   );

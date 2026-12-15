@@ -1,7 +1,13 @@
-import { Gesture } from 'react-native-gesture-handler';
+import {
+  GestureStateManager,
+  useManualGesture,
+  useNativeGesture,
+  type PanGesture,
+} from 'react-native-gesture-handler';
 import {
   cancelAnimation,
   ReduceMotion,
+  useDerivedValue,
   useSharedValue,
   withDelay,
   withTiming,
@@ -49,7 +55,7 @@ interface Actions {
   movePinch: (distance: number) => void;
   endPinch: () => void;
   scrollBy: (dy: number) => void;
-  pageGesture?: ReturnType<typeof Gesture.Pan>;
+  pageGesture?: PanGesture;
   blockPageSwipe?: () => void;
   armRemainingHold: (x: number, y: number) => number;
   remainingHold: (x: number, y: number, index: number) => boolean;
@@ -137,32 +143,40 @@ export function useHistoryGridTouch({
     }
     lastY.value = next.y;
   };
-  const native = Gesture.Native();
-  const innerScroll = Gesture.Native().simultaneousWithExternalGesture(native);
-  const touch = Gesture.Manual()
-    .shouldCancelWhenOutside(false)
-    .simultaneousWithExternalGesture(native, innerScroll)
-    .onTouchesDown((e, manager) => {
+  // 捏合后剩一指仍由网格处理，直到所有手指离开才恢复原生滚动和刷新。
+  const scrollEnabled = useDerivedValue(() => !owned.value);
+  const native = useNativeGesture({ enabled: scrollEnabled, simultaneousWith: pageGesture });
+  const refresh = useNativeGesture({
+    enabled: scrollEnabled,
+    block: native,
+    simultaneousWith: pageGesture,
+    shouldCancelWhenOutside: false,
+    disallowInterruption: true,
+  });
+  const touch = useManualGesture({
+    shouldCancelWhenOutside: false,
+    simultaneousWith: [native, refresh],
+    onTouchesDown: (e) => {
       if (e.allTouches.length === 1 && start.value.kind !== 'idle') {
         handle({ kind: 'idle' });
       }
       const wasOwned = owned.value;
       handle(gridTouchSample(e.allTouches));
       if (!wasOwned && owned.value) {
-        manager.activate();
+        GestureStateManager.activate(e.handlerTag);
       }
-    })
-    .onTouchesMove((e, manager) => {
+    },
+    onTouchesMove: (e) => {
       if (start.value.kind === 'idle') {
         return;
       }
       const wasOwned = owned.value;
       handle(gridTouchSample(e.allTouches));
       if (!wasOwned && owned.value) {
-        manager.activate();
+        GestureStateManager.activate(e.handlerTag);
       }
-    })
-    .onTouchesUp((e, manager) => {
+    },
+    onTouchesUp: (e) => {
       const next = gridTouchSample(e.allTouches, e.changedTouches);
       const wasOwned = owned.value;
       const previous = start.value;
@@ -180,31 +194,27 @@ export function useHistoryGridTouch({
       handle(next);
       if (next.kind === 'idle') {
         if (wasOwned) {
-          manager.end();
+          GestureStateManager.deactivate(e.handlerTag);
         } else {
-          manager.fail();
+          GestureStateManager.fail(e.handlerTag);
         }
       }
-    })
-    .onTouchesCancelled((_event, manager) => {
+    },
+    onTouchesCancel: (e) => {
       if (start.value.kind === 'idle') {
         return;
       }
       const wasOwned = owned.value;
       handle({ kind: 'idle' });
       if (wasOwned) {
-        manager.end();
+        GestureStateManager.deactivate(e.handlerTag);
       } else {
-        manager.fail();
+        GestureStateManager.fail(e.handlerTag);
       }
-    })
-    .onFinalize(() => {
+    },
+    onFinalize: () => {
       handle({ kind: 'idle' });
-    });
-  if (pageGesture) {
-    native.simultaneousWithExternalGesture(pageGesture);
-    innerScroll.simultaneousWithExternalGesture(pageGesture);
-    touch.simultaneousWithExternalGesture(pageGesture);
-  }
-  return { touch, native, innerScroll, owned, consumeHold };
+    },
+  });
+  return { touch, native, refresh, scrollEnabled, consumeHold };
 }
