@@ -14,9 +14,8 @@ import { remoteClipboardMonitor } from '@/services/sync/RemoteClipboardMonitor';
 import { isSameContent, isSameDownload } from '@/services/sync/clipboardTransfer';
 import { getAutoSyncSignal, pauseAutoSync } from '@/services/sync/autoSyncPause';
 import { ForegroundSyncWindow, foregroundSyncWindow } from '@/services/sync/foregroundSyncWindow';
-import { DEFAULT_APP_CONFIG } from '@/types/storage';
+import { DEFAULT_APP_CONFIG, getConflictSettings } from '@/types/storage';
 import { ConflictResolution } from '@/types/sync';
-import { migrateAppConfig } from '@/utils/configMigration';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   getItem: jest.fn(),
@@ -196,15 +195,13 @@ it('冷启动恢复指纹，读取失败、迟到和切服均不参与原判定'
   restart.cancel();
 });
 
-it('非法窗口恢复默认 1 秒，旧规则按不处理', () => {
-  const migrated = migrateAppConfig(
-    { conflictResolution: 'newest', conflictWindowMs: -1 },
-    DEFAULT_APP_CONFIG
-  );
-  expect(migrated).toMatchObject({
-    conflictResolution: ConflictResolution.Skip,
-    conflictWindowMs: 1000,
-  });
+it('加载配置不改写未识别的冲突选项，用户可以直接保存新选择', async () => {
+  await configService.importConfig(JSON.stringify({ ...config, conflictResolution: 'unknown' }));
+  const loaded = await configService.getConfig();
+  expect(getConflictSettings(loaded).rule).toBe(ConflictResolution.Skip);
+  expect(loaded.conflictResolution).toBe('unknown');
+  await configService.updateModule('sync', { conflictResolution: ConflictResolution.UseRemote });
+  expect((await configService.getConfig()).conflictResolution).toBe(ConflictResolution.UseRemote);
 });
 
 it('0 秒保留冲突偏好，立即结束已有窗口，后续启动和下拉都不暂停同步', async () => {
@@ -234,16 +231,14 @@ it('0 秒保留冲突偏好，立即结束已有窗口，后续启动和下拉�
 it.each([-100, 50, 99, 101, 1250, 10001, 10100])(
   '窗口 %i 毫秒超出范围或精度时使用默认值',
   (conflictWindowMs) => {
-    expect(migrateAppConfig({ conflictWindowMs }, DEFAULT_APP_CONFIG).conflictWindowMs).toBe(1000);
+    expect(getConflictSettings({ conflictWindowMs }).waitMs).toBe(1000);
   }
 );
 
 it.each([100, 500, 1200, 9900, 10000])(
   '窗口 %i 毫秒在 0.1 至 10 秒范围内时保留',
   (conflictWindowMs) => {
-    expect(migrateAppConfig({ conflictWindowMs }, DEFAULT_APP_CONFIG).conflictWindowMs).toBe(
-      conflictWindowMs
-    );
+    expect(getConflictSettings({ conflictWindowMs }).waitMs).toBe(conflictWindowMs);
   }
 );
 

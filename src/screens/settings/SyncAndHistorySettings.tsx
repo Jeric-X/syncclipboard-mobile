@@ -7,6 +7,7 @@ import {
 } from '@/components/settings';
 import { getHistorySyncService } from '@/services/history/HistorySyncService';
 import { historyStorage } from '@/storage';
+import { getConflictSettings } from '@/types/storage';
 import { ConflictResolution, isConflictWindowMs } from '@/types/sync';
 import { useSettingsStore } from '@/stores';
 import { requestNotificationPermission } from '@/utils/notificationPermission';
@@ -130,7 +131,8 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
     ((config?.localPollingInterval ?? 1000) / 1000).toString()
   );
 
-  const seconds = String((config?.conflictWindowMs ?? 1000) / 1000);
+  const { waitMs, rule } = getConflictSettings(config);
+  const seconds = String(waitMs / 1000);
   const [windowInput, setWindowInput] = useState(seconds);
   useEffect(() => setWindowInput(seconds), [seconds]);
 
@@ -150,7 +152,7 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
       return;
     }
     setWindowInput(String(ms / 1000));
-    if (ms !== config?.conflictWindowMs) {
+    if (ms !== waitMs) {
       return updateModule('sync', { conflictWindowMs: ms });
     }
   };
@@ -383,7 +385,7 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
         <SettingDropdown
           label={t('settings.conflictResolution')}
           description={t('settings.conflictResolutionDesc')}
-          value={config?.conflictResolution ?? ConflictResolution.Skip}
+          value={rule}
           options={[
             { label: t('settings.conflictSkip'), value: ConflictResolution.Skip },
             { label: t('settings.conflictLocal'), value: ConflictResolution.UseLocal },

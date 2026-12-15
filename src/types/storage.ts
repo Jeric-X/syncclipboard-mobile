@@ -4,7 +4,7 @@
  */
 
 import { ServerConfig } from './api';
-import { ConflictResolution } from './sync';
+import { ConflictResolution, isConflictWindowMs } from './sync';
 import { HistorySyncStatus } from './clipboard';
 import { DEFAULT_NETWORK_AUTO_SWITCH_CONFIG, NetworkAutoSwitchConfig } from './networkAutoSwitch';
 
@@ -370,6 +370,18 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   autoSaveSyncFile: false, // 默认关闭自动保存同步文件
   syncFileSavePath: '', // 默认保存路径为空
 };
+
+/** 只读取当前支持的选项，设置页和同步服务共用，不改写存储。 */
+export function getConflictSettings(config?: Partial<AppConfig> | null) {
+  const wait = config?.conflictWindowMs;
+  const rule = config?.conflictResolution;
+  const hasDirection =
+    rule === ConflictResolution.UseLocal || rule === ConflictResolution.UseRemote;
+  return {
+    waitMs: isConflictWindowMs(wait) ? wait : DEFAULT_APP_CONFIG.conflictWindowMs,
+    rule: hasDirection ? rule : ConflictResolution.Skip,
+  };
+}
 
 /**
  * 默认缓存配置

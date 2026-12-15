@@ -3,8 +3,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { sha256 } from 'js-sha256';
 import type { ServerConfig } from '@/types/api';
 import type { ClipboardContent } from '@/types/clipboard';
-import type { AppConfig } from '@/types/storage';
-import { ConflictResolution, isConflictWindowMs } from '@/types/sync';
+import { getConflictSettings, type AppConfig } from '@/types/storage';
+import { ConflictResolution } from '@/types/sync';
 import { getAutoSyncSignal, pauseAutoSync } from './autoSyncPause';
 import { subscribeToAbort } from '@/utils/async';
 import { isSameContent } from './clipboardTransfer';
@@ -58,15 +58,14 @@ export class ForegroundSyncWindow {
   private reads?: AbortController;
   private pending?: ClipboardContent | null;
   private writes = Promise.resolve();
-  private rule = ConflictResolution.Skip;
+  private settings = getConflictSettings();
   enabled = false;
 
   configure(config: AppConfig) {
     const target = targetId(config.servers[config.activeServerIndex]);
     const changed = target !== this.target;
-    const wait = config.conflictWindowMs;
-    this.enabled = !!target && config.autoSync && isConflictWindowMs(wait) && wait > 0;
-    this.rule = config.conflictResolution;
+    this.settings = getConflictSettings(config);
+    this.enabled = !!target && config.autoSync && this.settings.waitMs > 0;
     if (changed || !this.enabled) {
       this.cancel();
     }
@@ -117,7 +116,7 @@ export class ForegroundSyncWindow {
             this.controller = undefined;
           }
         });
-    }, config.conflictWindowMs);
+    }, this.settings.waitMs);
   }
 
   cancel() {
@@ -256,7 +255,7 @@ export class ForegroundSyncWindow {
     const source = direction(
       changedLocal && !!previous.local,
       changedRemote && !!previous.remote,
-      this.rule
+      this.settings.rule
     );
     if (!source || source === ConflictResolution.Skip) {
       return;
