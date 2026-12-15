@@ -1,4 +1,4 @@
-import React, { act } from 'react';
+import { act } from 'react';
 import TestRenderer from 'react-test-renderer';
 import { exitCallback, timing } from '../helpers/bottomSheet';
 import Animated, { ReduceMotion } from 'react-native-reanimated';

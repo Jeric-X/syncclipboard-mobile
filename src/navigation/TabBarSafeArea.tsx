@@ -1,4 +1,3 @@
-import React from 'react';
 import { Platform, StyleSheet, View, type ViewProps } from 'react-native';
 import { SafeAreaView } from 'react-native-screens/experimental';
 

@@ -1,4 +1,4 @@
-import React, { act } from 'react';
+import { act } from 'react';
 import { SettingAction } from '@/components/settings';
 import TestRenderer from 'react-test-renderer';
 import { Linking, Platform } from 'react-native';

@@ -8,7 +8,7 @@ import {
 import { useFocusEffect } from '@react-navigation/native';
 import { hasOverlayPermission, requestOverlayPermission } from 'clipboard-overlay';
 import { isIgnoringBatteryOptimizations, requestIgnoreBatteryOptimizations } from 'native-util';
-import React, { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Alert,

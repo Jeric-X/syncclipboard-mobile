@@ -1,4 +1,4 @@
-import React, { act } from 'react';
+import { act } from 'react';
 import TestRenderer from 'react-test-renderer';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { STORAGE_KEYS } from '@/types/storage';

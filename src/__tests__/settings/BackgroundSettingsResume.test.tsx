@@ -1,4 +1,4 @@
-import React, { act } from 'react';
+import { act } from 'react';
 import { SettingSwitch } from '@/components/settings';
 import TestRenderer from 'react-test-renderer';
 import { Alert } from 'react-native';

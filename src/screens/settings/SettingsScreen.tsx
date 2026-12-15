@@ -12,7 +12,7 @@ import { networkAutoSwitchService } from '@/services/NetworkAutoSwitchService';
 import { useSettingsStore } from '@/stores';
 import { useIsFocused } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { ChevronRight } from 'react-native-feather';

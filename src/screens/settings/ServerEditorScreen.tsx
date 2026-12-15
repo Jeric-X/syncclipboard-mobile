@@ -1,11 +1,4 @@
-import React, {
-  useState,
-  useContext,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-} from 'react';
+import { useState, useContext, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import {
   View,
   Text,

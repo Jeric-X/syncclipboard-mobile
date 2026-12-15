@@ -409,7 +409,7 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
    * 使用 PROPFIND 验证路径是否为合法文件夹
    */
   async testConnection(signal?: AbortSignal): Promise<void> {
-    const { status, data, request } = await this.client.request<string>({
+    const { status, data, request, config } = await this.client.request<string>({
       method: 'PROPFIND',
       url: '/',
       headers: {
@@ -420,7 +420,8 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
       responseType: 'text',
       signal,
     });
-    const directoryURL = (request as XMLHttpRequest | undefined)?.responseURL || this.baseURL;
+    const directoryURL =
+      (request as XMLHttpRequest | undefined)?.responseURL || this.client.getUri(config);
     if (status !== 207 || !isDirectoryResponse(data, directoryURL)) {
       throw new ValidationError('Expected a WebDAV directory');
     }

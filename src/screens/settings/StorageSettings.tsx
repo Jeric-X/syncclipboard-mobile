@@ -7,7 +7,7 @@ import {
   clearClipboardCache,
 } from '@/utils/fileStorage';
 import { Directory, Paths } from 'expo-file-system';
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, StyleSheet, TouchableOpacity } from 'react-native';
 import { RefreshCw } from 'react-native-feather';

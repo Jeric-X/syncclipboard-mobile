@@ -1,4 +1,3 @@
-import React from 'react';
 import Svg, { Path } from 'react-native-svg';
 
 // 五个外角各用一段与两侧相切的短曲线收圆。

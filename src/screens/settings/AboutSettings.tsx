@@ -12,7 +12,7 @@ import { updateService } from '@/services/update';
 import { useUpdateServiceStore } from '@/serviceState/UpdateState';
 import { useSettingsStore } from '@/stores';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, Linking, TouchableOpacity } from 'react-native';
 import type { SettingsModuleProps } from './types';
