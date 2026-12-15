@@ -17,7 +17,7 @@ import {
 } from '@/utils/fileStorage';
 
 jest.mock('@/services/sync/RemoteClipboardMonitor', () => ({
-  remoteClipboardMonitor: { addCallback: jest.fn() },
+  remoteClipboardMonitor: { addCallback: jest.fn(), markUploaded: jest.fn() },
 }));
 jest.mock('@/services/ClientFactory', () => ({ subscribeActiveClientChange: jest.fn() }));
 jest.mock('@/services/clipboard/ClipboardMonitor', () => ({

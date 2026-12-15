@@ -4,6 +4,9 @@
  * 通过发布订阅将变化事件通知给上层（ClipboardSyncService）。
  */
 
+import { compareHash } from '@/utils/clipboard/profileId';
+import { matchesClipboardHash } from './clipboardTransfer';
+import { ClipboardReadEvents } from '../clipboard/ClipboardReadEvents';
 import { AppState } from 'react-native';
 import type { ClipboardContent } from '../../types/clipboard';
 import type { ClipboardContentType, ProfileDto } from '../../types/api';
@@ -23,6 +26,7 @@ export type RemoteClipboardChangedCallback = (content: ClipboardContent) => void
 
 class RemoteClipboardMonitor {
   private static _instance: RemoteClipboardMonitor | null = null;
+  readonly reads = new ClipboardReadEvents();
 
   // 每个订阅者独立去重，恢复订阅后的首次刷新也能收到当前附件。
   private readonly callbacks = new Map<
@@ -35,7 +39,7 @@ class RemoteClipboardMonitor {
   private connecting: Promise<void> | null = null;
   private signalRClient: SyncClipboardClient | null = null;
   private unsubscribeSignalR: (() => void) | null = null;
-  private pushVersion = 0;
+  private remoteVersion = 0;
   /** 对 fetchLatest 进行去重：并发调用共享同一次请求；配置变更时通过 abort() 取消 */
   private _fetchOp = new DedupedOperation<true, ClipboardContent>(() => true);
   /**
@@ -94,19 +98,28 @@ class RemoteClipboardMonitor {
     }
   }
 
+  /** 只有成功发布才使正在拉取的旧快照失效。 */
+  markUploaded(): void {
+    this.remoteVersion++;
+  }
+
   /** 同步上次通知的内容和传输哈希，避免重复发布。 */
   setLastContentHash(hash: string | null, transferDataHash?: string): void {
     this.callbacks.forEach((last) => {
       last.hash = hash;
-      last.transferDataHash = transferDataHash?.toUpperCase();
+      last.transferDataHash = transferDataHash;
     });
   }
 
   private handleRemoteContent(content: ClipboardContent): void {
+    this.reads.publish(content);
     const hash = content.profileHash || content.text;
-    const transferDataHash = content.transferDataHash?.toUpperCase();
+    const transferDataHash = content.transferDataHash;
     this.callbacks.forEach((last, callback) => {
-      if (hash === last.hash && transferDataHash === last.transferDataHash) {
+      const sameTransfer =
+        (!transferDataHash && !last.transferDataHash) ||
+        compareHash(transferDataHash, last.transferDataHash);
+      if (matchesClipboardHash(content, last.hash) && sameTransfer) {
         return;
       }
       last.hash = hash;
@@ -163,7 +176,7 @@ class RemoteClipboardMonitor {
    * 无需区分服务器类型，内部统一处理。
    */
   async resumeAndRefresh(): Promise<void> {
-    if (this.connecting || !this.isConnected()) {
+    if (!this.isConnected()) {
       await this.connect();
       return;
     }
@@ -180,6 +193,7 @@ class RemoteClipboardMonitor {
 
   /** 丢弃在途快照与各订阅者的去重记录，保留轮询和推送连接。 */
   resetRemoteContent(): void {
+    this.reads.publish(null);
     this._fetchOp.abort();
     this._fetchOp = new DedupedOperation<true, ClipboardContent>(() => true);
     this.setLastContentHash(null);
@@ -251,7 +265,7 @@ class RemoteClipboardMonitor {
         transferDataHash: event.transferDataHash,
         size: event.size,
       };
-      this.pushVersion++;
+      this.remoteVersion++;
       this.handleRemoteContent(profileDtoToContent(profile));
     } catch (e) {
       console.error('[RemoteClipboardMonitor] Failed to convert SignalR event:', e);
@@ -285,10 +299,17 @@ class RemoteClipboardMonitor {
    */
   async refresh(): Promise<void> {
     const fetchOp = this._fetchOp;
+    const signal = this.reads.signal;
     try {
       await this.fetchLatest();
     } catch (e) {
       if (fetchOp !== this._fetchOp) {
+        return;
+      }
+      if (signal.aborted) {
+        if (clipboardSyncState.getState().loadingRemote) {
+          clipboardSyncState.setLoadingRemote(false);
+        }
         return;
       }
       if (e instanceof Error && e.name === 'AbortError') return;
@@ -305,23 +326,27 @@ class RemoteClipboardMonitor {
    * @throws 无服务器连接或拉取失败时抛出异常
    */
   async fetchLatest(signal?: AbortSignal): Promise<ClipboardContent> {
-    return this._fetchOp.execute(true, undefined, signal ?? null, async (sig) => {
+    return this._fetchOp.execute(true, undefined, signal ?? this.reads.signal, async (sig) => {
+      const readSignal = this.reads.signal;
       const apiClient = await measureStartup('remote.getClient', () => getAPIClient());
       throwIfAborted(sig);
-      const version = this.pushVersion;
+      const version = this.remoteVersion;
       let profile = await measureStartup('remote.getClipboard', () => apiClient.getClipboard(sig));
       throwIfAborted(sig);
-      // 推送和请求重叠时，先后到达的顺序不能确定附件版本，只补查一次。
-      if (profile?.hasData && version !== this.pushVersion) {
-        const retryVersion = this.pushVersion;
+      // 拉取期间有推送或上传成功，旧响应可能过时，重新拉取一次。
+      if (version !== this.remoteVersion) {
+        const retryVersion = this.remoteVersion;
         profile = await apiClient.getClipboard(sig);
         throwIfAborted(sig);
-        if (retryVersion !== this.pushVersion) {
+        if (retryVersion !== this.remoteVersion) {
           throw abortError();
         }
       }
       if (!profile) throw new Error('No clipboard data returned');
       const content: ClipboardContent = profileDtoToContent(profile);
+      if (readSignal.aborted) {
+        return content;
+      }
       logStartupPoint('remote.firstContent', { type: content.type, hasData: content.hasData });
       this.handleRemoteContent(content);
       clipboardSyncState.clearSyncError();

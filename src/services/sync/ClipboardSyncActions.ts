@@ -9,6 +9,7 @@ import { subscribeActiveClientChange } from '../ClientFactory';
 import { networkAutoSwitchService } from '../NetworkAutoSwitchService';
 import { configService } from '../ConfigService';
 import { remoteClipboardMonitor } from './RemoteClipboardMonitor';
+import { syncDecision } from './syncDecision';
 import { clipboardSyncState } from './SyncState';
 import {
   hasPriorityTransfer,
@@ -17,7 +18,7 @@ import {
   runClipboardTransfer,
   takeReservedTransfer,
 } from './autoSyncPause';
-import { isSameContent, isSameDownload } from './clipboardTransfer';
+import { isSameContent, isSameDownload, matchesClipboardHash } from './clipboardTransfer';
 import { clipboardMonitor } from '../clipboard/ClipboardMonitor';
 import { localClipboard } from '../clipboard/LocalClipboard';
 import {
@@ -82,6 +83,7 @@ export function cancelClipboardTransfers(): void {
  * @param content 已构建好的剪贴板内容（含 profileHash、fileUri 等）
  * @param signal 外部取消信号
  * @param progress 现有回调只接收网络字节。首页菜单用分阶段回调开启可取消的历史保存。
+ * @param fromClipboard 标记内容来自本机剪贴板，分享上传只更新远端指纹。
  * @returns `true` 表示上传已完成
  * @throws 当被取消（AbortError）或发生其他错误时抛出
  */
@@ -92,7 +94,8 @@ export async function setRemoteClipboard(
     | ((info: ProgressInfo) => void)
     | {
         onStage: (stage: UploadProgress['stage'], info: ProgressInfo | null) => void;
-      }
+      },
+  fromClipboard = false
 ): Promise<boolean> {
   throwIfAborted(signal);
   const report = (event: UploadProgress) => {
@@ -144,7 +147,7 @@ export async function setRemoteClipboard(
     if (profileHash) {
       setJustUploadedHash(profileHash);
       subscribeToAbort([sig], () => {
-        if (getJustUploadedHash() === profileHash) {
+        if (matchesClipboardHash(content, getJustUploadedHash())) {
           clearJustUploadedHash();
         }
       });
@@ -157,6 +160,8 @@ export async function setRemoteClipboard(
       sig
     );
     throwIfAborted(sig);
+    remoteClipboardMonitor.markUploaded();
+    syncDecision.confirmed(content, !fromClipboard, server);
     // 单条历史的附件可能已被删除，此时仍保留远端身份。
     if (historyUri) {
       const file = new File(historyUri);
@@ -192,9 +197,14 @@ export async function uploadLocalClipboard(
   clipboardSyncState.setUploadProgress(actualContent, null);
   try {
     return await runClipboardTransfer(signal, (transferSignal) =>
-      setRemoteClipboard(actualContent, transferSignal, (info) => {
-        clipboardSyncState.setUploadProgress(actualContent, info);
-      })
+      setRemoteClipboard(
+        actualContent,
+        transferSignal,
+        (info) => {
+          clipboardSyncState.setUploadProgress(actualContent, info);
+        },
+        true
+      )
     );
   } finally {
     clipboardSyncState.clearUploadState(actualContent);
@@ -344,16 +354,6 @@ async function downloadCurrentContent(
     }
   );
   return waitAsync(download, signal);
-}
-
-/**
- * 刷新本地剪贴板和远程剪贴板监视器。
- * 等价于原 ClipboardSyncService.refreshContent()。
- */
-export async function refreshMonitor(): Promise<void> {
-  await networkAutoSwitchService.ensureCurrentServer();
-  await clipboardMonitor.triggerCheck();
-  await remoteClipboardMonitor.refresh();
 }
 
 /**

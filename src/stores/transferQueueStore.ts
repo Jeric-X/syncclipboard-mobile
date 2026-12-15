@@ -1,3 +1,4 @@
+import { compareHash } from '@/utils/clipboard/profileId';
 import { create } from 'zustand';
 import {
   TransferTask,
@@ -35,7 +36,7 @@ export const useTransferQueueStore = create<TransferQueueState>((set, get) => ({
     const handleTaskStatusChanged = (task: TransferTask) => {
       const currentTasks = get().tasks;
       const existingIndex = currentTasks.findIndex(
-        (t) => t.profileId === task.profileId && t.type === task.type
+        (t) => compareHash(t.profileId, task.profileId) && t.type === task.type
       );
 
       let newTasks: TransferTask[];

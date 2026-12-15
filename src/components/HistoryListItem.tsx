@@ -3,6 +3,7 @@
  * 历史记录列表项组件
  */
 
+import { compareHash } from '@/utils/clipboard/profileId';
 import React, { useState, forwardRef, useMemo, useEffect, useRef } from 'react';
 import {
   View,
@@ -148,7 +149,8 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
 
     const profileId = getProfileId(item.type, item.profileHash);
     const activeTask = tasks.find(
-      (t) => t.profileId === profileId && (t.status === 'running' || t.status === 'pending')
+      (t) =>
+        compareHash(t.profileId, profileId) && (t.status === 'running' || t.status === 'pending')
     );
     const isTransferring = !!activeTask;
     const transferProgress = activeTask?.progress || 0;

@@ -62,7 +62,7 @@ jest.mock('@/utils/fileStorage', () => ({
   prepareHistoryFileUri: async (_type: string, _hash: string, name: string) => '/history/' + name,
 }));
 jest.mock('@/services/sync/RemoteClipboardMonitor', () => ({
-  remoteClipboardMonitor: { addCallback: jest.fn() },
+  remoteClipboardMonitor: { addCallback: jest.fn(), markUploaded: jest.fn() },
 }));
 jest.mock('@/services/ClientFactory', () => ({ subscribeActiveClientChange: jest.fn() }));
 jest.mock('@/services/NetworkAutoSwitchService', () => ({

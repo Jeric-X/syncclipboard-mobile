@@ -1,3 +1,4 @@
+import { compareHash } from '@/utils/clipboard/profileId';
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, StyleSheet, View, type ViewStyle } from 'react-native';
 import Animated, {
@@ -57,7 +58,7 @@ function HistoryCell({
   useLayoutEffect(() => {
     const last = previous.current;
     previous.current = { hash, top };
-    if (last && last.hash === hash) {
+    if (last && compareHash(last.hash, hash)) {
       if (last.top !== top) {
         position.value = animating ? withTiming(top, slide) : top;
       }
@@ -96,7 +97,9 @@ function prependedHistory(previous: HistoryItem[], next: HistoryItem[]) {
   if (added <= 0 || previous.length === 0) {
     return false;
   }
-  return previous.every((item, index) => item.profileHash === next[index + added].profileHash);
+  return previous.every((item, index) =>
+    compareHash(item.profileHash, next[index + added].profileHash)
+  );
 }
 
 /** 顶部插入时先准备布局动画，再把同一小批记录交给 FlashList。 */

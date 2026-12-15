@@ -1,3 +1,4 @@
+import { hashKey } from '@/utils/clipboard/profileId';
 import React, { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet } from 'react-native';
 import Animated, {
@@ -318,9 +319,10 @@ export function HistoryGridLayer({
     for (let i = requested.visibleStart; i < requested.visibleEnd; i++) {
       const item = data[i];
       if (item?.fileUri) {
-        visible.set(item.profileHash, item.fileUri);
-        if (displayed.current.get(item.profileHash) !== item.fileUri) {
-          pending.add(item.profileHash);
+        const hash = hashKey(item.profileHash);
+        visible.set(hash, item.fileUri);
+        if (displayed.current.get(hash) !== item.fileUri) {
+          pending.add(hash);
         }
       }
     }
@@ -355,7 +357,8 @@ export function HistoryGridLayer({
       checkReady.current = null;
     };
   }, [data, markReady, revision, requested, window]);
-  const report = useCallback((hash: string, uri: string, ready: boolean) => {
+  const report = useCallback((profileHash: string, uri: string, ready: boolean) => {
+    const hash = hashKey(profileHash);
     if (ready) {
       displayed.current.set(hash, uri);
     } else if (displayed.current.get(hash) === uri) {

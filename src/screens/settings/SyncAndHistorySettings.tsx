@@ -7,6 +7,8 @@ import {
 } from '@/components/settings';
 import { getHistorySyncService } from '@/services/history/HistorySyncService';
 import { historyStorage } from '@/storage';
+import { getConflictSettings } from '@/types/storage';
+import { ConflictResolution, isSyncWaitMs } from '@/types/sync';
 import { useSettingsStore } from '@/stores';
 import { requestNotificationPermission } from '@/utils/notificationPermission';
 import { Directory } from 'expo-file-system';
@@ -128,6 +130,32 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
   const [localPollingInput, setLocalPollingInput] = useState(
     ((config?.localPollingInterval ?? 1000) / 1000).toString()
   );
+
+  const { waitMs, rule } = getConflictSettings(config);
+  const seconds = String(waitMs / 1000);
+  const [syncWaitInput, setSyncWaitInput] = useState(seconds);
+  useEffect(() => setSyncWaitInput(seconds), [seconds]);
+
+  const editSyncWait = (input: string) => {
+    const value = input.trim().replace(',', '.');
+    // 编辑时允许暂时留空或只输入小数点，失焦时再校验范围。
+    if (/^\d*(?:\.\d?)?$/.test(value)) {
+      setSyncWaitInput(value);
+    }
+  };
+
+  const saveSyncWait = () => {
+    const ms = Math.round(Number(syncWaitInput) * 1000);
+    if (!syncWaitInput || !isSyncWaitMs(ms)) {
+      setSyncWaitInput(seconds);
+      showMessage(t('settings.invalidSyncWait'), 'error');
+      return;
+    }
+    setSyncWaitInput(String(ms / 1000));
+    if (ms !== waitMs) {
+      return updateModule('sync', { syncWaitMs: ms });
+    }
+  };
 
   // 处理切换自动复制
   const handleToggleAutoSync = async (enabled: boolean) => {
@@ -344,6 +372,28 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
           onChange={handleToggleAutoSync}
         />
 
+        <SettingInput
+          label={t('settings.syncWait')}
+          description={t('settings.syncWaitDesc')}
+          value={syncWaitInput}
+          onChangeText={editSyncWait}
+          onBlur={saveSyncWait}
+          unit={t('settings.unitSecond')}
+          keyboardType="decimal-pad"
+          placeholder="1"
+        />
+        <SettingDropdown
+          label={t('settings.conflictResolution')}
+          description={t('settings.conflictResolutionDesc')}
+          value={rule}
+          options={[
+            { label: t('settings.conflictSkip'), value: ConflictResolution.Skip },
+            { label: t('settings.conflictLocal'), value: ConflictResolution.UseLocal },
+            { label: t('settings.conflictRemote'), value: ConflictResolution.UseRemote },
+          ]}
+          onChange={(conflictResolution) => updateModule('sync', { conflictResolution })}
+        />
+
         <SettingSwitch
           label={t('settings.autoCopyTextOnly')}
           description={t('settings.autoCopyTextOnlyDesc')}
@@ -351,12 +401,14 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
           onChange={handleToggleAutoCopyTextOnly}
         />
 
-        <SettingSwitch
-          label={t('settings.syncToast')}
-          description={t('settings.syncToastDesc')}
-          value={localSyncToastEnabled}
-          onChange={handleToggleSyncToast}
-        />
+        {Platform.OS === 'android' && (
+          <SettingSwitch
+            label={t('settings.syncToast')}
+            description={t('settings.syncToastDesc')}
+            value={localSyncToastEnabled}
+            onChange={handleToggleSyncToast}
+          />
+        )}
 
         <SettingInput
           label={t('settings.autoDownloadMaxSize')}

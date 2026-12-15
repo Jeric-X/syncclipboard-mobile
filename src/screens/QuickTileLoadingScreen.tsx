@@ -86,7 +86,7 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
         if (!content) throw new Error(t('quickTile.clipboardEmpty'));
         const upload = content;
         onCancel(() => cancelClipboardTransfer('upload', upload));
-        await setRemoteClipboard(content, signal, (info) => setProgress(info));
+        await setRemoteClipboard(content, signal, (info) => setProgress(info), true);
       } else {
         const remote = await fetchRemoteClipboard(signal);
         if (signal.aborted) {

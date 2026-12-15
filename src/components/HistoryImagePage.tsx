@@ -1,3 +1,4 @@
+import { hashKey } from '@/utils/clipboard/profileId';
 import { useEffect, useState } from 'react';
 import { Image, I18nManager, PixelRatio, Platform, StyleSheet, View } from 'react-native';
 import {
@@ -166,7 +167,7 @@ export function HistoryImagePage({
   const pageCount = pageKeys.length;
   const rtl = I18nManager.isRTL;
   const pageFromLeft = pageCoordinate(pageIndex, pageCount, rtl);
-  const pageKey = item.profileHash;
+  const pageKey = hashKey(item.profileHash);
   useEffect(() => {
     return () => scheduleOnUI(releaseImagePagingOwner, pagingOwner, pageKey);
   }, [pageKey, pagingOwner]);

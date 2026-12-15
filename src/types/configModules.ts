@@ -6,6 +6,7 @@ export const CONFIG_MODULE_FIELDS = {
   sync: [
     'syncInterval',
     'conflictResolution',
+    'syncWaitMs',
     'syncLargeFiles',
     'largeFileThreshold',
     'syncInBackground',

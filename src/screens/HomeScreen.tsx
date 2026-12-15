@@ -3,6 +3,7 @@
  * 首页 - 显示当前剪贴板和同步状态
  */
 
+import { runManualSync } from '@/services/sync/autoSyncPause';
 import React, { useState, useLayoutEffect, useRef, useMemo, useCallback, useEffect } from 'react';
 import {
   View,
@@ -50,8 +51,8 @@ import {
   uploadLocalClipboard,
   cancelClipboardTransfer,
   downloadRemoteClipboard,
-  refreshMonitor,
 } from '@/services/sync/ClipboardSyncActions';
+import { getClipboardSyncService } from '@/services/sync/ClipboardSyncService';
 import type { ProgressInfo } from '@/types/progress';
 import { updateService } from '@/services/update';
 import { useUpdateDialog } from '@/hooks/useUpdateDialog';
@@ -159,7 +160,7 @@ export function HomeScreen() {
 
   // 复制远程内容到本地剪贴板
   const copyRemoteToLocal = async (content: ClipboardContent, logPrefix: string = '') => {
-    await localClipboard.setClipboardContent(content, true);
+    await runManualSync(() => localClipboard.setClipboardContent(content, true));
     console.log(`[HomeScreen] ${logPrefix}Copy to local clipboard completed`);
   };
 
@@ -313,7 +314,7 @@ export function HomeScreen() {
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await refreshMonitor();
+      await getClipboardSyncService().refreshMonitor();
     } finally {
       setRefreshing(false);
     }
@@ -325,7 +326,7 @@ export function HomeScreen() {
       clearError();
 
       console.log('[HomeScreen] Starting upload...');
-      await uploadLocalClipboard(currentContent);
+      await runManualSync(() => uploadLocalClipboard(currentContent));
     } catch (error: unknown) {
       console.error('[HomeScreen] Upload exception:', error);
       const errorMessage = error instanceof Error ? error.message : t('home.cantUploadToServer');
@@ -381,7 +382,7 @@ export function HomeScreen() {
   const handleDownloadRemoteFile = async () => {
     if (!remoteContent || !needsDownload) return;
     try {
-      await downloadRemoteClipboard(remoteContent);
+      await runManualSync(() => downloadRemoteClipboard(remoteContent));
     } catch (error) {
       console.error('[HomeScreen] Failed to download remote file:', error);
       showMessage(t('home.fileDownloadFailed'), 'error');

@@ -178,6 +178,15 @@ const zh = {
     // 同步设置
     syncAndHistorySection: '同步和历史记录',
     syncSection: '同步设置',
+    syncWait: '同步等待时间',
+    syncWaitDesc:
+      '启动、回到前台、切换服务器或下拉刷新时，等待两端返回结果，再决定同步方向。设为 0 可关闭等待和冲突判定。',
+    invalidSyncWait: '请输入 0 到 10 秒，最多一位小数',
+    conflictResolution: '冲突处理方式',
+    conflictResolutionDesc: '等待期间，本机和远端的内容都发生变化时的处理方法',
+    conflictSkip: '不处理',
+    conflictLocal: '本地优先（上传）',
+    conflictRemote: '远端优先（下载）',
     autoSync: '自动同步',
     autoSyncDesc: '处于前台时自动同步剪贴板',
     autoCopyTextOnly: '仅自动复制文字',

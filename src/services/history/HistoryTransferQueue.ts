@@ -14,7 +14,7 @@ import { historyItemToContent, historyItemToDto } from '@/utils/clipboard/conver
 import { File } from 'expo-file-system';
 import { calculateFileHash } from '@/utils/hash';
 import type { ProgressDetail } from '@/types/progress';
-import { parseProfileId } from '@/utils/clipboard/profileId';
+import { compareHash, hashKey, parseProfileId } from '@/utils/clipboard/profileId';
 
 export type TransferType = 'upload' | 'download';
 export type TransferTaskStatus =
@@ -234,7 +234,7 @@ export class HistoryTransferQueue {
   /** 删除前停止该记录的上传、下载和重试，并等已开始的文件操作退出。 */
   async cancelProfileTransfers(profileId: string): Promise<void> {
     const running = Array.from(this.executions)
-      .filter(([task]) => task.profileId === profileId)
+      .filter(([task]) => compareHash(task.profileId, profileId))
       .map(([, execution]) => execution);
     this.cancelTask(profileId, 'upload');
     this.cancelTask(profileId, 'download');
@@ -639,7 +639,7 @@ export class HistoryTransferQueue {
   private takeScheduledRetries(profileId: string, type: TransferType): TransferTask[] {
     const removed: TransferTask[] = [];
     for (const [task, timer] of this.retryTimers) {
-      if (task.profileId === profileId && task.type === type) {
+      if (compareHash(task.profileId, profileId) && task.type === type) {
         clearTimeout(timer);
         this.retryTimers.delete(task);
         removed.push(task);
@@ -653,14 +653,14 @@ export class HistoryTransferQueue {
     const activeTask = this.activeTasks.get(key);
     if (activeTask) return activeTask;
 
-    return this.pendingTasks.find((t) => t.profileId === profileId && t.type === type);
+    return this.pendingTasks.find((t) => compareHash(t.profileId, profileId) && t.type === type);
   }
 
   /**
    * 获取任务键
    */
   private getTaskKey(profileId: string, type: TransferType): string {
-    return `${type}:${profileId}`;
+    return `${type}:${hashKey(profileId)}`;
   }
 
   /**

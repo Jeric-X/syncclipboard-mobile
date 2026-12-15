@@ -15,7 +15,7 @@ import {
   initFileStorage,
   HISTORY_BASE_DIR,
 } from '../utils/fileStorage';
-import { getProfileId } from '../utils/clipboard/profileId';
+import { compareHash, getProfileId, hashKey } from '../utils/clipboard/profileId';
 import {
   canonicalAttachmentPath,
   historyCleanupRoot,
@@ -156,10 +156,9 @@ export class HistoryStorage {
   }
 
   private findHistoryIndex(profileHash: string, signal?: AbortSignal): number {
-    const key = profileHash.toLowerCase();
     return this.history.findIndex((item) => {
       throwIfAborted(signal);
-      return item.profileHash.toLowerCase() === key;
+      return compareHash(item.profileHash, profileHash);
     });
   }
 
@@ -679,7 +678,7 @@ export class HistoryStorage {
       return (
         this.history.find((item) => {
           throwIfAborted(signal);
-          if (item.isDeleted || item.localClipboardHash !== localClipboardHash) {
+          if (item.isDeleted || !compareHash(item.localClipboardHash, localClipboardHash)) {
             return false;
           }
           if (!attachmentType) {
@@ -895,14 +894,14 @@ export class HistoryStorage {
     await this.withHistoryLock(async () => {
       const positions = new Map<string, number>();
       if (records.length === 1) {
-        const key = records[0].profileHash.toLowerCase();
+        const key = hashKey(records[0].profileHash);
         const index = this.findHistoryIndex(key, signal);
         if (index >= 0) {
           positions.set(key, index);
         }
       } else {
         await forEachInBatches(this.history, signal, (item, index) => {
-          positions.set(item.profileHash.toLowerCase(), index);
+          positions.set(hashKey(item.profileHash), index);
         });
       }
       const added = new Set<string>();
@@ -910,7 +909,7 @@ export class HistoryStorage {
       const deletedFiles = new Map<string, HistoryItem>();
       let reorder = false;
       await forEachInBatches(records, signal, (remote) => {
-        const key = remote.profileHash.toLowerCase();
+        const key = hashKey(remote.profileHash);
         const index = positions.get(key);
         if (index === undefined) {
           if (sent || remote.isDeleted) {
@@ -1105,7 +1104,7 @@ export class HistoryStorage {
       const selected = new Set(
         profileHashes.map((hash) => {
           throwIfAborted(signal);
-          return hash.toLowerCase();
+          return hashKey(hash);
         })
       );
 
@@ -1116,7 +1115,7 @@ export class HistoryStorage {
           }
           throwIfAborted(signal);
           const item = this.history[i];
-          if (!item.isDeleted && selected.has(item.profileHash.toLowerCase())) {
+          if (!item.isDeleted && selected.has(hashKey(item.profileHash))) {
             this.history[i] = {
               ...item,
               isDeleted: true,
@@ -1230,7 +1229,7 @@ export class HistoryStorage {
         const retentionStart = item.lastModified || item.lastAccessed;
         const expiredDeletion = item.isDeleted && retentionStart && retentionStart < cutoffTime;
         if (expiredDeletion) {
-          expired.add(item.profileHash.toLowerCase());
+          expired.add(hashKey(item.profileHash));
         }
       });
 
@@ -1617,7 +1616,7 @@ export class HistoryStorage {
     const toDeleteCount = localOnlyItems.length - maxCount;
     const toDeleteHashes = new Set<string>();
     await forEachInBatches(localOnlyItems.slice(0, toDeleteCount), signal, (item) => {
-      toDeleteHashes.add(item.profileHash.toLowerCase());
+      toDeleteHashes.add(hashKey(item.profileHash));
     });
 
     return this.takeMatchingItems(toDeleteHashes, signal);
@@ -1631,7 +1630,7 @@ export class HistoryStorage {
     const removed: HistoryItem[] = [];
     const kept: HistoryItem[] = [];
     await forEachInBatches(this.history, signal, (item) => {
-      if (hashes.has(item.profileHash.toLowerCase())) {
+      if (hashes.has(hashKey(item.profileHash))) {
         removed.push(item);
       } else {
         kept.push(item);

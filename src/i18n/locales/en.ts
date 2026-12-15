@@ -186,6 +186,16 @@ const en: DeepString<typeof zh> = {
     // Sync settings
     syncAndHistorySection: 'Sync and History',
     syncSection: 'Sync Settings',
+    syncWait: 'Sync wait time',
+    syncWaitDesc:
+      'When you open the app, return to the foreground, switch servers or pull to refresh, wait for both sides to respond before choosing which way to sync. Set to 0 to skip the wait and conflict checks.',
+    invalidSyncWait: 'Enter 0 to 10 seconds with at most one decimal place.',
+    conflictResolution: 'Conflict handling',
+    conflictResolutionDesc:
+      'How to handle changes to both the local and remote clipboards during the wait.',
+    conflictSkip: 'Keep both',
+    conflictLocal: 'Upload local content',
+    conflictRemote: 'Download remote content',
     autoSync: 'Auto Sync',
     autoSyncDesc: 'Automatically sync clipboard while in foreground',
     autoCopyTextOnly: 'Auto-copy text only',

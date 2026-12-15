@@ -311,18 +311,7 @@ export async function calculateBlobHash(blob: Blob): Promise<string> {
   }
 }
 
-/**
- * 比对两个 hash 是否相同
- * @param hash1 第一个 hash
- * @param hash2 第二个 hash
- * @returns 是否相同
- */
-export function compareHash(hash1: string, hash2: string): boolean {
-  if (!hash1 || !hash2) {
-    return false;
-  }
-  return hash1.toLowerCase() === hash2.toLowerCase();
-}
+export { compareHash } from './clipboard/profileId';
 
 /**
  * 验证 hash 格式是否正确（SHA256 应该是 64 个十六进制字符）

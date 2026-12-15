@@ -3,6 +3,7 @@
  * Implements SyncClipboard server API operations
  */
 
+import { compareHash } from '@/utils/clipboard/profileId';
 import { contentToProfileDto } from '@/utils/clipboard/convert';
 import {
   nativeDownloadFile,
@@ -573,7 +574,7 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
         if (errorObj.statusCode === 409) {
           const response = errorObj.response as HistoryRecordDto | undefined;
           const serverRecord =
-            response?.type === record.type && response.hash === record.hash
+            response?.type === record.type && compareHash(response.hash, record.hash)
               ? response
               : await this.getRecord(`${record.type}-${record.hash}`, signal);
           throw new SyncConflictError('History record already exists', serverRecord);

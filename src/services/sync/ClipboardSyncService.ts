@@ -11,11 +11,14 @@
  * 生命周期由 LongRunningTaskManager 统一控制。
  */
 
+import { AppState } from 'react-native';
+import { syncDecision } from './syncDecision';
 import { ClipboardChangeCallback } from '../../types/clipboard';
 import { clipboardMonitor } from '../clipboard/ClipboardMonitor';
 import { localClipboard } from '../clipboard/LocalClipboard';
 import { clipboardSyncState } from './SyncState';
 import { subscribeActiveClientChange } from '../ClientFactory';
+import { networkAutoSwitchService } from '../NetworkAutoSwitchService';
 import { configService } from '../ConfigService';
 import type { AppConfig } from '../../types/storage';
 import { remoteClipboardMonitor } from './RemoteClipboardMonitor';
@@ -34,12 +37,48 @@ class ClipboardSyncService {
   private _bgDownloadEnabled = false;
   private readonly _cleanups: Array<() => void> = [];
 
+  private config?: AppConfig;
+  private foreground = false;
+
+  private startSyncDecision(config: AppConfig, reuseReads = false) {
+    syncDecision.start(
+      config,
+      { local: clipboardMonitor.reads, remote: remoteClipboardMonitor.reads },
+      (source, content, signal) =>
+        getClipboardChangedHandler().applySyncDecision(source, content, signal),
+      reuseReads
+    );
+  }
+
+  /** 下拉时沿用当前判定的截止时间，未在等待时开启新一轮判定。 */
+  async refreshMonitor(): Promise<void> {
+    if (this.foreground && this.config && !syncDecision.waitSignal) {
+      this.startSyncDecision(this.config, true);
+    }
+    const signal = syncDecision.waitSignal;
+    await networkAutoSwitchService.ensureCurrentServer();
+    if (signal?.aborted) {
+      return;
+    }
+    await Promise.all([clipboardMonitor.triggerCheck(), remoteClipboardMonitor.refresh()]);
+  }
+
   private constructor() {
+    configService.subscribe((config) => {
+      this.config = config;
+      const switched = syncDecision.configure(config);
+      if (switched && this.foreground && syncDecision.enabled) {
+        this.startSyncDecision(config);
+        // 沿用回前台的补读逻辑，旧目标的读取可能还未完成。
+        clipboardMonitor.handleForeground();
+      }
+    });
     // 暂停自动同步时历史传输仍可继续，附件也可能被删除。两种通知都只订阅一次。
     historyService.addChangeCallback(createHistoryChangedHandler());
     getHistoryTransferQueue().onTaskStatusChanged(createTransferQueueChangedHandler());
     // 远端复制可能在监听暂停后才完成，恢复监听时仍需识别其来源。
     localClipboard.registerRemoteCopiedCallback((content) => {
+      syncDecision.confirmed(content);
       const hash = content.profileHash || content.text;
       if (hash) {
         getClipboardChangedHandler().setLastLocalProfileHash(hash);
@@ -69,6 +108,26 @@ class ClipboardSyncService {
 
     const cfg = await configService.getConfig();
     this._applyConfig(cfg);
+    this.config = cfg;
+    this.foreground = AppState.currentState === 'active' || AppState.currentState === 'inactive';
+    if (this.foreground) {
+      this.startSyncDecision(cfg);
+    } else {
+      syncDecision.configure(cfg);
+    }
+    // 保留后台订阅时服务不会重启。必须先暂停，再让两个监听器执行前台检查。
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'inactive' || this.foreground === (state === 'active')) {
+        return;
+      }
+      this.foreground = state === 'active';
+      if (this.foreground && this.config) {
+        this.startSyncDecision(this.config);
+      } else {
+        syncDecision.cancel();
+      }
+    });
+    this._cleanups.push(() => subscription?.remove());
     this._registerBgUploadChecker();
     this._registerBgDownloadChecker();
     this._subscribeToRemoteClipboard();
@@ -77,6 +136,8 @@ class ClipboardSyncService {
 
   async stop(): Promise<void> {
     this._isStarted = false;
+    this.foreground = false;
+    syncDecision.cancel();
     this._cleanups.forEach((unsub) => unsub());
     this._cleanups.length = 0;
   }
@@ -113,6 +174,7 @@ class ClipboardSyncService {
         if (clipboardSyncState.getState().loadingRemote) {
           clipboardSyncState.setRemoteContent(content);
         }
+        syncDecision.onChange('remote', content);
         await getClipboardChangedHandler().processRemoteClipboardContent(content);
       } catch (e) {
         console.error('[ClipboardSyncService] Remote change callback error:', e);
@@ -128,6 +190,7 @@ class ClipboardSyncService {
 
   private _subscribeToClipboardChanges(): void {
     const callback: ClipboardChangeCallback = (content) => {
+      syncDecision.onChange('local', content);
       getClipboardChangedHandler().handleAutoUpload(content);
     };
     clipboardMonitor.addCallback(callback);

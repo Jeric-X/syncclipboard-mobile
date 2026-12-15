@@ -4,7 +4,7 @@
  */
 
 import { ServerConfig } from './api';
-import { ConflictResolution } from './sync';
+import { ConflictResolution, isSyncWaitMs } from './sync';
 import { HistorySyncStatus } from './clipboard';
 import { DEFAULT_NETWORK_AUTO_SWITCH_CONFIG, NetworkAutoSwitchConfig } from './networkAutoSwitch';
 
@@ -26,6 +26,7 @@ export interface AppConfig {
 
   /** 冲突解决策略 */
   conflictResolution: ConflictResolution;
+  syncWaitMs: number;
 
   /** 是否同步大文件 */
   syncLargeFiles: boolean;
@@ -325,7 +326,8 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   activeServerIndex: -1,
   networkAutoSwitch: DEFAULT_NETWORK_AUTO_SWITCH_CONFIG,
   syncInterval: 5000,
-  conflictResolution: 'newest' as ConflictResolution,
+  conflictResolution: ConflictResolution.Skip,
+  syncWaitMs: 1000,
   syncLargeFiles: true,
   largeFileThreshold: 10 * 1024 * 1024, // 10MB
   theme: 'auto',
@@ -368,6 +370,18 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   autoSaveSyncFile: false, // 默认关闭自动保存同步文件
   syncFileSavePath: '', // 默认保存路径为空
 };
+
+/** 只读取当前支持的选项，设置页和同步服务共用，不改写存储。 */
+export function getConflictSettings(config?: Partial<AppConfig> | null) {
+  const wait = config?.syncWaitMs;
+  const rule = config?.conflictResolution;
+  const hasDirection =
+    rule === ConflictResolution.UseLocal || rule === ConflictResolution.UseRemote;
+  return {
+    waitMs: isSyncWaitMs(wait) ? wait : DEFAULT_APP_CONFIG.syncWaitMs,
+    rule: hasDirection ? rule : ConflictResolution.Skip,
+  };
+}
 
 /**
  * 默认缓存配置
