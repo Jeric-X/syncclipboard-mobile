@@ -5,7 +5,7 @@ type Transfer = { abort(): void };
 
 let automatic = new AbortController();
 let pauseCount = 0;
-let pauseVersion = 0;
+let interruptWindow: (() => void) | undefined;
 let priorityCount = 0;
 let transfers: Record<TransferDirection, Transfer> | undefined;
 let reserved: Transfer | undefined;
@@ -19,11 +19,6 @@ export function registerClipboardTransfers(operations: Record<TransferDirection,
 /** Handler 收到变化时获取当前信号，暂停时中止这一轮自动同步。 */
 export function getAutoSyncSignal(): AbortSignal {
   return automatic.signal;
-}
-
-/** 识别冲突窗口内已经开始又结束的手动暂停。 */
-export function getAutoSyncPauseVersion(): number {
-  return pauseVersion;
 }
 
 /** 悬浮窗工作期间，首页普通传输不能抢占它。 */
@@ -68,12 +63,18 @@ export function takeReservedTransfer(): Transfer | undefined {
 }
 
 /** 任务结束或取消时释放，最后一个任务退出后恢复自动同步。 */
-export function pauseAutoSync(signal?: AbortSignal, direction?: TransferDirection): () => void {
+export function pauseAutoSync(
+  signal?: AbortSignal,
+  direction?: TransferDirection,
+  onInterrupt?: () => void
+): () => void {
   if (signal?.aborted) {
     return () => {};
   }
   pauseCount++;
-  pauseVersion++;
+  // 先占用一次暂停，再结束冲突窗口，避免手动任务期间恢复自动同步。
+  interruptWindow?.();
+  interruptWindow = onInterrupt;
   if (direction) {
     priorityCount++;
     if (priorityCount === 1 && transfers) {
@@ -94,6 +95,9 @@ export function pauseAutoSync(signal?: AbortSignal, direction?: TransferDirectio
         takeReservedTransfer()?.abort();
       }
     }
+    if (interruptWindow === onInterrupt) {
+      interruptWindow = undefined;
+    }
     pauseCount--;
     if (pauseCount === 0) {
       automatic = new AbortController();
@@ -102,4 +106,14 @@ export function pauseAutoSync(signal?: AbortSignal, direction?: TransferDirectio
   signal?.addEventListener('abort', release, { once: true });
   automatic.abort();
   return release;
+}
+
+/** 首页手动操作开始即打断窗口，失败和取消也释放本次暂停。 */
+export async function runManualSync<T>(run: () => Promise<T>): Promise<T> {
+  const release = pauseAutoSync();
+  try {
+    return await run();
+  } finally {
+    release();
+  }
 }

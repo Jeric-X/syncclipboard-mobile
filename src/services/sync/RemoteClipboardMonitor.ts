@@ -4,6 +4,8 @@
  * 通过发布订阅将变化事件通知给上层（ClipboardSyncService）。
  */
 
+import { compareHash } from '@/utils/clipboard/profileId';
+import { matchesClipboardHash } from './clipboardTransfer';
 import { foregroundSyncWindow } from './foregroundSyncWindow';
 import { AppState } from 'react-native';
 import type { ClipboardContent } from '../../types/clipboard';
@@ -99,15 +101,18 @@ class RemoteClipboardMonitor {
   setLastContentHash(hash: string | null, transferDataHash?: string): void {
     this.callbacks.forEach((last) => {
       last.hash = hash;
-      last.transferDataHash = transferDataHash?.toUpperCase();
+      last.transferDataHash = transferDataHash;
     });
   }
 
   private handleRemoteContent(content: ClipboardContent): void {
     const hash = content.profileHash || content.text;
-    const transferDataHash = content.transferDataHash?.toUpperCase();
+    const transferDataHash = content.transferDataHash;
     this.callbacks.forEach((last, callback) => {
-      if (hash === last.hash && transferDataHash === last.transferDataHash) {
+      const sameTransfer =
+        (!transferDataHash && !last.transferDataHash) ||
+        compareHash(transferDataHash, last.transferDataHash);
+      if (matchesClipboardHash(content, last.hash) && sameTransfer) {
         return;
       }
       last.hash = hash;
@@ -264,7 +269,7 @@ class RemoteClipboardMonitor {
       };
       this.pushVersion++;
       const content = profileDtoToContent(profile);
-      foregroundSyncWindow.beginRead('remote', true)(content);
+      foregroundSyncWindow.beginRead('remote')(content);
       this.handleRemoteContent(content);
     } catch (e) {
       console.error('[RemoteClipboardMonitor] Failed to convert SignalR event:', e);
@@ -298,10 +303,17 @@ class RemoteClipboardMonitor {
    */
   async refresh(): Promise<void> {
     const fetchOp = this._fetchOp;
+    const windowSignal = foregroundSyncWindow.readSignal;
     try {
       await this.fetchLatest();
     } catch (e) {
       if (fetchOp !== this._fetchOp) {
+        return;
+      }
+      if (windowSignal?.aborted) {
+        if (!foregroundSyncWindow.readSignal && clipboardSyncState.getState().loadingRemote) {
+          clipboardSyncState.setLoadingRemote(false);
+        }
         return;
       }
       if (e instanceof Error && e.name === 'AbortError') return;
@@ -318,30 +330,39 @@ class RemoteClipboardMonitor {
    * @throws 无服务器连接或拉取失败时抛出异常
    */
   async fetchLatest(signal?: AbortSignal): Promise<ClipboardContent> {
-    return this._fetchOp.execute(true, undefined, signal ?? null, async (sig) => {
-      const record = foregroundSyncWindow.beginRead('remote');
-      const apiClient = await measureStartup('remote.getClient', () => getAPIClient());
-      throwIfAborted(sig);
-      const version = this.pushVersion;
-      let profile = await measureStartup('remote.getClipboard', () => apiClient.getClipboard(sig));
-      throwIfAborted(sig);
-      // 推送和拉取重叠时，不能根据到达顺序确定文本或附件版本。
-      if (version !== this.pushVersion) {
-        const retryVersion = this.pushVersion;
-        profile = await apiClient.getClipboard(sig);
+    return this._fetchOp.execute(
+      true,
+      undefined,
+      signal ?? foregroundSyncWindow.readSignal,
+      async (sig) => {
+        const record = foregroundSyncWindow.beginRead('remote');
+        const apiClient = await measureStartup('remote.getClient', () => getAPIClient());
         throwIfAborted(sig);
-        if (retryVersion !== this.pushVersion) {
-          throw abortError();
+        const version = this.pushVersion;
+        let profile = await measureStartup('remote.getClipboard', () =>
+          apiClient.getClipboard(sig)
+        );
+        throwIfAborted(sig);
+        // 推送和拉取重叠时，不能根据到达顺序确定文本或附件版本。
+        if (version !== this.pushVersion) {
+          const retryVersion = this.pushVersion;
+          profile = await apiClient.getClipboard(sig);
+          throwIfAborted(sig);
+          if (retryVersion !== this.pushVersion) {
+            throw abortError();
+          }
         }
+        if (!profile) throw new Error('No clipboard data returned');
+        const content: ClipboardContent = profileDtoToContent(profile);
+        if (!record(content)) {
+          return content;
+        }
+        logStartupPoint('remote.firstContent', { type: content.type, hasData: content.hasData });
+        this.handleRemoteContent(content);
+        clipboardSyncState.clearSyncError();
+        return content;
       }
-      if (!profile) throw new Error('No clipboard data returned');
-      const content: ClipboardContent = profileDtoToContent(profile);
-      record(content);
-      logStartupPoint('remote.firstContent', { type: content.type, hasData: content.hasData });
-      this.handleRemoteContent(content);
-      clipboardSyncState.clearSyncError();
-      return content;
-    });
+    );
   }
 
   private _stopPolling(): void {

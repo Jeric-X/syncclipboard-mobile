@@ -3,6 +3,7 @@
  * 剪贴板管理器 - 处理剪贴板读写操作
  */
 
+import { compareHash } from '@/utils/clipboard/profileId';
 import * as Clipboard from 'expo-clipboard';
 import { graphemeSegments } from 'unicode-segmenter/grapheme';
 import * as ClipboardProxy from '@/utils/clipboardProxy';
@@ -97,31 +98,36 @@ export class LocalClipboard {
   /**
    * 获取当前剪贴板内容
    */
-  async getClipboardContent(): Promise<ClipboardContent | null> {
+  async getClipboardContent(signal?: AbortSignal): Promise<ClipboardContent | null> {
     try {
       // 先检查文本类型，避免 Android 将图片 URI 强制转换成文字并重新上传。
       const hasText = await measureStartup('local.hasText', () => ClipboardProxy.hasStringAsync());
+      throwIfAborted(signal);
       if (hasText) {
         const text = await measureStartup('local.readSystemText', () =>
           ClipboardProxy.getStringAsync()
         );
+        throwIfAborted(signal);
         if (text && text.length > 0) {
           return await measureStartup('local.buildTextContent', () =>
-            this.getTextContentFromString(text)
+            this.getTextContentFromString(text, signal)
           );
         }
       }
 
       // If no text, check for image
       const hasImage = await measureStartup('local.hasImage', () => ClipboardProxy.hasImageAsync());
+      throwIfAborted(signal);
       if (hasImage) {
-        return await measureStartup('local.buildImageContent', () => this.getImageContent());
+        return await measureStartup('local.buildImageContent', () => this.getImageContent(signal));
       }
 
       // 没有内容
       return null;
     } catch (error) {
-      console.error('[ClipboardManager] Failed to get clipboard content:', error);
+      if (!signal?.aborted) {
+        console.error('[ClipboardManager] Failed to get clipboard content:', error);
+      }
       return null;
     }
   }
@@ -212,9 +218,9 @@ export class LocalClipboard {
 
   /**
    * 获取图片内容
-   * @param createTempFile 是否创建临时文件
+   * @param signal 窗口到期时取消后续计算
    */
-  private async getImageContent(): Promise<ClipboardContent> {
+  private async getImageContent(signal?: AbortSignal): Promise<ClipboardContent> {
     try {
       const timestamp = Date.now();
       const { File } = FileSystem;
@@ -232,7 +238,17 @@ export class LocalClipboard {
       const imageExt = saved.fileExtension ?? getExtensionFromMimeType(saved.mimeType);
 
       // ========== 阶段2: 从文件计算 localClipboardHash ==========
-      const localClipboardHash = await calculateFileHash(randomTempFilePath);
+      let localClipboardHash: string;
+      try {
+        localClipboardHash = await calculateFileHash(randomTempFilePath, signal);
+        throwIfAborted(signal);
+      } catch (error) {
+        // 这里只清理本次读取生成的随机临时文件。
+        try {
+          new File(randomTempFilePath).delete();
+        } catch {}
+        throw error;
+      }
 
       // 将随机命名的临时文件重命名为基于 hash 的确定性名称（便于去重）
       const hashTempFileName = `${localClipboardHash.substring(0, 16)}.${imageExt}`;
@@ -258,14 +274,15 @@ export class LocalClipboard {
       // 根据 localClipboardHash 查询历史记录
       // 相同字节可对应不同文件名，程序内复制时优先保留用户选择的记录。
       let historyItem =
-        this.lastCopiedImage?.localClipboardHash === localClipboardHash
+        this.lastCopiedImage &&
+        compareHash(this.lastCopiedImage.localClipboardHash, localClipboardHash)
           ? await historyStorage.getItem(this.lastCopiedImage.profileHash)
           : null;
       const selectedFile = recordedAttachmentUri(historyItem, profileType);
       if (
         !selectedFile ||
         historyItem?.isDeleted ||
-        historyItem?.localClipboardHash !== localClipboardHash
+        !compareHash(historyItem?.localClipboardHash, localClipboardHash)
       ) {
         historyItem = await historyStorage.getItemByLocalHash(
           localClipboardHash,
@@ -298,6 +315,7 @@ export class LocalClipboard {
 
       // 根据服务器规则计算 profileHash
       const combinedString = `${hashTempFileName}|${localClipboardHash.toUpperCase()}`;
+      throwIfAborted(signal);
       const profileHash = await calculateTextHash(combinedString);
 
       return {
@@ -312,6 +330,7 @@ export class LocalClipboard {
         timestamp,
       };
     } catch (error) {
+      throwIfAborted(signal);
       console.error('[ClipboardManager] Failed to get image:', error);
       throw new Error('Failed to get image from clipboard');
     }
@@ -445,7 +464,7 @@ export class LocalClipboard {
           const localClipboardHash = await calculateFileHash(file.uri);
           if (content.profileHash) {
             const item = await historyStorage.getItem(content.profileHash);
-            if (item && item.localClipboardHash !== localClipboardHash) {
+            if (item && !compareHash(item.localClipboardHash, localClipboardHash)) {
               await historyStorage.updateItem(content.profileHash, { localClipboardHash });
             }
           }

@@ -1,16 +1,17 @@
+import { compareHash } from '@/utils/clipboard/profileId';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { sha256 } from 'js-sha256';
 import type { ServerConfig } from '@/types/api';
 import type { ClipboardContent } from '@/types/clipboard';
 import type { AppConfig } from '@/types/storage';
 import { ConflictResolution } from '@/types/sync';
-import { getAutoSyncSignal, getAutoSyncPauseVersion, pauseAutoSync } from './autoSyncPause';
+import { getAutoSyncSignal, pauseAutoSync } from './autoSyncPause';
 import { subscribeToAbort } from '@/utils/async';
 import { isSameContent } from './clipboardTransfer';
 
 const key = '@syncclipboard/foreground-sync';
 type Side = 'local' | 'remote';
-type Pair = Record<Side, string>;
+type Pair = Partial<Record<Side, string>>;
 type Round = Partial<Record<Side, ClipboardContent | null>>;
 type Apply = (source: Side, content: ClipboardContent, signal: AbortSignal) => Promise<void>;
 
@@ -28,19 +29,14 @@ function fingerprint(content: ClipboardContent) {
   // 内联内容可直接计算摘要，附件不能用预览文字代替原始数据。
   const hash =
     content.profileHash ||
-    content.transferDataHash?.toUpperCase() ||
+    content.transferDataHash ||
     (!content.hasData && typeof content.text === 'string'
       ? sha256(content.text).toUpperCase()
       : undefined);
   return hash ? content.type + ':' + hash : undefined;
 }
 
-function direction(previous: Pair | undefined, current: Pair, rule: ConflictResolution) {
-  if (!previous || current.local === current.remote) {
-    return;
-  }
-  const local = current.local !== previous.local;
-  const remote = current.remote !== previous.remote;
+function direction(local: boolean, remote: boolean, rule: ConflictResolution) {
   if (local && remote) {
     return rule;
   }
@@ -59,9 +55,8 @@ export class ForegroundSyncWindow {
   private controller?: AbortController;
   private timer?: ReturnType<typeof setTimeout>;
   private generation = 0;
-  private readonly awaiting = new Set<Side>();
-  private readonly late = new WeakSet<ClipboardContent>();
-  private pending?: { content: ClipboardContent; pair: Pair } | null;
+  private reads?: AbortController;
+  private pending?: ClipboardContent | null;
   private writes = Promise.resolve();
   private rule = ConflictResolution.Skip;
   enabled = false;
@@ -84,84 +79,76 @@ export class ForegroundSyncWindow {
   start(config: AppConfig, apply: Apply) {
     this.cancel();
     this.configure(config);
-    if (!this.enabled) {
+    if (!this.enabled || getAutoSyncSignal().aborted) {
       return;
     }
     this.generation++;
     const round: Round = {};
     this.round = round;
-    const controller = new AbortController();
-    this.controller = controller;
-    const alreadyPaused = getAutoSyncSignal().aborted;
-    const release = pauseAutoSync(controller.signal);
-    const version = getAutoSyncPauseVersion();
+    const reads = new AbortController();
+    this.reads = reads;
+    pauseAutoSync(reads.signal, undefined, () => this.cancel());
     this.timer = setTimeout(() => {
       this.round = undefined;
-      // 本机返回 null 时跳过本轮，但下一次复制要放行。远端离线则等首次成功拉取。
-      if (round.local === undefined) {
-        this.awaiting.add('local');
-      }
-      if (!round.remote) {
-        this.awaiting.add('remote');
-      }
-      release();
-      if (alreadyPaused || version !== getAutoSyncPauseVersion()) {
+      this.reads = undefined;
+      // 截止时释放暂停并中止还在等候的读取，不影响随后选中的传输。
+      reads.abort();
+      if ((!round.local && !round.remote) || getAutoSyncSignal().aborted) {
         return;
       }
-      const { local, remote } = round;
-      if (local && remote) {
-        this.pending = null;
-        const disconnect = subscribeToAbort([getAutoSyncSignal()], () => controller.abort());
-        void this.resolve(local, remote, controller.signal, apply)
-          .catch((error) => {
-            if (!controller.signal.aborted) {
-              console.warn('[ForegroundSyncWindow] Failed to sync clipboard', error);
-            }
-          })
-          .finally(() => {
-            disconnect();
-            if (this.controller === controller) {
-              this.pending = undefined;
-            }
-          });
-      }
+      const controller = new AbortController();
+      this.controller = controller;
+      this.pending = null;
+      const disconnect = subscribeToAbort([getAutoSyncSignal()], () => controller.abort());
+      void this.resolve(round, controller.signal, apply)
+        .catch((error) => {
+          if (!controller.signal.aborted) {
+            console.warn('[ForegroundSyncWindow] Failed to sync clipboard', error);
+          }
+        })
+        .finally(() => {
+          disconnect();
+          if (this.controller === controller) {
+            this.pending = undefined;
+            this.controller = undefined;
+          }
+        });
     }, config.conflictWindowMs);
   }
 
   cancel() {
     clearTimeout(this.timer);
+    this.round = undefined;
+    this.reads?.abort();
+    this.reads = undefined;
     this.controller?.abort();
     this.controller = undefined;
-    this.round = undefined;
     this.pending = undefined;
-    this.awaiting.clear();
   }
 
-  /** 在去重前收集本轮读取，拒绝、离线和未变化的结果都不能用界面缓存替代。 */
-  beginRead(side: Side, push = false) {
+  get active() {
+    return !!this.round || !!this.controller;
+  }
+
+  get readSignal() {
+    return this.reads?.signal;
+  }
+
+  /** 过期读取不能进入监听器的去重缓存，否则会吞掉窗口后的真实变化。 */
+  beginRead(side: Side) {
     const round = this.round;
     const generation = this.generation;
-    // 重复轮询尚未返回时保留窗口内最近一次完成的读取。
     if (round && round[side] === undefined) {
       round[side] = null;
     }
     return (content: ClipboardContent | null) => {
-      // 请求可能抛错而根本没有结果。只有成功读取才能结束首次读取保护。
-      const latePull =
-        content && generation === this.generation && this.awaiting.delete(side) && !push;
-      const expired = round && round !== this.round && !round[side];
-      if (generation !== this.generation || expired || latePull) {
-        if (content) {
-          this.late.add(content);
-        }
-        return;
+      if (generation !== this.generation || (round && round !== this.round)) {
+        return false;
       }
-      if (content) {
-        this.late.delete(content);
-      }
-      if (round && round === this.round) {
+      if (round) {
         round[side] = content;
       }
+      return true;
     };
   }
 
@@ -175,51 +162,43 @@ export class ForegroundSyncWindow {
     }
   }
 
-  isLate(content: ClipboardContent) {
-    return this.late.has(content);
-  }
-
-  /** 窗口外的新变化优先于尚未完成的窗口决定。 */
-  onChange(content: ClipboardContent) {
-    if (this.pending === null || (this.pending && !isSameContent(this.pending.content, content))) {
+  /** 窗口外的新变化立即交给原有同步逻辑，同时记录观察到的一侧。 */
+  onChange(side: Side, content: ClipboardContent) {
+    if (this.pending === null || (this.pending && !isSameContent(this.pending, content))) {
       this.cancel();
     }
-  }
-
-  private async read(target: string): Promise<Pair | undefined> {
-    const raw = await AsyncStorage.getItem(key);
-    const pair = raw && JSON.parse(raw);
-    if (
-      pair?.target === target &&
-      typeof pair.local === 'string' &&
-      typeof pair.remote === 'string'
-    ) {
-      return pair;
+    if (!this.round && this.enabled && !getAutoSyncSignal().aborted) {
+      const hash = fingerprint(content);
+      if (hash) {
+        this.save({ [side]: hash });
+      }
     }
   }
 
-  private save(pair?: Pair, share = false) {
+  private async read(target: string): Promise<Pair> {
+    const raw = await AsyncStorage.getItem(key);
+    const pair = raw && JSON.parse(raw);
+    if (pair?.target !== target) {
+      return {};
+    }
+    return {
+      local: typeof pair.local === 'string' ? pair.local : undefined,
+      remote: typeof pair.remote === 'string' ? pair.remote : undefined,
+    };
+  }
+
+  /** 独立合并两端的有效结果。缺失的一侧保留原基准。 */
+  private save(pair?: Pair) {
     const target = this.target;
     this.writes = this.writes
       .then(async () => {
         if (!target || !pair) {
           return AsyncStorage.removeItem(key);
         }
-        const local = share ? (await this.read(target))?.local : pair.local;
-        if (local) {
-          await AsyncStorage.setItem(key, JSON.stringify({ target, local, remote: pair.remote }));
-        }
+        const previous = pair.local && pair.remote ? {} : await this.read(target);
+        await AsyncStorage.setItem(key, JSON.stringify({ target, ...previous, ...pair }));
       })
       .catch((error) => console.warn('[ForegroundSyncWindow] Failed to save baseline', error));
-  }
-
-  /** 附件只下载时保留窗口看到的本机内容，避免下次误判成本机新变化。 */
-  downloaded(content: ClipboardContent) {
-    if (this.pending && isSameContent(this.pending.content, content)) {
-      this.save(this.pending.pair);
-    } else {
-      this.confirmed(content, true);
-    }
   }
 
   /** 仅确认完成的写入。分享上传不会改变本机剪贴板。 */
@@ -230,47 +209,61 @@ export class ForegroundSyncWindow {
     if (!this.target || (server && this.target !== targetId(server))) {
       return;
     }
-    this.onChange(content);
     if (this.round) {
       this.cancel();
     }
     const hash = fingerprint(content);
-    this.save(hash ? { local: hash, remote: hash } : undefined, share);
+    if (hash) {
+      this.save(share ? { remote: hash } : { local: hash, remote: hash });
+    }
   }
 
-  private async resolve(
-    local: ClipboardContent,
-    remote: ClipboardContent,
-    signal: AbortSignal,
-    apply: Apply
-  ) {
-    const left = fingerprint(local);
-    const right = fingerprint(remote);
-    if (!left || !right || !this.target) {
+  private async resolve(round: Round, signal: AbortSignal, apply: Apply) {
+    const { local, remote } = round;
+    if (!this.target || (remote && !remote.hasData && !remote.text)) {
       return;
     }
-    const current = { local: left, remote: right };
+    const current: Pair = {};
+    if (local) {
+      current.local = fingerprint(local);
+    }
+    if (remote) {
+      current.remote = fingerprint(remote);
+    }
+    if (!current.local && !current.remote) {
+      return;
+    }
     await this.writes;
     const previous = await this.read(this.target);
-    if (signal.aborted || getAutoSyncSignal().aborted) {
+    if (signal.aborted) {
       return;
     }
-    if (previous?.local === left && previous.remote === right) {
+    // 基准反映已观察到的内容，下载限制、传输结果和冲突规则不影响它。
+    const changedLocal = !!current.local && !compareHash(current.local, previous.local);
+    const changedRemote = !!current.remote && !compareHash(current.remote, previous.remote);
+    if (!changedLocal && !changedRemote) {
       return;
     }
-    const source = direction(previous, current, this.rule);
+    this.save({
+      local: changedLocal ? current.local : previous.local,
+      remote: changedRemote ? current.remote : previous.remote,
+    });
+    if (compareHash(current.local, current.remote)) {
+      return;
+    }
+    const source = direction(
+      changedLocal && !!previous.local,
+      changedRemote && !!previous.remote,
+      this.rule
+    );
     if (!source || source === ConflictResolution.Skip) {
-      this.save(current);
       return;
     }
-    const selected = source === ConflictResolution.UseLocal ? local : remote;
-    // WebDAV、S3 首次连接明确返回空内容，可建立基准，但不能据此清空另一端。
-    if (!selected.hasData && !selected.text) {
-      this.save(current);
-      return;
+    const selected = round[source];
+    if (selected) {
+      this.pending = selected;
+      await apply(source, selected, signal);
     }
-    this.pending = { content: selected, pair: current };
-    await apply(source, selected, signal);
   }
 }
 

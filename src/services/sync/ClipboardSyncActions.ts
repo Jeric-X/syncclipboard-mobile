@@ -15,10 +15,11 @@ import {
   hasPriorityTransfer,
   pendingDownload,
   registerClipboardTransfers,
+  runManualSync,
   runClipboardTransfer,
   takeReservedTransfer,
 } from './autoSyncPause';
-import { isSameContent, isSameDownload } from './clipboardTransfer';
+import { isSameContent, isSameDownload, matchesClipboardHash } from './clipboardTransfer';
 import { clipboardMonitor } from '../clipboard/ClipboardMonitor';
 import { localClipboard } from '../clipboard/LocalClipboard';
 import {
@@ -147,7 +148,7 @@ export async function setRemoteClipboard(
     if (profileHash) {
       setJustUploadedHash(profileHash);
       subscribeToAbort([sig], () => {
-        if (getJustUploadedHash() === profileHash) {
+        if (matchesClipboardHash(content, getJustUploadedHash())) {
           clearJustUploadedHash();
         }
       });
@@ -360,6 +361,13 @@ async function downloadCurrentContent(
  * 等价于原 ClipboardSyncService.refreshContent()。
  */
 export async function refreshMonitor(): Promise<void> {
+  if (foregroundSyncWindow.active) {
+    return runManualSync(refreshBoth);
+  }
+  await refreshBoth();
+}
+
+async function refreshBoth(): Promise<void> {
   await networkAutoSwitchService.ensureCurrentServer();
   await clipboardMonitor.triggerCheck();
   await remoteClipboardMonitor.refresh();

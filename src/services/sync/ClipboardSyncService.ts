@@ -156,7 +156,7 @@ class ClipboardSyncService {
         if (clipboardSyncState.getState().loadingRemote) {
           clipboardSyncState.setRemoteContent(content);
         }
-        foregroundSyncWindow.onChange(content);
+        foregroundSyncWindow.onChange('remote', content);
         await getClipboardChangedHandler().processRemoteClipboardContent(content);
       } catch (e) {
         console.error('[ClipboardSyncService] Remote change callback error:', e);
@@ -172,7 +172,7 @@ class ClipboardSyncService {
 
   private _subscribeToClipboardChanges(): void {
     const callback: ClipboardChangeCallback = (content) => {
-      foregroundSyncWindow.onChange(content);
+      foregroundSyncWindow.onChange('local', content);
       getClipboardChangedHandler().handleAutoUpload(content);
     };
     clipboardMonitor.addCallback(callback);

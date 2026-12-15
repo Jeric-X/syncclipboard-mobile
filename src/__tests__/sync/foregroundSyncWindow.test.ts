@@ -7,9 +7,11 @@ import { getClientService } from '@/services/client/ClientService';
 import { clipboardMonitor } from '@/services/clipboard/ClipboardMonitor';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { clipboardSyncState } from '@/services/sync/SyncState';
+import { refreshMonitor } from '@/services/sync/ClipboardSyncActions';
 import { getClipboardSyncService } from '@/services/sync/ClipboardSyncService';
 import { getClipboardChangedHandler } from '@/services/sync/ClipboardChangedHandler';
 import { remoteClipboardMonitor } from '@/services/sync/RemoteClipboardMonitor';
+import { isSameContent, isSameDownload } from '@/services/sync/clipboardTransfer';
 import { getAutoSyncSignal, pauseAutoSync } from '@/services/sync/autoSyncPause';
 import { ForegroundSyncWindow, foregroundSyncWindow } from '@/services/sync/foregroundSyncWindow';
 import { DEFAULT_APP_CONFIG } from '@/types/storage';
@@ -160,6 +162,7 @@ it('手动操作在窗口内开始又取消，窗口结束时不重放暂停期�
   sync.beginRead('remote')(text('X'));
   const release = pauseAutoSync();
   release();
+  expect(getAutoSyncSignal().aborted).toBe(false);
   await jest.advanceTimersByTimeAsync(1000);
   expect(apply).not.toHaveBeenCalled();
   expect(getAutoSyncSignal().aborted).toBe(false);
@@ -183,8 +186,7 @@ it('冷启动恢复指纹，读取失败、过期和切服均不覆盖另一端'
   restart.beginRead('local')(null);
   await jest.advanceTimersByTimeAsync(1000);
   const item = text('D');
-  late(item);
-  expect(restart.isLate(item)).toBe(true);
+  expect(late(item)).toBe(false);
   expect([...values.values()]).toEqual(saved);
   restart.start({ ...config, servers: [{ ...server, username: 'other' }] }, apply);
   restart.beginRead('local')(text('X'));
@@ -208,19 +210,11 @@ it('0 秒不暂停，旧规则迁移为不处理', () => {
   expect(getAutoSyncSignal().aborted).toBe(false);
 });
 
-it.each(['local', 'remote'] as const)(
-  '%s 监听在窗口后才就绪，保护首次读取，放行下一次变化',
-  async (side) => {
-    sync.start({ ...config, conflictWindowMs: 50 }, apply);
-    await jest.advanceTimersByTimeAsync(50);
-    const first = text('A');
-    sync.beginRead(side)(first);
-    expect(sync.isLate(first)).toBe(true);
-    const next = text('B');
-    sync.beginRead(side)(next);
-    expect(sync.isLate(next)).toBe(false);
-  }
-);
+it.each(['local', 'remote'] as const)('%s 监听在窗口后才就绪，放行窗口外新读取', async (side) => {
+  sync.start({ ...config, conflictWindowMs: 50 }, apply);
+  await jest.advanceTimersByTimeAsync(50);
+  expect(sync.beginRead(side)(text('A'))).toBe(true);
+});
 
 it('采用远端长文本时复用历史已缓存的全文，不受网络下载上限影响', async () => {
   await configService.importConfig(JSON.stringify({ ...config, autoDownloadMaxSize: 1 }));
@@ -284,7 +278,7 @@ it.each(['local', 'remote'] as const)('%s 文本变化时另一端仍是同一�
   expect(apply).toHaveBeenCalledWith(side, text('B'), expect.any(AbortSignal));
 });
 
-it('重复轮询跨过窗口结束时沿用已完成的读取，后到的新变化立即同步', async () => {
+it('重复轮询跨过窗口时使用已完成的结果，丢弃超时的结果', async () => {
   sync.start(config, apply);
   sync.confirmed(text('X'));
   sync.start(config, apply);
@@ -295,8 +289,8 @@ it('重复轮询跨过窗口结束时沿用已完成的读取，后到的新变�
   await jest.advanceTimersByTimeAsync(1);
   expect(apply).toHaveBeenCalledWith('local', text('A'), expect.any(AbortSignal));
   const next = text('B');
-  poll(next);
-  expect(sync.isLate(next)).toBe(false);
+  expect(poll(next)).toBe(false);
+  expect(sync.beginRead('local')(next)).toBe(true);
 });
 
 it.each(['Text', 'Image', 'File', 'Group'] as const)(
@@ -354,29 +348,25 @@ it.each(['Image', 'File', 'Group'] as const)(
   }
 );
 
-it('新服务器明确返回空内容时可建立基准，下一轮本地变化可上传', async () => {
+it('服务器明确为空时跳过窗口，即使本地已变化也不上传', async () => {
   for (const value of ['A', 'B']) {
     sync.start(config, apply);
     sync.beginRead('local')(text(value));
     sync.beginRead('remote')(text(''));
     await jest.advanceTimersByTimeAsync(1000);
   }
-  expect(apply).toHaveBeenCalledTimes(1);
-  expect(apply).toHaveBeenCalledWith('local', text('B'), expect.any(AbortSignal));
+  expect(apply).not.toHaveBeenCalled();
 });
 
-it('窗口内远端请求失败，重连后的首次拉取不覆盖本地，后续推送立即放行', async () => {
+it('离线时仍尝试上传，重连后的新读取交给原监听器', async () => {
+  sync.start(config, apply);
+  sync.confirmed(text('X'));
   sync.start(config, apply);
   sync.beginRead('local')(text('A'));
   sync.beginRead('remote');
   await jest.advanceTimersByTimeAsync(1000);
-  sync.beginRead('remote');
-  const first = text('B');
-  sync.beginRead('remote')(first);
-  expect(sync.isLate(first)).toBe(true);
-  const next = text('C');
-  sync.beginRead('remote', true)(next);
-  expect(sync.isLate(next)).toBe(false);
+  expect(apply).toHaveBeenCalledWith('local', text('A'), expect.any(AbortSignal));
+  expect(sync.beginRead('remote')(text('B'))).toBe(true);
 });
 
 it('本机已完成读取但没有内容，窗口后新复制的内容立刻上传', async () => {
@@ -386,8 +376,7 @@ it('本机已完成读取但没有内容，窗口后新复制的内容立刻上�
   await jest.advanceTimersByTimeAsync(1000);
   expect(apply).not.toHaveBeenCalled();
   const next = text('B');
-  sync.beginRead('local')(next);
-  expect(sync.isLate(next)).toBe(false);
+  expect(sync.beginRead('local')(next)).toBe(true);
 });
 
 it('仅传输哈希的大小写变化不会与本机修改冲突', async () => {
@@ -424,4 +413,198 @@ it('前台切服时本机读取尚未完成，完成后为新目标补读一次'
   finish(text('A'));
   await jest.advanceTimersByTimeAsync(0);
   expect(read).toHaveBeenCalledTimes(2);
+});
+
+it.each(['local', 'remote'] as const)(
+  '仅 %s 按时返回时独立判定，另一端不更新，失败也不重放',
+  async (side) => {
+    const other = side === 'local' ? 'remote' : 'local';
+    sync.start(config, apply);
+    sync.confirmed(text('X'));
+    for (let i = 0; i < 2; i++) {
+      sync.start(config, apply);
+      sync.beginRead(side)(text('Y'));
+      const late = sync.beginRead(other);
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(late(text('Z'))).toBe(false);
+      expect(JSON.parse(values.get('@syncclipboard/foreground-sync')!)).toMatchObject({
+        [side]: 'Text:Y',
+        [other]: 'Text:X',
+      });
+    }
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledWith(side, text('Y'), expect.any(AbortSignal));
+  }
+);
+
+it('本地不可用时仍可下载；首次只有远端结果时只记录远端基准', async () => {
+  for (const value of ['A', 'B']) {
+    sync.start(config, apply);
+    sync.beginRead('local')(null);
+    sync.beginRead('remote')(text(value));
+    await jest.advanceTimersByTimeAsync(1000);
+  }
+  expect(apply).toHaveBeenCalledTimes(1);
+  expect(apply).toHaveBeenCalledWith('remote', text('B'), expect.any(AbortSignal));
+  expect(JSON.parse(values.get('@syncclipboard/foreground-sync')!).local).toBeUndefined();
+});
+
+it('超出下载限制的附件仍更新双方基准，不复制、不重试', async () => {
+  const cfg = {
+    ...config,
+    conflictResolution: ConflictResolution.UseRemote,
+    autoDownloadMaxSize: 1,
+  };
+  await configService.importConfig(JSON.stringify(cfg));
+  const copy = jest.spyOn(localClipboard, 'setClipboardContent').mockResolvedValue();
+  const item = {
+    ...text('LARGE'),
+    type: 'File' as const,
+    hasData: true,
+    fileName: 'large',
+    fileSize: 2,
+  };
+  sync.start(cfg, apply);
+  sync.confirmed(text('X'));
+  sync.start(cfg, (side, value, signal) =>
+    getClipboardChangedHandler().applyWindowChange(side, value, signal)
+  );
+  sync.beginRead('local')(text('Y'));
+  sync.beginRead('remote')(item);
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(copy).not.toHaveBeenCalled();
+  expect(JSON.parse(values.get('@syncclipboard/foreground-sync')!)).toMatchObject({
+    local: 'Text:Y',
+    remote: 'File:LARGE',
+  });
+  sync.start(cfg, apply);
+  sync.beginRead('local')(text('Y'));
+  sync.beginRead('remote')(item);
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(apply).not.toHaveBeenCalled();
+});
+
+it('窗口超时取消远端在途轮询，随后可以重新拉取', async () => {
+  await configService.importConfig(JSON.stringify(config));
+  let request!: AbortSignal;
+  const read = jest
+    .spyOn(WebDAVClient.prototype, 'getClipboard')
+    .mockImplementationOnce(
+      (signal) =>
+        new Promise((_, reject) => {
+          request = signal!;
+          request.addEventListener('abort', () =>
+            reject(Object.assign(new Error(), { name: 'AbortError' }))
+          );
+        })
+    )
+    .mockResolvedValue({ ...text('NEW'), hash: 'NEW' });
+  foregroundSyncWindow.start(config, apply);
+  clipboardSyncState.resetRemoteCard(true);
+  const pending = remoteClipboardMonitor.refresh();
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(request.aborted).toBe(true);
+  await pending;
+  expect(clipboardSyncState.getState().loadingRemote).toBe(false);
+  await remoteClipboardMonitor.refresh();
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it('Profile 与传输摘要忽略大小写，原文仍区分大小写', async () => {
+  const item = { ...text('abc'), hasData: true, transferDataHash: 'def' };
+  expect(isSameDownload(item, { ...item, profileHash: 'ABC', transferDataHash: 'DEF' })).toBe(true);
+  expect(
+    isSameContent(
+      { ...text('A'), profileHash: undefined },
+      { ...text('a'), profileHash: undefined }
+    )
+  ).toBe(false);
+  sync.start(config, apply);
+  sync.confirmed(text('abc'));
+  sync.start(config, apply);
+  sync.beginRead('local')(text('Y'));
+  sync.beginRead('remote')(text('ABC'));
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(apply).toHaveBeenCalledWith('local', text('Y'), expect.any(AbortSignal));
+});
+
+it('窗口内再次读取已返回空值，不再上传之前的本机内容', async () => {
+  sync.start(config, apply);
+  sync.confirmed(text('X'));
+  sync.start(config, apply);
+  sync.beginRead('local')(text('A'));
+  sync.beginRead('local')(null);
+  sync.beginRead('remote')(text('X'));
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(apply).not.toHaveBeenCalled();
+});
+
+it('本机读取超时不占用监听器，下一次相同内容仍会通知', async () => {
+  AppState.currentState = 'active';
+  await configService.importConfig(JSON.stringify(config));
+  let finish!: (item: ReturnType<typeof text>) => void;
+  const first = new Promise<ReturnType<typeof text>>((resolve) => {
+    finish = resolve;
+  });
+  const read = jest
+    .spyOn(localClipboard, 'getClipboardContent')
+    .mockReturnValueOnce(first)
+    .mockResolvedValue(text('A'));
+  const callback = jest.fn();
+  clipboardMonitor.addCallback(callback);
+  try {
+    foregroundSyncWindow.start(config, apply);
+    await clipboardMonitor.start();
+    clipboardMonitor.handleForeground();
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(read.mock.calls[0][0]?.aborted).toBe(true);
+    finish(text('A'));
+    await jest.advanceTimersByTimeAsync(0);
+    expect(callback).not.toHaveBeenCalled();
+    await clipboardMonitor.triggerCheck();
+    expect(callback).toHaveBeenCalledTimes(1);
+  } finally {
+    clipboardMonitor.removeCallback(callback);
+  }
+});
+
+it('手动操作进行中不开窗口，结束后不会执行旧判断', async () => {
+  const release = pauseAutoSync();
+  sync.start(config, apply);
+  expect(sync.readSignal).toBeUndefined();
+  release();
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(getAutoSyncSignal().aborted).toBe(false);
+  expect(apply).not.toHaveBeenCalled();
+});
+
+it('仅哈希大小写不同的旧基准不改写，缺失的一端不会被清空', async () => {
+  sync.start(config, apply);
+  sync.confirmed(text('abc'));
+  await jest.advanceTimersByTimeAsync(0);
+  const original = values.get('@syncclipboard/foreground-sync');
+  sync.start(config, apply);
+  sync.beginRead('local')(text('ABC'));
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(apply).not.toHaveBeenCalled();
+  expect(values.get('@syncclipboard/foreground-sync')).toBe(original);
+  expect(AsyncStorage.setItem).toHaveBeenCalledTimes(1);
+});
+
+it('窗口中下拉刷新会打断判定，直到两端刷新完成才解除暂停', async () => {
+  const paused: boolean[] = [];
+  const read = async () => {
+    paused.push(getAutoSyncSignal().aborted);
+  };
+  jest.spyOn(clipboardMonitor, 'triggerCheck').mockImplementation(read);
+  jest.spyOn(remoteClipboardMonitor, 'refresh').mockImplementation(read);
+  foregroundSyncWindow.start(config, apply);
+  const first = foregroundSyncWindow.readSignal;
+  await refreshMonitor();
+  expect(first?.aborted).toBe(true);
+  expect(paused).toEqual([true, true]);
+  expect(getAutoSyncSignal().aborted).toBe(false);
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(apply).not.toHaveBeenCalled();
 });

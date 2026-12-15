@@ -3,6 +3,8 @@
  * 剪贴板监听器 - 监听剪贴板内容变化
  */
 
+import { compareHash } from '@/utils/clipboard/profileId';
+import { waitAsync } from '@/utils/async';
 import { foregroundSyncWindow } from '../sync/foregroundSyncWindow';
 import { AppState, Platform } from 'react-native';
 import { LocalClipboard } from './LocalClipboard';
@@ -306,14 +308,19 @@ export class ClipboardMonitor {
     this.recheckPending = false;
     const gen = this.checkGeneration;
     const record = foregroundSyncWindow.beginRead('local');
+    const signal = foregroundSyncWindow.readSignal;
     try {
-      const content = await measureStartup('local.readContent', () =>
-        this.clipboardManager.getClipboardContent()
+      const content = await waitAsync(
+        measureStartup('local.readContent', () =>
+          this.clipboardManager.getClipboardContent(signal)
+        ),
+        signal
       );
 
       // 如果在 getClipboardContent 期间 setLastContent 被调用，丢弃本次结果
-      if (gen !== this.checkGeneration) return;
-      record(content);
+      if (gen !== this.checkGeneration || !record(content)) {
+        return;
+      }
 
       if (!content) {
         // console.log('[ClipboardMonitor] Poll: clipboard is empty');
@@ -330,8 +337,8 @@ export class ClipboardMonitor {
       }
       this.notifiedWhileStopped = undefined;
     } catch (error) {
-      if (gen === this.checkGeneration) {
-        record(null);
+      if (signal?.aborted) {
+        return;
       }
       console.error('[ClipboardMonitor] Failed to check clipboard:', error);
     } finally {
@@ -353,12 +360,12 @@ export class ClipboardMonitor {
 
     // 优先使用 localClipboardHash 比较（用于本地变化检测）
     if (newContent.localClipboardHash && this.lastContent.localClipboardHash) {
-      return newContent.localClipboardHash !== this.lastContent.localClipboardHash;
+      return !compareHash(newContent.localClipboardHash, this.lastContent.localClipboardHash);
     }
 
     // 回退到 profileHash 比较
     if (newContent.profileHash && this.lastContent.profileHash) {
-      return newContent.profileHash !== this.lastContent.profileHash;
+      return !compareHash(newContent.profileHash, this.lastContent.profileHash);
     }
 
     // 比较类型和文本
@@ -473,7 +480,7 @@ export class ClipboardMonitor {
     }
 
     if (written) {
-      foregroundSyncWindow.beginRead('local', true)(written);
+      foregroundSyncWindow.beginRead('local')(written);
     }
     if (written && this.hasContentChanged(written)) {
       await this.setLastContent(written);
