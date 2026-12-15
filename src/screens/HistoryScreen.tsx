@@ -1354,44 +1354,42 @@ export function HistoryScreen() {
 
   // 设置标题栏菜单按钮
   useLayoutEffect(() => {
-    const menu = isReorganizing ? null : <TopRightMenu items={menuItems} />;
+    if (isReorganizing) {
+      navigation.setOptions(headerMenuOptions(null));
+      return;
+    }
+
     navigation.setOptions(
-      headerMenuOptions(menu, (groupedMenu) => {
-        const hasStatus = hasTasks || isSyncing;
-        if (!groupedMenu && !hasStatus) {
-          return null;
-        }
-        return (
-          <View style={styles.headerRightContainer}>
-            {hasTasks && (
-              <TouchableOpacity
-                ref={queueButton}
-                accessibilityRole="button"
-                accessibilityLabel={t('transfer.title')}
-                accessibilityValue={{ text: String(activeCount + pendingCount) }}
-                style={styles.queueButton}
-                onPress={() => setShowTransferQueue(true)}
-                hitSlop={{ top: 10, right: 5, bottom: 10, left: 5 }}
-              >
-                <List width={20} height={20} color={theme.colors.primary} />
-                <View style={[styles.queueBadge, { backgroundColor: theme.colors.primary }]}>
-                  <Text style={[styles.queueBadgeText, { color: theme.colors.white }]}>
-                    {activeCount + pendingCount}
-                  </Text>
-                </View>
-              </TouchableOpacity>
-            )}
-            {isSyncing && (
-              <Animated.View
-                style={[styles.syncIndicator, { transform: [{ rotate: syncRotationInterpolate }] }]}
-              >
-                <RefreshCw width={18} height={18} color={theme.colors.primary} />
-              </Animated.View>
-            )}
-            {groupedMenu}
-          </View>
-        );
-      })
+      headerMenuOptions(
+        <View style={styles.headerRightContainer}>
+          {hasTasks && (
+            <TouchableOpacity
+              ref={queueButton}
+              accessibilityRole="button"
+              accessibilityLabel={t('transfer.title')}
+              accessibilityValue={{ text: String(activeCount + pendingCount) }}
+              style={styles.queueButton}
+              onPress={() => setShowTransferQueue(true)}
+              hitSlop={{ top: 10, right: 5, bottom: 10, left: 5 }}
+            >
+              <List width={20} height={20} color={theme.colors.primary} />
+              <View style={[styles.queueBadge, { backgroundColor: theme.colors.primary }]}>
+                <Text style={[styles.queueBadgeText, { color: theme.colors.white }]}>
+                  {activeCount + pendingCount}
+                </Text>
+              </View>
+            </TouchableOpacity>
+          )}
+          {isSyncing && (
+            <Animated.View
+              style={[styles.syncIndicator, { transform: [{ rotate: syncRotationInterpolate }] }]}
+            >
+              <RefreshCw width={18} height={18} color={theme.colors.primary} />
+            </Animated.View>
+          )}
+          <TopRightMenu items={menuItems} />
+        </View>
+      )
     );
   }, [
     navigation,

@@ -87,8 +87,14 @@ jest.mock('@/stores/historyStore', () => ({
 jest.mock('@/stores', () => ({
   useSettingsStore: Object.assign(() => mockSettings, { getState: () => mockSettings }),
 }));
+const mockQueue = {
+  subscribe: mockSubscribeQueue,
+  hasTasks: false,
+  activeCount: 1,
+  pendingCount: 2,
+};
 jest.mock('@/stores/transferQueueStore', () => ({
-  useTransferQueueStore: () => ({ subscribe: mockSubscribeQueue }),
+  useTransferQueueStore: () => mockQueue,
 }));
 jest.mock('@/storage', () => ({
   historyStorage: {
@@ -154,6 +160,12 @@ function MockList(props: MockListProps) {
   return React.createElement('NativeHistoryList', { ...props, ref: undefined }, cells);
 }
 jest.mock('@shopify/flash-list', () => ({ FlashList: (props: MockListProps) => MockList(props) }));
+jest.mock('@react-native-menu/menu', () => ({ MenuView: 'MenuView' }));
+jest.mock('react-native-feather', () => ({
+  List: 'List',
+  RefreshCw: 'RefreshCw',
+  MoreVertical: 'MoreVertical',
+}));
 jest.mock('@expo/vector-icons/Ionicons', () => 'Ionicons');
 jest.mock('expo-document-picker', () => ({ getDocumentAsync: jest.fn() }));
 jest.mock('@/screens/pickClipboardImage', () => ({ pickClipboardImage: jest.fn() }));
@@ -188,6 +200,37 @@ function page(covered = false, closeOverlay?: () => void) {
     </NavigationOverlayHost>
   );
 }
+
+it('iOS 26 历史页的传输队列、同步标记和菜单共用一个无玻璃背景的导航栏项', async () => {
+  const version = jest.spyOn(Platform, 'Version', 'get').mockReturnValue('26.5');
+  mockSettings.config = {
+    servers: [{ id: 'a', type: 'syncclipboard', url: 'https://a' }],
+    activeServerIndex: 0,
+    enableHistorySync: true,
+  };
+  mockQueue.hasTasks = true;
+  let finish!: () => void;
+  mockSync.syncIncremental.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      })
+  );
+  try {
+    await render(page());
+    const items = mockNavigation.setOptions.mock.lastCall![0].unstable_headerRightItems();
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ type: 'custom', hidesSharedBackground: true });
+    const header = await render(items[0].element);
+    expect(header.getByLabelText('transfer.title')).toHaveAccessibilityValue({ text: '3' });
+    expect(hostNodes(header, 'RefreshCw')).toHaveLength(1);
+    expect(header.getByLabelText('common.moreOptions')).toBeOnTheScreen();
+  } finally {
+    await act(async () => finish?.());
+    mockQueue.hasTasks = false;
+    version.mockRestore();
+  }
+});
 
 it.each(['addFile', 'addImage'] as const)(
   '历史导入 %s 复用上传卡片，取消后忽略迟到结果，失败可重试',
