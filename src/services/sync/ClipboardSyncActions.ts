@@ -15,6 +15,7 @@ import {
   hasPriorityTransfer,
   pendingTransfer,
   registerClipboardTransfers,
+  rememberCompletedUpload,
   resumeTransfer,
 } from './autoSyncPause';
 import { isSameContent, isSameDownload } from './clipboardTransfer';
@@ -53,7 +54,7 @@ const downloadTask = new SingletonTask();
 
 registerClipboardTransfers({ upload: _uploadOp, download: _downloadOp });
 
-// 自动流程退出时，仅保留正在等待悬浮窗确认的同向传输。
+// 自动流程退出时，保留可供悬浮窗复用的同向传输。
 function followAutoCancellation<T>(
   transfer: typeof _uploadOp | typeof _downloadOp,
   result: Promise<T>,
@@ -75,12 +76,14 @@ subscribeActiveClientChange(() => {
   // 等待选服的上传尚未绑定客户端，选服自身切服时应让这次上传继续。
   if (uploadHasServer) {
     _uploadOp.abort();
+    resumeTransfer();
   }
   _downloadOp.abort();
 });
 
 /** 清空历史时，等待选服的上传也要取消。 */
 export function cancelClipboardTransfers(): void {
+  resumeTransfer();
   _uploadOp.abort();
   _downloadOp.abort();
 }
@@ -105,6 +108,10 @@ export async function setRemoteClipboard(
       }
 ): Promise<boolean> {
   throwIfAborted(signal);
+  const uploaded = resumeTransfer();
+  if (uploaded && isSameContent(uploaded, content)) {
+    return true;
+  }
   const report = (event: UploadProgress) => {
     if (signal.aborted) {
       return;
@@ -147,10 +154,6 @@ export async function setRemoteClipboard(
       throw new Error(i18n.t('common.serverNotConfigured'));
     }
     throwIfAborted(sig);
-    if (pendingTransfer(sig)) {
-      await pendingTransfer(sig);
-      throwIfAborted(sig);
-    }
     const historyUri = content.hasData ? savedItem?.fileUri : undefined;
     const expectedSize = historyUri && content.fileUri ? new File(content.fileUri).size : undefined;
     // 发布前才标记回流。共享任务被取消时同步清理，避免旧请求返回后误清新标记。
@@ -174,10 +177,6 @@ export async function setRemoteClipboard(
       sig
     );
     throwIfAborted(sig);
-    if (pendingTransfer(sig)) {
-      await pendingTransfer(sig);
-      throwIfAborted(sig);
-    }
     // 单条历史的附件可能已被删除，此时仍保留远端身份。
     if (historyUri) {
       const file = new File(historyUri);
@@ -186,10 +185,10 @@ export async function setRemoteClipboard(
     } else {
       clipboardSyncState.setRemoteContent(content);
     }
+    rememberCompletedUpload(sig, content);
     return true;
   };
   const automatic = signal === getAutoSyncSignal();
-  resumeTransfer();
   const upload = _uploadOp.execute(content, report, automatic ? null : signal, run);
   // execute 会同步启动新任务并清空快照。只有加入进行中的上传时才有进度可回放。
   if (typeof progress === 'object' && latestUploadProgress) {

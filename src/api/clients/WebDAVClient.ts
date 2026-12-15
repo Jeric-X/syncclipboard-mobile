@@ -5,7 +5,6 @@
 
 import { DOMParser, onErrorStopParsing, type Element } from '@xmldom/xmldom';
 import { File } from 'expo-file-system';
-import { commitWhenReady } from '@/services/sync/autoSyncPause';
 import { contentToProfileDto } from '@/utils/clipboard/convert';
 import { nativeUploadFile, type ProgressInfo } from 'native-util';
 import { APIClient, ISyncClipboardAPI, PutContentOptions } from './APIClient';
@@ -209,9 +208,7 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
     headers['Content-Type'] = 'application/octet-stream';
 
     try {
-      await commitWhenReady(signal, () =>
-        nativeUploadFile(url, headers, fileUri, signal, onProgress)
-      );
+      await nativeUploadFile(url, headers, fileUri, signal, onProgress);
       console.log(`[WebDAVClient] File uploaded successfully: ${fileName}`);
     } catch (error) {
       console.error(`[WebDAVClient] Failed to put file ${fileName}:`, error);

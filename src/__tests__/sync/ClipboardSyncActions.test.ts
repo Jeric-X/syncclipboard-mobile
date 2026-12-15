@@ -1,5 +1,3 @@
-import axios from 'axios';
-import { WebDAVClient } from '@/api/clients/WebDAVClient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { ClipboardContent } from '../../types/clipboard';
 import type { ProgressDetail } from '../../types/progress';
@@ -446,39 +444,34 @@ describe('当前剪贴板下载被新内容取代', () => {
     }
   });
 
-  it.each([true, false])('旧附件传完后等候悬浮窗确认，内容相同才发布剪贴板 %s', async (same) => {
-    const transport = axios.create();
-    const put = jest.spyOn(transport, 'put').mockResolvedValue({ data: {} });
-    const create = jest.spyOn(axios, 'create').mockReturnValueOnce(transport);
-    const client = new WebDAVClient({ baseURL: 'https://dav.example.com' });
-    create.mockRestore();
+  it.each([true, false])('在途上传先完成，悬浮窗内容相同则复用，否则覆盖 %s', async (same) => {
     const started = deferred<void>();
     const finish = deferred<void>();
-    mockSetRemoteClipboard.mockImplementationOnce(async (_content, _progress, signal) => {
+    mockSetRemoteClipboard.mockImplementationOnce(() => {
       started.resolve();
-      await finish.promise;
-      await client.putClipboard({ ...image, dataName: image.fileName }, signal);
+      return finish.promise;
     });
     const automatic = uploadLocalClipboard(image, getAutoSyncSignal());
-    const settled = Promise.allSettled([automatic]);
     await started.promise;
     const controller = new AbortController();
     const release = pauseAutoSync(controller.signal, 'upload');
     try {
       finish.resolve();
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      expect(put).not.toHaveBeenCalled();
-      await setRemoteClipboard(same ? image : text, controller.signal);
-      const [result] = await settled;
-      expect(result.status).toBe(same ? 'fulfilled' : 'rejected');
-      expect(put).toHaveBeenCalledTimes(same ? 1 : 0);
+      await expect(automatic).resolves.toBe(true);
+      expect(clipboardSyncState.setRemoteContent).toHaveBeenCalledWith(image);
+      expect(getAutoSyncSignal().aborted).toBe(true);
+      const next = same ? { ...image } : text;
+      await expect(setRemoteClipboard(next, controller.signal)).resolves.toBe(true);
+      expect(mockSetRemoteClipboard.mock.calls.map(([content]) => content)).toEqual(
+        same ? [image] : [image, text]
+      );
+      expect(clipboardSyncState.setRemoteContent).toHaveBeenLastCalledWith(next);
     } finally {
       release();
-      await settled;
     }
   });
 
-  it('识别上传内容期间不发送旧内容，发现不同时只发送悬浮窗的内容', async () => {
+  it('新内容已确定时，仍在途的不同上传按原有规则取消', async () => {
     const pending = deferred<void>();
     jest.mocked(networkAutoSwitchService.ensureCurrentServer).mockReturnValueOnce(pending.promise);
     const automatic = uploadLocalClipboard(text, getAutoSyncSignal());
@@ -486,13 +479,11 @@ describe('当前剪贴板下载被新内容取代', () => {
     const controller = new AbortController();
     const release = pauseAutoSync(controller.signal, 'upload');
     try {
-      pending.resolve();
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      expect(mockSetRemoteClipboard).not.toHaveBeenCalled();
       await setRemoteClipboard(image, controller.signal);
       await cancelled;
       expect(mockSetRemoteClipboard.mock.calls.map(([content]) => content)).toEqual([image]);
     } finally {
+      pending.resolve();
       release();
     }
   });

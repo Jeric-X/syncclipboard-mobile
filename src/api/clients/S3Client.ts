@@ -4,7 +4,6 @@
  * Uses AWS Signature V4 for authentication
  */
 
-import { commitWhenReady } from '@/services/sync/autoSyncPause';
 import { contentToProfileDto } from '@/utils/clipboard/convert';
 import { DOMParser, onErrorStopParsing, type Element } from '@xmldom/xmldom';
 import axios, { AxiosInstance } from 'axios';
@@ -174,10 +173,8 @@ export class S3Client implements ISyncClipboardAPI {
         'Content-Type': 'application/json; charset=utf-8',
         'Content-MD5': contentMD5,
       };
-      await commitWhenReady(signal, () => {
-        const { url, headers } = this.signRequest('PUT', key, extraHeaders);
-        return this.client.put(url, body, { headers, signal });
-      });
+      const { url, headers } = this.signRequest('PUT', key, extraHeaders);
+      await this.client.put(url, body, { headers, signal });
     } catch (error) {
       console.error('[S3Client] Failed to put clipboard:', error);
       throw this.wrapError(error);
@@ -232,11 +229,9 @@ export class S3Client implements ISyncClipboardAPI {
         'Content-Type': 'application/octet-stream',
         'Content-MD5': contentMD5,
       };
-      await commitWhenReady(signal, () => {
-        const { url, headers } = this.signRequest('PUT', key, extraHeaders);
-        console.log(`[S3Client] Uploading file: ${fileName}`);
-        return nativeUploadFile(url, headers, fileUri, signal, onProgress);
-      });
+      const { url, headers } = this.signRequest('PUT', key, extraHeaders);
+      console.log(`[S3Client] Uploading file: ${fileName}`);
+      await nativeUploadFile(url, headers, fileUri, signal, onProgress);
       console.log(`[S3Client] File uploaded successfully: ${fileName}`);
     } catch (error) {
       console.error(`[S3Client] Failed to put file ${fileName}:`, error);

@@ -1,4 +1,4 @@
-import { abortError } from '@/utils/async';
+import type { ClipboardContent } from '@/types/clipboard';
 
 /** 主界面和独立快捷窗口共用同一轮自动同步。手动操作使用各自的取消信号。 */
 let automatic = new AbortController();
@@ -14,7 +14,13 @@ interface Transfer {
 
 let transfers: Record<TransferDirection, Transfer> | undefined;
 let pending:
-  | { operation: Transfer; signal: AbortSignal; ready: Promise<void>; resume: () => void }
+  | {
+      operation: Transfer;
+      signal: AbortSignal;
+      ready: Promise<void>;
+      resume: () => void;
+      uploaded?: ClipboardContent;
+    }
   | undefined;
 
 /** 由同步服务提供共用的上传、下载操作。 */
@@ -22,7 +28,7 @@ export function registerClipboardTransfers(operations: Record<TransferDirection,
   transfers = operations;
 }
 
-/** 反向请求立即停止，同向请求只等到悬浮窗确定内容。 */
+/** 反向请求立即停止。同向上传可先完成，下载结果保留到悬浮窗确认内容。 */
 function prepareTransfer(direction: TransferDirection): void {
   if (!transfers) {
     return;
@@ -41,33 +47,27 @@ function prepareTransfer(direction: TransferDirection): void {
   signal.addEventListener('abort', resumeTransfer, { once: true });
 }
 
-/** 确认内容后交给已有的去重逻辑选择复用或取消。 */
-export function resumeTransfer(): void {
-  if (pending) {
-    pending.signal.removeEventListener('abort', resumeTransfer);
-    pending.resume();
-    pending = undefined;
+/** 只在悬浮窗还在识别内容时，保留刚成功的上传。 */
+export function rememberCompletedUpload(signal: AbortSignal, content: ClipboardContent): void {
+  if (pending?.signal === signal) {
+    pending.uploaded = content;
   }
+}
+
+/** 确认内容后释放等待，返回识别期间已经上传成功的内容。 */
+export function resumeTransfer(): ClipboardContent | undefined {
+  const current = pending;
+  if (current) {
+    pending = undefined;
+    current.signal.removeEventListener('abort', resumeTransfer);
+    current.resume();
+  }
+  return current?.uploaded;
 }
 
 /** 只等待当前被保留的同向请求。 */
-export function pendingTransfer(signal?: Pick<AbortSignal, 'aborted'>): Promise<void> | undefined {
+export function pendingTransfer(signal?: AbortSignal): Promise<void> | undefined {
   return pending && pending.signal === signal ? pending.ready : undefined;
-}
-
-/** 在真正发布远端内容前确认操作仍有效。 */
-export async function commitWhenReady<T>(
-  signal: Pick<AbortSignal, 'aborted'> | undefined,
-  commit: () => Promise<T>
-): Promise<T> {
-  const ready = pendingTransfer(signal);
-  if (ready) {
-    await ready;
-  }
-  if (signal?.aborted) {
-    throw abortError();
-  }
-  return commit();
 }
 
 /** 悬浮窗识别内容和执行传输期间，首页普通传输不能抢占它。 */
@@ -105,8 +105,12 @@ export function pauseAutoSync(signal?: AbortSignal, direction?: TransferDirectio
     if (direction) {
       priorityCount--;
       if (priorityCount === 0 && pending) {
-        // 没有识别出内容就退出，取消等待中的请求。
-        pending.operation.abort();
+        // 没有识别出内容就退出，取消仍在途的请求，已完成的上传只需释放引用。
+        const { operation, signal } = pending;
+        resumeTransfer();
+        if (operation.signal === signal) {
+          operation.abort();
+        }
       }
     }
     pauseCount--;
