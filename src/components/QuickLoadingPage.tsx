@@ -18,7 +18,7 @@ import {
   ScrollView,
   useWindowDimensions,
 } from 'react-native';
-import { pauseAutoSync } from '@/services/sync/autoSyncPause';
+import { isSuperseded, pauseAutoSync, type TransferDirection } from '@/services/sync/autoSyncPause';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from 'react-i18next';
@@ -46,6 +46,8 @@ export type QuickTask = (
 
 export interface QuickLoadingPageProps {
   task: QuickTask;
+  /** 有剪贴板传输的任务可接管同方向请求。历史导入只暂停自动同步。 */
+  direction?: TransferDirection;
   /** 主 App 替换卡片时中止旧任务，不执行关闭回调。 */
   replacementSignal?: AbortSignal;
   loadingText: string;
@@ -70,6 +72,7 @@ export interface QuickLoadingPageProps {
 
 export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
   task,
+  direction,
   replacementSignal,
   loadingText,
   successText,
@@ -123,23 +126,25 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
       if (signal.aborted) {
         return;
       }
-      cancelTransfer?.();
+      if (!isSuperseded(signal)) {
+        cancelTransfer?.();
+      }
       controller.abort();
     };
     cancelRef.current = cancel;
     // 仅手动取消才按内容取消传输。替换时由队列根据任务信号保留历史页也请求过的传输。
     const abortTask = () => controller.abort();
     replacementSignal?.addEventListener('abort', abortTask);
-    const release = pauseAutoSync(signal);
+    const release = pauseAutoSync(signal, direction);
     try {
       await taskRef.current(signal, (handler) => {
         cancelTransfer = handler;
       });
-      if (!signal.aborted) {
+      if (!signal.aborted && !isSuperseded(signal)) {
         setState('success');
       }
     } catch (err) {
-      if (signal.aborted) {
+      if (signal.aborted || isSuperseded(signal)) {
         return;
       }
       setErrorMessage(err instanceof Error ? err.message : t('common.defaultError'));
@@ -150,8 +155,11 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
       if (cancelRef.current === cancel) {
         cancelRef.current = undefined;
       }
+      if (!signal.aborted && isSuperseded(signal)) {
+        onComplete();
+      }
     }
-  }, [onComplete, replacementSignal]);
+  }, [direction, onComplete, replacementSignal]);
 
   useLayoutEffect(() => {
     run();

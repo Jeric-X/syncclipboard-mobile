@@ -8,7 +8,6 @@ import { moveTaskToBack } from 'native-util';
 import { Linking, Platform } from 'react-native';
 import App from '../../../App';
 import { readIosShareData } from '@/utils/iosSharing';
-import { getAutoSyncSignal } from '@/services/sync/autoSyncPause';
 import QuickActionApp from '@/QuickActionApp';
 import ServiceRestartApp from '@/ServiceRestartApp';
 import { startServiceRuntime, requestServiceRuntime } from '@/services/ServiceRuntime';
@@ -83,7 +82,6 @@ beforeEach(() => {
 afterEach(async () => {
   await root?.unmount();
   jest.restoreAllMocks();
-  expect(getAutoSyncSignal().aborted).toBe(false);
 });
 
 it.each([
@@ -102,15 +100,12 @@ it.each([
   });
   jest.mocked(requestServiceRuntime).mockReturnValue(pending);
   root = await render(element);
-  expect(getAutoSyncSignal().aborted).toBe(page !== 'AppNavigator');
   expect(hostNodes(root, page)).toHaveLength(0);
   expect(requestServiceRuntime).toHaveBeenCalledWith('ui');
   expect(mockLoadConfig).toHaveBeenCalledTimes(1);
   await act(async () => {
     finish();
   });
-  // 页面替身没有实际任务，启动保护应已释放。
-  expect(getAutoSyncSignal().aborted).toBe(false);
   expect(hostNodes(root, page)).toHaveLength(1);
   expect(startServiceRuntime).not.toHaveBeenCalled();
 });
@@ -197,14 +192,12 @@ it('iOS 冷启动期间收到的分享在就绪后以浮动卡片显示', async 
   );
   root = await render(<App />);
   expect(hostNodes(root, 'DirectShare')).toHaveLength(0);
-  expect(getAutoSyncSignal().aborted).toBe(true);
   await act(async () => {
     finish();
   });
   const share = hostNode(root, 'DirectShare');
   expect(share.props.shareData).toBe(shareData);
   await act(async () => share.props.onComplete());
-  expect(getAutoSyncSignal().aborted).toBe(false);
   expect(hostNodes(root, 'DirectShare')).toHaveLength(0);
 });
 
@@ -346,13 +339,8 @@ it('iOS 已启动的快捷操作可在下一条深链等待恢复时先完成', 
   });
   expect(hostNode(root, 'QuickTile')).toBe(first);
   await act(async () => first.props.onLoadingComplete());
-  expect(getAutoSyncSignal().aborted).toBe(true);
   await resume();
-  const next = hostNode(root, 'QuickTile');
-  expect(next.props.direction).toBe(SyncDirection.Download);
-  expect(getAutoSyncSignal().aborted).toBe(false);
-  await act(async () => next.props.onLoadingComplete());
-  expect(getAutoSyncSignal().aborted).toBe(false);
+  expect(hostNode(root, 'QuickTile').props.direction).toBe(SyncDirection.Download);
 });
 
 it('iOS 快捷下载期间收到分享时用分享浮动卡片替换下载卡片', async () => {

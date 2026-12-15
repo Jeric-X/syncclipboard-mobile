@@ -310,6 +310,7 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
 
   return (
     <QuickLoadingPage
+      direction={direction}
       task={task}
       replacementSignal={replacementSignal}
       loadingText={loadingText}

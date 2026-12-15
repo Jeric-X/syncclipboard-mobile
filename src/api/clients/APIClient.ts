@@ -4,6 +4,7 @@
  */
 
 import axios, { AxiosInstance, AxiosRequestConfig, AxiosError } from 'axios';
+import { commitWhenReady } from '@/utils/DedupedOperation';
 import { AuthService } from '../AuthService';
 import { APP_NAME, APP_VERSION } from '@/constants';
 import { ProfileDto, ServerInfo } from '@/types/api';
@@ -363,7 +364,10 @@ export abstract class APIClient {
     data?: unknown,
     config?: AxiosRequestConfig
   ): Promise<T> {
-    const response = await this.client.put<T>(url, data, config);
+    // SyncClipboard 和 WebDAV 在附件传完后通过 PUT 发布剪贴板。
+    const response = await commitWhenReady(config?.signal, () =>
+      this.client.put<T>(url, data, config)
+    );
     return response.data;
   }
 

@@ -24,7 +24,7 @@ import { initLogger } from './src/utils/Logger';
 import { useTheme } from './src/hooks/useTheme';
 import { setDynamicShortcuts } from 'shortcut';
 import { moveTaskToBack, setExcludeFromRecents } from 'native-util';
-import { pauseAutoSync } from '@/services/sync/autoSyncPause';
+import { pauseAutoSync, hasPriorityTransfer } from '@/services/sync/autoSyncPause';
 import { requestServiceRuntime, useForegroundRecovery } from './src/services/ServiceRuntime';
 
 const QUICK_UPLOAD_URL = 'syncclipboard://quick-upload';
@@ -144,15 +144,24 @@ export default function App() {
     async (request: CardRequest) => {
       const key = ++latestRequest.current;
       // 等待运行时和替换旧卡片期间也不能让反向自动同步抢先写入。
-      releaseStartupPause.current ??= pauseAutoSync();
+      const direction = request.kind === 'share' ? SyncDirection.Upload : request.direction;
       // 连续快捷深链沿用原顺序，已启动的操作可在下一条等待前台时先完成。
       const replaceNow = request.kind !== 'link' || activeCard.current?.kind === 'share';
+      const deferTakeover = !replaceNow && activeCard.current && hasPriorityTransfer();
+      const release = pauseAutoSync(undefined, deferTakeover ? undefined : direction);
+      releaseStartupPause.current?.();
+      releaseStartupPause.current = release;
       if (replaceNow) {
         replaceCard(null);
       }
       releaseShare.current?.();
       releaseShare.current = request.kind === 'share' ? request.data.dispose : undefined;
       await requestServiceRuntime('ui');
+      if (deferTakeover && key === latestRequest.current) {
+        // 先保留在途请求，再替换旧卡片，避免旧卡片的卸载先取消同一传输。
+        releaseStartupPause.current = pauseAutoSync(undefined, direction);
+        release();
+      }
       showCard(request, key);
     },
     [replaceCard, showCard]
@@ -214,7 +223,7 @@ export default function App() {
       }
       const { isQuickTile, fromForeground, direction } = parseQuickTileUrl(url);
       if (isQuickTile && initialKey === latestRequest.current) {
-        releaseStartupPause.current ??= pauseAutoSync();
+        releaseStartupPause.current ??= pauseAutoSync(undefined, direction);
       }
       await requestServiceRuntime('ui');
       setAppMode('home');

@@ -1,3 +1,5 @@
+import axios from 'axios';
+import { WebDAVClient } from '@/api/clients/WebDAVClient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { ClipboardContent } from '../../types/clipboard';
 import type { ProgressDetail } from '../../types/progress';
@@ -75,6 +77,8 @@ import {
   setRemoteClipboard,
 } from '../../services/sync/ClipboardSyncActions';
 import { remoteClipboardMonitor } from '../../services/sync/RemoteClipboardMonitor';
+import { clearJustUploadedHash } from '../../services/sync/JustSetHash';
+import { getAutoSyncSignal, pauseAutoSync } from '../../services/sync/autoSyncPause';
 import { ClipboardChangedHandler } from '../../services/sync/ClipboardChangedHandler';
 import { AsyncSemaphore, waitAsync } from '../../utils/async';
 import { clipboardSyncState } from '../../services/sync/SyncState';
@@ -332,6 +336,7 @@ describe('当前剪贴板下载被新内容取代', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    clearJustUploadedHash();
     handler = new ClipboardChangedHandler();
     remoteClipboardMonitor.setLastContentHash(null);
     jest.spyOn(startupClock, 'getStartupElapsedMs').mockReturnValue(3000);
@@ -343,6 +348,315 @@ describe('当前剪贴板下载被新内容取代', () => {
   });
 
   afterEach(() => jest.restoreAllMocks());
+
+  it.each([false, true])(
+    '快捷下载接管同一附件，原自动流程不再复制或同步，手动共用 %s',
+    async (manual) => {
+      jest
+        .spyOn(configService, 'getConfig')
+        .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
+      const started = deferred<AbortSignal>();
+      const finish = deferred<ClipboardContent>();
+      mockDownloadData.mockImplementationOnce((_content, _progress, signal) => {
+        started.resolve(signal);
+        return finish.promise;
+      });
+      const automatic = handler.processRemoteClipboardContent(image);
+      const network = await started.promise;
+      const home = manual ? downloadRemoteClipboard(image) : undefined;
+      const startup = pauseAutoSync(undefined, 'download');
+      const controller = new AbortController();
+      const release = pauseAutoSync(controller.signal, 'download');
+      startup();
+      const file = { ...image, fileUri: 'file:///a.png' };
+      try {
+        await automatic;
+        expect(network.aborted).toBe(false);
+        finish.resolve(file);
+        // 已拿到文件，快捷入口尚在读取远端元数据。
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        await expect(
+          setLocalClipboardFromRemote(undefined, controller.signal, image)
+        ).resolves.toEqual(file);
+        if (home) {
+          await expect(home).resolves.toEqual(file);
+        }
+        await handler.handleAutoUpload(text);
+        await handler.processRemoteClipboardContent({ ...image, profileHash: 'other' });
+        expect(mockDownloadData).toHaveBeenCalledTimes(1);
+        expect(mockSetRemoteClipboard).not.toHaveBeenCalled();
+        expect(localClipboard.setClipboardContent).not.toHaveBeenCalled();
+      } finally {
+        finish.resolve(file);
+        release();
+      }
+      expect(getAutoSyncSignal().aborted).toBe(false);
+    }
+  );
+
+  it('快捷上传复用正在发送的内容，原自动上传不再刷新远端', async () => {
+    jest
+      .spyOn(configService, 'getConfig')
+      .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
+    const refresh = jest.spyOn(remoteClipboardMonitor, 'refresh').mockResolvedValue();
+    const started = deferred<AbortSignal>();
+    const finish = deferred<void>();
+    mockSetRemoteClipboard.mockImplementationOnce((_content, _progress, signal) => {
+      started.resolve(signal);
+      return finish.promise;
+    });
+    const automatic = handler.handleAutoUpload(text);
+    const network = await started.promise;
+    const controller = new AbortController();
+    const release = pauseAutoSync(controller.signal, 'upload');
+    try {
+      expect(network.aborted).toBe(false);
+      const quick = setRemoteClipboard({ ...text }, controller.signal);
+      finish.resolve();
+      await expect(quick).resolves.toBe(true);
+      await automatic;
+      await handler.processRemoteClipboardContent(image);
+      expect(mockSetRemoteClipboard).toHaveBeenCalledTimes(1);
+      expect(mockDownloadData).not.toHaveBeenCalled();
+      expect(refresh).not.toHaveBeenCalled();
+    } finally {
+      finish.resolve();
+      release();
+    }
+  });
+
+  it.each(['识别内容时', '接管后'])(
+    '%s取消快捷上传，终止保留的原请求并释放暂停',
+    async (timing) => {
+      const started = deferred<AbortSignal>();
+      const finish = deferred<void>();
+      mockSetRemoteClipboard.mockImplementationOnce((_content, _progress, signal) => {
+        started.resolve(signal);
+        return finish.promise;
+      });
+      const automatic = uploadLocalClipboard(text, getAutoSyncSignal());
+      const network = await started.promise;
+      const controller = new AbortController();
+      const release = pauseAutoSync(controller.signal, 'upload');
+      const uploads = [automatic];
+      if (timing === '接管后') {
+        uploads.push(setRemoteClipboard(text, controller.signal));
+      }
+      const settled = Promise.allSettled(uploads);
+      try {
+        expect(network.aborted).toBe(false);
+        controller.abort();
+        expect(network.aborted).toBe(true);
+        expect(getAutoSyncSignal().aborted).toBe(false);
+      } finally {
+        release();
+        finish.resolve();
+      }
+      for (const result of await settled) {
+        expect(result).toMatchObject({ status: 'rejected', reason: { name: 'AbortError' } });
+      }
+      expect(mockSetRemoteClipboard).toHaveBeenCalledTimes(1);
+      expect(clipboardSyncState.setRemoteContent).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['识别内容时', '接管后'])(
+    '快捷上传%s普通卸载，首页的手动请求仍可完成',
+    async (timing) => {
+      const started = deferred<AbortSignal>();
+      const finish = deferred<void>();
+      mockSetRemoteClipboard.mockImplementationOnce((_content, _progress, signal) => {
+        started.resolve(signal);
+        return finish.promise;
+      });
+      const home = uploadLocalClipboard(text);
+      const network = await started.promise;
+      const controller = new AbortController();
+      const release = pauseAutoSync(controller.signal, 'upload');
+      const quick = timing === '接管后' ? setRemoteClipboard(text, controller.signal) : undefined;
+      const settled = Promise.allSettled([home, quick]);
+      try {
+        controller.abort();
+        expect(network.aborted).toBe(false);
+        expect(mockSetRemoteClipboard).toHaveBeenCalledTimes(1);
+      } finally {
+        release();
+        finish.resolve();
+        await settled;
+      }
+      await expect(home).resolves.toBe(true);
+    }
+  );
+
+  it('被快捷下载盖住的菜单上传即使稍后才算出哈希，也不能发布', async () => {
+    const menu = new AbortController();
+    const releaseMenu = pauseAutoSync(menu.signal, 'upload');
+    const releaseQuick = pauseAutoSync(new AbortController().signal, 'download');
+    try {
+      releaseQuick();
+      expect(getAutoSyncSignal().aborted).toBe(false);
+      await expect(setRemoteClipboard(image, menu.signal)).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+      expect(mockSetRemoteClipboard).not.toHaveBeenCalled();
+    } finally {
+      releaseQuick();
+      releaseMenu();
+    }
+  });
+
+  it.each(['接管前卸载', '接管后卸载', '新任务读取失败'])(
+    '悬浮窗替换旧的菜单上传，%s',
+    async (timing) => {
+      const match = timing !== '新任务读取失败';
+      const started = deferred<AbortSignal>();
+      const finish = deferred<void>();
+      mockSetRemoteClipboard.mockImplementationOnce((_content, _progress, signal) => {
+        started.resolve(signal);
+        return finish.promise;
+      });
+      const menu = new AbortController();
+      const releaseMenu = pauseAutoSync(menu.signal, 'upload');
+      const old = setRemoteClipboard(text, menu.signal);
+      const settled = Promise.allSettled([old]);
+      const network = await started.promise;
+      const quick = new AbortController();
+      const startup = pauseAutoSync(undefined, 'upload');
+      if (timing === '接管前卸载') {
+        menu.abort();
+      }
+      const releaseQuick = pauseAutoSync(quick.signal, 'upload');
+      startup();
+      try {
+        const transfer = match ? setRemoteClipboard(text, quick.signal) : undefined;
+        if (!match) {
+          releaseQuick();
+        } else {
+          menu.abort();
+        }
+        finish.resolve();
+        if (transfer) {
+          await expect(transfer).resolves.toBe(true);
+        }
+        expect(network.aborted).toBe(!match);
+        expect(mockSetRemoteClipboard).toHaveBeenCalledTimes(1);
+        expect(clipboardSyncState.setRemoteContent).toHaveBeenCalledTimes(match ? 1 : 0);
+      } finally {
+        releaseQuick();
+        releaseMenu();
+        finish.resolve();
+        await settled;
+      }
+    }
+  );
+
+  it('悬浮窗上传打断手动下载，旧结果不能更新卡片', async () => {
+    const started = deferred<AbortSignal>();
+    const finish = deferred<ClipboardContent>();
+    mockDownloadData.mockImplementationOnce((_content, _progress, signal) => {
+      started.resolve(signal);
+      return finish.promise;
+    });
+    const manual = downloadRemoteClipboard(image);
+    const network = await started.promise;
+    const release = pauseAutoSync(undefined, 'upload');
+    try {
+      expect(network.aborted).toBe(true);
+      finish.resolve({ ...image, fileUri: 'file:///old.png' });
+      await expect(manual).resolves.toBeNull();
+      expect(clipboardSyncState.setRemoteContent).not.toHaveBeenCalled();
+    } finally {
+      finish.resolve(image);
+      release();
+    }
+  });
+
+  it.each([true, false])('旧附件传完后等候悬浮窗确认，内容相同才发布剪贴板 %s', async (same) => {
+    const transport = axios.create();
+    const put = jest.spyOn(transport, 'put').mockResolvedValue({ data: {} });
+    const create = jest.spyOn(axios, 'create').mockReturnValueOnce(transport);
+    const client = new WebDAVClient({ baseURL: 'https://dav.example.com' });
+    create.mockRestore();
+    const started = deferred<void>();
+    const finish = deferred<void>();
+    mockSetRemoteClipboard.mockImplementationOnce(async (_content, _progress, signal) => {
+      started.resolve();
+      await finish.promise;
+      await client.putClipboard({ ...image, dataName: image.fileName }, signal);
+    });
+    const automatic = uploadLocalClipboard(image, getAutoSyncSignal());
+    const settled = Promise.allSettled([automatic]);
+    await started.promise;
+    const controller = new AbortController();
+    const release = pauseAutoSync(controller.signal, 'upload');
+    try {
+      finish.resolve();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(put).not.toHaveBeenCalled();
+      await setRemoteClipboard(same ? image : text, controller.signal);
+      const [result] = await settled;
+      expect(result.status).toBe(same ? 'fulfilled' : 'rejected');
+      expect(put).toHaveBeenCalledTimes(same ? 1 : 0);
+    } finally {
+      release();
+      await settled;
+    }
+  });
+
+  it('WebDAV 目录创建期间开始接管，未确认的旧上传不能删除附件', async () => {
+    const started = deferred<void>();
+    const finish = deferred<void>();
+    const methods: string[] = [];
+    const transport = axios.create({
+      adapter: async (config) => {
+        methods.push(config.method ?? '');
+        started.resolve();
+        await finish.promise;
+        return { config, data: '', headers: {}, status: 201, statusText: 'Created' };
+      },
+    });
+    const create = jest.spyOn(axios, 'create').mockReturnValueOnce(transport);
+    const client = new WebDAVClient({
+      baseURL: 'https://dav.example.com',
+      deletePreviousFilesOnPush: true,
+    });
+    create.mockRestore();
+    mockSetRemoteClipboard.mockImplementationOnce((_content, _progress, signal) =>
+      client.putClipboard({ ...text, text: 'old' }, signal)
+    );
+    const automatic = uploadLocalClipboard(text, getAutoSyncSignal());
+    const settled = Promise.allSettled([automatic]);
+    await started.promise;
+    const release = pauseAutoSync(undefined, 'upload');
+    try {
+      finish.resolve();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(methods).toEqual(['mkcol']);
+    } finally {
+      release();
+      await settled;
+    }
+    expect(methods).toEqual(['mkcol']);
+  });
+
+  it('识别上传内容期间不发送旧内容，发现不同时只发送悬浮窗的内容', async () => {
+    const pending = deferred<void>();
+    jest.mocked(networkAutoSwitchService.ensureCurrentServer).mockReturnValueOnce(pending.promise);
+    const automatic = uploadLocalClipboard(text, getAutoSyncSignal());
+    const cancelled = expect(automatic).rejects.toMatchObject({ name: 'AbortError' });
+    const controller = new AbortController();
+    const release = pauseAutoSync(controller.signal, 'upload');
+    try {
+      pending.resolve();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(mockSetRemoteClipboard).not.toHaveBeenCalled();
+      await setRemoteClipboard(image, controller.signal);
+      await cancelled;
+      expect(mockSetRemoteClipboard.mock.calls.map(([content]) => content)).toEqual([image]);
+    } finally {
+      release();
+    }
+  });
 
   it('快捷拉到不同的远端文本时，下载入口取消旧附件并丢弃迟到结果', async () => {
     const started = deferred<AbortSignal>();

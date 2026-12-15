@@ -1,5 +1,29 @@
 import { abortError, subscribeToAbort } from './async';
 
+interface Reservation {
+  count: number;
+  ready: Promise<void>;
+  resume: () => void;
+}
+
+// 内部信号随操作传到客户端。只约束对应的操作，其他传输不受影响。
+type OperationSignal = Pick<AbortSignal, 'aborted'>;
+const reservations = new WeakMap<OperationSignal, Reservation>();
+
+/** 只允许已确认的操作提交结果。等待期间若被替换或取消，不执行提交。 */
+export async function commitWhenReady<T>(
+  signal: OperationSignal | undefined,
+  commit: () => Promise<T>
+): Promise<T> {
+  while (signal && reservations.has(signal)) {
+    await reservations.get(signal)?.ready;
+  }
+  if (signal?.aborted) {
+    throw abortError();
+  }
+  return commit();
+}
+
 /**
  * 对异步操作进行去重：内容相同时继承前次调用，不同时取消前次调用。
  * 支持多个调用者共享同一次操作的进度回调。
@@ -13,6 +37,7 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
   private _controller: AbortController | null = null;
   private _promise: Promise<TResult> | null = null;
   private _hasIndependentCaller = false;
+  private cancellationGeneration = 0;
   private _content: TContent | null = null;
   private _callbacks = new Set<(info: TProgress) => void>();
 
@@ -23,6 +48,48 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
       shareCancellation?: boolean;
     } = {}
   ) {}
+
+  /** 在优先调用者识别内容期间保留当前操作。无人接管时仅取消没有独立调用者的操作。 */
+  reserve(): (() => void) | undefined {
+    if (!this._controller) {
+      return;
+    }
+    const { signal } = this._controller;
+    let current = reservations.get(signal);
+    if (!current) {
+      let resume!: () => void;
+      const ready = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      current = { count: 0, ready, resume };
+      reservations.set(signal, current);
+    }
+    current.count++;
+    return () => {
+      current.count--;
+      if (current !== reservations.get(signal) || current.count > 0) {
+        return;
+      }
+      if (this._hasIndependentCaller) {
+        this.resume();
+      } else {
+        this.abort();
+      }
+    };
+  }
+
+  /** 识别期间不启动新的网络请求，已在途的结果也等到确认后再发布。 */
+  get pendingReservation(): Promise<void> | undefined {
+    return this._controller ? reservations.get(this._controller.signal)?.ready : undefined;
+  }
+
+  private resume(): void {
+    if (this._controller) {
+      const { signal } = this._controller;
+      reservations.get(signal)?.resume();
+      reservations.delete(signal);
+    }
+  }
 
   /**
    * 执行操作。
@@ -47,9 +114,19 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
     }
     const existing = this._content && this.isSame(content, this._content) ? this._promise : null;
     const controller = existing && this._controller ? this._controller : new AbortController();
-    const signals = !existing || this.options.shareCancellation ? [externalSignal] : [];
+    // 接管没有独立调用者的任务时继承取消权，否则沿用原有的共享取消约定。
+    const takeover = this.pendingReservation && !this._hasIndependentCaller;
+    if (existing && this.pendingReservation) {
+      // 同一个底层请求换了控制者，旧卡片稍后卸载不能再中断它。
+      this.cancellationGeneration++;
+    }
+    const generation = this.cancellationGeneration;
+    const signals = !existing || takeover || this.options.shareCancellation ? [externalSignal] : [];
     const disconnect = subscribeToAbort(signals, () => {
-      if (this._hasIndependentCaller && groupSignal?.aborted) {
+      if (generation !== this.cancellationGeneration) {
+        return;
+      }
+      if (groupSignal?.aborted && (this.pendingReservation || this._hasIndependentCaller)) {
         return;
       }
       if (this._controller === controller) {
@@ -59,6 +136,7 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
 
     // 相同内容正在运行：继承，共享进度回调，等待完成
     if (existing) {
+      this.resume();
       this._hasIndependentCaller ||= !groupSignal;
       const callbacks = this._callbacks;
       if (onProgress) {
@@ -97,6 +175,7 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
       } finally {
         disconnect();
         if (this._controller === controller) {
+          this.resume();
           this._controller = null;
           this._content = null;
           this._callbacks.clear();
@@ -143,6 +222,7 @@ export class DedupedOperation<TContent, TResult, TProgress = never> {
   /** 取消当前正在进行的操作（如有） */
   abort(): void {
     const controller = this._controller;
+    this.resume();
     this._controller = null;
     this._content = null;
     this._promise = null;

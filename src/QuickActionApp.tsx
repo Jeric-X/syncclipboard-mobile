@@ -10,7 +10,7 @@
  * 3. Share mode (shareMode): receive shared content from other apps (Android only)
  */
 
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { StyleSheet, StatusBar, Platform, BackHandler } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { ThemeProvider } from './contexts/ThemeContext';
@@ -53,12 +53,25 @@ export default function QuickActionApp({
   const { loadConfig, isLoaded } = useSettingsStore();
   const [runtimeReady, setRuntimeReady] = useState(Platform.OS !== 'android');
 
-  // 服务就绪后，暂停由实际运行的任务接管。
+  const startupPause = useRef<(() => void) | undefined>(undefined);
+  const isShare = Boolean((shareMode && shareData) || text);
+  const taskDirection = isShare ? SyncDirection.Upload : syncDirection;
   useLayoutEffect(() => {
     if (!isLoaded || !runtimeReady) {
-      return pauseAutoSync();
+      const release = pauseAutoSync(undefined, taskDirection);
+      startupPause.current?.();
+      startupPause.current = release;
     }
-  }, [isLoaded, runtimeReady]);
+  }, [isLoaded, runtimeReady, taskDirection]);
+  useLayoutEffect(() => () => startupPause.current?.(), []);
+
+  // 子组件在布局阶段接管同向传输，之后才能释放启动时的暂停。
+  useEffect(() => {
+    if (isLoaded && runtimeReady) {
+      startupPause.current?.();
+      startupPause.current = undefined;
+    }
+  }, [isLoaded, runtimeReady, taskDirection]);
 
   useEffect(() => {
     initLogger();

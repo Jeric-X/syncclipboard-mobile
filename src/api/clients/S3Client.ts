@@ -4,6 +4,7 @@
  * Uses AWS Signature V4 for authentication
  */
 
+import { commitWhenReady } from '@/utils/DedupedOperation';
 import { contentToProfileDto } from '@/utils/clipboard/convert';
 import { DOMParser, onErrorStopParsing, type Element } from '@xmldom/xmldom';
 import axios, { AxiosInstance } from 'axios';
@@ -173,8 +174,10 @@ export class S3Client implements ISyncClipboardAPI {
         'Content-Type': 'application/json; charset=utf-8',
         'Content-MD5': contentMD5,
       };
-      const { url, headers } = this.signRequest('PUT', key, extraHeaders);
-      await this.client.put(url, body, { headers, signal });
+      await commitWhenReady(signal, () => {
+        const { url, headers } = this.signRequest('PUT', key, extraHeaders);
+        return this.client.put(url, body, { headers, signal });
+      });
     } catch (error) {
       console.error('[S3Client] Failed to put clipboard:', error);
       throw this.wrapError(error);
@@ -229,9 +232,11 @@ export class S3Client implements ISyncClipboardAPI {
         'Content-Type': 'application/octet-stream',
         'Content-MD5': contentMD5,
       };
-      const { url, headers } = this.signRequest('PUT', key, extraHeaders);
-      console.log(`[S3Client] Uploading file: ${fileName}`);
-      await nativeUploadFile(url, headers, fileUri, signal, onProgress);
+      await commitWhenReady(signal, () => {
+        const { url, headers } = this.signRequest('PUT', key, extraHeaders);
+        console.log(`[S3Client] Uploading file: ${fileName}`);
+        return nativeUploadFile(url, headers, fileUri, signal, onProgress);
+      });
       console.log(`[S3Client] File uploaded successfully: ${fileName}`);
     } catch (error) {
       console.error(`[S3Client] Failed to put file ${fileName}:`, error);
@@ -395,7 +400,7 @@ export class S3Client implements ISyncClipboardAPI {
         tokens.add(token);
       }
       if (keys.length) {
-        await this.deleteObjects(keys, signal);
+        await commitWhenReady(signal, () => this.deleteObjects(keys, signal));
       }
     } while (token);
   }
@@ -431,8 +436,10 @@ export class S3Client implements ISyncClipboardAPI {
         if (key.split('/').some((part) => part === '.' || part === '..')) {
           throw new ValidationError('Unsafe S3 object path for individual deletion');
         }
-        const request = this.signRequest('DELETE', key);
-        await this.client.delete(request.url, { headers: request.headers, signal });
+        await commitWhenReady(signal, () => {
+          const request = this.signRequest('DELETE', key);
+          return this.client.delete(request.url, { headers: request.headers, signal });
+        });
       }
     }
   }

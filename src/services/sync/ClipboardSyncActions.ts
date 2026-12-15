@@ -10,7 +10,13 @@ import { networkAutoSwitchService } from '../NetworkAutoSwitchService';
 import { configService } from '../ConfigService';
 import { remoteClipboardMonitor } from './RemoteClipboardMonitor';
 import { clipboardSyncState } from './SyncState';
-import { getAutoSyncSignal } from './autoSyncPause';
+import {
+  getAutoSyncSignal,
+  getTransferGroup,
+  hasPriorityTransfer,
+  isSuperseded,
+  registerPriorityTransfer,
+} from './autoSyncPause';
 import { isSameContent, isSameDownload } from './clipboardTransfer';
 import { clipboardMonitor } from '../clipboard/ClipboardMonitor';
 import { localClipboard } from '../clipboard/LocalClipboard';
@@ -44,6 +50,16 @@ const _downloadOp = new DedupedOperation<ClipboardContent, ClipboardContent | nu
   { shareCancellation: true }
 );
 const downloadTask = new SingletonTask();
+
+// 反向传输立即停止。同向传输由 execute 按原有内容判定接管或替换。
+registerPriorityTransfer((direction) => {
+  if (direction === 'upload') {
+    _downloadOp.abort();
+    return _uploadOp.reserve();
+  }
+  _uploadOp.abort();
+  return _downloadOp.reserve();
+});
 
 // Actions 和 monitor 均为模块单例，所有下载共用这一个订阅。
 remoteClipboardMonitor.addCallback((content) => _downloadOp.abortIfDifferent(content));
@@ -81,6 +97,9 @@ export async function setRemoteClipboard(
       }
 ): Promise<boolean> {
   throwIfAborted(signal);
+  if (isSuperseded(signal)) {
+    throw abortError();
+  }
   const report = (event: UploadProgress) => {
     if (signal.aborted) {
       return;
@@ -123,6 +142,10 @@ export async function setRemoteClipboard(
       throw new Error(i18n.t('common.serverNotConfigured'));
     }
     throwIfAborted(sig);
+    while (_uploadOp.pendingReservation) {
+      await _uploadOp.pendingReservation;
+      throwIfAborted(sig);
+    }
     const historyUri = content.hasData ? savedItem?.fileUri : undefined;
     const expectedSize = historyUri && content.fileUri ? new File(content.fileUri).size : undefined;
     // 发布前才标记回流。共享任务被取消时同步清理，避免旧请求返回后误清新标记。
@@ -146,6 +169,10 @@ export async function setRemoteClipboard(
       sig
     );
     throwIfAborted(sig);
+    while (_uploadOp.pendingReservation) {
+      await _uploadOp.pendingReservation;
+      throwIfAborted(sig);
+    }
     // 单条历史的附件可能已被删除，此时仍保留远端身份。
     if (historyUri) {
       const file = new File(historyUri);
@@ -156,7 +183,7 @@ export async function setRemoteClipboard(
     }
     return true;
   };
-  const group = signal === getAutoSyncSignal() ? signal : undefined;
+  const group = getTransferGroup(signal);
   const upload = _uploadOp.execute(content, report, signal, run, group);
   // execute 会同步启动新任务并清空快照。只有加入进行中的上传时才有进度可回放。
   if (typeof progress === 'object' && latestUploadProgress) {
@@ -175,6 +202,9 @@ export async function uploadLocalClipboard(
   content?: ClipboardContent | null,
   signal: AbortSignal = new AbortController().signal
 ): Promise<boolean> {
+  if (hasPriorityTransfer()) {
+    return false;
+  }
   const actualContent = content ?? clipboardMonitor.getLastContent();
   if (!actualContent) return false;
   clipboardSyncState.setUploadProgress(actualContent, null);
@@ -219,6 +249,9 @@ export async function downloadRemoteClipboard(
   autoDownloadSignal?: AbortSignal
 ): Promise<ClipboardContent | null> {
   try {
+    if (hasPriorityTransfer()) {
+      return null;
+    }
     const group = autoDownloadSignal ? getAutoSyncSignal() : undefined;
     return await downloadCurrentContent(content, onProgress, autoDownloadSignal, group);
   } catch (error) {
@@ -283,14 +316,18 @@ async function downloadCurrentContent(
           };
           try {
             await waitAsync(networkAutoSwitchService.ensureCurrentServer(), token);
-            if (token.aborted) {
-              throw abortError();
+            while (!token.aborted && _downloadOp.pendingReservation) {
+              await _downloadOp.pendingReservation;
             }
+            throwIfAborted(token);
             return await getClientService().downloadData(actualContent, reportProgress, token);
           } finally {
             clipboardSyncState.clearDownloadState(actualContent);
           }
         }, shared);
+        while (!shared.aborted && _downloadOp.pendingReservation) {
+          await _downloadOp.pendingReservation;
+        }
         const displayed = clipboardSyncState.getState().remoteContent;
         if (!result || shared.aborted) {
           throw abortError();
@@ -340,7 +377,7 @@ export async function refreshMonitor(): Promise<void> {
  * @returns 远程剪贴板内容
  */
 export async function fetchRemoteClipboard(signal?: AbortSignal): Promise<ClipboardContent> {
-  if (signal?.aborted) {
+  if (signal?.aborted || isSuperseded(signal)) {
     throw abortError();
   }
   await waitAsync(networkAutoSwitchService.ensureCurrentServer(), signal);
@@ -359,20 +396,26 @@ export async function setLocalClipboardFromRemote(
 ): Promise<ClipboardContent | null> {
   const content = providedcontent ?? (await fetchRemoteClipboard(signal));
 
+  if (signal?.aborted || isSuperseded(signal)) {
+    throw abortError();
+  }
   const needsDownload =
     content.hasData &&
     content.fileName !== undefined &&
     content.fileSize !== undefined &&
     !content.fileUri;
 
+  if (!needsDownload && _downloadOp.pendingReservation) {
+    _downloadOp.abort();
+  }
   const finalContent = needsDownload
-    ? await downloadCurrentContent(content, onProgress, signal)
+    ? await downloadCurrentContent(content, onProgress, signal, getTransferGroup(signal))
     : content;
-  if (!finalContent) {
+  if (!finalContent || isSuperseded(signal)) {
     throw abortError('Download cancelled');
   }
   if (finalContent.type === 'Text') {
-    await localClipboard.setClipboardContent(finalContent, true);
+    await localClipboard.setClipboardContent(finalContent, true, signal);
     // 设置刚设置到本地剪贴板的 hash，防止 ClipboardMonitor 触发自动上传
     const hash = finalContent.profileHash || finalContent.text;
     if (hash) {

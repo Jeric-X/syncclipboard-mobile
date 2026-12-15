@@ -11,7 +11,7 @@
  * 生命周期由 LongRunningTaskManager 统一控制。
  */
 
-import { ClipboardChangeCallback } from '../../types/clipboard';
+import type { MonitoredClipboardChange } from './autoSyncPause';
 import { clipboardMonitor } from '../clipboard/ClipboardMonitor';
 import { localClipboard } from '../clipboard/LocalClipboard';
 import { clipboardSyncState } from './SyncState';
@@ -127,7 +127,7 @@ class ClipboardSyncService {
   }
 
   private _subscribeToClipboardChanges(): void {
-    const callback: ClipboardChangeCallback = (...args) => {
+    const callback: MonitoredClipboardChange = (...args) => {
       getClipboardChangedHandler().handleAutoUpload(...args);
     };
     clipboardMonitor.addCallback(callback);

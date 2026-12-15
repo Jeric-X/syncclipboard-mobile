@@ -5,7 +5,7 @@
  */
 
 import { AppState } from 'react-native';
-import type { ClipboardChangeCallback, ClipboardContent } from '../../types/clipboard';
+import type { ClipboardContent } from '../../types/clipboard';
 import type { ClipboardContentType, ProfileDto } from '../../types/api';
 import type { ProfileChangedEvent, ConnectionState } from 'signalr-client';
 import { SyncClipboardClient } from '../../api/clients/SyncClipboardClient';
@@ -16,11 +16,15 @@ import { clipboardSyncState } from './SyncState';
 import { configService } from '../ConfigService';
 import { abortError, throwIfAborted } from '../../utils/async';
 import { DedupedOperation } from '../../utils/DedupedOperation';
-import { getAutoSyncSignal, notifyClipboardChange } from './autoSyncPause';
+import {
+  getAutoSyncSignal,
+  notifyClipboardChange,
+  type MonitoredClipboardChange,
+} from './autoSyncPause';
 import { logStartupPoint, measureStartup } from '../StartupTiming';
 
 /** 远程剪贴板变化回调：内容或传输哈希变化时触发 */
-export type RemoteClipboardChangedCallback = ClipboardChangeCallback;
+export type RemoteClipboardChangedCallback = MonitoredClipboardChange;
 
 class RemoteClipboardMonitor {
   private static _instance: RemoteClipboardMonitor | null = null;
