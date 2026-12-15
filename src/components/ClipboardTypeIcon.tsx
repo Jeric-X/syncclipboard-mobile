@@ -1,4 +1,3 @@
-import React from 'react';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import FileEmpty02Icon from '@hugeicons/core-free-icons/FileEmpty02Icon';
 import FileDigitIcon from '@hugeicons/core-free-icons/FileDigitIcon';

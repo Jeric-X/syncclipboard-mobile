@@ -1,4 +1,3 @@
-import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { create } from 'zustand';
 import { startHeadlessRuntime } from 'foreground-service';

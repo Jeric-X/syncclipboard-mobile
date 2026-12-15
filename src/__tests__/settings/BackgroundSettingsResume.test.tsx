@@ -1,4 +1,3 @@
-import React from 'react';
 import { SettingSwitch } from '@/components/settings';
 import TestRenderer, { act } from 'react-test-renderer';
 import { Alert } from 'react-native';

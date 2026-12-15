@@ -10,7 +10,7 @@ import { historyStorage } from '@/storage';
 import { useSettingsStore } from '@/stores';
 import { requestNotificationPermission } from '@/utils/notificationPermission';
 import { Directory } from 'expo-file-system';
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, Linking, PermissionsAndroid, Platform } from 'react-native';
 import { setStaticReceiverEnabled } from 'sms-forwarder';

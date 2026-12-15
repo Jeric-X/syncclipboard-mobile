@@ -1,7 +1,7 @@
 import { SettingAction, SettingSwitch } from '@/components/settings';
 import { useTheme } from '@/hooks/useTheme';
 import { currentNetworkService, type WifiPermissionState } from '@/services/CurrentNetworkService';
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { isWifiPermissionReadOnly, showLocationServicesSettings } from './wifiPermission';
 import { useTranslation } from 'react-i18next';
 import { Alert, AppState, Linking, Platform, StyleSheet, View } from 'react-native';
