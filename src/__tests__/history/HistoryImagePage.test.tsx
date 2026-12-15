@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { act } from 'react';
 import { mockHost } from '../helpers/renderer';
-import TestRenderer, { act } from 'react-test-renderer';
+import TestRenderer from 'react-test-renderer';
 import { Image, PixelRatio, Platform, StyleSheet } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { HistoryImagePage } from '@/components/HistoryImagePage';

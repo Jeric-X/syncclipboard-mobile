@@ -1,5 +1,5 @@
-import React from 'react';
-import TestRenderer, { act } from 'react-test-renderer';
+import React, { act } from 'react';
+import TestRenderer from 'react-test-renderer';
 import { useSyncedState } from '@/hooks/useSyncedState';
 
 it('配置加载和外部修改刷新开关，源值未变时保留本地即时操作', async () => {

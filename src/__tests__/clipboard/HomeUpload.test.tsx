@@ -1,4 +1,5 @@
-import TestRenderer, { act } from 'react-test-renderer';
+import { act } from 'react';
+import TestRenderer from 'react-test-renderer';
 import { nativeCalculateFileHash, nativeCopyFile } from 'native-util';
 import { QuickLoadingPage, type QuickLoadingPageProps } from '@/components/QuickLoadingPage';
 import { HomeScreen } from '@/screens/HomeScreen';

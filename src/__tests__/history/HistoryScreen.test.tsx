@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import TestRenderer, { act } from 'react-test-renderer';
+import React, { act, useEffect } from 'react';
+import TestRenderer from 'react-test-renderer';
 import { mockHost } from '../helpers/renderer';
 import {
   Alert,

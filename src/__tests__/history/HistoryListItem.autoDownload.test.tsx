@@ -1,4 +1,5 @@
-import TestRenderer, { act } from 'react-test-renderer';
+import { act } from 'react';
+import TestRenderer from 'react-test-renderer';
 import { TouchableOpacity } from 'react-native';
 import { HistoryListItem } from '@/components/HistoryListItem';
 import { createHistoryItem } from '@/types/clipboard';
