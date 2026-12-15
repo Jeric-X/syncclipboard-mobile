@@ -12,6 +12,7 @@ import {
   setRemoteClipboard,
 } from '@/services/sync/ClipboardSyncActions';
 import { pickSaveDirectory, saveToGallery } from '@/utils/fileActions';
+import { getAutoSyncSignal } from '@/services/sync/autoSyncPause';
 import { SyncDirection } from '@/types/sync';
 import type { ClipboardContent } from '@/types/clipboard';
 import {
@@ -106,6 +107,7 @@ beforeEach(() => {
 afterEach(async () => {
   await root?.unmount();
   jest.restoreAllMocks();
+  expect(getAutoSyncSignal().aborted).toBe(false);
   Platform.OS = previousPlatform;
   jest.useRealTimers();
 });
@@ -170,6 +172,7 @@ it('分享被同内容快捷上传替换，仅中止旧任务，保留新上传�
     );
   });
   await act(async () => finish(true));
+  expect(getAutoSyncSignal().aborted).toBe(true);
   const backdrop = hostNode(root, 'TouchableWithoutFeedback');
   await fireEvent.press(backdrop);
   const [oldUpload, newUpload] = jest.mocked(setRemoteClipboard).mock.calls;
@@ -190,7 +193,9 @@ it('替换下载时中止卡片信号，保留独立历史下载，迟到的完�
   );
   await renderDownload(imageContent, replacement.signal);
   const taskSignal = jest.mocked(setLocalClipboardFromRemote).mock.calls[0][1];
+  expect(getAutoSyncSignal().aborted).toBe(true);
   await act(async () => replacement.abort());
+  expect(getAutoSyncSignal().aborted).toBe(false);
   expect(taskSignal?.aborted).toBe(true);
   await act(async () => finish(imageContent));
   expect(complete).not.toHaveBeenCalled();
@@ -206,8 +211,28 @@ it.each(['完成', '失败'])('传输%s后被替换不会再取消同内容的�
     jest.mocked(setLocalClipboardFromRemote).mockRejectedValueOnce(new Error('failed'));
   }
   await renderDownload(imageContent, replacement.signal);
+  expect(getAutoSyncSignal().aborted).toBe(false);
   await act(async () => replacement.abort());
   expect(cancelClipboardTransfer).not.toHaveBeenCalled();
+});
+
+it('错误页释放暂停，重试仅在工作期间暂停，成功预览不再占用', async () => {
+  jest.mocked(setLocalClipboardFromRemote).mockRejectedValueOnce(new Error('failed'));
+  await renderDownload(imageContent);
+  expect(getAutoSyncSignal().aborted).toBe(false);
+  let finish!: (content: ClipboardContent) => void;
+  jest.mocked(setLocalClipboardFromRemote).mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    })
+  );
+  await act(async () => {
+    void root.getByText('common.retry').parent!.props.onPress();
+  });
+  expect(getAutoSyncSignal().aborted).toBe(true);
+  await act(async () => finish(imageContent));
+  expect(root.getByText('quickTile.imageDownloaded')).toBeOnTheScreen();
+  expect(getAutoSyncSignal().aborted).toBe(false);
 });
 
 it('卡片被替换后，迟到的目录选择结果不会启动文件保存', async () => {

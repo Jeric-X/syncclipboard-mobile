@@ -570,6 +570,7 @@ export function HomeScreen() {
         >
           <View style={[styles.fullScreenOverlay, { backgroundColor: theme.colors.backdrop }]}>
             <QuickLoadingPage
+              direction="upload"
               task={fileUploadTask}
               covered={covered}
               loadingText={t(uploadLabels[fileUploadProgress?.stage ?? 'preparing'])}

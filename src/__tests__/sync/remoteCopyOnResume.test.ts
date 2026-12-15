@@ -3,8 +3,13 @@ import { configService } from '@/services/ConfigService';
 import { clipboardMonitor } from '@/services/clipboard/ClipboardMonitor';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { uploadLocalClipboard } from '@/services/sync/ClipboardSyncActions';
+import { pauseAutoSync } from '@/services/sync/autoSyncPause';
 import { getClipboardSyncService } from '@/services/sync/ClipboardSyncService';
-import type { ClipboardContent } from '@/types/clipboard';
+import * as clientFactory from '@/services/ClientFactory';
+import { remoteClipboardMonitor } from '@/services/sync/RemoteClipboardMonitor';
+import { clipboardSyncState } from '@/services/sync/SyncState';
+import { historyService } from '@/services/history/HistoryService';
+import type { ClipboardContent, HistoryItem } from '@/types/clipboard';
 import { DEFAULT_APP_CONFIG } from '@/types/storage';
 
 jest.mock('expo-application', () => ({ nativeApplicationVersion: '1.0.0' }));
@@ -19,6 +24,15 @@ jest.mock('@/services/StartupTiming', () => ({
 
 const service = getClipboardSyncService();
 const drain = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+beforeEach(() => {
+  jest
+    .spyOn(configService, 'getConfig')
+    .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
+  jest
+    .spyOn(configService, 'getActiveServer')
+    .mockResolvedValue({ id: 'server', type: 'webdav', url: 'https://example.com' });
+});
 
 afterEach(async () => {
   AppState.currentState = 'active';
@@ -39,12 +53,6 @@ it.each(['退后台前', '后台退订后', '已回前台但尚未恢复订阅']
     };
     const edited: ClipboardContent = { ...remote, text: 'C', profileHash: timing + '-C' };
     const read = jest.spyOn(localClipboard, 'getClipboardContent').mockResolvedValue(remote);
-    jest
-      .spyOn(configService, 'getConfig')
-      .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
-    jest
-      .spyOn(configService, 'getActiveServer')
-      .mockResolvedValue({ id: 'server', type: 'webdav', url: 'https://example.com' });
     AppState.currentState = 'active';
     await clipboardMonitor.start();
     await service.start();
@@ -70,6 +78,56 @@ it.each(['退后台前', '后台退订后', '已回前台但尚未恢复订阅']
     await clipboardMonitor.triggerCheck();
     await drain();
     expect(uploadLocalClipboard).toHaveBeenCalledTimes(1);
-    expect(uploadLocalClipboard).toHaveBeenCalledWith(edited);
+    expect(uploadLocalClipboard).toHaveBeenCalledWith(edited, expect.any(AbortSignal));
   }
 );
+
+it('暂停期间开始的本地读取在恢复后通知 Handler 时可以自动上传', async () => {
+  const old: ClipboardContent = { type: 'Text', text: 'old', hasData: false };
+  const read = jest.spyOn(localClipboard, 'getClipboardContent').mockResolvedValue(null);
+  AppState.currentState = 'active';
+  await service.start();
+  await clipboardMonitor.start();
+  await drain();
+  const close = pauseAutoSync();
+  read.mockImplementationOnce(async () => {
+    close();
+    return old;
+  });
+  try {
+    await clipboardMonitor.triggerCheck();
+    await drain();
+    expect(clipboardMonitor.getLastContent()).toBe(old);
+    expect(uploadLocalClipboard).toHaveBeenCalledWith(old, expect.any(AbortSignal));
+  } finally {
+    close();
+  }
+});
+
+it('远端变化始终更新卡片和历史，恢复后收到的通知可以自动复制', async () => {
+  const copy = jest.spyOn(localClipboard, 'setClipboardContent').mockResolvedValue();
+  const history = jest
+    .spyOn(historyService, 'addRemoteContent')
+    .mockResolvedValue({} as HistoryItem);
+  const getClipboard = jest.fn();
+  jest.spyOn(clientFactory, 'getAPIClient').mockResolvedValue({ getClipboard } as never);
+  await service.start();
+  const resume = pauseAutoSync();
+  try {
+    for (const text of ['paused', 'late']) {
+      getClipboard.mockImplementationOnce(async () => {
+        if (text === 'late') {
+          resume();
+        }
+        return { type: 'Text', text, hash: text, hasData: false };
+      });
+      await remoteClipboardMonitor.fetchLatest();
+      await drain();
+      expect(clipboardSyncState.getState().remoteContent?.text).toBe(text);
+      expect(history).toHaveBeenCalledWith(expect.objectContaining({ text }));
+    }
+    expect(copy.mock.calls.map(([content]) => content.text)).toEqual(['late']);
+  } finally {
+    resume();
+  }
+});

@@ -120,6 +120,7 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
 
   return (
     <QuickLoadingPage
+      direction="upload"
       task={task}
       replacementSignal={replacementSignal}
       loadingText={loadingText}

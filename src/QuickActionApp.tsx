@@ -20,6 +20,7 @@ import { DirectShareReceiveScreen } from './screens/DirectShareReceiveScreen';
 import { SyncDirection } from './types/sync';
 import { useSettingsStore } from './stores';
 import { initLogger } from './utils/Logger';
+import { pauseAutoSync } from './services/sync/autoSyncPause';
 import { requestServiceRuntime } from './services/ServiceRuntime';
 
 export interface ShareData {
@@ -51,6 +52,21 @@ export default function QuickActionApp({
   const syncDirection = direction === 'upload' ? SyncDirection.Upload : SyncDirection.Download;
   const { loadConfig, isLoaded } = useSettingsStore();
   const [runtimeReady, setRuntimeReady] = useState(Platform.OS !== 'android');
+
+  let incomingShare = shareMode ? shareData : undefined;
+  if (!incomingShare && text) {
+    incomingShare = { type: 'text', text };
+  }
+
+  const isReady = isLoaded && runtimeReady;
+  const taskDirection = incomingShare ? SyncDirection.Upload : syncDirection;
+
+  // 卡片在布局阶段启动任务，之后才释放等待服务启动时的暂停。
+  useEffect(() => {
+    if (!isReady) {
+      return pauseAutoSync(undefined, taskDirection);
+    }
+  }, [isReady, taskDirection]);
 
   useEffect(() => {
     initLogger();
@@ -84,13 +100,8 @@ export default function QuickActionApp({
     BackHandler.exitApp();
   }, []);
 
-  if (!isLoaded || !runtimeReady) {
+  if (!isReady) {
     return null;
-  }
-
-  let incomingShare = shareMode ? shareData : undefined;
-  if (!incomingShare && text) {
-    incomingShare = { type: 'text', text };
   }
 
   if (incomingShare) {
