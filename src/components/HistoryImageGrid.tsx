@@ -16,11 +16,19 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import {
+  GestureStateManager,
+  InterceptingGestureDetector,
+  VirtualGestureDetector,
+  useExclusiveGestures,
+  useLongPressGesture,
+  useSimultaneousGestures,
+  useTapGesture,
+  type GestureTouchEvent,
+} from 'react-native-gesture-handler';
 import Animated, {
   Easing,
   cancelAnimation,
-  setNativeProps,
   useAnimatedReaction,
   useAnimatedRef,
   useAnimatedScrollHandler,
@@ -135,7 +143,7 @@ export function HistoryImageGrid({
   const scrollY = useSharedValue(0);
   const alignedOffset = useSharedValue(0);
   // 松手时与图片层的位置在同一次属性更新中提交。
-  const scrollProps = useAnimatedProps(() => ({ contentOffset: { x: 0, y: alignedOffset.value } }));
+  const offsetProps = useAnimatedProps(() => ({ contentOffset: { x: 0, y: alignedOffset.value } }));
   const preloadLead = useSharedValue(height);
   const scroll = useAnimatedRef<ScrollViewInstance>();
   const count = data.length;
@@ -355,7 +363,7 @@ export function HistoryImageGrid({
   };
   const pressedColumns = useSharedValue(0);
   const categorySwipe = useCategorySwipe();
-  const { touch, native, innerScroll, owned, consumeHold } = useHistoryGridTouch({
+  const { touch, native, refresh, scrollEnabled, consumeHold } = useHistoryGridTouch({
     pageGesture: categorySwipe?.pan,
     blockPageSwipe: categorySwipe?.block,
     armRemainingHold: (x, y) => {
@@ -469,57 +477,50 @@ export function HistoryImageGrid({
       });
     },
   });
-  const refreshProps = useAnimatedProps(() => ({ enabled: !owned.value }));
-  useAnimatedReaction(
-    () => owned.value,
-    (locked, previous) => {
-      if (previous !== null && locked !== previous) {
-        setNativeProps(scroll, { scrollEnabled: !locked });
-      }
-    }
-  );
+  // iOS 停用原生手势不会停掉 UIScrollView。单独更新滚动开关，避免重发上次的定位偏移。
+  const scrollProps = useAnimatedProps(() => ({ scrollEnabled: scrollEnabled.value }));
+  const refreshProps = useAnimatedProps(() => ({ enabled: scrollEnabled.value }));
   const canPressImage = categorySwipe?.canPressImage;
-  const touchDown: NonNullable<ReturnType<typeof Gesture.Tap>['handlers']['onTouchesDown']> = (
-    event,
-    manager
-  ) => {
+  const touchDown = (event: GestureTouchEvent) => {
     'worklet';
-    if (event.allTouches.length !== 1 || owned.value || canPressImage?.() === false) {
-      manager.fail();
+    if (event.allTouches.length !== 1 || !scrollEnabled.value || canPressImage?.() === false) {
+      GestureStateManager.fail(event.handlerTag);
       return;
     }
     const point = event.allTouches[0];
     const { index, columns } = cellUnderFinger(point.x, point.y);
     pressedColumns.value = columns;
     if (index < 0) {
-      manager.fail();
+      GestureStateManager.fail(event.handlerTag);
       return;
     }
     scheduleOnRN(rememberItem, index);
   };
-  const tap = Gesture.Tap()
-    .maxDistance(10)
-    .onTouchesDown(touchDown)
-    .onEnd((_event, success) => {
-      if (success && canPressImage?.() !== false) {
-        scheduleOnRN(activateItem, false, pressedColumns.value === composition.value.dominant);
-      }
-    });
-  const hold = Gesture.LongPress()
-    .maxDistance(10)
-    .onTouchesDown(touchDown)
-    .onStart(() => {
+  const hold = useLongPressGesture({
+    maxDistance: 10,
+    onTouchesDown: touchDown,
+    onActivate: () => {
       consumeHold();
       scheduleOnRN(activateItem, true);
-    });
-
-  useImagePageGesture(Gesture.Simultaneous(touch, Gesture.Exclusive(hold, tap)));
+    },
+  });
+  const tap = useTapGesture({
+    maxDistance: 10,
+    onTouchesDown: touchDown,
+    onDeactivate: (event) => {
+      if (!event.canceled && canPressImage?.() !== false) {
+        scheduleOnRN(activateItem, false, pressedColumns.value === composition.value.dominant);
+      }
+    },
+  });
+  const press = useExclusiveGestures(hold, tap);
+  useImagePageGesture(useSimultaneousGestures(touch, press));
   const refreshControl = onRefresh ? (
     <AnimatedRefreshControl
       animatedProps={refreshProps}
       refreshing={refreshing}
       onRefresh={() => {
-        if (!owned.value) {
+        if (scrollEnabled.value) {
           onRefresh();
         }
       }}
@@ -531,7 +532,7 @@ export function HistoryImageGrid({
       contentInsetAdjustmentBehavior={contentInsetAdjustmentBehavior}
       pinchGestureEnabled={false}
       ref={scroll}
-      animatedProps={scrollProps}
+      animatedProps={[offsetProps, scrollProps]}
       onScroll={onScroll}
       onContentSizeChange={(_, height) => {
         measuredHeight.value = height;
@@ -605,15 +606,15 @@ export function HistoryImageGrid({
           }}
         />
       )}
-      <GestureDetector gesture={native}>
-        {Platform.OS === 'android' && refreshControl
-          ? React.cloneElement(
-              refreshControl,
-              { style: styles.scroll },
-              <GestureDetector gesture={innerScroll}>{scrollView}</GestureDetector>
-            )
-          : scrollView}
-      </GestureDetector>
+      <InterceptingGestureDetector gesture={native}>
+        {Platform.OS === 'android' && refreshControl ? (
+          <VirtualGestureDetector gesture={refresh}>
+            {React.cloneElement(refreshControl, { style: styles.scroll }, scrollView)}
+          </VirtualGestureDetector>
+        ) : (
+          scrollView
+        )}
+      </InterceptingGestureDetector>
     </View>
   );
 }
