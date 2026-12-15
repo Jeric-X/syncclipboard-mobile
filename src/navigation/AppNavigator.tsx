@@ -100,7 +100,6 @@ function NativeTabs() {
   const platformOptions: NativeBottomTabNavigationOptions = isAndroid
     ? {
         headerStyle: { backgroundColor: theme.colors.surface },
-        headerTitleStyle: { fontWeight: 'bold' },
         tabBarStyle: { backgroundColor: theme.colors.tabBarBackground },
         tabBarActiveIndicatorEnabled: false,
         tabBarRippleColor: 'transparent',

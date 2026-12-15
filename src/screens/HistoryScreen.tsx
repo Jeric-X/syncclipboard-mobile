@@ -9,7 +9,6 @@ import {
   View,
   type ViewInstance,
   Text,
-  type TextInstance,
   StyleSheet,
   TextInput,
   TouchableOpacity,
@@ -32,7 +31,6 @@ import {
 } from '@/components/NavigationOverlay';
 import { TabBarSafeArea, contentExtendsUnderTabBar } from '@/navigation/TabBarSafeArea';
 import { HistoryRecordList } from '@/components/HistoryRecordList';
-import type { NativeBottomTabNavigationOptions } from '@react-navigation/bottom-tabs/unstable';
 import { useNavigation, useFocusEffect, useIsFocused } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
 import { pickClipboardImage } from '@/screens/pickClipboardImage';
@@ -200,9 +198,9 @@ export function HistoryScreen() {
   const { setError } = useErrorStore();
   const isDebugMode = config?.debugMode ?? false;
   const queueButton = useRef<ViewInstance>(null);
-  const historyHeading = useRef<TextInstance>(null);
   const restoreQueueFocus = useCallback(() => {
-    const target = queueButton.current ?? historyHeading.current;
+    // 队列按钮消失后，由系统决定读屏焦点。
+    const target = queueButton.current;
     if (target && navigation.isFocused()) {
       AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
     }
@@ -1354,29 +1352,11 @@ export function HistoryScreen() {
     handleClearAll,
   ]);
 
-  const renderHistoryTitle = useCallback<
-    Exclude<NativeBottomTabNavigationOptions['headerTitle'], string | undefined>
-  >(
-    ({ children, tintColor }) => (
-      <Animated.Text
-        ref={historyHeading}
-        role="heading"
-        aria-level={1}
-        numberOfLines={1}
-        style={[styles.headerTitle, { color: tintColor }]}
-      >
-        {children}
-      </Animated.Text>
-    ),
-    []
-  );
-
   // 设置标题栏菜单按钮
   useLayoutEffect(() => {
     const menu = isReorganizing ? null : <TopRightMenu items={menuItems} />;
-    navigation.setOptions({
-      headerTitle: renderHistoryTitle,
-      ...headerMenuOptions(menu, (groupedMenu) => {
+    navigation.setOptions(
+      headerMenuOptions(menu, (groupedMenu) => {
         const hasStatus = hasTasks || isSyncing;
         if (!groupedMenu && !hasStatus) {
           return null;
@@ -1411,8 +1391,8 @@ export function HistoryScreen() {
             {groupedMenu}
           </View>
         );
-      }),
-    });
+      })
+    );
   }, [
     navigation,
     theme.colors.primary,
@@ -1423,7 +1403,6 @@ export function HistoryScreen() {
     activeCount,
     pendingCount,
     isReorganizing,
-    renderHistoryTitle,
     t,
   ]);
 
@@ -1619,11 +1598,6 @@ const styles = StyleSheet.create({
   reorganizingText: {
     marginTop: 16,
     fontSize: 16,
-  },
-  headerTitle: {
-    fontSize: Platform.OS === 'ios' ? 17 : 20,
-    fontWeight: '600',
-    fontFamily: Platform.OS === 'ios' ? 'System' : 'sans-serif-medium',
   },
   headerRightContainer: {
     flexDirection: 'row',
