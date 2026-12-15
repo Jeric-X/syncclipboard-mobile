@@ -23,7 +23,7 @@ import {
   useWindowDimensions,
   BackHandler,
 } from 'react-native';
-import { Check, RefreshCw, List } from 'react-native-feather';
+import { RefreshCw, List } from 'react-native-feather';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   NavigationOverlay,
@@ -1256,36 +1256,36 @@ export function HistoryScreen() {
   const menuItems = useMemo<MenuItemConfig[]>(() => {
     const items: MenuItemConfig[] = [
       {
+        id: 'addImage',
         label: t('history.addImage'),
         onPress: handleImportImage,
       },
       {
+        id: 'addFile',
         label: t('history.addFile'),
         onPress: handleImportFile,
       },
       {
+        id: 'showFullImage',
         label: t('history.showFullImage'),
         onPress: handleToggleFullImage,
-        icon: showFullImage ? <Check color="#2196F3" width={18} height={18} /> : undefined,
+        checked: showFullImage,
       },
       {
+        id: 'sortBy',
         label: t('history.sortBy'),
         submenu: [
           {
+            id: 'sortByTime',
             label: t('history.sortByTime'),
             onPress: () => handleSortChange('timestamp'),
-            icon:
-              sortField === 'timestamp' ? (
-                <Check color="#2196F3" width={18} height={18} />
-              ) : undefined,
+            checked: sortField === 'timestamp',
           },
           {
+            id: 'sortByAccess',
             label: t('history.sortByAccess'),
             onPress: () => handleSortChange('lastAccessed'),
-            icon:
-              sortField === 'lastAccessed' ? (
-                <Check color="#2196F3" width={18} height={18} />
-              ) : undefined,
+            checked: sortField === 'lastAccessed',
           },
         ],
       },
@@ -1293,6 +1293,7 @@ export function HistoryScreen() {
 
     if (historySyncEnabled) {
       items.push({
+        id: 'resync',
         label: isSyncing ? t('history.syncing') : t('history.resync'),
         onPress: handleResyncHistory,
         disabled: isSyncing,
@@ -1301,17 +1302,20 @@ export function HistoryScreen() {
 
     if (isDebugMode) {
       items.push({
+        id: 'showDebugInfo',
         label: t('history.showDebugInfo'),
         onPress: handleToggleHistoryDebugInfo,
-        icon: showHistoryDebugInfo ? <Check color="#2196F3" width={18} height={18} /> : undefined,
+        checked: showHistoryDebugInfo,
       });
       items.push({
+        id: 'addRandomRecords',
         label: t('history.addRandomRecords'),
         onPress: handleAddRandomRecords,
       });
     }
 
     items.push({
+      id: 'clearAll',
       label: t('history.clearAll'),
       onPress: handleClearAll,
       destructive: true,

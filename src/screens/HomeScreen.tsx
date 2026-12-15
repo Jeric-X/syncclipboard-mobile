@@ -272,11 +272,13 @@ export function HomeScreen() {
   const menuItems = useMemo<MenuItemConfig[]>(
     () => [
       {
+        id: 'uploadImage',
         label: t('home.uploadImage'),
         onPress: handleUploadImage,
         disabled: !!fileUploadPayload,
       },
       {
+        id: 'uploadFile',
         label: t('home.uploadFile'),
         onPress: handleUploadFile,
         disabled: !!fileUploadPayload,
