@@ -79,7 +79,7 @@ const SettingsStackNavigator = () => {
         options={({ route }) => ({ title: t(`settings.${route.params.section}`) })}
       />
       <SettingsStack.Group
-        screenLayout={({ children }) => <TabBarSafeArea>{children}</TabBarSafeArea>}
+        screenLayout={({ children }) => <TabBarSafeArea right>{children}</TabBarSafeArea>}
       >
         <SettingsStack.Screen
           name="NetworkAutoSwitch"

@@ -397,6 +397,7 @@ export function HomeScreen() {
 
   return (
     <TabBarSafeArea
+      right
       bottom={insetForToast}
       style={[styles.container, { backgroundColor: theme.colors.background }]}
     >

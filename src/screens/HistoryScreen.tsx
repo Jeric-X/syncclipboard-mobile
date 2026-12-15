@@ -1419,6 +1419,7 @@ export function HistoryScreen() {
 
   return (
     <TabBarSafeArea
+      right
       bottom={insetForControls}
       style={[styles.container, { backgroundColor: theme.colors.background }]}
     >
