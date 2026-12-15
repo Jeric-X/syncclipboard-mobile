@@ -400,7 +400,7 @@ it.each(['File', 'Group'] as const)('%s 选择目录后无需等待进度即可�
     await saving;
   });
   expect(saveSignal.aborted).toBe(true);
-  expect(root.queryByText('quickTile.saveFailed')).toBeNull();
+  expect(root.queryByText(/^quickTile\.saveFailed/)).toBeNull();
   expect(button('clipboard.save').props.disabled).toBe(false);
   expect(button('common.back').props.disabled).toBe(false);
   expect(complete).not.toHaveBeenCalled();

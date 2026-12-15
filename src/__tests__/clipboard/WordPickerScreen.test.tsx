@@ -11,6 +11,10 @@ jest.mock('segmentit', () => ({
   Segment: class {},
   useDefault: () => ({ doSegment: (text: string) => [{ w: text }] }),
 }));
+jest.mock('react-native/Libraries/Components/Touchable/TouchableOpacity', () => ({
+  __esModule: true,
+  default: 'TouchableOpacity',
+}));
 jest.mock('react-native-feather', () => ({ X: 'X' }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 34 }) }));
 
@@ -40,9 +44,12 @@ it.each(['android', 'ios'] as const)(
         });
       } else {
         expect(back).not.toHaveBeenCalled();
-        const close = screen.getByLabelText('common.close');
-        await fireEvent.press(close);
-        await fireEvent.press(close);
+        // 退场后面板会拦截点击，在同一次更新中触发两次关闭请求。
+        const close = screen.getByLabelText('common.close').props.onPress;
+        await act(() => {
+          close();
+          close();
+        });
       }
       expect(timing.mock.calls.map(([, config]) => config?.duration)).toEqual([250, 250]);
       expect(onComplete).not.toHaveBeenCalled();
