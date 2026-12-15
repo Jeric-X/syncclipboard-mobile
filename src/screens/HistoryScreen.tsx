@@ -1362,6 +1362,13 @@ export function HistoryScreen() {
     navigation.setOptions(
       headerMenuOptions(
         <View style={styles.headerRightContainer}>
+          {isSyncing && (
+            <Animated.View
+              style={[styles.syncIndicator, { transform: [{ rotate: syncRotationInterpolate }] }]}
+            >
+              <RefreshCw width={18} height={18} color={theme.colors.primary} />
+            </Animated.View>
+          )}
           {hasTasks && (
             <TouchableOpacity
               ref={queueButton}
@@ -1379,13 +1386,6 @@ export function HistoryScreen() {
                 </Text>
               </View>
             </TouchableOpacity>
-          )}
-          {isSyncing && (
-            <Animated.View
-              style={[styles.syncIndicator, { transform: [{ rotate: syncRotationInterpolate }] }]}
-            >
-              <RefreshCw width={18} height={18} color={theme.colors.primary} />
-            </Animated.View>
           )}
           <TopRightMenu items={menuItems} />
         </View>

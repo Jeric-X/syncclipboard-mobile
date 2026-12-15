@@ -223,7 +223,10 @@ it('iOS 26 历史页的传输队列、同步标记和菜单共用一个无玻璃
     expect(items[0]).toMatchObject({ type: 'custom', hidesSharedBackground: true });
     const header = await render(items[0].element);
     expect(header.getByLabelText('transfer.title')).toHaveAccessibilityValue({ text: '3' });
-    expect(hostNodes(header, 'RefreshCw')).toHaveLength(1);
+    const icons = header.container.queryAll(
+      (node) => node.type === 'RefreshCw' || node.type === 'List' || node.type === 'MoreVertical'
+    );
+    expect(icons.map((icon) => icon.type)).toEqual(['RefreshCw', 'List', 'MoreVertical']);
     expect(header.getByLabelText('common.moreOptions')).toBeOnTheScreen();
   } finally {
     await act(async () => finish?.());
