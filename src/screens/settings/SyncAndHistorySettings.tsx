@@ -381,7 +381,6 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
           placeholder="1"
         />
         <SettingDropdown
-          disabled={config?.conflictWindowMs === 0}
           label={t('settings.conflictResolution')}
           description={t('settings.conflictResolutionDesc')}
           value={config?.conflictResolution ?? ConflictResolution.Skip}

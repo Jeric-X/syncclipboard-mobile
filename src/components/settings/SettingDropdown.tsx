@@ -31,8 +31,7 @@ export const SettingDropdown = <T extends string>({
   ...rest
 }: SettingDropdownProps<T>) => {
   const { theme } = useTheme();
-  const [expanded, setIsOpen] = useState(false);
-  const isOpen = expanded && !disabled;
+  const [isOpen, setIsOpen] = useState(false);
 
   const selectedOption = options.find((opt) => opt.value === value);
 
