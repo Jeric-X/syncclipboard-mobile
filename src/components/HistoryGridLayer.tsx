@@ -69,12 +69,14 @@ export const GridCell = memo(function GridCell({
   item,
   renderItem,
   visual = false,
+  hidden = false,
 }: {
   layout: DerivedValue<GridHitLayout>;
   index: number;
   item: HistoryItem;
   renderItem: GridRenderer;
   visual?: boolean;
+  hidden?: boolean;
 }) {
   const style = useAnimatedStyle(() => {
     const { size, columns, shiftY } = layout.value;
@@ -86,7 +88,7 @@ export const GridCell = memo(function GridCell({
     };
   });
   return (
-    <Animated.View style={[styles.cell, style]}>
+    <Animated.View style={[styles.cell, style, hidden && styles.hidden]}>
       {renderItem({ item, transitionOnly: visual })}
     </Animated.View>
   );
@@ -142,6 +144,7 @@ export function gridLayerPinchAnchor(
 }
 
 interface GridWindow {
+  count: number;
   start: number;
   end: number;
   visibleStart: number;
@@ -154,6 +157,60 @@ interface GridWindow {
   frozen: boolean;
   pinching: boolean;
   preload: { start: number; end: number };
+}
+
+interface GridSlot {
+  key: string;
+  index: number;
+  position: number;
+  visible: boolean;
+  hidden?: boolean;
+}
+
+interface GridRequest extends GridWindow {
+  rowOffset: number;
+  stride: number;
+  slots: GridSlot[];
+}
+
+function gridRequest(next: GridWindow, previous?: GridRequest): GridRequest {
+  const { columns, pivot, count, visibleStart, visibleEnd, trailing } = next;
+  // 焦点所在的行复用原来的格子，列表中段换列不因行号整体变化而重建视图。
+  const rowOffset = previous
+    ? previous.rowOffset + Math.floor(pivot / previous.columns) - Math.floor(pivot / columns)
+    : 0;
+  const stride = trailing ? columns + 1 : columns;
+  const delta = Math.floor(pivot / stride) - Math.floor(pivot / columns);
+  const slots: GridSlot[] = [];
+  for (let index = next.start; index < next.end; index++) {
+    const row = Math.floor(index / columns);
+    const col = index % columns;
+    const visible = index >= visibleStart && index < visibleEnd;
+    const rowKey = row + rowOffset + ':';
+    slots.push({ key: rowKey + col, index, position: row * stride + col, visible });
+    const lastInRow = col === columns - 1 || index === count - 1;
+    if (trailing && lastInRow) {
+      const edge = (row + delta) * stride + columns;
+      if (edge >= 0 && edge < count) {
+        slots.push({
+          key: rowKey + columns,
+          index: edge,
+          position: row * stride + columns,
+          visible,
+        });
+      }
+    }
+  }
+  // 反向捏合时复用刚退出屏幕的原生视图。只保留本次手势已挂载的格子，隐藏期间暂停播放，松手吸附后释放。
+  if (next.pinching && previous) {
+    const active = new Set(slots.map((slot) => slot.key));
+    for (const slot of previous.slots) {
+      if (slot.index < count && !active.has(slot.key)) {
+        slots.push({ ...slot, hidden: true, visible: false });
+      }
+    }
+  }
+  return { ...next, rowOffset, stride, slots };
 }
 
 /** 网格按屏幕行列复用格子，图片按 URI 复用。换列只更新格子指向的图片。 */
@@ -186,6 +243,7 @@ export function HistoryGridLayer({
     const end = Math.min(count, visibleEnd + columns);
     const preload = scrollThumbnailWindow(top, height, size, columns, count, lead);
     return {
+      count,
       start,
       end,
       visibleStart,
@@ -200,21 +258,15 @@ export function HistoryGridLayer({
       preload,
     };
   });
-  const [requested, setRequested] = useState(() => ({ ...window.value, rowOffset: 0 }));
+  const [requested, setRequested] = useState(() => gridRequest(window.value));
   const request = useCallback((next: GridWindow) => {
-    setRequested((previous) => ({
-      ...next,
-      // 焦点所在的行复用原来的格子，列表中段换列不因行号整体变化而重建视图。
-      rowOffset:
-        previous.rowOffset +
-        Math.floor(next.pivot / previous.columns) -
-        Math.floor(next.pivot / next.columns),
-    }));
+    setRequested((previous) => gridRequest(next, previous));
   }, []);
   useAnimatedReaction(
     () => window.value,
     (next, previous) => {
       if (
+        next.count !== previous?.count ||
         next.visibleStart !== previous?.visibleStart ||
         next.visibleEnd !== previous?.visibleEnd ||
         next.columns !== previous?.columns ||
@@ -230,37 +282,7 @@ export function HistoryGridLayer({
       }
     }
   );
-  const { columns, nativeSize, start, end, visibleStart, visibleEnd, rowOffset } = requested;
-  // 回到较少列时保留尚未移出屏幕的右侧部分，仍使用换列前同一行的图片。
-  const stride = requested.trailing ? columns + 1 : columns;
-  const slots = useMemo(() => {
-    const result = [];
-    const delta = Math.floor(requested.pivot / stride) - Math.floor(requested.pivot / columns);
-    for (let index = start; index < Math.min(count, end); index++) {
-      const row = Math.floor(index / columns);
-      const col = index % columns;
-      const visible = index >= visibleStart && index < visibleEnd;
-      result.push({ index, row, col, visible });
-      const lastInRow = col === columns - 1 || index === count - 1;
-      if (requested.trailing && lastInRow) {
-        const edge = (row + delta) * stride + columns;
-        if (edge >= 0 && edge < count) {
-          result.push({ index: edge, row, col: columns, visible });
-        }
-      }
-    }
-    return result;
-  }, [
-    columns,
-    count,
-    end,
-    requested.pivot,
-    requested.trailing,
-    start,
-    stride,
-    visibleEnd,
-    visibleStart,
-  ]);
+  const { columns, nativeSize, start, end, visibleStart, visibleEnd, slots, stride } = requested;
   // 缓冲区之外的新图只解码一次。大幅缩小时避免按单列大图尺寸补满整屏小图。
   const decodeSize = requested.frozen ? Math.min(nativeSize, requested.size) : nativeSize;
   const targetPixels = PixelRatio.getPixelSizeForLayoutSize(
@@ -347,14 +369,17 @@ export function HistoryGridLayer({
   return (
     <Animated.View style={[styles.clip, windowStyle]} pointerEvents="none">
       <Animated.View style={planeStyle}>
-        {slots.map(({ index, row, col, visible }) => {
+        {slots.map(({ key, index, position, visible, hidden }) => {
+          if (index >= count) {
+            return null;
+          }
           const play = playAnimations && visible;
-          const key = row + rowOffset + ':' + col;
           return (
             <GridThumbnailDisplay.Provider key={key} value={play ? playing : paused}>
               <GridCell
                 layout={cellLayout}
-                index={row * stride + col}
+                index={position}
+                hidden={hidden}
                 item={data[index]}
                 renderItem={renderItem}
                 visual
@@ -378,4 +403,5 @@ const styles = StyleSheet.create({
   },
   clip: { position: 'absolute', top: 0, left: 0, right: 0, overflow: 'hidden' },
   cell: { position: 'absolute' },
+  hidden: { opacity: 0 },
 });

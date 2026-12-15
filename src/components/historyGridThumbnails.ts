@@ -8,13 +8,16 @@ const MAX_THUMBNAIL_PIXELS = 2 * 1024 * 1024;
 
 const MAX_CONCURRENT_LOADS = 6;
 
+// 动图由每个显示视图独立管理帧和播放状态，静态缩略图可以直接复用解码引用。
+export type GridThumbnailSource = ImageRef | string;
+
 interface Thumbnail {
   pixels: number;
   size?: Promise<{ width: number; height: number } | null>;
-  image?: ImageRef | null;
+  image?: GridThumbnailSource | null;
   loading: boolean;
   failed?: boolean;
-  replacement?: ImageRef;
+  replacement?: GridThumbnailSource;
 }
 
 /** 按文件持有解码结果，格子换行换列时只交换引用，加载不依赖格子位置。 */
@@ -84,7 +87,7 @@ export class GridThumbnails {
       return;
     }
     const previous = this.entries.get(uri);
-    if (previous && (frozen || previous.pixels === pixels)) {
+    if (previous && (frozen || previous.pixels === pixels || typeof previous.image === 'string')) {
       return;
     }
     const entry = {
@@ -150,15 +153,22 @@ export class GridThumbnails {
       image?.release();
       return;
     }
+    // 复用动图 Drawable 时首帧可能已被播放器释放，Glide 再次绑定会在 prepareToDraw 失败。
+    // 有 mediaType 时避免访问可能触发整段动图解码的 isAnimated。
+    const animated = image && !image.mediaType && image.isAnimated;
+    const source = animated ? uri : image;
+    if (animated) {
+      image.release();
+    }
     entry.loading = false;
     entry.failed = !image;
     if (entry.image) {
-      entry.replacement = image ?? undefined;
+      entry.replacement = source ?? undefined;
       this.publishReplacements();
       return;
     }
     // 没有旧图的格子就绪即显示，不被其他图片阻塞。
-    entry.image = image;
+    entry.image = source;
     this.notify(uri);
   }
 

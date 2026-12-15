@@ -303,7 +303,8 @@ test('跨列复用预载引用和同位置原生视图，完全松手后才适�
     await act(() => initial.forEach((image) => image.props.onDisplay()));
     const fourth = initial[3].props.source;
     const fifth = initial[4].props.source;
-    expect(mockLoad).toHaveBeenCalledTimes(24);
+    // 3 列，每屏 2 行，当前屏加下方 5 屏。
+    expect(mockLoad).toHaveBeenCalledTimes(36);
     mockLoad.mockClear();
     window.pinching = window.frozen = true;
     viewport.columns = 4;
@@ -461,12 +462,12 @@ test('从一列缩到五列时只为未覆盖的格子补小图，反向缩放�
     viewport.size = 60;
     await act(() => apply(read(), null));
     const edge = PixelRatio.getPixelSizeForLayoutSize(56);
-    expect(mockLoad).toHaveBeenCalledTimes(17);
-    expect(mockLoad).toHaveBeenCalledWith('file:///3', { maxWidth: edge, maxHeight: edge });
+    expect(mockLoad).toHaveBeenCalledTimes(16);
+    expect(mockLoad).toHaveBeenCalledWith('file:///4', { maxWidth: edge, maxHeight: edge });
     viewport.columns = 4;
     viewport.size = 75;
     await act(() => apply(read(), null));
-    expect(mockLoad).toHaveBeenCalledTimes(17);
+    expect(mockLoad).toHaveBeenCalledTimes(16);
   } finally {
     await view.unmount();
     jest.useRealTimers();
@@ -661,6 +662,62 @@ test('升级清晰度失败仍保留旧图，刷新后重试同一目标尺寸',
   await act(async () => {});
   expect(thumbnails.get(uri)).not.toBe(original);
   expect(mockLoad).toHaveBeenCalledTimes(3);
+});
+
+test('复用动图时按文件独立播放，松手后不重新绑定已播放的解码对象', async () => {
+  const { props, viewport, window } = gridLayer(1);
+  const uri = props.data[0].fileUri!;
+  const animated = { ...mockReference(uri), isAnimated: true };
+  mockLoad.mockResolvedValueOnce(animated);
+  const view = await render(<HistoryGridLayer {...props} />);
+  const [read, apply] = jest.mocked(useAnimatedReaction).mock.lastCall!;
+  const image = hostNode(view, 'ExpoImage');
+  expect(image.props.source).toBe(uri);
+  expect(animated.release).toHaveBeenCalledTimes(1);
+  await act(() => image.props.onDisplay());
+  const handle = mockImageHandle.mock.results[0].value;
+  expect(handle.startAnimating).toHaveBeenCalledTimes(1);
+  window.frozen = window.pinching = true;
+  viewport.columns = 2;
+  viewport.size = 150;
+  await act(() => apply(read(), null));
+  window.frozen = window.pinching = false;
+  viewport.nativeSize = 150;
+  await act(() => apply(read(), null));
+  expect(hostNode(view, 'ExpoImage')).toBe(image);
+  expect(mockLoad).toHaveBeenCalledTimes(1);
+  expect(handle.stopAnimating).not.toHaveBeenCalled();
+  await view.unmount();
+  expect(handle.stopAnimating).toHaveBeenCalledTimes(1);
+});
+
+test('同次捏合移出屏幕的格子暂停并保留，反向时直接复用，吸附后释放', async () => {
+  const { props, viewport, window } = gridLayer(30);
+  viewport.columns = 5;
+  viewport.size = viewport.nativeSize = 60;
+  const view = await render(<HistoryGridLayer {...props} />);
+  const [read, apply] = jest.mocked(useAnimatedReaction).mock.lastCall!;
+  const update = async (columns: number) => {
+    viewport.columns = columns;
+    viewport.size = 300 / columns;
+    await act(() => apply(read(), null));
+  };
+  const edge = hostNodes(view, 'ExpoImage')[19];
+  const handle = mockImageHandle.mock.results[19].value;
+  await act(() => edge.props.onDisplay());
+  window.pinching = window.frozen = true;
+  await update(2);
+  expect(hostNodes(view, 'ExpoImage').includes(edge)).toBe(true);
+  expect(handle.stopAnimating).toHaveBeenCalledTimes(1);
+  await update(5);
+  expect(hostNodes(view, 'ExpoImage')[19]).toBe(edge);
+  expect(handle.startAnimating).toHaveBeenCalledTimes(2);
+  await update(2);
+  window.pinching = window.frozen = false;
+  viewport.nativeSize = 150;
+  await update(2);
+  expect(hostNodes(view, 'ExpoImage')).toHaveLength(6);
+  await view.unmount();
 });
 
 test('静态缩略图不发送播放命令', async () => {

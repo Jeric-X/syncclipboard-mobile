@@ -9,11 +9,11 @@ import React, {
 } from 'react';
 import { Animated, Image, Pressable, StyleSheet, View, type ViewInstance } from 'react-native';
 import { File } from 'expo-file-system';
-import { Image as ExpoImage, type ImageRef } from 'expo-image';
+import { Image as ExpoImage } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
-import type { GridThumbnails } from './historyGridThumbnails';
+import type { GridThumbnails, GridThumbnailSource } from './historyGridThumbnails';
 import type { HistoryItem } from '@/types/clipboard';
 
 export const HISTORY_TILE_PADDING = 2;
@@ -34,7 +34,10 @@ export const GridThumbnailDisplay = createContext<{
 
 // iOS 的 AnimatedImage 在读取 isAnimated 时会预解码全部帧。
 // 已有格式信息时仅排除明确的静态格式，PNG 也可能是 APNG。
-function mayAnimate(source: ImageRef) {
+function mayAnimate(source: GridThumbnailSource) {
+  if (typeof source === 'string') {
+    return true;
+  }
   const type = source.mediaType;
   if (!type) {
     return source.isAnimated !== false;
@@ -43,12 +46,12 @@ function mayAnimate(source: ImageRef) {
 }
 
 interface Picture {
-  source: ImageRef;
+  source: GridThumbnailSource;
   slot: number;
 }
 
 interface GridPictureProps {
-  source: ImageRef;
+  source: GridThumbnailSource;
   play: boolean;
   label: string;
   onError?: () => void;
@@ -145,8 +148,8 @@ function GridPicture({
     return () => animation.stop();
   }, [opacity, onFadeComplete]);
   const image = useRef<ExpoImage>(null);
-  const displayed = useRef<ImageRef | null>(null);
-  const active = useRef<ImageRef | null>(null);
+  const displayed = useRef<GridThumbnailSource | null>(null);
+  const active = useRef<GridThumbnailSource | null>(null);
   useLayoutEffect(() => {
     const view = image.current;
     const enabled = play && mayAnimate(source);
@@ -175,7 +178,7 @@ function GridPicture({
         style={[StyleSheet.absoluteFill, { backgroundColor: colors.imagePlaceholder }]}
         source={source}
         contentFit="cover"
-        allowDownscaling={false}
+        allowDownscaling={typeof source === 'string'}
         autoplay={false}
         transition={0}
         onError={onError}
@@ -220,7 +223,7 @@ export function HistoryImage({
   const { fileUri } = item;
   const pool = fullSize ? undefined : display?.thumbnails;
   // 仅在捏合换列时保留同一格的旧图，预载外的图片到达后再交叉淡化。
-  const last = useRef<ImageRef | null | undefined>(undefined);
+  const last = useRef<GridThumbnailSource | null | undefined>(undefined);
   const subscribe = useCallback(
     (listener: () => void) => (fileUri && pool ? pool.subscribe(fileUri, listener) : () => {}),
     [fileUri, pool]

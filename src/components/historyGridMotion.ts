@@ -343,8 +343,9 @@ export function scrollThumbnailWindow(
 ) {
   'worklet';
   const bias = Math.max(-height, Math.min(height, lead));
-  const before = 2 * height - bias;
-  const after = 2 * height + bias;
+  // 不含当前视口。沿滚动方向预载 5 屏，另一侧保留 1 屏，反向滚动时逐步交换。
+  const before = 3 * height - 2 * bias;
+  const after = 3 * height + 2 * bias;
   const batchRows = Math.max(1, Math.ceil(height / size / 4));
   const batchHeight = size * batchRows;
   const batchItems = columns * batchRows;
