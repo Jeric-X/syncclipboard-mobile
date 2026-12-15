@@ -8,6 +8,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 agents. Any change to repository guidance must update both files in the same change and keep
 their instructions semantically equivalent. Do not modify only one of these files.
 
+## Code Review Rules
+
+When reviewing pull requests on GitHub, write each review summary and inline comment in Simplified Chinese first, followed by an equivalent English version in the same comment. Include code snippets and suggested patches only once.
+
 ## Common Commands
 
 ```bash
