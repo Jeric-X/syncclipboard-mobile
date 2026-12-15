@@ -26,6 +26,7 @@ import {
   usePanGesture,
   type ComposedGesture,
   type PanGesture,
+  type PanGestureConfig,
 } from 'react-native-gesture-handler';
 import Reanimated, {
   cancelAnimation,
@@ -220,7 +221,7 @@ export function HistoryCategoryPager({
     }
   );
   const imagePage = physicalIndex(routes.findIndex((route) => route.key === 'Image'));
-  const { block, canPressImage, settle } = useMemo(() => {
+  const { block, canPressImage, settle, panConfig } = useMemo(() => {
     const prepare = (id: number, logical: number) => {
       if (generation.value !== id) {
         return;
@@ -281,15 +282,109 @@ export function HistoryCategoryPager({
         settle(page.value, false);
       }
     };
+    // 缓存配置以保持手势引用稳定，避免无关更新通过上下文刷新图片网格。
+    const panConfig: PanGestureConfig = {
+      enabled: !nativePaging,
+      manualActivation: true,
+      onTouchesDown: (e) => {
+        'worklet';
+        if (e.allTouches.length !== 1) {
+          block();
+          finger.value = null;
+          return;
+        }
+        const p = e.allTouches[0];
+        finger.value = { x: p.absoluteX, y: p.absoluteY };
+        blocked.value = false;
+        axis.value = 'none';
+      },
+      onTouchesMove: (event) => {
+        'worklet';
+        if (
+          event.allTouches.length !== 1 ||
+          blocked.value ||
+          !finger.value ||
+          axis.value !== 'none'
+        ) {
+          return;
+        }
+        const point = event.allTouches[0];
+        axis.value = historyDragAxis(
+          point.absoluteX - finger.value.x,
+          point.absoluteY - finger.value.y
+        );
+        if (axis.value === 'horizontal' && event.state !== State.ACTIVE) {
+          GestureStateManager.activate(event.handlerTag);
+        } else if (axis.value === 'vertical' && page.value !== imagePage) {
+          // 图片页仍需等待第二指，其他页可直接让原生列表接管。
+          GestureStateManager.fail(event.handlerTag);
+        }
+      },
+      onTouchesUp: (e) => {
+        'worklet';
+        if (finger.value !== null) {
+          return;
+        }
+        const remaining = e.allTouches.filter(
+          (p) => !e.changedTouches.some((up) => up.id === p.id)
+        );
+        if (remaining.length === 1) {
+          const p = remaining[0];
+          finger.value = { x: p.absoluteX, y: p.absoluteY };
+          blocked.value = false;
+          axis.value = 'none';
+        }
+      },
+      onUpdate: (e) => {
+        'worklet';
+        if (blocked.value || !finger.value || e.numberOfPointers !== 1) {
+          return;
+        }
+        const dx = e.absoluteX - finger.value.x;
+        if (axis.value === 'none') {
+          axis.value = historyDragAxis(dx, e.absoluteY - finger.value.y);
+        }
+        if (axis.value !== 'horizontal') {
+          return;
+        }
+        if (dragOrigin.value === null) {
+          ++generation.value;
+          dragOrigin.value = animatedX.value >= 0 ? animatedX.value : page.value * width;
+          cancelAnimation(animatedX);
+        }
+        animatedX.value = Math.max(0, Math.min(last * width, dragOrigin.value - dx));
+      },
+      onDeactivate: (e) => {
+        'worklet';
+        if (e.canceled || blocked.value || !finger.value || axis.value !== 'horizontal') {
+          return;
+        }
+        const dx = e.absoluteX - finger.value.x;
+        const step = Math.abs(dx) >= 40 ? -Math.sign(dx) : 0;
+        settle(page.value + step, true);
+        if (step !== 0) {
+          scheduleOnRN(dismissKeyboard);
+        }
+      },
+      onFinalize: () => {
+        'worklet';
+        if (dragOrigin.value !== null) {
+          settle(page.value, true);
+        }
+        finger.value = null;
+      },
+    };
     const canPressImage = () => {
       'worklet';
       return page.value === imagePage && animatedX.value < 0 && dragOrigin.value === null;
     };
-    return { block, canPressImage, settle };
+    return { block, canPressImage, settle, panConfig };
   }, [
     animatedX,
+    axis,
     blocked,
     dragOrigin,
+    finger,
     generation,
     imagePage,
     last,
@@ -300,90 +395,7 @@ export function HistoryCategoryPager({
     rtl,
     width,
   ]);
-  const pan = usePanGesture({
-    enabled: !nativePaging,
-    manualActivation: true,
-    onTouchesDown: (e) => {
-      if (e.allTouches.length !== 1) {
-        block();
-        finger.value = null;
-        return;
-      }
-      const p = e.allTouches[0];
-      finger.value = { x: p.absoluteX, y: p.absoluteY };
-      blocked.value = false;
-      axis.value = 'none';
-    },
-    onTouchesMove: (event) => {
-      'worklet';
-      if (
-        event.allTouches.length !== 1 ||
-        blocked.value ||
-        !finger.value ||
-        axis.value !== 'none'
-      ) {
-        return;
-      }
-      const point = event.allTouches[0];
-      axis.value = historyDragAxis(
-        point.absoluteX - finger.value.x,
-        point.absoluteY - finger.value.y
-      );
-      if (axis.value === 'horizontal' && event.state !== State.ACTIVE) {
-        GestureStateManager.activate(event.handlerTag);
-      } else if (axis.value === 'vertical' && page.value !== imagePage) {
-        // 图片页仍需等待第二指，其他页可直接让原生列表接管。
-        GestureStateManager.fail(event.handlerTag);
-      }
-    },
-    onTouchesUp: (e) => {
-      if (finger.value !== null) {
-        return;
-      }
-      const remaining = e.allTouches.filter((p) => !e.changedTouches.some((up) => up.id === p.id));
-      if (remaining.length === 1) {
-        const p = remaining[0];
-        finger.value = { x: p.absoluteX, y: p.absoluteY };
-        blocked.value = false;
-        axis.value = 'none';
-      }
-    },
-    onUpdate: (e) => {
-      if (blocked.value || !finger.value || e.numberOfPointers !== 1) {
-        return;
-      }
-      const dx = e.absoluteX - finger.value.x;
-      if (axis.value === 'none') {
-        axis.value = historyDragAxis(dx, e.absoluteY - finger.value.y);
-      }
-      if (axis.value !== 'horizontal') {
-        return;
-      }
-      if (dragOrigin.value === null) {
-        ++generation.value;
-        dragOrigin.value = animatedX.value >= 0 ? animatedX.value : page.value * width;
-        cancelAnimation(animatedX);
-      }
-      animatedX.value = Math.max(0, Math.min(last * width, dragOrigin.value - dx));
-    },
-    onDeactivate: (e) => {
-      if (e.canceled || blocked.value || !finger.value || axis.value !== 'horizontal') {
-        return;
-      }
-      const dx = e.absoluteX - finger.value.x;
-      const step = Math.abs(dx) >= 40 ? -Math.sign(dx) : 0;
-      settle(page.value + step, true);
-      if (step !== 0) {
-        scheduleOnRN(dismissKeyboard);
-      }
-    },
-    onFinalize: () => {
-      if (dragOrigin.value !== null) {
-        settle(page.value, true);
-      }
-      finger.value = null;
-    },
-  });
+  const pan = usePanGesture(panConfig);
   const controls = useMemo(
     () => ({ pan, block, canPressImage, nativePaging }),
     [pan, block, canPressImage, nativePaging]

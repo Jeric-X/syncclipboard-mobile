@@ -1188,6 +1188,28 @@ test('图片页横拖途中加入第二指时立即回正，短拖松手在 UI �
   await view.unmount();
 });
 
+test('分类输入不变时复用横滑手势，切换读屏模式时保留检测器', async () => {
+  const routes = [{ key: 'Text' }, { key: 'Image' }];
+  const props = { initialWidth: 320, onIndexChange: jest.fn(), renderScene: () => null };
+  const pager = (nativePaging: boolean) => (
+    <HistoryCategoryPager
+      {...props}
+      navigationState={{ index: 0, routes }}
+      nativePaging={nativePaging}
+    />
+  );
+  const view = await render(pager(false));
+  const detector = hostNode(view, 'GestureDetector');
+  const pan = () => detector.props.gesture.gestures[0] as PanGesture;
+  const initial = pan();
+  await view.rerender(pager(false));
+  expect(pan()).toBe(initial);
+  await view.rerender(pager(true));
+  expect(hostNode(view, 'GestureDetector')).toBe(detector);
+  expect(pan().handlerTag).toBe(initial.handlerTag);
+  expect(pan().config.enabled).toBe(false);
+});
+
 test('连续三次横滑从全部到文件，文件的两侧仍是图片和收藏', async () => {
   const routes = ['All', 'Text', 'Image', 'File', 'Favorites'].map((key) => ({ key }));
   const selected = jest.fn();
