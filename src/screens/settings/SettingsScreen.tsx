@@ -71,6 +71,7 @@ export const SettingsScreen = ({ navigation, route }: Props) => {
 
   return (
     <TabBarSafeArea
+      right
       style={[styles.container, { backgroundColor: theme.colors.background }]}
       bottom={!!message}
     >

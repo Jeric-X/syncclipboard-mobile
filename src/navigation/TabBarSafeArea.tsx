@@ -6,20 +6,21 @@ export function contentExtendsUnderTabBar() {
   return Platform.OS === 'ios';
 }
 
-/** 固定控件在页面底部避让原生栏，滚动内容则在列表末尾留白。 */
+/** 仅页面外层启用右侧避让，避免嵌套浮层重复留白。 */
 export function TabBarSafeArea({
   bottom = true,
+  right = false,
   style,
   children,
   onLayout,
-}: Pick<ViewProps, 'children' | 'style' | 'onLayout'> & { bottom?: boolean }) {
+}: Pick<ViewProps, 'children' | 'style' | 'onLayout'> & { bottom?: boolean; right?: boolean }) {
   if (!contentExtendsUnderTabBar()) {
     return children ? <View style={[styles.fill, style]}>{children}</View> : null;
   }
 
   return (
     <SafeAreaView
-      edges={{ bottom }}
+      edges={{ bottom, right }}
       style={style}
       onLayout={onLayout}
       pointerEvents={children ? 'auto' : 'none'}

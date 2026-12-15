@@ -755,6 +755,10 @@ it.each(['ios', 'android'] as const)(
       expect(list('Image').contentInsetAdjustmentBehavior).toBeUndefined();
       await act(async () => list('all').renderItem({ item }).props.onWordPick('分词'));
       expect(bottomInsets()).toHaveLength(expected);
+      const rightInsets = hostNodes(screen, 'NativeSafeArea').filter(
+        (view) => view.props.edges.right
+      );
+      expect(rightInsets).toHaveLength(expected);
     } finally {
       await screen?.unmount();
       mockHistory.items = [];
