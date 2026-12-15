@@ -5,7 +5,7 @@ import type { Language } from '@/i18n';
 import { useSettingsStore } from '@/stores';
 import type { ThemeMode } from '@/theme';
 import { setExcludeFromRecents } from 'native-util';
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Platform } from 'react-native';
 import type { SettingsModuleProps } from './types';

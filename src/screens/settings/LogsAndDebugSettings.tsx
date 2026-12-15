@@ -14,7 +14,7 @@ import { MAX_STATISTICS_RECORDS, useStatisticsStore } from '@/stores/statisticsS
 import { extractVerificationCode } from '@/tasks/SmsUploadTask';
 import { saveLogsToFile, setLogLevel as setLoggerLogLevel, type LogLevel } from '@/utils';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Alert,

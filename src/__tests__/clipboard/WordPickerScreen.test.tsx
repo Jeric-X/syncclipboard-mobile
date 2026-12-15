@@ -1,4 +1,3 @@
-import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { BackHandler, Platform } from 'react-native';
 import { exitCallback, timing } from '../helpers/bottomSheet';
