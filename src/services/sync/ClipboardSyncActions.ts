@@ -15,7 +15,6 @@ import {
   hasPriorityTransfer,
   pendingTransfer,
   registerClipboardTransfers,
-  rememberCompletedUpload,
   resumeTransfer,
 } from './autoSyncPause';
 import { isSameContent, isSameDownload } from './clipboardTransfer';
@@ -76,14 +75,12 @@ subscribeActiveClientChange(() => {
   // 等待选服的上传尚未绑定客户端，选服自身切服时应让这次上传继续。
   if (uploadHasServer) {
     _uploadOp.abort();
-    resumeTransfer();
   }
   _downloadOp.abort();
 });
 
 /** 清空历史时，等待选服的上传也要取消。 */
 export function cancelClipboardTransfers(): void {
-  resumeTransfer();
   _uploadOp.abort();
   _downloadOp.abort();
 }
@@ -108,10 +105,6 @@ export async function setRemoteClipboard(
       }
 ): Promise<boolean> {
   throwIfAborted(signal);
-  const uploaded = resumeTransfer();
-  if (uploaded && isSameContent(uploaded, content)) {
-    return true;
-  }
   const report = (event: UploadProgress) => {
     if (signal.aborted) {
       return;
@@ -185,10 +178,10 @@ export async function setRemoteClipboard(
     } else {
       clipboardSyncState.setRemoteContent(content);
     }
-    rememberCompletedUpload(sig, content);
     return true;
   };
   const automatic = signal === getAutoSyncSignal();
+  resumeTransfer();
   const upload = _uploadOp.execute(content, report, automatic ? null : signal, run);
   // execute 会同步启动新任务并清空快照。只有加入进行中的上传时才有进度可回放。
   if (typeof progress === 'object' && latestUploadProgress) {

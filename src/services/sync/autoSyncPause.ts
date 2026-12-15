@@ -1,5 +1,3 @@
-import type { ClipboardContent } from '@/types/clipboard';
-
 /** 主界面和独立快捷窗口共用同一轮自动同步。手动操作使用各自的取消信号。 */
 let automatic = new AbortController();
 let lastResume: { time: number; expired: AbortSignal } | undefined;
@@ -19,7 +17,6 @@ let pending:
       signal: AbortSignal;
       ready: Promise<void>;
       resume: () => void;
-      uploaded?: ClipboardContent;
     }
   | undefined;
 
@@ -47,22 +44,13 @@ function prepareTransfer(direction: TransferDirection): void {
   signal.addEventListener('abort', resumeTransfer, { once: true });
 }
 
-/** 只在悬浮窗还在识别内容时，保留刚成功的上传。 */
-export function rememberCompletedUpload(signal: AbortSignal, content: ClipboardContent): void {
-  if (pending?.signal === signal) {
-    pending.uploaded = content;
-  }
-}
-
-/** 确认内容后释放等待，返回识别期间已经上传成功的内容。 */
-export function resumeTransfer(): ClipboardContent | undefined {
-  const current = pending;
-  if (current) {
+/** 确认内容后，交给原有的去重逻辑处理仍在途的传输。 */
+export function resumeTransfer(): void {
+  if (pending) {
+    pending.signal.removeEventListener('abort', resumeTransfer);
+    pending.resume();
     pending = undefined;
-    current.signal.removeEventListener('abort', resumeTransfer);
-    current.resume();
   }
-  return current?.uploaded;
 }
 
 /** 只等待当前被保留的同向请求。 */

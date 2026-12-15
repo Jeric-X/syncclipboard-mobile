@@ -444,7 +444,7 @@ describe('当前剪贴板下载被新内容取代', () => {
     }
   });
 
-  it.each([true, false])('在途上传先完成，悬浮窗内容相同则复用，否则覆盖 %s', async (same) => {
+  it.each([true, false])('在途上传已完成，悬浮窗走原上传流程，内容相同 %s', async (same) => {
     const started = deferred<void>();
     const finish = deferred<void>();
     mockSetRemoteClipboard.mockImplementationOnce(() => {
@@ -462,9 +462,7 @@ describe('当前剪贴板下载被新内容取代', () => {
       expect(getAutoSyncSignal().aborted).toBe(true);
       const next = same ? { ...image } : text;
       await expect(setRemoteClipboard(next, controller.signal)).resolves.toBe(true);
-      expect(mockSetRemoteClipboard.mock.calls.map(([content]) => content)).toEqual(
-        same ? [image] : [image, text]
-      );
+      expect(mockSetRemoteClipboard.mock.calls.map(([content]) => content)).toEqual([image, next]);
       expect(clipboardSyncState.setRemoteContent).toHaveBeenLastCalledWith(next);
     } finally {
       release();
