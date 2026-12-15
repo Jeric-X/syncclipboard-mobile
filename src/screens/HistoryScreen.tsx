@@ -54,6 +54,7 @@ import { measurePreviewSource, type PreviewSource } from '@/components/historyIm
 import { HistoryImageGrid, type HistoryGridScrollRef } from '@/components/HistoryImageGrid';
 import { HistoryListItem } from '@/components/HistoryListItem';
 import { MessageToast } from '@/components/MessageToast';
+import { headerMenuOptions } from '@/navigation/headerMenuOptions';
 import { TopRightMenu, type MenuItemConfig } from '@/components/TopRightMenu';
 import { TransferQueueModal } from '@/components/TransferQueueModal';
 import { WordPickerScreen } from '@/screens/WordPickerScreen';
@@ -1358,10 +1359,15 @@ export function HistoryScreen() {
 
   // 设置标题栏菜单按钮
   useLayoutEffect(() => {
+    const menu = isReorganizing ? null : <TopRightMenu items={menuItems} />;
     navigation.setOptions({
       headerTitle: renderHistoryTitle,
-      headerRight: () =>
-        isReorganizing ? null : (
+      ...headerMenuOptions(menu, (groupedMenu) => {
+        const hasStatus = hasTasks || isSyncing;
+        if (!groupedMenu && !hasStatus) {
+          return null;
+        }
+        return (
           <View style={styles.headerRightContainer}>
             {hasTasks && (
               <TouchableOpacity
@@ -1388,9 +1394,10 @@ export function HistoryScreen() {
                 <RefreshCw width={18} height={18} color={theme.colors.primary} />
               </Animated.View>
             )}
-            <TopRightMenu items={menuItems} />
+            {groupedMenu}
           </View>
-        ),
+        );
+      }),
     });
   }, [
     navigation,
