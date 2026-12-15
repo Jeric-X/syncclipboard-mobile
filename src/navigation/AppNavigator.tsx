@@ -130,8 +130,8 @@ function NativeTabs() {
       }
       screenOptions={({ route }) => ({
         ...platformOptions,
-        // 延续升级前的按需挂载，避免冷启动时提前查询历史记录。
-        lazy: true,
+        // 原生切页先于 JS 渲染，预渲染未选中的页面以免首次切换闪白。
+        lazy: false,
         headerShown: true,
         headerShadowVisible: false,
         headerTintColor: theme.colors.text,

@@ -234,11 +234,20 @@ export function HistoryScreen() {
 
   const covered = React.useContext(NavigationCoveredContext);
   const focused = useIsFocused();
+  // 原生标签页可以预渲染。首次进入才启动历史查询和订阅，之后切页保留列表状态。
+  const [hasOpened, setHasOpened] = useState(focused);
+  if (focused && !hasOpened) {
+    setHasOpened(true);
+  }
+
   const enableHistorySync = config?.enableHistorySync;
   const historyServer = historySyncEnabled ? config?.servers[config.activeServerIndex] : undefined;
 
   // 加载排序设置并同步到 store
   useEffect(() => {
+    if (!hasOpened) {
+      return;
+    }
     const loadSortSetting = async () => {
       try {
         const AsyncStorage = require('@react-native-async-storage/async-storage').default;
@@ -252,11 +261,13 @@ export function HistoryScreen() {
       }
     };
     loadSortSetting();
-  }, [setSort]);
+  }, [hasOpened, setSort]);
 
   useEffect(() => {
-    return subscribeTransferQueue();
-  }, [subscribeTransferQueue]);
+    if (hasOpened) {
+      return subscribeTransferQueue();
+    }
+  }, [hasOpened, subscribeTransferQueue]);
 
   // 保存排序设置并重新加载数据
   const handleSortChange = useCallback(
@@ -290,7 +301,7 @@ export function HistoryScreen() {
 
   // 搜索防抖（含初始加载）— 仅按关键词搜索，分类筛选由 TabView 在客户端完成
   useEffect(() => {
-    if (isReorganizing) {
+    if (!hasOpened || isReorganizing) {
       return;
     }
 
@@ -300,17 +311,20 @@ export function HistoryScreen() {
     }, 300);
 
     return () => clearTimeout(timer);
-  }, [searchText, searchItems, isReorganizing]);
+  }, [hasOpened, searchText, searchItems, isReorganizing]);
 
   const pageReorganization = useRef<AbortController | null>(null);
   useEffect(() => {
+    if (!hasOpened) {
+      return;
+    }
     historyService.addChangeCallback(handleStorageChange);
     return () => {
       pageReorganization.current?.abort();
       pageReorganization.current = null;
       historyService.removeChangeCallback(handleStorageChange);
     };
-  }, [handleStorageChange]);
+  }, [hasOpened, handleStorageChange]);
 
   // 排序数据（排序已在 store 层面完成，这里直接返回）
   const sortedItems = useMemo(() => {
@@ -771,7 +785,7 @@ export function HistoryScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      if (covered || AppState.currentState === 'background') {
+      if (!hasOpened || covered || AppState.currentState === 'background') {
         return;
       }
       let active = true;
@@ -842,7 +856,7 @@ export function HistoryScreen() {
         active = false;
         setFocusSyncing(false);
       };
-    }, [covered, enableHistorySync, historyServer, setError, t, reorganizeHistory])
+    }, [hasOpened, covered, enableHistorySync, historyServer, setError, t, reorganizeHistory])
   );
 
   const generateRandomDebugText = useCallback(() => {
