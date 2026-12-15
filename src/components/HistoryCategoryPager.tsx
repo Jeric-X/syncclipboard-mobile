@@ -10,6 +10,7 @@ import React, {
 } from 'react';
 import {
   I18nManager,
+  Platform,
   Text,
   Pressable,
   Keyboard,
@@ -423,9 +424,18 @@ export function HistoryCategoryPager({
   const nativePhase = useRef<'idle' | 'dragging' | 'coasting'>('idle');
   const previousNativePaging = useRef(nativePaging);
   useLayoutEffect(() => {
-    const leavingNativePaging = previousNativePaging.current && !nativePaging;
+    if (previousNativePaging.current === nativePaging) {
+      return;
+    }
     previousNativePaging.current = nativePaging;
-    if (leavingNativePaging) {
+    if (nativePaging && Platform.OS === 'ios') {
+      // 原生滚动事件可能晚于读屏切换，先将指示条和页面对齐到当前分类。
+      scheduleOnUI(() => {
+        'worklet';
+        nativeOffset.value = page.value * width;
+        settle(page.value, false);
+      });
+    } else if (!nativePaging) {
       nativePhase.current = 'idle';
       nativeDragging.value = false;
       scheduleOnUI(() => {
@@ -434,7 +444,7 @@ export function HistoryCategoryPager({
         settle(page.value, false);
       });
     }
-  }, [native, nativeDragging, nativePaging, page, settle]);
+  }, [native, nativeDragging, nativeOffset, nativePaging, page, settle, width]);
   const finishNativeDrag = (offset: number) => {
     if (!nativePaging || nativePhase.current !== 'coasting' || width <= 0) {
       return;
@@ -444,6 +454,8 @@ export function HistoryCategoryPager({
     const destination = Math.round(offset / width);
     scheduleOnUI(settle, destination, true, offset);
   };
+  // iOS 切换读屏时若同时扩宽内容，原生滚动区可能仍按单页宽度把偏移归零。
+  const viewportWidth = Platform.OS === 'ios' || nativePaging ? width * tabCount : width;
   const orderedRoutes = rtl ? [...routes].reverse() : routes;
   return (
     <View style={styles.pager} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
@@ -526,7 +538,7 @@ export function HistoryCategoryPager({
             }}
             onMomentumScrollEnd={(event) => finishNativeDrag(event.nativeEvent.contentOffset.x)}
           >
-            <View style={[styles.viewport, { width: nativePaging ? width * tabCount : width }]}>
+            <View style={[styles.viewport, { width: viewportWidth }]}>
               <Reanimated.View style={[styles.strip, { width: width * tabCount }, stripStyle]}>
                 {orderedRoutes.map((route, page) => {
                   const logical = physicalIndex(page);

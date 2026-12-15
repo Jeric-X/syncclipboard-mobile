@@ -1323,7 +1323,7 @@ test('原生辅助滑动接管时忽略上次惯性的结束事件', async () =>
   await view.unmount();
 });
 
-test('在图片分类关闭读屏时原生偏移归零，页面保留图片分类', async () => {
+test('在图片分类开关读屏时同步原生偏移并保留图片分类', async () => {
   const routes = ['All', 'Text', 'Image', 'File'].map((key) => ({ key }));
   const selected = jest.fn();
   const pager = (nativePaging: boolean) => (
@@ -1335,7 +1335,19 @@ test('在图片分类关闭读屏时原生偏移归零，页面保留图片分�
       renderScene={() => null}
     />
   );
-  const view = await render(pager(true));
+  const view = await render(pager(false));
+  const viewportWidth = () =>
+    StyleSheet.flatten(hostNodes(view, 'AnimatedThumbnail')[1].parent!.props.style).width;
+  expect(viewportWidth()).toBe(1280);
+  expect(hostNode(view, 'RCTScrollView').props.scrollEnabled).toBe(false);
+  jest.mocked(scrollTo).mockClear();
+  await view.rerender(pager(true));
+  expect(viewportWidth()).toBe(1280);
+  expect(hostNode(view, 'RCTScrollView').props.scrollEnabled).toBe(true);
+  expect(scrollTo).toHaveBeenCalledWith(expect.anything(), 640, 0, false);
+  expect(animatedTranslate(hostNodes(view, 'AnimatedThumbnail')[0])()).toBe(160);
+  expect(animatedTranslate(hostNodes(view, 'AnimatedThumbnail')[1])()).toBe(0);
+  expect(selected).not.toHaveBeenCalledWith(0);
   jest.mocked(scrollTo).mockClear();
   await view.rerender(pager(false));
   expect(scrollTo).toHaveBeenCalledWith(expect.anything(), 0, 0, false);
