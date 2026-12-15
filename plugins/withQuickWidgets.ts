@@ -56,10 +56,16 @@ const withIosWidgets: ConfigPlugin = (config) =>
       const source = 'QuickWidgets.swift';
       const strings = 'Localizable.xcstrings';
       const artwork = '../assets/QuickWidgetArt';
+      const privacy = 'PrivacyInfo.xcprivacy';
       project.addBuildPhase([source], 'PBXSourcesBuildPhase', 'Sources', uuid);
-      project.addBuildPhase([strings, artwork], 'PBXResourcesBuildPhase', 'Resources', uuid);
+      project.addBuildPhase(
+        [strings, artwork, privacy],
+        'PBXResourcesBuildPhase',
+        'Resources',
+        uuid
+      );
       const group = project.addPbxGroup(
-        [source, strings, artwork, 'QuickWidgets.plist', 'QuickWidgets.entitlements'],
+        [source, strings, artwork, privacy, 'QuickWidgets.plist', 'QuickWidgets.entitlements'],
         targetName,
         widgetPath
       );
@@ -73,12 +79,22 @@ const withIosWidgets: ConfigPlugin = (config) =>
       catalog.lastKnownFileType = 'text.json.xcstrings';
       const folder = project.pbxFileReferenceSection()[group.pbxGroup.children[2].value];
       folder.lastKnownFileType = 'folder';
+      const manifest = project.pbxFileReferenceSection()[group.pbxGroup.children[3].value];
+      manifest.lastKnownFileType = 'text.xml';
     }
 
     const target = project.pbxNativeTargetSection()[key];
     if (!target || !mod.ios?.bundleIdentifier) {
       throw new Error('Cannot configure the QuickWidgets extension');
     }
+    // Xcode mod 早于 Info.plist mod 执行，直接读取 expo-sharing 的配置及其默认规则。
+    const sharing = mod.plugins?.find(
+      (entry) => Array.isArray(entry) && entry[0] === 'expo-sharing'
+    );
+    const options = Array.isArray(sharing)
+      ? (sharing[1] as { ios?: { appGroupId?: string } } | undefined)
+      : undefined;
+    const appGroup = options?.ios?.appGroupId ?? `group.${mod.ios.bundleIdentifier}`;
     const configurations = IOSConfig.XcodeUtils.getBuildConfigurationsForListId(
       project,
       target.buildConfigurationList
@@ -88,7 +104,7 @@ const withIosWidgets: ConfigPlugin = (config) =>
         PRODUCT_BUNDLE_IDENTIFIER: `"${mod.ios.bundleIdentifier}.QuickWidgets"`,
         INFOPLIST_FILE: `"${widgetPath}/QuickWidgets.plist"`,
         CODE_SIGN_ENTITLEMENTS: `"${widgetPath}/QuickWidgets.entitlements"`,
-        WIDGET_APP_GROUP: `"group.${mod.ios.bundleIdentifier}"`,
+        WIDGET_APP_GROUP: `"${appGroup}"`,
         IPHONEOS_DEPLOYMENT_TARGET: mod.ios.deploymentTarget,
         CURRENT_PROJECT_VERSION: mod.ios.buildNumber ?? '1',
         MARKETING_VERSION: mod.version ?? '1.0',

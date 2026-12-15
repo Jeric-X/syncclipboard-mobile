@@ -17,6 +17,14 @@
       "buildNumber": "1",
       "deploymentTarget": "16.4",
       "supportsTablet": true,
+      "privacyManifests": {
+        "NSPrivacyAccessedAPITypes": [
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+            "NSPrivacyAccessedAPITypeReasons": ["1C8F.1"]
+          }
+        ]
+      },
       "infoPlist": {
         "UIApplicationShortcutItems": [
           {
