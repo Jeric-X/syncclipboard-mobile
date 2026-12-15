@@ -10,6 +10,21 @@ interface GridGeometry {
   height: number;
 }
 
+/** 缩小时一露出新列就补齐。反向跨过半列后，再次经过半列才换回。 */
+export function gridDisplayColumns(current: number, previous: number, density: number) {
+  'worklet';
+  const lower = Math.floor(density);
+  const upper = Math.ceil(density);
+  const half = lower + 0.5;
+  if (density > previous && (previous <= lower || density >= half)) {
+    return upper;
+  }
+  if (density < previous && previous >= half && density <= half) {
+    return lower;
+  }
+  return Math.max(lower, Math.min(upper, current));
+}
+
 /** 以实际边长为插值参数，同一张图可在相邻列数的两个位置之间连续移动。 */
 export function gridGeometry(width: number, density: number, count: number): GridGeometry {
   'worklet';

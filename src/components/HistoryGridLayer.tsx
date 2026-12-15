@@ -1,12 +1,9 @@
-import { hashKey } from '@/utils/clipboard/profileId';
-import React, { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet } from 'react-native';
+import React, { memo, useCallback, useLayoutEffect, useMemo, useState } from 'react';
+import { PixelRatio, StyleSheet } from 'react-native';
 import Animated, {
-  useSharedValue,
   useDerivedValue,
   useAnimatedStyle,
   useAnimatedReaction,
-  withTiming,
   type DerivedValue,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -18,8 +15,8 @@ import {
   gridPinchAnchor,
   type GridHitLayout,
 } from './historyGridMotion';
-import { useTheme } from '@/hooks/useTheme';
-import { GridThumbnailDisplay } from './HistoryImageTile';
+import { GridThumbnails } from './historyGridThumbnails';
+import { GridThumbnailDisplay, HISTORY_TILE_PADDING } from './HistoryImageTile';
 
 export type GridRenderer = (info: {
   item: HistoryItem;
@@ -27,14 +24,19 @@ export type GridRenderer = (info: {
 }) => React.ReactNode;
 export interface GridLayerViewport {
   offset: number;
-  width: number;
+  columns: number;
+  trailing: boolean;
+  nativeSize: number;
   size: number;
   pivot: number;
   pivotY: number;
-  corrections: number[];
-  remaining: number;
+  trailingPivot?: number;
+  correction: number;
 }
 interface GridViewWindow {
+  width: number;
+  pinching: boolean;
+  frozen: boolean;
   correction: number;
   offset: number;
   height: number;
@@ -70,99 +72,45 @@ export const GridCell = memo(function GridCell({
   );
 });
 
-interface LayerStack {
-  columns: number[];
-  active: number;
-  revision: number;
-}
-
-interface Blend {
-  columns: number[];
-  from: number[];
-  to: number[];
-}
-
-/** 从上到下计算实际可见的图层，点按和重新捏合都跟随当前画面。 */
-export function gridBlendAt(blend: Blend, progress: number) {
-  'worklet';
-  const alpha: number[] = [];
-  const coverage: number[] = [];
-  let remaining = 1;
-  let best = -1;
-  let dominant = blend.columns[0];
-  for (let i = blend.columns.length - 1; i >= 0; i--) {
-    const columns = blend.columns[i];
-    const opacity = blend.from[i] + (blend.to[i] - blend.from[i]) * progress;
-    alpha[columns] = opacity;
-    const visible = remaining * opacity;
-    coverage[columns] = visible;
-    if (visible > best) {
-      dominant = columns;
-      best = visible;
-    }
-    remaining *= 1 - opacity;
-  }
-  return { alpha, dominant, coverage, columns: blend.columns };
-}
-
 /** 单个列数的绘制和命中共用同一纵向原点。 */
-export function gridLayerLayout(viewport: GridLayerViewport, columns: number): GridHitLayout {
+export function gridLayerLayout(
+  viewport: GridLayerViewport,
+  columns = viewport.columns,
+  size = viewport.size
+): GridHitLayout {
   'worklet';
-  const { size, pivot, pivotY, corrections, remaining } = viewport;
-  const origin =
-    pivotY - Math.floor(pivot / columns) * size + (corrections[columns] ?? 0) * remaining;
+  const { pivot, pivotY, correction } = viewport;
+  const origin = pivotY - Math.floor(pivot / columns) * size + correction;
   return { columns, size, shiftY: Math.min(origin, Math.max(0, viewport.offset)) };
 }
 
-/** 交叉淡化的边缘可能只有次要图层有图片，选择该点实际可见的格子。 */
-export function gridCellAtPoint(
-  viewport: GridLayerViewport,
-  composition: ReturnType<typeof gridBlendAt>,
-  x: number,
-  y: number,
-  count: number
-) {
+function gridLayoutAtX(viewport: GridLayerViewport, x: number) {
   'worklet';
-  let columns = composition.dominant;
-  let index = -1;
-  let best = 0;
-  for (let i = composition.columns.length - 1; i >= 0; i--) {
-    const col = composition.columns[i];
-    const weight = composition.coverage[col] ?? 0;
-    if (weight <= best) {
-      continue;
-    }
-    const { size, shiftY } = gridLayerLayout(viewport, col);
-    const nativeSize = viewport.width / col;
-    const inverseScale = nativeSize / size;
-    const candidate = gridTapIndex(
-      { columns: col, size: nativeSize, shiftY: 0 },
-      x * inverseScale,
-      (y - shiftY) * inverseScale,
-      0,
-      count
-    );
-    if (candidate >= 0) {
-      columns = col;
-      index = candidate;
-      best = weight;
-    }
-  }
+  const edge = viewport.trailing && x >= viewport.columns * viewport.size;
+  const columns = edge ? viewport.columns + 1 : viewport.columns;
+  const { size, shiftY } = gridLayerLayout(viewport);
+  const pivot = viewport.trailingPivot ?? viewport.pivot;
+  const rowDelta = Math.floor(pivot / columns) - Math.floor(pivot / viewport.columns);
+  return { columns, size, shiftY: shiftY - rowDelta * size };
+}
+
+export function gridCellAtPoint(viewport: GridLayerViewport, x: number, y: number, count: number) {
+  'worklet';
+  const { columns, size, shiftY } = gridLayoutAtX(viewport, x);
+  const index = gridTapIndex({ columns, size, shiftY }, x, y, 0, count);
   return { columns, index };
 }
 
 /** 从实际可见的图层取捏合锚点。已经贴顶时，以第一张图的上沿为换列原点。 */
 export function gridLayerPinchAnchor(
   viewport: GridLayerViewport,
-  composition: ReturnType<typeof gridBlendAt>,
   x: number,
   focalY: number,
   count: number
 ) {
   'worklet';
   const y = viewport.offset + focalY;
-  const { columns } = gridCellAtPoint(viewport, composition, x, y, count);
-  const { size, shiftY } = gridLayerLayout(viewport, columns);
+  const { columns, size, shiftY } = gridLayoutAtX(viewport, x);
   const grid = gridGeometry(columns * size, columns, count);
   const origin = { x: 0, y: shiftY };
   const atTop = viewport.offset <= 0 && shiftY >= 0;
@@ -173,221 +121,187 @@ export function gridLayerPinchAnchor(
   return gridPinchAnchor(grid, 0, origin, x, y, count);
 }
 
-/** 目标视口的缩略图就绪后，从当前混合画面开始淡化；完成后仅保留最终图层的原生图片。 */
-export function useGridCrossfade(initial: number) {
-  const [layers, setLayers] = useState<LayerStack>({
-    columns: [initial],
-    active: initial,
-    revision: 0,
-  });
-  const request = useSharedValue(layers);
-  const blend = useSharedValue<Blend>({ columns: [initial], from: [1], to: [1] });
-  const progress = useSharedValue(1);
-  const composition = useDerivedValue(() => gridBlendAt(blend.value, progress.value));
-  const selectLayer = useCallback((active: number) => {
-    setLayers((current) => {
-      if (current.active === active) {
-        return current;
-      }
-      const columns = current.columns.includes(active)
-        ? current.columns
-        : [...current.columns, active];
-      return { columns, active, revision: current.revision + 1 };
-    });
-  }, []);
-  const settle = useCallback((revision: number) => {
-    setLayers((current) =>
-      current.revision === revision ? { ...current, columns: [current.active] } : current
-    );
-  }, []);
-  const [readyRevision, setReadyRevision] = useState(0);
-  const markReady = useCallback((revision: number) => {
-    setReadyRevision((previous) => Math.max(previous, revision));
-  }, []);
-  useLayoutEffect(() => {
-    if (layers.columns.length === 1 || readyRevision === layers.revision) {
-      request.value = layers;
-    }
-  }, [layers, readyRevision, request]);
-  useAnimatedReaction(
-    () => request.value,
-    (next) => {
-      if (next.columns.length === 1) {
-        blend.value = { columns: next.columns, from: [1], to: [1] };
-        progress.value = 1;
-        return;
-      }
-      const alpha = gridBlendAt(blend.value, progress.value).alpha;
-      const target = next.columns.indexOf(next.active);
-      const from = next.columns.map((columns) => alpha[columns] ?? 0);
-      const to = from.map((value, index) => {
-        if (index < target) {
-          return value;
-        }
-        return index === target ? 1 : 0;
-      });
-      blend.value = { columns: next.columns, from, to };
-      progress.value = 0;
-      progress.value = withTiming(1, { duration: 300 }, (finished) => {
-        if (finished) {
-          blend.value = { columns: [next.active], from: [1], to: [1] };
-          scheduleOnRN(settle, next.revision);
-        }
-      });
-    }
-  );
-  return { ...layers, composition, selectLayer, markReady };
+interface GridWindow {
+  start: number;
+  end: number;
+  visibleStart: number;
+  visibleEnd: number;
+  size: number;
+  columns: number;
+  trailing: boolean;
+  nativeSize: number;
+  pivot: number;
+  frozen: boolean;
+  pinching: boolean;
+  preload: { start: number; end: number };
 }
 
-/** 每种列数只保留一个视觉图层。淡入层到达终点后继续显示同一批原生图片。 */
+/** 网格按屏幕行列复用格子，图片按 URI 复用。换列只更新格子指向的图片。 */
 export function HistoryGridLayer({
-  columns,
-  composition,
-  preloadEnabled,
   playAnimations,
-  revision,
-  markReady,
   data,
   renderItem,
   viewport,
   viewWindow,
-  width,
 }: {
-  columns: number;
-  composition: DerivedValue<ReturnType<typeof gridBlendAt>>;
-  preloadEnabled: boolean;
   playAnimations: boolean;
-  revision?: number;
-  markReady: (revision: number) => void;
   data: readonly HistoryItem[];
   renderItem: GridRenderer;
   viewport: DerivedValue<GridLayerViewport>;
   viewWindow: DerivedValue<GridViewWindow>;
-  width: number;
 }) {
-  const {
-    theme: { colors },
-  } = useTheme();
-  const cellSize = width / columns;
-  const cellLayout = useDerivedValue(() => ({ columns, size: cellSize, shiftY: 0 }));
+  const [thumbnails] = useState(() => new GridThumbnails());
   const count = data.length;
-  const layout = useDerivedValue(() => gridLayerLayout(viewport.value, columns));
-  const window = useDerivedValue(() => {
-    const { offset, height, lead } = viewWindow.value;
-    const { size, shiftY } = layout.value;
+  const window = useDerivedValue((): GridWindow => {
+    const { offset, height, lead, pinching, frozen } = viewWindow.value;
+    const { columns, size, shiftY } = gridLayerLayout(viewport.value);
+    const { pivot, nativeSize, trailing } = viewport.value;
     const top = offset - shiftY;
-    const start = Math.min(count, Math.max(0, (Math.floor(top / size) - 1) * columns));
-    const end = Math.max(start, Math.min(count, (Math.ceil((top + height) / size) + 1) * columns));
-    const preload = preloadEnabled
-      ? scrollThumbnailWindow(top, height, size, columns, count, lead)
-      : { start, end };
+    const visibleStart = Math.max(0, Math.min(count, Math.floor(top / size) * columns));
+    const visibleEnd = Math.max(
+      visibleStart,
+      Math.min(count, Math.ceil((top + height) / size) * columns)
+    );
+    const start = Math.max(0, visibleStart - columns);
+    const end = Math.min(count, visibleEnd + columns);
+    const preload = scrollThumbnailWindow(top, height, size, columns, count, lead);
     return {
       start,
       end,
-      visibleStart: Math.max(0, Math.min(count, Math.floor(top / size) * columns)),
-      visibleEnd: Math.max(0, Math.min(count, Math.ceil((top + height) / size) * columns)),
-      visibleColumns: Math.min(columns, Math.ceil(width / size)),
-      preload: { start: Math.min(start, preload.start), end: Math.max(end, preload.end) },
+      visibleStart,
+      visibleEnd,
+      size,
+      columns,
+      nativeSize,
+      trailing,
+      pivot: trailing ? (viewport.value.trailingPivot ?? pivot) : pivot,
+      pinching,
+      frozen,
+      preload,
     };
   });
-  const [requested, setRequested] = useState(() => window.value);
-  const [prepared, setPrepared] = useState(requested);
+  const [requested, setRequested] = useState(() => ({ ...window.value, rowOffset: 0 }));
+  const request = useCallback((next: GridWindow) => {
+    setRequested((previous) => ({
+      ...next,
+      // 焦点所在的行复用原来的格子，列表中段换列不因行号整体变化而重建视图。
+      rowOffset:
+        previous.rowOffset +
+        Math.floor(next.pivot / previous.columns) -
+        Math.floor(next.pivot / next.columns),
+    }));
+  }, []);
   useAnimatedReaction(
     () => window.value,
     (next, previous) => {
       if (
         next.visibleStart !== previous?.visibleStart ||
         next.visibleEnd !== previous?.visibleEnd ||
-        next.visibleColumns !== previous?.visibleColumns ||
-        next.start !== previous?.start ||
-        next.end !== previous?.end ||
+        next.columns !== previous?.columns ||
+        next.trailing !== previous?.trailing ||
+        (next.trailing && next.pivot !== previous?.pivot) ||
+        next.nativeSize !== previous?.nativeSize ||
+        next.frozen !== previous?.frozen ||
+        next.pinching !== previous?.pinching ||
         next.preload.start !== previous?.preload.start ||
         next.preload.end !== previous?.preload.end
       ) {
-        scheduleOnRN(setRequested, next);
+        scheduleOnRN(request, next);
       }
     }
   );
-  const displayed = useRef(new Map<string, string>());
-  const checkReady = useRef<((hash: string) => void) | null>(null);
-  useLayoutEffect(() => {
-    if (revision === undefined) {
-      return;
-    }
-    const visible = new Map<string, string>();
-    const pending = new Set<string>();
-    for (let i = requested.visibleStart; i < requested.visibleEnd; i++) {
-      const item = data[i];
-      if (item?.fileUri) {
-        const hash = hashKey(item.profileHash);
-        visible.set(hash, item.fileUri);
-        if (displayed.current.get(hash) !== item.fileUri) {
-          pending.add(hash);
+  const { columns, nativeSize, start, end, visibleStart, visibleEnd, rowOffset } = requested;
+  // 回到较少列时保留尚未移出屏幕的右侧部分，仍使用换列前同一行的图片。
+  const stride = requested.trailing ? columns + 1 : columns;
+  const slots = useMemo(() => {
+    const result = [];
+    const delta = Math.floor(requested.pivot / stride) - Math.floor(requested.pivot / columns);
+    for (let index = start; index < Math.min(count, end); index++) {
+      const row = Math.floor(index / columns);
+      const col = index % columns;
+      const visible = index >= visibleStart && index < visibleEnd;
+      result.push({ index, row, col, visible });
+      const lastInRow = col === columns - 1 || index === count - 1;
+      if (requested.trailing && lastInRow) {
+        const edge = (row + delta) * stride + columns;
+        if (edge >= 0 && edge < count) {
+          result.push({ index: edge, row, col: columns, visible });
         }
       }
     }
-    const finishIfReady = () => {
-      if (pending.size > 0) {
-        return;
-      }
-      const current = window.value;
-      if (
-        current.visibleStart !== requested.visibleStart ||
-        current.visibleEnd !== requested.visibleEnd
-      ) {
-        setRequested(current);
-        return;
-      }
-      checkReady.current = null;
-      markReady(revision);
-    };
-    checkReady.current = (hash) => {
-      const uri = visible.get(hash);
-      if (!uri) {
-        return;
-      }
-      if (displayed.current.get(hash) !== uri) {
-        pending.add(hash);
-      } else if (pending.delete(hash)) {
-        finishIfReady();
-      }
-    };
-    finishIfReady();
-    return () => {
-      checkReady.current = null;
-    };
-  }, [data, markReady, revision, requested, window]);
-  const report = useCallback((profileHash: string, uri: string, ready: boolean) => {
-    const hash = hashKey(profileHash);
-    if (ready) {
-      displayed.current.set(hash, uri);
-    } else if (displayed.current.get(hash) === uri) {
-      displayed.current.delete(hash);
+    return result;
+  }, [
+    columns,
+    count,
+    end,
+    requested.pivot,
+    requested.trailing,
+    start,
+    stride,
+    visibleEnd,
+    visibleStart,
+  ]);
+  // 缓冲区之外的新图只解码一次。大幅缩小时避免按单列大图尺寸补满整屏小图。
+  const decodeSize = requested.frozen ? Math.min(nativeSize, requested.size) : nativeSize;
+  const targetPixels = PixelRatio.getPixelSizeForLayoutSize(
+    Math.max(1, decodeSize - 2 * HISTORY_TILE_PADDING)
+  );
+  // 让不同清晰度的缩略图都在偶数像素中心采样，减小居中裁切的边缘偏移。
+  const pixels = Math.ceil(targetPixels / 4) * 4;
+  useLayoutEffect(() => () => thumbnails.clear(), [thumbnails]);
+  useLayoutEffect(() => {
+    // 附件可能已重新下载。只在数据刷新时重试，避免在逐帧预载时反复解码坏图。
+    thumbnails.forgetFailures();
+  }, [data, thumbnails]);
+  useLayoutEffect(() => {
+    const { preload } = requested;
+    if (!requested.pinching) {
+      // 吸附之后仍可单指长距离滚动，缓存范围跟随滚动窗口。
+      thumbnails.trim(data, preload.start, preload.end);
     }
-    checkReady.current?.(hash);
-  }, []);
-  const layerFade = revision !== undefined;
-  // 只让跨过可见边界的缩略图收到新值，屏外视图仍参与预载和就绪上报。
-  const paused = useMemo(() => ({ report, layerFade, play: false }), [report, layerFade]);
-  const playing = useMemo(() => ({ ...paused, play: true }), [paused]);
-  // 先挂载可见图片，按帧补齐屏外缓冲。来回缩放仍在缓冲内的图片保留原生视图。
-  const start = Math.max(requested.preload.start, Math.min(requested.start, prepared.start));
-  const end = Math.min(requested.preload.end, Math.max(requested.end, prepared.end));
-  React.useEffect(() => {
-    if (start === requested.preload.start && end === requested.preload.end) {
+    if (requested.frozen) {
+      thumbnails.setWindow(data, visibleStart, visibleEnd, true);
+      // 捏合期间只补超出缓冲区的可见项。保留已有图片，反向捏合无需重载。
+      for (const slot of slots) {
+        if (slot.visible) {
+          thumbnails.ensure(data[slot.index]?.fileUri, pixels, true);
+        }
+      }
       return;
     }
-    const frame = requestAnimationFrame(() =>
-      setPrepared({
-        ...requested,
-        start: Math.max(requested.preload.start, start - columns * 2),
-        end: Math.min(requested.preload.end, end + columns * 2),
-      })
-    );
+
+    let first = start;
+    let last = end;
+    let frame: number;
+    const prepare = () => {
+      const complete = first <= preload.start && last >= preload.end;
+      for (let i = first; i < last; i++) {
+        thumbnails.ensure(data[i]?.fileUri, pixels);
+      }
+      if (!complete) {
+        first = Math.max(preload.start, first - columns * 2);
+        last = Math.min(preload.end, last + columns * 2);
+        frame = requestAnimationFrame(prepare);
+      }
+    };
+    // 可见项先入队，再逐批加入屏外预载。
+    for (let i = visibleStart; i < visibleEnd; i++) {
+      thumbnails.ensure(data[i]?.fileUri, pixels);
+    }
+    thumbnails.setWindow(data, visibleStart, visibleEnd, false);
+    prepare();
     return () => cancelAnimationFrame(frame);
-  }, [columns, start, end, requested]);
-  // 只改变整层的变换。子项始终按本层的最终列宽排版、解码和缓存。
-  // 只在视口附近合成半透明图层，避免按整段历史的内容高度分配缓冲。
+  }, [columns, data, start, end, slots, pixels, requested, thumbnails, visibleStart, visibleEnd]);
+  const crossfade = requested.pinching;
+  const paused = useMemo(() => ({ thumbnails, play: false, crossfade }), [thumbnails, crossfade]);
+  const playing = useMemo(() => ({ thumbnails, play: true, crossfade }), [thumbnails, crossfade]);
+  // 只改变格子边长。内边距和圆角始终使用屏幕点数，解码尺寸不参与布局。
+  const cellLayout = useDerivedValue(() => ({
+    columns: stride,
+    // 新列提交前仍由现有列铺满宽度。
+    size: Math.max(viewport.value.size, viewWindow.value.width / stride),
+    shiftY: 0,
+  }));
   const bounds = useDerivedValue(() => {
     const { offset, height } = viewWindow.value;
     const step = Math.max(1, height / 4);
@@ -398,35 +312,27 @@ export function HistoryGridLayer({
     height: bounds.value.height,
     transform: [{ translateY: bounds.value.top + viewWindow.value.correction }],
   }));
-  const transform = useAnimatedStyle(() => ({
+  const planeStyle = useAnimatedStyle(() => ({
+    height: Math.ceil(count / columns) * cellLayout.value.size,
     transform: [
-      { translateY: layout.value.shiftY - bounds.value.top },
-      { scale: layout.value.size / cellSize },
+      {
+        translateY:
+          gridLayerLayout(viewport.value, columns, cellLayout.value.size).shiftY - bounds.value.top,
+      },
     ],
   }));
-  const blend = useAnimatedStyle(() => ({ opacity: composition.value.alpha[columns] ?? 0 }));
   return (
-    <Animated.View
-      style={[styles.blendWindow, windowStyle, { backgroundColor: colors.background }, blend]}
-      needsOffscreenAlphaCompositing
-      pointerEvents="none"
-    >
-      <Animated.View
-        style={[styles.imagePlane, { height: Math.ceil(count / columns) * cellSize }, transform]}
-      >
-        {data.slice(start, end).map((item, i) => {
-          const index = start + i;
-          const visibleRow = index >= requested.visibleStart && index < requested.visibleEnd;
-          const play = playAnimations && visibleRow && index % columns < requested.visibleColumns;
-          // 窗口宽度变化时隔离新旧解码尺寸，避免原生淡出期间播放命令命中旧图。
-          // 捏合只改变整层变换，不改变 cellSize。
-          const key = cellSize + ':' + item.profileHash;
+    <Animated.View style={[styles.clip, windowStyle]} pointerEvents="none">
+      <Animated.View style={planeStyle}>
+        {slots.map(({ index, row, col, visible }) => {
+          const play = playAnimations && visible;
+          const key = row + rowOffset + ':' + col;
           return (
             <GridThumbnailDisplay.Provider key={key} value={play ? playing : paused}>
               <GridCell
                 layout={cellLayout}
-                index={index}
-                item={item}
+                index={row * stride + col}
+                item={data[index]}
                 renderItem={renderItem}
                 visual
               />
@@ -439,7 +345,6 @@ export function HistoryGridLayer({
 }
 
 const styles = StyleSheet.create({
-  blendWindow: { position: 'absolute', top: 0, left: 0, right: 0, overflow: 'hidden' },
-  imagePlane: { transformOrigin: 'top left' },
+  clip: { position: 'absolute', top: 0, left: 0, right: 0, overflow: 'hidden' },
   cell: { position: 'absolute' },
 });
