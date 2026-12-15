@@ -1,0 +1,38 @@
+diff --git a/node_modules/@react-native-menu/menu/android/src/main/java/com/reactnativemenu/MenuView.kt b/node_modules/@react-native-menu/menu/android/src/main/java/com/reactnativemenu/MenuView.kt
+--- a/node_modules/@react-native-menu/menu/android/src/main/java/com/reactnativemenu/MenuView.kt
++++ b/node_modules/@react-native-menu/menu/android/src/main/java/com/reactnativemenu/MenuView.kt
+@@ -22,5 +22,5 @@
+   private lateinit var mActions: ReadableArray
+   private var mIsAnchoredToRight = false
+-  private val mPopupMenu: PopupMenu = PopupMenu(context, this)
++  private var mPopupMenu = PopupMenu(context, this)
+   private var mIsMenuDisplayed = false
+   private var mIsOnLongPress = false
+@@ -105,4 +105,14 @@
+       mPopupMenu.dismiss()
+     }
++  }
++
++  fun setThemeVariant(variant: String?) {
++    val popupContext = when (variant) {
++      "dark" -> ContextThemeWrapper(context, android.R.style.Theme_DeviceDefault)
++      "light" -> ContextThemeWrapper(context, android.R.style.Theme_DeviceDefault_Light)
++      else -> context
++    }
++    mPopupMenu.dismiss()
++    mPopupMenu = PopupMenu(popupContext, this)
+   }
+
+diff --git a/node_modules/@react-native-menu/menu/android/src/main/java/com/reactnativemenu/MenuViewManagerBase.kt b/node_modules/@react-native-menu/menu/android/src/main/java/com/reactnativemenu/MenuViewManagerBase.kt
+--- a/node_modules/@react-native-menu/menu/android/src/main/java/com/reactnativemenu/MenuViewManagerBase.kt
++++ b/node_modules/@react-native-menu/menu/android/src/main/java/com/reactnativemenu/MenuViewManagerBase.kt
+@@ -20,4 +20,9 @@
+ abstract class MenuViewManagerBase : ReactClippingViewManager<MenuView>() {
+   override fun getName() = "MenuView"
++
++  @ReactProp(name = "themeVariant")
++  fun setThemeVariant(view: MenuView, variant: String?) {
++    view.setThemeVariant(variant)
++  }
+
+   @ReactProp(name = "actions")
