@@ -30,7 +30,7 @@ import {
   NavigationCoveredContext,
   NavigationOverlayActiveContext,
 } from '@/components/NavigationOverlay';
-import { TabBarSafeArea, usesNativeTabs } from '@/navigation/TabBarSafeArea';
+import { TabBarSafeArea, contentExtendsUnderTabBar } from '@/navigation/TabBarSafeArea';
 import { HistoryRecordList } from '@/components/HistoryRecordList';
 import type { NativeBottomTabNavigationOptions } from '@react-navigation/bottom-tabs/unstable';
 import { useNavigation, useFocusEffect, useIsFocused } from '@react-navigation/native';
@@ -1175,7 +1175,7 @@ export function HistoryScreen() {
 
   // 渲染每个 Tab 的内容
   const insetForControls = !wordPickerText && (isMultiSelectMode || (!!message && !gallery));
-  const insetForList = usesNativeTabs() && !insetForControls;
+  const insetForList = contentExtendsUnderTabBar() && !insetForControls;
   const gridVisible = focused && !covered && !gallery && !showTransferQueue && !pendingImport;
   const renderScene = useCallback(
     ({

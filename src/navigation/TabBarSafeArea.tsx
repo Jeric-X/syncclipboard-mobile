@@ -1,8 +1,8 @@
 import { Platform, StyleSheet, View, type ViewProps } from 'react-native';
 import { SafeAreaView } from 'react-native-screens/experimental';
 
-/** iOS 使用系统标签栏，Android 的自绘底栏已在页面布局外占位。 */
-export function usesNativeTabs() {
+/** iOS 内容可延伸到标签栏下方，Android 已在导航器中统一避让底栏。 */
+export function contentExtendsUnderTabBar() {
   return Platform.OS === 'ios';
 }
 
@@ -13,7 +13,7 @@ export function TabBarSafeArea({
   children,
   onLayout,
 }: Pick<ViewProps, 'children' | 'style' | 'onLayout'> & { bottom?: boolean }) {
-  if (!usesNativeTabs()) {
+  if (!contentExtendsUnderTabBar()) {
     return children ? <View style={[styles.fill, style]}>{children}</View> : null;
   }
 
