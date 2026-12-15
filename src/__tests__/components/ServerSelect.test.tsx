@@ -1,5 +1,5 @@
-import React from 'react';
-import TestRenderer, { act } from 'react-test-renderer';
+import React, { act } from 'react';
+import TestRenderer from 'react-test-renderer';
 import { exitCallback, timing } from '../helpers/bottomSheet';
 import Animated, { ReduceMotion } from 'react-native-reanimated';
 import { AccessibilityInfo, Modal, StyleSheet } from 'react-native';

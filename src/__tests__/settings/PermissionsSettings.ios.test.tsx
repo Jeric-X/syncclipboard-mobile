@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { act } from 'react';
 import { SettingAction } from '@/components/settings';
-import TestRenderer, { act } from 'react-test-renderer';
+import TestRenderer from 'react-test-renderer';
 import { Linking, Platform } from 'react-native';
 import { PermissionsSettings } from '@/screens/settings/PermissionsSettings.ios';
 

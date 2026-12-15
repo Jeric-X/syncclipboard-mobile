@@ -1,5 +1,5 @@
-import { createElement } from 'react';
-import TestRenderer, { act } from 'react-test-renderer';
+import { act, createElement } from 'react';
+import TestRenderer from 'react-test-renderer';
 import { nativeCopyFile, nativeZipFiles } from 'native-util';
 import { QuickLoadingPage, type QuickLoadingPageProps } from '@/components/QuickLoadingPage';
 import { DirectShareReceiveScreen } from '@/screens/DirectShareReceiveScreen';

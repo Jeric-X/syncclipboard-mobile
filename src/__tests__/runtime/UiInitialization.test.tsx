@@ -1,5 +1,5 @@
-import React from 'react';
-import TestRenderer, { act } from 'react-test-renderer';
+import React, { act } from 'react';
+import TestRenderer from 'react-test-renderer';
 import { create } from 'zustand';
 import { startHeadlessRuntime } from 'foreground-service';
 import * as QuickActions from 'expo-quick-actions';

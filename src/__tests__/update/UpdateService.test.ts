@@ -1,5 +1,5 @@
-import React from 'react';
-import TestRenderer, { act } from 'react-test-renderer';
+import React, { act } from 'react';
+import TestRenderer from 'react-test-renderer';
 import { Alert, Platform } from 'react-native';
 import { File } from 'expo-file-system';
 import { nativeCalculateFileHash, nativeDownloadFile } from 'native-util';
