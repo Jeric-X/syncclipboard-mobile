@@ -102,14 +102,32 @@ export const NetworkAutoSwitchScreen = ({ navigation }: Props) => {
     await saveNetworkAutoSwitchRule({ ...rule, enabled });
   };
 
+  const ensureServerConfigured = () => {
+    if (servers.length > 0) {
+      return true;
+    }
+    Alert.alert(t('networkAutoSwitch.title'), t('networkAutoSwitch.needServer'), [
+      { text: t('common.confirm') },
+    ]);
+    return false;
+  };
+
   const handleAutoSwitchToggle = (enabled: boolean) => {
-    if (enabled && servers.length === 0) {
-      Alert.alert(t('networkAutoSwitch.title'), t('networkAutoSwitch.needServer'), [
-        { text: t('common.confirm') },
-      ]);
+    if (enabled && !ensureServerConfigured()) {
       return;
     }
     void updateNetworkAutoSwitch({ enabled });
+  };
+
+  const openRuleEditor = (ruleId?: string) => {
+    if (!ensureServerConfigured()) {
+      return;
+    }
+    if (ruleId) {
+      navigation.navigate('NetworkRuleEditor', { ruleId });
+    } else {
+      navigation.navigate('NetworkRuleEditor');
+    }
   };
 
   const handleNotificationModeChange = async (notificationMode: NetworkSwitchNotificationMode) => {
@@ -295,7 +313,7 @@ export const NetworkAutoSwitchScreen = ({ navigation }: Props) => {
             accessibilityRole="button"
             accessibilityLabel={t('networkAutoSwitch.addRule')}
             style={styles.iconButton}
-            onPress={() => navigation.navigate('NetworkRuleEditor')}
+            onPress={() => openRuleEditor()}
           >
             <Plus color={theme.colors.primary} width={20} height={20} />
           </TouchableOpacity>
@@ -349,6 +367,7 @@ export const NetworkAutoSwitchScreen = ({ navigation }: Props) => {
                     </View>
                     <ThemedSwitch
                       value={rule.enabled}
+                      disabled={targetMissing}
                       onValueChange={(enabled) => updateRuleEnabled(rule, enabled)}
                     />
                   </View>
@@ -392,9 +411,7 @@ export const NetworkAutoSwitchScreen = ({ navigation }: Props) => {
                     <View style={styles.actionGroup}>
                       <TouchableOpacity
                         accessibilityLabel={t('common.edit')}
-                        onPress={() =>
-                          navigation.navigate('NetworkRuleEditor', { ruleId: rule.id })
-                        }
+                        onPress={() => openRuleEditor(rule.id)}
                       >
                         <Edit3 color={theme.colors.primary} width={20} height={20} />
                       </TouchableOpacity>

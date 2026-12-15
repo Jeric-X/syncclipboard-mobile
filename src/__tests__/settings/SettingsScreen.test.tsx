@@ -22,7 +22,7 @@ jest.mock('@/stores', () => ({
 }));
 jest.mock('@/services/NetworkAutoSwitchService', () => ({ networkAutoSwitchService: {} }));
 jest.mock('@/hooks/useNetworkAutoSwitch', () => ({
-  useNetworkAutoSwitch: () => ({ manualOverride: false }),
+  useNetworkAutoSwitch: () => ({ manualOverride: true }),
 }));
 jest.mock('@/screens/settings/ServerSettings', () => ({ ServerSettings: 'ServerSettings' }));
 jest.mock('@/screens/settings/SyncAndHistorySettings', () => ({
@@ -88,7 +88,9 @@ it('一级页面只挂载常用模块，入口位于服务器之后并跳转到�
   for (const [, name] of details) {
     expect(hostNodes(root, name)).toHaveLength(0);
   }
-  const entries = hostNodes(root, 'SettingItem');
+  const [sync, autoSwitch, ...otherEntries] = hostNodes(root, 'SettingItem');
+  expect(autoSwitch.props.label).toBe('networkAutoSwitch.title');
+  const entries = [sync, ...otherEntries];
   expect(entries).toHaveLength(details.length);
   for (const [index, [section]] of details.entries()) {
     expect(entries[index].props.label).toBe(`settings.${section}`);
@@ -154,6 +156,7 @@ it.each(['15.1', '16.0.2', '16.1', '26.5'])(
       const labels = hostNodes(root, 'SettingItem').map((item) => item.props.label);
       expect(labels).toEqual([
         'settings.syncAndHistorySection',
+        'networkAutoSwitch.title',
         'settings.permissionsSection',
         'settings.storageSection',
         'settings.logsAndDebugSection',
@@ -166,16 +169,26 @@ it.each(['15.1', '16.0.2', '16.1', '26.5'])(
   }
 );
 
-it('配置服务器后，自动切换入口位于同步和历史记录之前并打开对应页面', async () => {
-  mockConfig = { servers: [{ id: 'test' }], networkAutoSwitch: { enabled: true } };
-  root = await render(screen());
-  const [autoSwitch, sync] = hostNodes(root, 'SettingItem');
-  expect(autoSwitch.props.label).toBe('networkAutoSwitch.title');
-  expect(sync.props.label).toBe('settings.syncAndHistorySection');
-  expect(autoSwitch.queryAll((node) => node.type === 'ThemedSwitch')[0].props.value).toBe(true);
-  await fireEvent.press(autoSwitch);
-  expect(navigate).toHaveBeenCalledWith('NetworkAutoSwitch');
-});
+it.each([
+  ['ios', []],
+  ['android', []],
+  ['ios', [{ id: 'test' }]],
+  ['android', [{ id: 'test' }]],
+] as const)(
+  '%s 服务器列表为 %j 时，自动切换紧跟同步和历史记录，一级页只提供导航',
+  async (platform, servers) => {
+    Platform.OS = platform;
+    mockConfig = { servers: [...servers], networkAutoSwitch: { enabled: servers.length > 0 } };
+    root = await render(screen());
+    const [sync, autoSwitch] = hostNodes(root, 'SettingItem');
+    expect(sync.props.label).toBe('settings.syncAndHistorySection');
+    expect(autoSwitch.props.label).toBe('networkAutoSwitch.title');
+    expect(autoSwitch.props.descriptionLink).toBeUndefined();
+    expect(autoSwitch.queryAll((node) => node.type === 'ThemedSwitch')).toHaveLength(0);
+    await fireEvent.press(autoSwitch);
+    expect(navigate).toHaveBeenCalledWith('NetworkAutoSwitch');
+  }
+);
 
 it.each(['android', 'ios'] as const)(
   '%s 的服务器新增和编辑打开设置页，只传服务器 ID',
