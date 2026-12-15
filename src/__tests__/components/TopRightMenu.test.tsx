@@ -1,10 +1,8 @@
-import { act } from 'react';
-import TestRenderer from 'react-test-renderer';
+import { render, type RenderResult } from '@testing-library/react-native';
 import {
   NavigationCoveredContext,
   NavigationOverlayActiveContext,
 } from '@/components/NavigationOverlay';
-import { MenuView } from '@react-native-menu/menu';
 import { TopRightMenu } from '@/components/TopRightMenu';
 
 let mockFocused = true;
@@ -17,46 +15,40 @@ jest.mock('@/hooks/useTheme', () => ({
   useTheme: () => ({ theme: { colors: {}, isDark: mockDark } }),
 }));
 
-const testGlobal = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
-const initialEnvironment = testGlobal.IS_REACT_ACT_ENVIRONMENT;
-let root: TestRenderer.ReactTestRenderer;
+let root: RenderResult;
 const upload = jest.fn();
 const changeSort = jest.fn();
 
-beforeEach(() => {
-  testGlobal.IS_REACT_ACT_ENVIRONMENT = true;
+beforeEach(async () => {
   jest.clearAllMocks();
   mockFocused = true;
   mockDark = false;
-  act(() => {
-    root = TestRenderer.create(
-      <TopRightMenu
-        items={[
-          { id: 'upload', label: '上传', onPress: upload },
-          { id: 'busy', label: '同步中', disabled: true, onPress: upload },
-          {
-            id: 'sort',
-            label: '排序方式',
-            submenu: [
-              { id: 'time', label: '创建时间', checked: true },
-              { id: 'access', label: '访问时间', checked: false, onPress: changeSort },
-            ],
-          },
-          { id: 'clear', label: '清空', destructive: true },
-        ]}
-      />
-    );
-  });
+  root = await render(
+    <TopRightMenu
+      items={[
+        { id: 'upload', label: '上传', onPress: upload },
+        { id: 'busy', label: '同步中', disabled: true, onPress: upload },
+        {
+          id: 'sort',
+          label: '排序方式',
+          submenu: [
+            { id: 'time', label: '创建时间', checked: true },
+            { id: 'access', label: '访问时间', checked: false, onPress: changeSort },
+          ],
+        },
+        { id: 'clear', label: '清空', destructive: true },
+      ]}
+    />
+  );
 });
 
-afterEach(() => {
-  act(() => root.unmount());
+afterEach(async () => {
+  await root.unmount();
   jest.restoreAllMocks();
-  testGlobal.IS_REACT_ACT_ENVIRONMENT = initialEnvironment;
 });
 
 it('原生菜单保留禁用项、危险操作和排序子菜单的选中状态', () => {
-  const menu = root.root.findByType(MenuView);
+  const menu = root.getByLabelText('common.moreOptions');
   expect(menu.props.accessibilityLabel).toBe('common.moreOptions');
   expect(menu.props.actions).toMatchObject([
     { id: 'upload', title: '上传' },
@@ -74,7 +66,7 @@ it('原生菜单保留禁用项、危险操作和排序子菜单的选中状态'
 });
 
 it('忽略无效选择，每次打开只处理第一个有效操作', () => {
-  const menu = root.root.findByType(MenuView);
+  const menu = root.getByLabelText('common.moreOptions');
   const select = (event: string) => menu.props.onPressAction({ nativeEvent: { event } });
   menu.props.onOpenMenu();
   select('busy');
@@ -89,61 +81,61 @@ it('忽略无效选择，每次打开只处理第一个有效操作', () => {
   expect(upload).toHaveBeenCalledTimes(1);
 });
 
-it('菜单主题随应用内外观设置更新', () => {
-  expect(root.root.findByType(MenuView).props.themeVariant).toBe('light');
+it('菜单主题随应用内外观设置更新', async () => {
+  expect(root.getByLabelText('common.moreOptions').props.themeVariant).toBe('light');
   mockDark = true;
-  act(() => root.update(<TopRightMenu items={[]} />));
-  expect(root.root.findByType(MenuView).props.themeVariant).toBe('dark');
+  await root.rerender(<TopRightMenu items={[]} />);
+  expect(root.getByLabelText('common.moreOptions').props.themeVariant).toBe('dark');
 });
 
-it.each(['页面失焦', '快捷卡片', '导航浮层'])('%s 时移除菜单锚点并忽略旧回调', (reason) => {
-  const render = (blocked: boolean) => (
+it.each(['页面失焦', '快捷卡片', '导航浮层'])('%s 时移除菜单锚点并忽略旧回调', async (reason) => {
+  const menuFor = (blocked: boolean) => (
     <NavigationCoveredContext.Provider value={blocked && reason === '快捷卡片'}>
       <NavigationOverlayActiveContext.Provider value={blocked && reason === '导航浮层'}>
         <TopRightMenu items={[{ id: 'upload', label: '上传', onPress: upload }]} />
       </NavigationOverlayActiveContext.Provider>
     </NavigationCoveredContext.Provider>
   );
-  act(() => root.update(render(false)));
-  const menu = root.root.findByType(MenuView).props;
+  await root.rerender(menuFor(false));
+  const menu = root.getByLabelText('common.moreOptions').props;
   menu.onOpenMenu();
   mockFocused = reason !== '页面失焦';
-  act(() => root.update(render(true)));
-  expect(root.root.findAllByType(MenuView)).toHaveLength(0);
+  await root.rerender(menuFor(true));
+  expect(root.queryAllByLabelText('common.moreOptions')).toHaveLength(0);
   menu.onPressAction({ nativeEvent: { event: 'upload' } });
   expect(upload).not.toHaveBeenCalled();
 });
 
-it('页面仍可交互时保留原生菜单，重新渲染后使用最新回调', () => {
-  const render = (onPress: () => void) => (
+it('页面仍可交互时保留原生菜单，重新渲染后使用最新回调', async () => {
+  const menuFor = (onPress: () => void) => (
     <TopRightMenu items={[{ id: 'upload', label: '上传', onPress }]} />
   );
-  act(() => root.update(render(upload)));
-  const menu = root.root.findByType(MenuView);
+  await root.rerender(menuFor(upload));
+  const menu = root.getByLabelText('common.moreOptions');
   menu.props.onOpenMenu();
   const latest = jest.fn();
-  act(() => root.update(render(latest)));
-  expect(root.root.findByType(MenuView)).toBe(menu);
+  await root.rerender(menuFor(latest));
+  expect(root.getByLabelText('common.moreOptions')).toBe(menu);
   menu.props.onPressAction({ nativeEvent: { event: 'upload' } });
   expect(latest).toHaveBeenCalledTimes(1);
   expect(upload).not.toHaveBeenCalled();
 });
 
-it('同步状态变化时关闭旧菜单，仅回调变化时保留原生按钮', () => {
-  const render = (busy: boolean) => (
+it('同步状态变化时关闭旧菜单，仅回调变化时保留原生按钮', async () => {
+  const menuFor = (busy: boolean) => (
     <TopRightMenu
       items={[
         { id: 'sync', label: busy ? '同步中' : '重新同步', disabled: busy, onPress: jest.fn() },
       ]}
     />
   );
-  act(() => root.update(render(true)));
-  const menu = root.root.findByType(MenuView);
+  await root.rerender(menuFor(true));
+  const menu = root.getByLabelText('common.moreOptions');
   menu.props.onOpenMenu();
-  act(() => root.update(render(true)));
-  expect(root.root.findByType(MenuView)).toBe(menu);
-  act(() => root.update(render(false)));
-  const next = root.root.findByType(MenuView);
+  await root.rerender(menuFor(true));
+  expect(root.getByLabelText('common.moreOptions')).toBe(menu);
+  await root.rerender(menuFor(false));
+  const next = root.getByLabelText('common.moreOptions');
   expect(next).not.toBe(menu);
   expect(next.props.actions[0]).toMatchObject({
     title: '重新同步',

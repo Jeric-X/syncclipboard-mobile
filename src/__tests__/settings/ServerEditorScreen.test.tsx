@@ -1,6 +1,13 @@
-import React, { act } from 'react';
-import TestRenderer from 'react-test-renderer';
-import { Alert, Linking, Platform, TextInput, TouchableOpacity } from 'react-native';
+import {
+  act,
+  render,
+  userEvent,
+  fireEvent,
+  within,
+  type RenderResult,
+} from '@testing-library/react-native';
+import React from 'react';
+import { Alert, Linking, Platform } from 'react-native';
 import { NetworkError, TimeoutError } from '@/errors';
 import { ServerEditorScreen } from '@/screens/settings/ServerEditorScreen';
 
@@ -48,7 +55,7 @@ const navigation = {
   dispatch: jest.fn(),
   popTo: jest.fn(),
 };
-let root: TestRenderer.ReactTestRenderer;
+let root: RenderResult;
 
 function attemptExit() {
   mockPreventRemove?.({ data: { action } });
@@ -68,13 +75,11 @@ function editor(editing: boolean) {
 }
 
 async function mountEditor(editing: boolean) {
-  await act(async () => {
-    root = TestRenderer.create(editor(editing));
-  });
+  root = await render(editor(editing));
 }
 
 function nameField() {
-  return root.root.findAllByType(TextInput)[0];
+  return root.getByPlaceholderText('server.namePlaceholder');
 }
 
 beforeEach(() => {
@@ -84,7 +89,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await act(async () => root?.unmount());
+  await root?.unmount();
   jest.restoreAllMocks();
 });
 
@@ -94,16 +99,16 @@ it.each([false, true])(
     await mountEditor(editing);
     const originalName = nameField().props.value;
     expect(attemptExit()).toBe(false);
-    await act(async () => nameField().props.onChangeText('Draft'));
+    await fireEvent.changeText(nameField(), 'Draft');
     expect(attemptExit()).toBe(true);
     const buttons = jest.mocked(Alert.alert).mock.lastCall?.[2];
     expect(buttons?.find((button) => button.style === 'cancel')).toBeDefined();
     buttons?.find((button) => button.style === 'cancel')?.onPress?.();
     expect(navigation.dispatch).not.toHaveBeenCalled();
     expect(nameField().props.value).toBe('Draft');
-    await act(async () => nameField().props.onChangeText(originalName));
+    await fireEvent.changeText(nameField(), originalName);
     expect(attemptExit()).toBe(false);
-    await act(async () => nameField().props.onChangeText('Discard'));
+    await fireEvent.changeText(nameField(), 'Discard');
     expect(attemptExit()).toBe(true);
     jest
       .mocked(Alert.alert)
@@ -116,7 +121,7 @@ it.each([false, true])(
 
 it('保存失败继续保护草稿，成功后直接返回', async () => {
   await mountEditor(true);
-  await act(async () => nameField().props.onChangeText('Saved'));
+  await fireEvent.changeText(nameField(), 'Saved');
   const pressSave = () => navigation.setOptions.mock.lastCall?.[0].headerRight().props.onPress();
   mockService.updateServer.mockRejectedValueOnce(new Error('Save failed'));
   await act(async () => pressSave());
@@ -154,25 +159,16 @@ it('切换标签页取消连接测试，忽略迟到的结果', async () => {
         finishTest = resolve;
       })
   );
-  const buttons = root.root.findAllByType(TouchableOpacity);
-  await act(async () => {
-    void buttons[buttons.length - 1].props.onPress();
-  });
+  await userEvent.press(root.getByText('server.testConnection'));
   const signal = mockTestConnection.mock.calls[0][0] as AbortSignal;
-  await act(async () => {
-    mockFocused = false;
-    root.update(editor(true));
-  });
+  mockFocused = false;
+  await root.rerender(editor(true));
   await act(async () => {
     finishTest();
   });
   expect(signal.aborted).toBe(true);
   expect(Alert.alert).not.toHaveBeenCalled();
 });
-
-function pressTest() {
-  return root.root.findAllByType(TouchableOpacity).at(-1)!.props.onPress();
-}
 
 function networkFailure() {
   return new NetworkError('failed', {
@@ -186,7 +182,7 @@ it('所需的 VPN 未连接时提示连接 VPN，不引导修改 App 权限', as
   await mountEditor(true);
   mockTestConnection.mockRejectedValueOnce(networkFailure());
   mockCheckNetworkPath.mockResolvedValueOnce('vpnInactive');
-  await act(async () => pressTest());
+  await fireEvent.press(root.getByText('server.testConnection'));
   expect(Alert.alert).toHaveBeenCalledWith(
     'server.connectionFailedTitle',
     'System error\n\nserver.networkHint.vpnInactive'
@@ -200,7 +196,7 @@ it.each(['wifiDenied', 'cellularDenied', 'localNetworkDenied', 'unknown'])(
     const open = jest.spyOn(Linking, 'openSettings').mockResolvedValue();
     mockTestConnection.mockRejectedValueOnce(networkFailure());
     mockCheckNetworkPath.mockResolvedValueOnce(reason);
-    await act(async () => pressTest());
+    await fireEvent.press(root.getByText('server.testConnection'));
     expect(mockCheckNetworkPath).toHaveBeenCalledWith(null, expect.anything());
     const alert = jest.mocked(Alert.alert).mock.lastCall;
     expect(alert?.[1]).toBe(`System error\n\nserver.networkHint.${reason}`);
@@ -219,9 +215,7 @@ it('仅点检查网络后诊断实际端点，不传路径和凭据，取消后�
         finish = resolve;
       })
   );
-  await act(async () => {
-    void pressTest();
-  });
+  await userEvent.press(root.getByText('server.testConnection'));
   expect(mockCheckNetworkPath).toHaveBeenCalledTimes(1);
   await act(async () => {
     jest
@@ -234,7 +228,7 @@ it('仅点检查网络后诊断实际端点，不传路径和凭据，取消后�
     expect.anything()
   );
   const signal = mockCheckNetworkPath.mock.lastCall?.[1];
-  await act(async () => pressTest());
+  await fireEvent.press(root.getByText('server.cancelTest'));
   expect(signal.aborted).toBe(true);
   await act(async () => finish('localNetworkDenied'));
   expect(Alert.alert).toHaveBeenCalledTimes(1);
@@ -252,9 +246,7 @@ it.each([
   });
   mockTestConnection.mockRejectedValueOnce(failure);
   mockCheckNetworkPath.mockResolvedValueOnce(null).mockResolvedValueOnce(result);
-  await act(async () => {
-    void pressTest();
-  });
+  await userEvent.press(root.getByText('server.testConnection'));
   expect(jest.mocked(Alert.alert).mock.lastCall?.[1]).toBe('Network Error');
   await act(async () => {
     jest
@@ -273,7 +265,7 @@ it.each([new TimeoutError('timeout'), new Error('401')])(
   async (error) => {
     await mountEditor(true);
     mockTestConnection.mockRejectedValueOnce(error);
-    await act(async () => pressTest());
+    await fireEvent.press(root.getByText('server.testConnection'));
     expect(Alert.alert).toHaveBeenCalledWith('server.connectionFailedTitle', error.message);
     expect(mockCheckNetworkPath).not.toHaveBeenCalled();
   }
@@ -283,19 +275,17 @@ it('Android 网络错误仍只显示原文', async () => {
   jest.replaceProperty(Platform, 'OS', 'android');
   await mountEditor(true);
   mockTestConnection.mockRejectedValueOnce(networkFailure());
-  await act(async () => pressTest());
+  await fireEvent.press(root.getByText('server.testConnection'));
   expect(Alert.alert).toHaveBeenCalledWith('server.connectionFailedTitle', 'System error');
   expect(mockCheckNetworkPath).not.toHaveBeenCalled();
 });
 
 it('新建 S3 默认使用桌面前缀，允许清空', async () => {
   await mountEditor(false);
-  const buttons = root.root.findAllByType(TouchableOpacity);
-  await act(async () => buttons[2].props.onPress());
-  const prefix = () => root.root.findAllByType(TextInput).at(-1)!;
-  expect(prefix().props.value).toBe('syncclipboard');
-  await act(async () => prefix().props.onChangeText(''));
-  expect(prefix().props.value).toBe('');
+  await fireEvent.press(root.getByText('server.typeS3'));
+  const prefix = root.getByDisplayValue('syncclipboard');
+  await fireEvent.changeText(prefix, '');
+  expect(prefix).toHaveDisplayValue('');
 });
 
 it.each([
@@ -310,9 +300,9 @@ it.each([
   mockStore.config.servers = [server];
   try {
     await mountEditor(true);
-    const buttons = root.root.findAllByType(TouchableOpacity);
-    await act(async () => buttons[2].props.onPress());
-    expect(root.root.findAllByType(TextInput).at(-1)!.props.value).toBe(objectPrefix ?? '');
+    await fireEvent.press(root.getByText('server.typeS3'));
+    const group = root.getByText('server.objectPrefix').parent!;
+    expect(within(group).getByDisplayValue(objectPrefix ?? '')).toBeOnTheScreen();
   } finally {
     mockStore.config.servers = original;
   }

@@ -1,6 +1,4 @@
-import { act } from 'react';
-import TestRenderer from 'react-test-renderer';
-import { TouchableOpacity } from 'react-native';
+import { act, render, fireEvent } from '@testing-library/react-native';
 import { HistoryListItem } from '@/components/HistoryListItem';
 import { createHistoryItem } from '@/types/clipboard';
 
@@ -21,10 +19,6 @@ jest.mock('@/components/StarIcon', () => ({ StarIcon: 'Icon' }));
 jest.mock('@/components/ClipboardTypeIcon', () => ({ ClipboardTypeIcon: 'Icon' }));
 
 test('重新开启同步会再尝试下载，旧请求的失败结果不会清掉新请求的标记', async () => {
-  const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
-  const previous = env.IS_REACT_ACT_ENVIRONMENT;
-  env.IS_REACT_ACT_ENVIRONMENT = true;
-  let root!: TestRenderer.ReactTestRenderer;
   const image = createHistoryItem({
     type: 'Image',
     profileHash: 'abc',
@@ -50,34 +44,19 @@ test('重新开启同步会再尝试下载，旧请求的失败结果不会清�
     )
     .mockResolvedValueOnce(false)
     .mockResolvedValue(true);
-  try {
-    await act(async () => {
-      root = TestRenderer.create(page(true));
-    });
-    const firstSignal = mockEnqueue.mock.calls[0][2];
-    await act(async () => {
-      root.update(page(false));
-    });
-    expect(firstSignal.aborted).toBe(true);
-    await act(async () => {
-      root.update(page(true));
-    });
-    expect(mockEnqueue).toHaveBeenCalledTimes(2);
-    await act(async () => {
-      root.update(page(true, { ...image }));
-    });
-    expect(mockEnqueue).toHaveBeenCalledTimes(3);
-    await act(async () => {
-      finish(false);
-    });
-    await act(async () => {
-      root.update(page(true, { ...image }));
-    });
-    expect(mockEnqueue).toHaveBeenCalledTimes(3);
-  } finally {
-    await act(async () => root?.unmount());
-    env.IS_REACT_ACT_ENVIRONMENT = previous;
-  }
+  const root = await render(page(true));
+  const firstSignal = mockEnqueue.mock.calls[0][2];
+  await root.rerender(page(false));
+  expect(firstSignal.aborted).toBe(true);
+  await root.rerender(page(true));
+  expect(mockEnqueue).toHaveBeenCalledTimes(2);
+  await root.rerender(page(true, { ...image }));
+  expect(mockEnqueue).toHaveBeenCalledTimes(3);
+  await act(async () => {
+    finish(false);
+  });
+  await root.rerender(page(true, { ...image }));
+  expect(mockEnqueue).toHaveBeenCalledTimes(3);
 });
 
 it.each([
@@ -87,10 +66,6 @@ it.each([
 ] as const)(
   '文件组解压进度 %s、总量 %s 时显示 %s 并允许取消',
   async (progress, totalBytes, label) => {
-    const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
-    const previous = env.IS_REACT_ACT_ENVIRONMENT;
-    env.IS_REACT_ACT_ENVIRONMENT = true;
-    let screen!: TestRenderer.ReactTestRenderer;
     const cancel = jest.fn();
     const group = createHistoryItem({
       type: 'Group',
@@ -100,28 +75,18 @@ it.each([
       timestamp: 1,
       hasData: true,
     });
-    try {
-      await act(async () => {
-        screen = TestRenderer.create(
-          <HistoryListItem
-            item={group}
-            onCopy={jest.fn()}
-            onShare={jest.fn()}
-            onLongPress={jest.fn()}
-            onSave={jest.fn()}
-            saveProgress={{ progress, totalBytes, bytesTransferred: totalBytes === 0 ? 0 : 25 }}
-            onCancelSave={cancel}
-          />
-        );
-      });
-      const button = screen.root.findByProps({ onPress: cancel });
-      expect(button.type).toBe(TouchableOpacity);
-      expect(button.findByProps({ children: label })).toBeDefined();
-      button.props.onPress();
-      expect(cancel).toHaveBeenCalledTimes(1);
-    } finally {
-      await act(async () => screen?.unmount());
-      env.IS_REACT_ACT_ENVIRONMENT = previous;
-    }
+    const screen = await render(
+      <HistoryListItem
+        item={group}
+        onCopy={jest.fn()}
+        onShare={jest.fn()}
+        onLongPress={jest.fn()}
+        onSave={jest.fn()}
+        saveProgress={{ progress, totalBytes, bytesTransferred: totalBytes === 0 ? 0 : 25 }}
+        onCancelSave={cancel}
+      />
+    );
+    await fireEvent.press(screen.getByText(label));
+    expect(cancel).toHaveBeenCalledTimes(1);
   }
 );

@@ -1,5 +1,5 @@
-import React, { act } from 'react';
-import TestRenderer from 'react-test-renderer';
+import { act, render, type RenderResult } from '@testing-library/react-native';
+import { Text } from 'react-native';
 import { I18nProvider } from '@/contexts/I18nContext';
 import { initializeAppFoundation } from '@/services/AppFoundation';
 
@@ -17,14 +17,10 @@ jest.mock('@/services/RuntimeLanguage', () => {
   };
 });
 
-const testGlobal = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
-let originalActEnvironment: boolean | undefined;
-let root: TestRenderer.ReactTestRenderer;
+let root: RenderResult;
 
 beforeEach(() => {
-  originalActEnvironment = testGlobal.IS_REACT_ACT_ENVIRONMENT;
-  testGlobal.IS_REACT_ACT_ENVIRONMENT = true;
-  jest.useRealTimers();
+  jest.useFakeTimers();
   jest.spyOn(console, 'error').mockImplementation(() => {});
   (initializeAppFoundation as jest.Mock)
     .mockReset()
@@ -32,37 +28,26 @@ beforeEach(() => {
     .mockResolvedValue(undefined);
 });
 afterEach(async () => {
-  await act(async () => {
-    root?.unmount();
-  });
+  await root?.unmount();
   jest.useRealTimers();
   jest.restoreAllMocks();
-  testGlobal.IS_REACT_ACT_ENVIRONMENT = originalActEnvironment;
 });
 
 it('初始化瞬时失败后重试，已挂载的 UI 可以恢复', async () => {
-  await act(async () => {
-    root = TestRenderer.create(
-      <I18nProvider>{React.createElement('text', null, '就绪')}</I18nProvider>
-    );
-  });
+  root = await render(
+    <I18nProvider>
+      <Text>就绪</Text>
+    </I18nProvider>
+  );
   expect(root.toJSON()).toBeNull();
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 1100));
-  });
-  expect(root.toJSON()).toHaveProperty('children', ['就绪']);
+  await act(() => jest.advanceTimersByTimeAsync(1100));
+  expect(root.getByText('就绪')).toBeOnTheScreen();
   expect(initializeAppFoundation).toHaveBeenCalledTimes(2);
 });
 
 it('Provider 卸载后取消待执行的重试', async () => {
-  await act(async () => {
-    root = TestRenderer.create(<I18nProvider>{null}</I18nProvider>);
-  });
-  await act(async () => {
-    root.unmount();
-  });
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 1100));
-  });
+  root = await render(<I18nProvider>{null}</I18nProvider>);
+  await root.unmount();
+  await act(() => jest.advanceTimersByTimeAsync(1100));
   expect(initializeAppFoundation).toHaveBeenCalledTimes(1);
 });

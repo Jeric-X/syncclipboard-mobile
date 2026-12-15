@@ -1,14 +1,7 @@
-import { act } from 'react';
-import TestRenderer from 'react-test-renderer';
-import {
-  BackHandler,
-  Platform,
-  StyleSheet,
-  Text,
-  ToastAndroid,
-  TouchableOpacity,
-  TouchableWithoutFeedback,
-} from 'react-native';
+import { act, render, fireEvent, type RenderResult } from '@testing-library/react-native';
+import type { TestInstance } from 'test-renderer';
+import { hostNode } from '../helpers/renderer';
+import { BackHandler, Platform, StyleSheet, ToastAndroid } from 'react-native';
 import { DirectShareReceiveScreen } from '@/screens/DirectShareReceiveScreen';
 import { QuickTileLoadingScreen } from '@/screens/QuickTileLoadingScreen';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
@@ -85,10 +78,8 @@ jest.mock('@/services/sync/ClipboardSyncActions', () => ({
 
 const mockTranslate = (key: string) => key;
 const complete = jest.fn();
-const testGlobal = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
-let previousActEnvironment: boolean | undefined;
 let previousPlatform: typeof Platform.OS;
-let root: TestRenderer.ReactTestRenderer;
+let root: RenderResult;
 let backPress: () => boolean | null | undefined;
 
 const imageContent: ClipboardContent = {
@@ -104,8 +95,6 @@ beforeEach(() => {
   jest.clearAllMocks();
   previousPlatform = Platform.OS;
   Platform.OS = 'android';
-  previousActEnvironment = testGlobal.IS_REACT_ACT_ENVIRONMENT;
-  testGlobal.IS_REACT_ACT_ENVIRONMENT = true;
   jest.mocked(localClipboard.setClipboardContent).mockReset().mockResolvedValue();
   jest.spyOn(ToastAndroid, 'show').mockImplementation(() => {});
   jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_event, handler) => {
@@ -115,44 +104,33 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await act(async () => root?.unmount());
+  await root?.unmount();
   jest.restoreAllMocks();
   Platform.OS = previousPlatform;
-  testGlobal.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
   jest.useRealTimers();
 });
 
-async function render(content: ClipboardContent, replacementSignal?: AbortSignal) {
+async function renderDownload(content: ClipboardContent, replacementSignal?: AbortSignal) {
   jest.mocked(fetchRemoteClipboard).mockResolvedValue(content);
   jest.mocked(setLocalClipboardFromRemote).mockResolvedValue(content);
-  await act(async () => {
-    root = TestRenderer.create(
-      <QuickTileLoadingScreen
-        direction={SyncDirection.Download}
-        replacementSignal={replacementSignal}
-        onLoadingComplete={complete}
-      />
-    );
-  });
+  root = await render(
+    <QuickTileLoadingScreen
+      direction={SyncDirection.Download}
+      replacementSignal={replacementSignal}
+      onLoadingComplete={complete}
+    />
+  );
 }
 
 function findButton(label: string) {
-  return root.root
-    .findAllByType(TouchableOpacity)
-    .find(
-      (node: { props: { accessibilityLabel?: string } }) => node.props.accessibilityLabel === label
-    );
+  return root.queryByLabelText(label);
 }
 
 function button(label: string) {
-  const match = findButton(label);
-  if (!match) {
-    throw new Error(`未找到按钮 ${label}`);
-  }
-  return match;
+  return root.getByLabelText(label);
 }
 
-function buttonLayout(node: TestRenderer.ReactTestInstance) {
+function buttonLayout(node: TestInstance) {
   const { width, minWidth, flexBasis, flexGrow, flexDirection } = StyleSheet.flatten(
     node.props.style
   );
@@ -174,18 +152,16 @@ it('分享被同内容快捷上传替换，仅中止旧任务，保留新上传�
       })
     )
     .mockReturnValueOnce(new Promise(() => {}));
-  await act(async () => {
-    root = TestRenderer.create(
-      <DirectShareReceiveScreen
-        shareData={{ type: 'text', text: 'same' }}
-        replacementSignal={replacement.signal}
-        onComplete={complete}
-      />
-    );
-  });
+  root = await render(
+    <DirectShareReceiveScreen
+      shareData={{ type: 'text', text: 'same' }}
+      replacementSignal={replacement.signal}
+      onComplete={complete}
+    />
+  );
   await act(async () => {
     replacement.abort();
-    root.update(
+    await root.rerender(
       <QuickTileLoadingScreen
         direction={SyncDirection.Upload}
         replacementSignal={new AbortController().signal}
@@ -194,8 +170,8 @@ it('分享被同内容快捷上传替换，仅中止旧任务，保留新上传�
     );
   });
   await act(async () => finish(true));
-  const backdrop = root.root.findByType(TouchableWithoutFeedback);
-  await act(async () => backdrop.props.onPress());
+  const backdrop = hostNode(root, 'TouchableWithoutFeedback');
+  await fireEvent.press(backdrop);
   const [oldUpload, newUpload] = jest.mocked(setRemoteClipboard).mock.calls;
   expect(oldUpload[1].aborted).toBe(true);
   expect(newUpload[1].aborted).toBe(false);
@@ -212,14 +188,14 @@ it('替换下载时中止卡片信号，保留独立历史下载，迟到的完�
       finish = resolve;
     })
   );
-  await render(imageContent, replacement.signal);
+  await renderDownload(imageContent, replacement.signal);
   const taskSignal = jest.mocked(setLocalClipboardFromRemote).mock.calls[0][1];
   await act(async () => replacement.abort());
   expect(taskSignal?.aborted).toBe(true);
   await act(async () => finish(imageContent));
   expect(complete).not.toHaveBeenCalled();
-  expect(JSON.stringify(root.toJSON())).not.toContain('quickTile.imageDownloaded');
-  await act(async () => root.unmount());
+  expect(root.queryByText('quickTile.imageDownloaded')).toBeNull();
+  await root.unmount();
   expect(cancelClipboardTransfer).not.toHaveBeenCalled();
 });
 
@@ -229,7 +205,7 @@ it.each(['完成', '失败'])('传输%s后被替换不会再取消同内容的�
   if (outcome === '失败') {
     jest.mocked(setLocalClipboardFromRemote).mockRejectedValueOnce(new Error('failed'));
   }
-  await render(imageContent, replacement.signal);
+  await renderDownload(imageContent, replacement.signal);
   await act(async () => replacement.abort());
   expect(cancelClipboardTransfer).not.toHaveBeenCalled();
 });
@@ -243,13 +219,13 @@ it('卡片被替换后，迟到的目录选择结果不会启动文件保存', a
       finish = resolve;
     })
   );
-  await render({ ...imageContent, type: 'File' }, replacement.signal);
+  await renderDownload({ ...imageContent, type: 'File' }, replacement.signal);
   await act(async () => {
     void button('clipboard.save').props.onPress();
   });
   await act(async () => {
     replacement.abort();
-    root.unmount();
+    await root.unmount();
   });
   await act(async () => finish('file:///provider/destination'));
   expect(saveContentDataToDirectory).not.toHaveBeenCalled();
@@ -259,9 +235,9 @@ it('手动取消后再被替换不会重复取消传输', async () => {
   Platform.OS = 'ios';
   const replacement = new AbortController();
   jest.mocked(setLocalClipboardFromRemote).mockReturnValueOnce(new Promise(() => {}));
-  await render(imageContent, replacement.signal);
+  await renderDownload(imageContent, replacement.signal);
   await act(async () => {
-    root.root.findByType(TouchableOpacity).props.onPress();
+    hostNode(root, 'TouchableOpacity').props.onPress();
     replacement.abort();
   });
   expect(complete).toHaveBeenCalledTimes(1);
@@ -271,9 +247,9 @@ it('手动取消后再被替换不会重复取消传输', async () => {
 
 it('独立入口普通卸载只中止自己的信号，不触发手动取消', async () => {
   jest.mocked(setLocalClipboardFromRemote).mockReturnValueOnce(new Promise(() => {}));
-  await render(imageContent);
+  await renderDownload(imageContent);
   const taskSignal = jest.mocked(setLocalClipboardFromRemote).mock.calls[0][1];
-  await act(async () => root.unmount());
+  await root.unmount();
   expect(taskSignal?.aborted).toBe(true);
   expect(cancelClipboardTransfer).not.toHaveBeenCalled();
 });
@@ -286,7 +262,7 @@ it('图片复制完成后才返回；复制期间禁用其他操作、返回和�
         finish = resolve;
       })
   );
-  await render(imageContent);
+  await renderDownload(imageContent);
   const copy = button('quickTile.copyAndReturn');
   expect(copy).toBeDefined();
   let copying!: Promise<void>;
@@ -314,13 +290,13 @@ it('复制失败保留预览并显示错误，允许重试成功后返回', asyn
   jest
     .mocked(localClipboard.setClipboardContent)
     .mockRejectedValueOnce(new Error('copy unavailable'));
-  await render(imageContent);
-  expect(findButton('quickTile.copyAndReturn')).toBeDefined();
-  await act(async () => button('quickTile.copyAndReturn').props.onPress());
+  await renderDownload(imageContent);
+  expect(findButton('quickTile.copyAndReturn')).toBeOnTheScreen();
+  await fireEvent.press(button('quickTile.copyAndReturn'));
   expect(complete).not.toHaveBeenCalled();
-  expect(JSON.stringify(root.toJSON())).toContain('clipboard.copyFailed');
+  expect(root.getByText('clipboard.copyFailed')).toBeOnTheScreen();
   expect(button('quickTile.copyAndReturn').props.disabled).toBe(false);
-  await act(async () => button('quickTile.copyAndReturn').props.onPress());
+  await fireEvent.press(button('quickTile.copyAndReturn'));
   expect(complete).toHaveBeenCalledTimes(1);
 });
 
@@ -332,7 +308,7 @@ it('保存期间阻止复制和关闭，保存完成后恢复操作且保留预�
         finish = resolve;
       })
   );
-  await render(imageContent);
+  await renderDownload(imageContent);
   const saveLayout = buttonLayout(button('clipboard.save'));
   let saving!: Promise<void>;
   await act(async () => {
@@ -363,14 +339,14 @@ it.each(['File', 'Group'] as const)('iOS 取消选目录后可重新保存 %s', 
     })
     .mockResolvedValueOnce(directory);
   const content = { ...imageContent, type };
-  await render(content);
-  await act(async () => button('clipboard.save').props.onPress());
-  expect(JSON.stringify(root.toJSON())).toContain('history.saveCanceled');
+  await renderDownload(content);
+  await fireEvent.press(button('clipboard.save'));
+  expect(root.getByText('history.saveCanceled')).toBeOnTheScreen();
   expect(pickSaveDirectory).toHaveBeenCalledTimes(1);
   expect(saveContentDataToDirectory).not.toHaveBeenCalled();
   expect(button('clipboard.save').props.disabled).toBe(false);
-  await act(async () => button('clipboard.save').props.onPress());
-  expect(JSON.stringify(root.toJSON())).toContain('quickTile.savedToDevice');
+  await fireEvent.press(button('clipboard.save'));
+  expect(root.getByText('quickTile.savedToDevice')).toBeOnTheScreen();
   expect(saveContentDataToDirectory).toHaveBeenCalledWith(
     content,
     directory,
@@ -400,7 +376,7 @@ it.each(['File', 'Group'] as const)('%s 选择目录后无需等待进度即可�
         );
       })
   );
-  await render({ ...imageContent, type });
+  await renderDownload({ ...imageContent, type });
   const saveLayout = buttonLayout(button('clipboard.save'));
   let saving!: Promise<void>;
   await act(async () => {
@@ -417,16 +393,14 @@ it.each(['File', 'Group'] as const)('%s 选择目录后无需等待进度即可�
     reportProgress({ bytesTransferred: 50, totalBytes: 100, progress: 0.5 });
   });
   expect(buttonLayout(button('common.cancel'))).toEqual(saveLayout);
-  expect(
-    root.root.findAllByType(Text).some((node) => node.props.children === '50% 50 B / 100 B')
-  ).toBe(true);
-  expect(findButton('50% 50 B / 100 B')).toBeUndefined();
+  expect(root.getByText('50% 50 B / 100 B')).toBeOnTheScreen();
+  expect(findButton('50% 50 B / 100 B')).toBeNull();
   await act(async () => {
     button('common.cancel').props.onPress();
     await saving;
   });
   expect(saveSignal.aborted).toBe(true);
-  expect(JSON.stringify(root.toJSON())).not.toContain('quickTile.saveFailed');
+  expect(root.queryByText('quickTile.saveFailed')).toBeNull();
   expect(button('clipboard.save').props.disabled).toBe(false);
   expect(button('common.back').props.disabled).toBe(false);
   expect(complete).not.toHaveBeenCalled();
@@ -441,26 +415,26 @@ it('带链接文字通过完整内容复制接口再次复制并返回', async (
     hasData: true,
     timestamp: 1,
   };
-  await render(content);
+  await renderDownload(content);
   await act(async () => jest.advanceTimersByTime(5000));
   expect(complete).not.toHaveBeenCalled();
-  expect(findButton('clipboard.openLink')).toBeDefined();
-  expect(findButton('quickTile.copyAndReturn')).toBeDefined();
-  await act(async () => button('quickTile.copyAndReturn').props.onPress());
+  expect(findButton('clipboard.openLink')).toBeOnTheScreen();
+  expect(findButton('quickTile.copyAndReturn')).toBeOnTheScreen();
+  await fireEvent.press(button('quickTile.copyAndReturn'));
   expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(content, true);
   expect(complete).toHaveBeenCalledTimes(1);
 });
 
 it('普通文字复制成功后显示预览和自动返回提示，停留 1.2 秒再关闭', async () => {
   jest.useFakeTimers();
-  await render({ type: 'Text', text: '普通文字', timestamp: 1, hasData: false });
+  await renderDownload({ type: 'Text', text: '普通文字', timestamp: 1, hasData: false });
   expect(setLocalClipboardFromRemote).toHaveBeenCalled();
-  expect(JSON.stringify(root.toJSON())).toContain('普通文字');
-  expect(JSON.stringify(root.toJSON())).toContain('quickTile.textCopied');
-  expect(JSON.stringify(root.toJSON())).toContain('common.autoReturning');
-  expect(findButton('clipboard.open')).toBeUndefined();
-  expect(findButton('clipboard.save')).toBeUndefined();
-  expect(findButton('common.back')).toBeUndefined();
+  expect(root.getByText('普通文字')).toBeOnTheScreen();
+  expect(root.getByText('quickTile.textCopied')).toBeOnTheScreen();
+  expect(root.getByText('common.autoReturning')).toBeOnTheScreen();
+  expect(findButton('clipboard.open')).toBeNull();
+  expect(findButton('clipboard.save')).toBeNull();
+  expect(findButton('common.back')).toBeNull();
   expect(complete).not.toHaveBeenCalled();
   await act(async () => jest.advanceTimersByTime(1199));
   expect(complete).not.toHaveBeenCalled();
@@ -470,16 +444,16 @@ it('普通文字复制成功后显示预览和自动返回提示，停留 1.2 �
 
 it('文字预览提前退出后清理自动关闭定时器', async () => {
   jest.useFakeTimers();
-  await render({ type: 'Text', text: '普通文字', timestamp: 1, hasData: false });
-  await act(async () => root.unmount());
+  await renderDownload({ type: 'Text', text: '普通文字', timestamp: 1, hasData: false });
+  await root.unmount();
   await act(async () => jest.advanceTimersByTime(5000));
   expect(complete).not.toHaveBeenCalled();
 });
 
 it.each(['File', 'Group'] as const)('%s 不显示图片复制操作，保留对应文件操作', async (type) => {
-  await render({ ...imageContent, type });
-  expect(findButton('quickTile.copyAndReturn')).toBeUndefined();
-  expect(findButton('clipboard.save')).toBeDefined();
+  await renderDownload({ ...imageContent, type });
+  expect(findButton('quickTile.copyAndReturn')).toBeNull();
+  expect(findButton('clipboard.save')).toBeOnTheScreen();
   expect(Boolean(findButton('clipboard.open'))).toBe(type === 'File');
   expect(Boolean(findButton('clipboard.share'))).toBe(type === 'File');
   expect(complete).not.toHaveBeenCalled();
@@ -491,8 +465,8 @@ it.each(['ios', 'android'] as const)(
     Platform.OS = platform;
     jest.spyOn(console, 'error').mockImplementation(() => {});
     jest.mocked(saveToGallery).mockRejectedValueOnce(new Error('photo access denied'));
-    await render(imageContent);
-    await act(async () => button('clipboard.save').props.onPress());
+    await renderDownload(imageContent);
+    await fireEvent.press(button('clipboard.save'));
     const card = JSON.stringify(root.toJSON());
     const errorText = 'quickTile.saveFailed: photo access denied';
     expect(card).toContain(errorText);
@@ -509,13 +483,13 @@ it.each(['ios', 'android'] as const)(
     await act(async () => {
       saving = button('clipboard.save').props.onPress();
     });
-    expect(JSON.stringify(root.toJSON())).not.toContain(errorText);
-    expect(JSON.stringify(root.toJSON())).toContain('clipboard.saving');
+    expect(root.queryByText(errorText)).toBeNull();
+    expect(root.getByText('clipboard.saving')).toBeOnTheScreen();
     await act(async () => {
       finish();
       await saving;
     });
-    expect(JSON.stringify(root.toJSON())).toContain('clipboard.savedToGallery');
+    expect(root.getByText('clipboard.savedToGallery')).toBeOnTheScreen();
     expect(ToastAndroid.show).not.toHaveBeenCalled();
     expect(complete).not.toHaveBeenCalled();
   }
@@ -526,9 +500,9 @@ it.each(['ios', 'android'] as const)('%s 在结果卡显示目录写入失败，
   jest.spyOn(console, 'error').mockImplementation(() => {});
   jest.mocked(pickSaveDirectory).mockResolvedValueOnce('file:///provider/destination');
   jest.mocked(saveContentDataToDirectory).mockRejectedValueOnce(new Error('disk full'));
-  await render({ ...imageContent, type: 'File' });
-  await act(async () => button('clipboard.save').props.onPress());
-  expect(JSON.stringify(root.toJSON())).toContain('quickTile.saveFailed: disk full');
+  await renderDownload({ ...imageContent, type: 'File' });
+  await fireEvent.press(button('clipboard.save'));
+  expect(root.getByText('quickTile.saveFailed: disk full')).toBeOnTheScreen();
   expect(button('clipboard.save').props.disabled).toBe(false);
   expect(ToastAndroid.show).not.toHaveBeenCalled();
 });

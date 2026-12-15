@@ -1,7 +1,7 @@
-import { act } from 'react';
-import TestRenderer from 'react-test-renderer';
+import { act, render, type RenderResult } from '@testing-library/react-native';
+import { hostNode } from '../helpers/renderer';
 import { nativeCalculateFileHash, nativeCopyFile } from 'native-util';
-import { QuickLoadingPage, type QuickLoadingPageProps } from '@/components/QuickLoadingPage';
+import type { QuickLoadingPageProps } from '@/components/QuickLoadingPage';
 import { HomeScreen } from '@/screens/HomeScreen';
 import { setRemoteClipboard } from '@/services/sync/ClipboardSyncActions';
 import { historyService } from '@/services/history/HistoryService';
@@ -89,18 +89,15 @@ function deferred<T>() {
 }
 
 const addLocalContent = historyService.addLocalContent.bind(historyService);
-const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
-const previous = env.IS_REACT_ACT_ENVIRONMENT;
 let database: HistoryDatabase;
 let sqlite: Awaited<ReturnType<typeof createHistorySqlite>>;
-let root: TestRenderer.ReactTestRenderer;
-const page = () => root.root.findByType(QuickLoadingPage).props as QuickLoadingPageProps;
+let root: RenderResult;
+const page = () => hostNode(root, 'LoadingPage').props as QuickLoadingPageProps;
 const copy = jest.mocked(nativeCopyFile);
 const hash = jest.mocked(nativeCalculateFileHash);
 const bytes = { progress: 0.5, bytesTransferred: 50, totalBytes: 100 };
 
 beforeEach(async () => {
-  env.IS_REACT_ACT_ENVIRONMENT = true;
   jest.clearAllMocks();
   mockUpload.mockReset();
   hash.mockReset().mockResolvedValue('digest');
@@ -117,13 +114,10 @@ beforeEach(async () => {
   jest
     .spyOn(historyStorage, 'addItemWithAttachment')
     .mockImplementation(storage.addItemWithAttachment.bind(storage));
-  await act(async () => {
-    root = TestRenderer.create(<HomeScreen />);
-  });
+  root = await render(<HomeScreen />);
 });
 afterEach(async () => {
-  await act(async () => root.unmount());
-  env.IS_REACT_ACT_ENVIRONMENT = previous;
+  await root.unmount();
   jest.restoreAllMocks();
   sqlite.raw.close();
 });

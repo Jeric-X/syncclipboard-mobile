@@ -1,7 +1,8 @@
-import { act, createElement } from 'react';
-import TestRenderer from 'react-test-renderer';
+import { act, render, type RenderResult } from '@testing-library/react-native';
+import { hostNode } from '../helpers/renderer';
+import { createElement } from 'react';
 import { nativeCopyFile, nativeZipFiles } from 'native-util';
-import { QuickLoadingPage, type QuickLoadingPageProps } from '@/components/QuickLoadingPage';
+import type { QuickLoadingPageProps } from '@/components/QuickLoadingPage';
 import { DirectShareReceiveScreen } from '@/screens/DirectShareReceiveScreen';
 import { cancelClipboardTransfer, setRemoteClipboard } from '@/services/sync/ClipboardSyncActions';
 import {
@@ -219,9 +220,6 @@ it.each([
 ] as const)(
   '多附件第二项为 %s 时重试仍打包同一批，取消只针对重试的上传',
   async (name, expected) => {
-    const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
-    const previous = env.IS_REACT_ACT_ENVIRONMENT;
-    env.IS_REACT_ACT_ENVIRONMENT = true;
     deliver('A', [
       { shareType: 'file', value: attachment('A', 'a.txt', 'a') },
       { shareType: 'file', value: attachment('A', name, 'b') },
@@ -234,18 +232,16 @@ it.each([
       writeFileSync(fileURLToPath(zip), 'zip');
       packed.push(sources.map(read));
     });
-    let root!: TestRenderer.ReactTestRenderer;
+    let root!: RenderResult;
     jest
       .mocked(setRemoteClipboard)
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValueOnce(true);
     try {
-      await act(async () => {
-        root = TestRenderer.create(
-          createElement(DirectShareReceiveScreen, { shareData, onComplete: jest.fn() })
-        );
-      });
-      const page = () => root.root.findByType(QuickLoadingPage).props as QuickLoadingPageProps;
+      root = await render(
+        createElement(DirectShareReceiveScreen, { shareData, onComplete: jest.fn() })
+      );
+      const page = () => hostNode(root, 'LoadingPage').props as QuickLoadingPageProps;
       const retryCancel = jest.fn();
       await act(async () => {
         await expect(page().task(new AbortController().signal, jest.fn())).rejects.toThrow(
@@ -266,9 +262,8 @@ it.each([
         jest.mocked(setRemoteClipboard).mock.calls[1][0]
       );
     } finally {
-      await act(async () => root?.unmount());
+      await root?.unmount();
       await shareData.dispose?.();
-      env.IS_REACT_ACT_ENVIRONMENT = previous;
     }
     expect(archives.some((path) => existsSync(path))).toBe(false);
   }
@@ -277,15 +272,12 @@ it.each([
 it.each(['ios', 'android'])(
   '%s 单图接管后重试复用移动的附件，退出时等待上传结束',
   async (platform) => {
-    const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
-    const previous = env.IS_REACT_ACT_ENVIRONMENT;
-    env.IS_REACT_ACT_ENVIRONMENT = true;
     const uri = attachment('A', 'a #1.png', 'photo');
     const input = { type: 'file' as const, uri, fileName: 'a #1.png', mimeType: 'image/png' };
     deliver('A', [{ shareType: 'image', value: uri }]);
     const ios = platform === 'ios' ? readIosShareData() : undefined;
     const shareData = ios ?? input;
-    let root!: TestRenderer.ReactTestRenderer;
+    let root!: RenderResult;
     let finish!: (ok: boolean) => void;
     const pending = new Promise<boolean>((resolve) => {
       finish = resolve;
@@ -295,12 +287,10 @@ it.each(['ios', 'android'])(
       .mockRejectedValueOnce(new Error('offline'))
       .mockReturnValueOnce(pending);
     try {
-      await act(async () => {
-        root = TestRenderer.create(
-          createElement(DirectShareReceiveScreen, { shareData, onComplete: jest.fn() })
-        );
-      });
-      const page = () => root.root.findByType(QuickLoadingPage).props as QuickLoadingPageProps;
+      root = await render(
+        createElement(DirectShareReceiveScreen, { shareData, onComplete: jest.fn() })
+      );
+      const page = () => hostNode(root, 'LoadingPage').props as QuickLoadingPageProps;
       await act(async () => {
         await expect(page().task(new AbortController().signal, jest.fn())).rejects.toThrow(
           'offline'
@@ -319,7 +309,7 @@ it.each(['ios', 'android'])(
       });
       expect(jest.mocked(setRemoteClipboard).mock.calls[1][0].fileUri).toBe(moved);
       expect(nativeCopyFile).not.toHaveBeenCalled();
-      await act(async () => root.unmount());
+      await root.unmount();
       const cleanup = ios?.dispose?.();
       await Promise.resolve();
       expect(read(moved)).toBe('photo');
@@ -328,8 +318,7 @@ it.each(['ios', 'android'])(
       expect(existsSync(fileURLToPath(moved))).toBe(false);
     } finally {
       finish(true);
-      await act(async () => root?.unmount());
-      env.IS_REACT_ACT_ENVIRONMENT = previous;
+      await root?.unmount();
     }
   }
 );
