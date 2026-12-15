@@ -63,7 +63,7 @@ import {
   saveContentDataToDirectory,
 } from '@/utils/clipboard/clipboardContentUtils';
 import { historyItemToContent } from '@/utils/clipboard/convert';
-import { getProfileId } from '@/utils/clipboard/profileId';
+import { getProfileId, hashKey } from '@/utils/clipboard/profileId';
 import { useMessageStore } from '@/stores/messageStore';
 import { useErrorStore } from '@/stores/errorStore';
 import type { ProgressInfo } from 'native-util';
@@ -411,7 +411,7 @@ export function HistoryScreen() {
           return;
         }
 
-        const id = getProfileId(item.type, item.profileHash);
+        const id = getProfileId(item.type, hashKey(item.profileHash));
         const abortController = new AbortController();
         const progress = { progress: 0, bytesTransferred: 0, totalBytes: 0 };
         setActiveSaves((prev) => new Map(prev).set(id, { abortController, progress }));
@@ -494,7 +494,7 @@ export function HistoryScreen() {
         setIsMultiSelectMode(true);
         clearSelection();
       }
-      toggleSelection(item.profileHash);
+      toggleSelection(hashKey(item.profileHash));
     },
     [isMultiSelectMode, clearSelection, toggleSelection]
   );
@@ -502,7 +502,7 @@ export function HistoryScreen() {
   // 多选模式下点击 item 切换选中
   const handleMultiSelectPress = useCallback(
     (item: HistoryItem) => {
-      toggleSelection(item.profileHash);
+      toggleSelection(hashKey(item.profileHash));
     },
     [toggleSelection]
   );
@@ -994,7 +994,7 @@ export function HistoryScreen() {
   const measurePreview = useCallback((hash: string): PreviewSource | null => {
     const category = activeCategoryRef.current;
     return measurePreviewSource(
-      previewNodes.current.get(category + ':' + hash),
+      previewNodes.current.get(category + ':' + hashKey(hash)),
       sceneViewport.current,
       category === 'Image' ? 4 : 8,
       'cover'
@@ -1012,7 +1012,7 @@ export function HistoryScreen() {
       const category = activeCategoryRef.current;
       const ids = filteredItemsByTab[category]
         .filter((image) => image.type === 'Image')
-        .map((image) => image.profileHash);
+        .map((image) => hashKey(image.profileHash));
       setGallery({
         session: ++gallerySession.current,
         ids,
@@ -1037,7 +1037,7 @@ export function HistoryScreen() {
     if (!gallery) {
       return [];
     }
-    const current = new Map(sortedItems.map((item) => [item.profileHash, item]));
+    const current = new Map(sortedItems.map((item) => [hashKey(item.profileHash), item]));
     return gallery.ids.map((id) => current.get(id)).filter((item): item is HistoryItem => !!item);
   }, [gallery, sortedItems]);
   useEffect(() => {
@@ -1057,12 +1057,12 @@ export function HistoryScreen() {
           <HistoryImageTile
             item={item}
             selecting={isMultiSelectMode}
-            selected={selectedIds.has(item.profileHash)}
+            selected={selectedIds.has(hashKey(item.profileHash))}
           />
         );
       }
-      const key = category + ':' + item.profileHash;
-      const save = activeSaves.get(getProfileId(item.type, item.profileHash));
+      const key = category + ':' + hashKey(item.profileHash);
+      const save = activeSaves.get(getProfileId(item.type, hashKey(item.profileHash)));
       return (
         <HistoryListItem
           thumbnail={category === 'Image'}
@@ -1093,7 +1093,7 @@ export function HistoryScreen() {
           allowAutoDownload={active}
           enableHistorySync={historySyncEnabled}
           isMultiSelectMode={isMultiSelectMode}
-          isSelected={selectedIds.has(item.profileHash)}
+          isSelected={selectedIds.has(hashKey(item.profileHash))}
           showImageCopyButton={config?.showImageCopyButton ?? false}
           saveProgress={save?.progress}
           onCancelSave={save ? () => save.abortController.abort() : undefined}
@@ -1166,7 +1166,7 @@ export function HistoryScreen() {
     if (!currentTabKey) return;
 
     const currentTabItems = filteredItemsByTab[currentTabKey] || [];
-    const currentTabIds = currentTabItems.map((item) => item.profileHash);
+    const currentTabIds = currentTabItems.map((item) => hashKey(item.profileHash));
 
     useHistoryStore.setState((state) => ({
       selectedIds: updateScopedSelection(state.selectedIds, currentTabIds, true),
@@ -1179,7 +1179,7 @@ export function HistoryScreen() {
     if (!currentTabKey) return;
 
     const currentTabItems = filteredItemsByTab[currentTabKey] || [];
-    const currentTabIds = currentTabItems.map((item) => item.profileHash);
+    const currentTabIds = currentTabItems.map((item) => hashKey(item.profileHash));
 
     useHistoryStore.setState((state) => ({
       selectedIds: updateScopedSelection(state.selectedIds, currentTabIds, false),
@@ -1489,7 +1489,7 @@ export function HistoryScreen() {
               const currentTabItems = currentTabKey ? filteredItemsByTab[currentTabKey] || [] : [];
               const isAllSelected =
                 currentTabItems.length > 0 &&
-                currentTabItems.every((item) => selectedIds.has(item.profileHash));
+                currentTabItems.every((item) => selectedIds.has(hashKey(item.profileHash)));
 
               if (isAllSelected) {
                 handleClearSelectionInCurrentTab();
@@ -1506,7 +1506,7 @@ export function HistoryScreen() {
                   ? filteredItemsByTab[currentTabKey] || []
                   : [];
                 return currentTabItems.length > 0 &&
-                  currentTabItems.every((item) => selectedIds.has(item.profileHash))
+                  currentTabItems.every((item) => selectedIds.has(hashKey(item.profileHash)))
                   ? 'checkbox'
                   : 'checkbox-outline';
               })()}

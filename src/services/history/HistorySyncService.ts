@@ -36,7 +36,7 @@ import {
   type TransferType,
 } from './HistoryTransferQueue';
 import { abortError, subscribeToAbort, waitAsync } from '@/utils/async';
-import { getProfileId } from '@/utils/clipboard/profileId';
+import { getProfileId, hashKey } from '@/utils/clipboard/profileId';
 import { getAPIClient, subscribeActiveClientChange } from '../ClientFactory';
 
 const MAX_TIME_DIFFERENCE_MS = 5 * 60 * 1000; // 5 分钟
@@ -584,7 +584,7 @@ export class HistorySyncService {
     signal: AbortSignal
   ): Promise<void> {
     const localItems = await this.historyStorage.getAllItemsIncludingDeleted(signal);
-    const remoteIds = new Set(remoteRecords.map((r) => r.hash.toLowerCase()));
+    const remoteIds = new Set(remoteRecords.map((r) => hashKey(r.hash)));
 
     for (const localItem of localItems) {
       if (signal.aborted) {
@@ -605,7 +605,7 @@ export class HistorySyncService {
       }
 
       // 如果远程不存在
-      if (!remoteIds.has(localItem.profileHash.toLowerCase())) {
+      if (!remoteIds.has(hashKey(localItem.profileHash))) {
         if (isServerOnly) {
           // 本地无数据，直接物理删除
           await this.historyStorage.physicalDeleteItem(localItem.profileHash, signal);

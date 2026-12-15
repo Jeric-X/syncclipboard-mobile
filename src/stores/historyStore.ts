@@ -3,6 +3,7 @@
  * 历史记录状态管理 - 使用 Zustand
  */
 
+import { compareHash, hashKey } from '@/utils/clipboard/profileId';
 import { create } from 'zustand';
 import { HistoryItem } from '../types/clipboard';
 import { HistoryFilter, HistorySort } from '../types/storage';
@@ -208,7 +209,7 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
       // 更新本地状态
       set((state) => ({
         items: state.items.map((item) =>
-          item.profileHash === profileHash ? { ...item, ...updates } : item
+          compareHash(item.profileHash, profileHash) ? { ...item, ...updates } : item
         ),
       }));
     } catch (error) {
@@ -272,7 +273,7 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
       // 更新本地状态（可选）
       set((state) => ({
         items: state.items.map((item) => {
-          if (item.profileHash === profileHash) {
+          if (compareHash(item.profileHash, profileHash)) {
             const useCount = (item.useCount || 0) + 1;
             return { ...item, useCount };
           }
@@ -328,7 +329,7 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
 
   selectAll: () => {
     set((state) => ({
-      selectedIds: new Set(state.items.map((item) => item.profileHash)),
+      selectedIds: new Set(state.items.map((item) => hashKey(item.profileHash))),
     }));
   },
 
@@ -455,12 +456,10 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
     if (action === 'add') {
       // 新增记录：按当前排序配置插入到正确位置
       // 过滤掉已存在的记录（避免 refresh 和 notifyChange 竞争导致重复插入）
-      const existingHashes = new Set(items.map((i) => i.profileHash.toLowerCase()));
+      const existingHashes = new Set(items.map((i) => hashKey(i.profileHash)));
       const filteredItems = changedItems.filter(
         (item) =>
-          !item.isDeleted &&
-          matchesFilter(item) &&
-          !existingHashes.has(item.profileHash.toLowerCase())
+          !item.isDeleted && matchesFilter(item) && !existingHashes.has(hashKey(item.profileHash))
       );
       if (filteredItems.length > 0) {
         const newItems = [...items];
@@ -476,19 +475,17 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
     } else if (action === 'update') {
       // 检查是否有软删除的项
       const softDeletedHashes = new Set(
-        changedItems.filter((item) => item.isDeleted).map((item) => item.profileHash.toLowerCase())
+        changedItems.filter((item) => item.isDeleted).map((item) => hashKey(item.profileHash))
       );
       const updatedItems = changedItems.filter((item) => !item.isDeleted);
 
       // 创建新数组（移除软删除的项）
-      const newItems = items.filter(
-        (item) => !softDeletedHashes.has(item.profileHash.toLowerCase())
-      );
+      const newItems = items.filter((item) => !softDeletedHashes.has(hashKey(item.profileHash)));
       let addedCount = 0;
 
       for (const changedItem of updatedItems) {
-        const existingIndex = newItems.findIndex(
-          (i) => i.profileHash.toLowerCase() === changedItem.profileHash.toLowerCase()
+        const existingIndex = newItems.findIndex((i) =>
+          compareHash(i.profileHash, changedItem.profileHash)
         );
 
         if (existingIndex >= 0) {
@@ -529,7 +526,7 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
           items: [...newItems],
           totalCount: Math.max(0, get().totalCount - removedCount + addedCount),
           selectedIds: new Set(
-            [...get().selectedIds].filter((id) => !softDeletedHashes.has(id.toLowerCase()))
+            [...get().selectedIds].filter((id) => !softDeletedHashes.has(hashKey(id)))
           ),
         });
       } else {
@@ -538,9 +535,9 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
       }
     } else if (action === 'delete') {
       // 删除记录：批量从列表中移除
-      const deletedHashes = new Set(changedItems.map((i) => i.profileHash.toLowerCase()));
+      const deletedHashes = new Set(changedItems.map((i) => hashKey(i.profileHash)));
       set({
-        items: items.filter((i) => !deletedHashes.has(i.profileHash.toLowerCase())),
+        items: items.filter((i) => !deletedHashes.has(hashKey(i.profileHash))),
         totalCount: Math.max(0, get().totalCount - changedItems.length),
       });
     }

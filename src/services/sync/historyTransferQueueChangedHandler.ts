@@ -1,7 +1,7 @@
 import { type TransferTask } from '../history/HistoryTransferQueue';
 import { clipboardSyncState } from './SyncState';
 import { historyStorage, recordedAttachmentUri } from '@/storage/HistoryStorage';
-import { getProfileId } from '@/utils';
+import { compareHash, getProfileId } from '@/utils/clipboard/profileId';
 import { useLocalClipboardStore } from '../../stores/localClipboardStore';
 
 export function createTransferQueueChangedHandler(): (task: TransferTask) => Promise<void> {
@@ -22,7 +22,9 @@ async function handleUploadTask(task: TransferTask): Promise<void> {
   if (!local?.profileHash) return;
 
   const localProfileId = getProfileId(local.type, local.profileHash);
-  if (task.profileId !== localProfileId) return;
+  if (!compareHash(task.profileId, localProfileId)) {
+    return;
+  }
 
   if (task.status === 'running' && task.progress >= 0) {
     clipboardSyncState.setUploadProgress(local, {
@@ -48,7 +50,7 @@ async function handleDownloadTask(task: TransferTask): Promise<void> {
   }
 
   const profileId = getProfileId(currentRemote.type, currentRemote.profileHash);
-  if (task.profileId !== profileId) {
+  if (!compareHash(task.profileId, profileId)) {
     return;
   }
 
@@ -77,7 +79,8 @@ async function handleDownloadTask(task: TransferTask): Promise<void> {
     return;
   }
   const sameAttachment =
-    latest.type === currentRemote.type && latest.profileHash === currentRemote.profileHash;
+    latest.type === currentRemote.type &&
+    compareHash(latest.profileHash, currentRemote.profileHash);
   if (!sameAttachment) {
     return;
   }

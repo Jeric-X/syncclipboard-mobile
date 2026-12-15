@@ -1,3 +1,4 @@
+import { compareHash } from '@/utils/clipboard/profileId';
 import React, {
   useCallback,
   useEffect,
@@ -337,10 +338,10 @@ export function HistoryImageGrid({
       const hash = pressed.current?.profileHash;
       pressed.current = undefined;
       const current = latest.current;
-      if (holdIndex !== undefined && current.data[holdIndex]?.profileHash !== hash) {
+      if (holdIndex !== undefined && !compareHash(current.data[holdIndex]?.profileHash, hash)) {
         return;
       }
-      const item = current.data.find((entry) => entry.profileHash === hash);
+      const item = current.data.find((entry) => compareHash(entry.profileHash, hash));
       if (item) {
         if (longPress) {
           current.onLongPressItem(item);

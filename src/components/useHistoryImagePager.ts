@@ -1,3 +1,4 @@
+import { hashKey } from '@/utils/clipboard/profileId';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, I18nManager, Platform, type NativeScrollEvent } from 'react-native';
 import { useNativeGesture } from 'react-native-gesture-handler';
@@ -27,10 +28,10 @@ export function useHistoryImagePager(images: HistoryItem[], initialHash: string,
   const scrollX = useSharedValue<number | null>(null);
   const pageDrag = useSharedValue<PreviewDrag | null>(null);
   const pagingOwner = useSharedValue<string | null>(null);
-  const keys = useMemo(() => images.map((image) => image.profileHash), [images]);
+  const keys = useMemo(() => images.map((image) => hashKey(image.profileHash)), [images]);
   const displayedLayout = useSharedValue<{ keys: string[]; width: number }>({ keys: [], width: 0 });
-  const visibleKey = useSharedValue(initialHash);
-  const [activeHash, setActiveHash] = useState(initialHash);
+  const visibleKey = useSharedValue(hashKey(initialHash));
+  const [activeHash, setActiveHash] = useState(hashKey(initialHash));
   useAnimatedReaction(
     () => visibleKey.value,
     (key, previous) => {
@@ -248,7 +249,10 @@ export function useHistoryImagePager(images: HistoryItem[], initialHash: string,
     isCurrentPageSettled: () =>
       pagingOwner.value === null &&
       !!item &&
-      isSettledPage(item.profileHash, pageCoordinate(activeIndex, keys.length, rtl) * width),
+      isSettledPage(
+        hashKey(item.profileHash),
+        pageCoordinate(activeIndex, keys.length, rtl) * width
+      ),
     pageGestures: {
       pager,
       pageKeys: keys,

@@ -3,6 +3,7 @@
  * 监听本地剪贴板变化并写入历史记录，无需服务器配置。
  */
 
+import { compareHash } from '@/utils/clipboard/profileId';
 import type { ClipboardContent } from '@/types/clipboard';
 import { clipboardMonitor } from '../clipboard/ClipboardMonitor';
 import { loadLastTrackedHash, saveLastTrackedHash } from './lastTrackedHashStorage';
@@ -30,7 +31,9 @@ export class HistoryTracker {
     const callback = async (content: ClipboardContent): Promise<void> => {
       // hash 去重：与上次记录的 hash 相同则跳过
       const currentHash = content.localClipboardHash ?? content.profileHash ?? null;
-      if (currentHash && currentHash === this.lastTrackedHash) return;
+      if (compareHash(currentHash, this.lastTrackedHash)) {
+        return;
+      }
 
       this.lastTrackedHash = currentHash;
 

@@ -1,3 +1,4 @@
+import { compareHash } from '@/utils/clipboard/profileId';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -52,7 +53,9 @@ function ImageDownloadProgress({ profileId }: { profileId: string }) {
   const progress = useTransferQueueStore((state) => {
     const task = state.tasks.find(
       (entry) =>
-        entry.profileId === profileId && entry.type === 'download' && entry.status === 'running'
+        compareHash(entry.profileId, profileId) &&
+        entry.type === 'download' &&
+        entry.status === 'running'
     );
     if (!task) {
       return null;
@@ -191,18 +194,19 @@ export function HistoryImageViewer({
     (state) =>
       state.tasks.find(
         (task) =>
-          task.profileId === profileId && (task.status === 'running' || task.status === 'pending')
+          compareHash(task.profileId, profileId) &&
+          (task.status === 'running' || task.status === 'pending')
       )?.type
   );
   const attemptedDownload = useRef<string | null>(null);
   useEffect(() => {
-    if (attemptedDownload.current !== profileId) {
+    if (!compareHash(attemptedDownload.current, profileId)) {
       attemptedDownload.current = null;
     }
     if (!item || !profileId || !canDownload || !onDownload || closing.current) {
       return;
     }
-    if (attemptedDownload.current === profileId) {
+    if (compareHash(attemptedDownload.current, profileId)) {
       return;
     }
     // 点开或翻到缺图即请求附件；网络偏好只控制列表预取。取消后由用户决定是否重试。
@@ -211,7 +215,7 @@ export function HistoryImageViewer({
       .getState()
       .tasks.some(
         (task) =>
-          task.profileId === profileId &&
+          compareHash(task.profileId, profileId) &&
           task.type === 'download' &&
           (task.status === 'pending' || task.status === 'running' || task.status === 'waitForRetry')
       );
