@@ -252,14 +252,20 @@ public final class NativeUtilModule: Module {
     // 用户导出或清除日志时，先等待已经排队的写入。
     Function("flushNativeLogs") { NativeLogger.queue.sync {} }
     OnAppEntersBackground { self.wifiPermission.finishPending() }
-    // 只有用户主动选择系统通知时才请求授权，自动切换本身不会弹出权限框。
-    AsyncFunction("notificationPermission") { (request: Bool) async throws -> Bool in
+    // 区分从未询问和已拒绝，只有用户主动申请时才弹出系统授权框。
+    AsyncFunction("notificationPermission") { (request: Bool) async throws -> String in
       let center = UNUserNotificationCenter.current()
       let settings = await center.notificationSettings()
-      if request && settings.authorizationStatus == .notDetermined {
-        return try await center.requestAuthorization(options: [.alert])
+      switch settings.authorizationStatus {
+      case .notDetermined:
+        guard request else { return "undetermined" }
+        let granted = try await center.requestAuthorization(options: [.alert])
+        return granted ? "granted" : "denied"
+      case .authorized:
+        return "granted"
+      default:
+        return "denied"
       }
-      return settings.authorizationStatus == .authorized
     }
     AsyncFunction("showNotification") { (options: LocalNotificationOptions) async throws -> Bool in
       let center = UNUserNotificationCenter.current()

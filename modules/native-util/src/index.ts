@@ -78,6 +78,8 @@ interface ClipboardImageFile {
   fileExtension?: string;
 }
 
+export type IosNotificationPermission = 'undetermined' | 'granted' | 'denied';
+
 export type WifiLocationState =
   | 'undetermined'
   | 'granted'
@@ -99,7 +101,7 @@ export interface NativeUtilModuleType {
   getCurrentNetworkInfo(): NativeCurrentNetworkInfo;
   isLocationServicesEnabled(): boolean;
   openLocationSettings(): boolean;
-  notificationPermission(request: boolean): Promise<boolean>;
+  notificationPermission(request: boolean): Promise<IosNotificationPermission>;
   showNotification(options: NativeNotificationOptions): boolean | Promise<boolean>;
   cancelNotification(id: number): boolean;
   resetSharingState(): boolean;
@@ -260,9 +262,11 @@ export function openLocationSettings(): boolean {
 }
 
 /** 读取 iOS 通知权限，只有显式请求时才允许系统弹出授权框。 */
-export async function iosNotificationPermission(request: boolean): Promise<boolean> {
+export async function iosNotificationPermission(
+  request: boolean
+): Promise<IosNotificationPermission> {
   if (Platform.OS !== 'ios') {
-    return false;
+    return 'denied';
   }
   return getNativeUtilModule().notificationPermission(request);
 }

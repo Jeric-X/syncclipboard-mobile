@@ -16,15 +16,15 @@ export interface NotificationPermissionOptions {
 const productionDependencies: NotificationPermissionDependencies = {
   isRuntimePermissionRequired: () =>
     Platform.OS === 'ios' || (Platform.OS === 'android' && Number(Platform.Version) >= 33),
-  hasPermission: () => {
+  hasPermission: async () => {
     if (Platform.OS === 'ios') {
-      return iosNotificationPermission(false);
+      return (await iosNotificationPermission(false)) === 'granted';
     }
     return PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
   },
   requestPermission: async () => {
     if (Platform.OS === 'ios') {
-      return iosNotificationPermission(true);
+      return (await iosNotificationPermission(true)) === 'granted';
     }
     const result = await PermissionsAndroid.request(
       PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS
