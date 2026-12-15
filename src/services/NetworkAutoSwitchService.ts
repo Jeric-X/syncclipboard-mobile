@@ -86,13 +86,14 @@ function productionNotification(
   message: string,
   mode: Exclude<NetworkSwitchNotificationMode, 'none'>
 ): void {
-  if (Platform.OS !== 'android') return;
   if (mode === 'toast') {
-    ToastAndroid.show(message, ToastAndroid.LONG);
+    if (Platform.OS === 'android') {
+      ToastAndroid.show(message, ToastAndroid.LONG);
+    }
     return;
   }
   const title = i18n.t('networkAutoSwitch.notificationTitle');
-  showNotification({
+  const sent = showNotification({
     id: 4602,
     channelId: 'network_auto_switch',
     channelName: title,
@@ -100,6 +101,9 @@ function productionNotification(
     content: message,
     importance: 'low',
     timeoutMs: 30_000,
+  });
+  void Promise.resolve(sent).catch((error) => {
+    console.warn('[NetworkAutoSwitch] Notification failed:', error);
   });
 }
 
@@ -580,7 +584,18 @@ export class NetworkAutoSwitchService {
   ): string {
     const active = activeServer(resultingConfig);
     if (!active) return i18n.t('networkAutoSwitch.notificationRemoved');
-    const name = active.name || active.url;
+    // 通知可能出现在锁屏，未命名时不能暴露 URL 中的凭据或路径。
+    let name = active.name?.trim();
+    if (!name) {
+      try {
+        name = new URL(active.url).hostname;
+      } catch {
+        return i18n.t('settings.serverSwitched');
+      }
+    }
+    if (!name) {
+      return i18n.t('settings.serverSwitched');
+    }
     if (evaluation.reason === 'matched-rule') {
       return i18n.t('networkAutoSwitch.notificationRule', {
         rule: evaluation.matchedRuleName,

@@ -9,6 +9,28 @@ import Photos
 import QuickLook
 import UIKit
 import UniformTypeIdentifiers
+import UserNotifications
+
+private struct LocalNotificationOptions: Record {
+  @Field var id: Int
+  @Field var title: String
+  @Field var content: String
+}
+
+/// 系统只弱引用代理。仅为本模块发送的本地通知请求前台横幅。
+private final class LocalNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
+  static let shared = LocalNotificationDelegate()
+  static let prefix = "native-util."
+
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    let local = notification.request.identifier.hasPrefix(Self.prefix)
+    completionHandler(local ? [.banner] : [])
+  }
+}
 
 /// 仅检查和申请使用期间的精确位置权限，不启动定位或读取坐标。
 private final class WifiLocationPermission: NSObject, CLLocationManagerDelegate {
@@ -132,6 +154,10 @@ public final class NativeUtilModule: Module {
     Events("onUploadProgress", "onDownloadProgress", "onHashProgress", "onZipProgress", "onCopyProgress")
 
     OnCreate {
+      let notifications = UNUserNotificationCenter.current()
+      if notifications.delegate == nil {
+        notifications.delegate = LocalNotificationDelegate.shared
+      }
       Self.excludeAppDataFromBackup()
       NativeLogger.cleanAbandonedExports()
       let info = Bundle.main.infoDictionary
@@ -226,6 +252,32 @@ public final class NativeUtilModule: Module {
     // 用户导出或清除日志时，先等待已经排队的写入。
     Function("flushNativeLogs") { NativeLogger.queue.sync {} }
     OnAppEntersBackground { self.wifiPermission.finishPending() }
+    // 区分从未询问和已拒绝，只有用户主动申请时才弹出系统授权框。
+    AsyncFunction("notificationPermission") { (request: Bool) async throws -> String in
+      let center = UNUserNotificationCenter.current()
+      let settings = await center.notificationSettings()
+      switch settings.authorizationStatus {
+      case .notDetermined:
+        guard request else { return "undetermined" }
+        let granted = try await center.requestAuthorization(options: [.alert])
+        return granted ? "granted" : "denied"
+      case .authorized:
+        return "granted"
+      default:
+        return "denied"
+      }
+    }
+    AsyncFunction("showNotification") { (options: LocalNotificationOptions) async throws -> Bool in
+      let center = UNUserNotificationCenter.current()
+      let settings = await center.notificationSettings()
+      guard settings.authorizationStatus == .authorized else { return false }
+      let content = UNMutableNotificationContent()
+      content.title = options.title
+      content.body = options.content
+      let identifier = LocalNotificationDelegate.prefix + String(options.id)
+      try await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
+      return true
+    }
     AsyncFunction("wifiLocationPermission") { (request: Bool, promise: Promise) in
       self.wifiPermission.check(request: request) { promise.resolve($0) }
     }.runOnQueue(.main)

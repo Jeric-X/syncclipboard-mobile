@@ -1,22 +1,34 @@
 import { SettingAction, SettingSwitch } from '@/components/settings';
 import { useTheme } from '@/hooks/useTheme';
 import { currentNetworkService, type WifiPermissionState } from '@/services/CurrentNetworkService';
+import { iosNotificationPermission, type IosNotificationPermission } from 'native-util';
 import { useEffect, useState } from 'react';
 import { isWifiPermissionReadOnly, showLocationServicesSettings } from './wifiPermission';
 import { useTranslation } from 'react-i18next';
 import { Alert, AppState, Linking, Platform, StyleSheet, View } from 'react-native';
 
-/** 精确位置开关反映系统授权，跨 App 粘贴仍由系统设置管理。 */
+/** 通知和精确位置开关反映系统授权，跨 App 粘贴仍由系统设置管理。 */
 export const PermissionsSettings = () => {
   const { t } = useTranslation();
   const { theme } = useTheme();
   const version = Number.parseFloat(String(Platform.Version));
 
+  const [notification, setNotification] = useState<IosNotificationPermission | null>(null);
+  const [requestingNotification, setRequestingNotification] = useState(false);
   const [permission, setPermission] = useState<WifiPermissionState | null>(null);
   const [requesting, setRequesting] = useState(false);
 
   useEffect(() => {
-    const refresh = async () => {
+    const refresh = () => {
+      void iosNotificationPermission(false)
+        .then(setNotification)
+        .catch((error) => {
+          console.warn('[Settings] Notification permission check failed:', error);
+          setNotification(null);
+        });
+      void refreshLocation();
+    };
+    const refreshLocation = async () => {
       try {
         setPermission(await currentNetworkService.getWifiPermissionState());
       } catch (error) {
@@ -24,14 +36,30 @@ export const PermissionsSettings = () => {
         setPermission('unavailable');
       }
     };
-    void refresh();
+    refresh();
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
-        void refresh();
+        refresh();
       }
     });
     return () => subscription.remove();
   }, []);
+
+  const changeNotificationPermission = async () => {
+    try {
+      if (notification !== 'undetermined') {
+        await Linking.openSettings();
+        return;
+      }
+      setRequestingNotification(true);
+      setNotification(await iosNotificationPermission(true));
+    } catch (error) {
+      console.warn('[Settings] Notification permission change failed:', error);
+      Alert.alert(t('common.operationFailed'));
+    } finally {
+      setRequestingNotification(false);
+    }
+  };
 
   const changePermission = async () => {
     try {
@@ -67,6 +95,12 @@ export const PermissionsSettings = () => {
         { backgroundColor: theme.colors.surface, borderColor: theme.colors.divider },
       ]}
     >
+      <SettingSwitch
+        label={t('settings.permissionNotification')}
+        value={notification === 'granted'}
+        disabled={notification === null || requestingNotification}
+        onChange={changeNotificationPermission}
+      />
       <SettingSwitch
         label={t('settings.permissionWifiLocation')}
         description={t('settings.permissionWifiLocationDesc')}

@@ -1,4 +1,5 @@
 import { Alert, Linking, PermissionsAndroid, Platform } from 'react-native';
+import { iosNotificationPermission } from 'native-util';
 import i18n from '@/i18n';
 
 export interface NotificationPermissionDependencies {
@@ -13,11 +14,23 @@ export interface NotificationPermissionOptions {
 }
 
 const productionDependencies: NotificationPermissionDependencies = {
-  isRuntimePermissionRequired: () => Platform.OS === 'android' && Number(Platform.Version) >= 33,
-  hasPermission: () => PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS),
-  requestPermission: async () =>
-    (await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS)) ===
-    PermissionsAndroid.RESULTS.GRANTED,
+  isRuntimePermissionRequired: () =>
+    Platform.OS === 'ios' || (Platform.OS === 'android' && Number(Platform.Version) >= 33),
+  hasPermission: async () => {
+    if (Platform.OS === 'ios') {
+      return (await iosNotificationPermission(false)) === 'granted';
+    }
+    return PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+  },
+  requestPermission: async () => {
+    if (Platform.OS === 'ios') {
+      return (await iosNotificationPermission(true)) === 'granted';
+    }
+    const result = await PermissionsAndroid.request(
+      PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS
+    );
+    return result === PermissionsAndroid.RESULTS.GRANTED;
+  },
   showRequestFailed: () => {
     Alert.alert(
       i18n.t('settings.permissionRequestFailed'),
