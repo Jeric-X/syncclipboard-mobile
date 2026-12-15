@@ -20,6 +20,7 @@ export interface MenuItemConfig {
 
 interface TopRightMenuProps {
   items: MenuItemConfig[];
+  horizontalHitSlop?: number;
 }
 
 function toAction(item: MenuItemConfig): MenuAction {
@@ -38,7 +39,7 @@ function toAction(item: MenuItemConfig): MenuAction {
 }
 
 /** 让系统以三点按钮为锚点显示菜单，业务操作仍由页面处理。 */
-export function TopRightMenu({ items }: TopRightMenuProps) {
+export function TopRightMenu(props: TopRightMenuProps) {
   const focused = useIsFocused();
   const covered = useContext(NavigationCoveredContext);
   const overlayActive = useContext(NavigationOverlayActiveContext);
@@ -49,12 +50,16 @@ export function TopRightMenu({ items }: TopRightMenuProps) {
     return null;
   }
   // 原生弹窗展示打开时的快照。仅菜单内容变化时重建，避免显示过期的同步状态。
-  const actions = items.map(toAction);
+  const actions = props.items.map(toAction);
   const menuKey = JSON.stringify(actions);
-  return <MenuButton key={menuKey} items={items} actions={actions} />;
+  return <MenuButton key={menuKey} {...props} actions={actions} />;
 }
 
-function MenuButton({ items, actions }: TopRightMenuProps & { actions: MenuAction[] }) {
+function MenuButton({
+  items,
+  actions,
+  horizontalHitSlop = 10,
+}: TopRightMenuProps & { actions: MenuAction[] }) {
   const { theme } = useTheme();
   const { t } = useTranslation();
   const selected = useRef(false);
@@ -93,7 +98,7 @@ function MenuButton({ items, actions }: TopRightMenuProps & { actions: MenuActio
       onPressAction={selectItem}
       themeVariant={theme.isDark ? 'dark' : 'light'}
       isAnchoredToRight={!I18nManager.isRTL}
-      hitSlop={{ top: 10, right: 10, bottom: 10, left: 10 }}
+      hitSlop={{ top: 10, right: horizontalHitSlop, bottom: 10, left: horizontalHitSlop }}
       {...accessibility}
     >
       <View style={styles.headerButton} pointerEvents="none">

@@ -129,6 +129,9 @@ function HistoryImportCard({ asset, onClose }: { asset: HistoryImport; onClose: 
   );
 }
 
+// 队列的横向点击范围只延伸到菜单边界，避免两个按钮争抢角标上的点击。
+const HEADER_ACTION_GAP = 4;
+
 export function HistoryScreen() {
   const navigation = useNavigation();
   const { theme } = useTheme();
@@ -1377,7 +1380,7 @@ export function HistoryScreen() {
               accessibilityValue={{ text: String(activeCount + pendingCount) }}
               style={styles.queueButton}
               onPress={() => setShowTransferQueue(true)}
-              hitSlop={{ top: 10, right: 5, bottom: 10, left: 5 }}
+              hitSlop={{ top: 10, right: HEADER_ACTION_GAP, bottom: 10, left: HEADER_ACTION_GAP }}
             >
               <List width={20} height={20} color={theme.colors.primary} />
               <View style={[styles.queueBadge, { backgroundColor: theme.colors.primary }]}>
@@ -1387,7 +1390,7 @@ export function HistoryScreen() {
               </View>
             </TouchableOpacity>
           )}
-          <TopRightMenu items={menuItems} />
+          <TopRightMenu items={menuItems} horizontalHitSlop={hasTasks ? 0 : undefined} />
         </View>
       )
     );
@@ -1600,7 +1603,7 @@ const styles = StyleSheet.create({
   headerRightContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: HEADER_ACTION_GAP,
   },
   syncIndicator: {
     width: 28,

@@ -227,7 +227,8 @@ it('iOS 26 历史页的传输队列、同步标记和菜单共用一个无玻璃
       (node) => node.type === 'RefreshCw' || node.type === 'List' || node.type === 'MoreVertical'
     );
     expect(icons.map((icon) => icon.type)).toEqual(['RefreshCw', 'List', 'MoreVertical']);
-    expect(header.getByLabelText('common.moreOptions')).toBeOnTheScreen();
+    const menu = header.getByLabelText('common.moreOptions');
+    expect(menu.props.hitSlop).toMatchObject({ left: 0, right: 0 });
   } finally {
     await act(async () => finish?.());
     mockQueue.hasTasks = false;
