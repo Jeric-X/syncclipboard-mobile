@@ -26,6 +26,7 @@ export interface AppConfig {
 
   /** 冲突解决策略 */
   conflictResolution: ConflictResolution;
+  conflictWindowMs: number;
 
   /** 是否同步大文件 */
   syncLargeFiles: boolean;
@@ -325,7 +326,8 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   activeServerIndex: -1,
   networkAutoSwitch: DEFAULT_NETWORK_AUTO_SWITCH_CONFIG,
   syncInterval: 5000,
-  conflictResolution: 'newest' as ConflictResolution,
+  conflictResolution: ConflictResolution.Skip,
+  conflictWindowMs: 1000,
   syncLargeFiles: true,
   largeFileThreshold: 10 * 1024 * 1024, // 10MB
   theme: 'auto',

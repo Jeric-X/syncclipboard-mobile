@@ -11,6 +11,8 @@
  * 生命周期由 LongRunningTaskManager 统一控制。
  */
 
+import { AppState } from 'react-native';
+import { foregroundSyncWindow } from './foregroundSyncWindow';
 import { ClipboardChangeCallback } from '../../types/clipboard';
 import { clipboardMonitor } from '../clipboard/ClipboardMonitor';
 import { localClipboard } from '../clipboard/LocalClipboard';
@@ -34,12 +36,31 @@ class ClipboardSyncService {
   private _bgDownloadEnabled = false;
   private readonly _cleanups: Array<() => void> = [];
 
+  private config?: AppConfig;
+  private foreground = false;
+
+  private openWindow(config: AppConfig) {
+    foregroundSyncWindow.start(config, (source, content, signal) =>
+      getClipboardChangedHandler().applyWindowChange(source, content, signal)
+    );
+  }
+
   private constructor() {
+    configService.subscribe((config) => {
+      this.config = config;
+      const switched = foregroundSyncWindow.configure(config);
+      if (switched && this.foreground && foregroundSyncWindow.enabled) {
+        this.openWindow(config);
+        // 沿用回前台的补读逻辑，旧目标的读取可能还未完成。
+        clipboardMonitor.handleForeground();
+      }
+    });
     // 暂停自动同步时历史传输仍可继续，附件也可能被删除。两种通知都只订阅一次。
     historyService.addChangeCallback(createHistoryChangedHandler());
     getHistoryTransferQueue().onTaskStatusChanged(createTransferQueueChangedHandler());
     // 远端复制可能在监听暂停后才完成，恢复监听时仍需识别其来源。
     localClipboard.registerRemoteCopiedCallback((content) => {
+      foregroundSyncWindow.confirmed(content);
       const hash = content.profileHash || content.text;
       if (hash) {
         getClipboardChangedHandler().setLastLocalProfileHash(hash);
@@ -69,6 +90,26 @@ class ClipboardSyncService {
 
     const cfg = await configService.getConfig();
     this._applyConfig(cfg);
+    this.config = cfg;
+    this.foreground = AppState.currentState === 'active' || AppState.currentState === 'inactive';
+    if (this.foreground) {
+      this.openWindow(cfg);
+    } else {
+      foregroundSyncWindow.configure(cfg);
+    }
+    // 保留后台订阅时服务不会重启。必须先暂停，再让两个监听器执行前台检查。
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'inactive' || this.foreground === (state === 'active')) {
+        return;
+      }
+      this.foreground = state === 'active';
+      if (this.foreground && this.config) {
+        this.openWindow(this.config);
+      } else {
+        foregroundSyncWindow.cancel();
+      }
+    });
+    this._cleanups.push(() => subscription?.remove());
     this._registerBgUploadChecker();
     this._registerBgDownloadChecker();
     this._subscribeToRemoteClipboard();
@@ -77,6 +118,8 @@ class ClipboardSyncService {
 
   async stop(): Promise<void> {
     this._isStarted = false;
+    this.foreground = false;
+    foregroundSyncWindow.cancel();
     this._cleanups.forEach((unsub) => unsub());
     this._cleanups.length = 0;
   }
@@ -113,6 +156,7 @@ class ClipboardSyncService {
         if (clipboardSyncState.getState().loadingRemote) {
           clipboardSyncState.setRemoteContent(content);
         }
+        foregroundSyncWindow.onChange(content);
         await getClipboardChangedHandler().processRemoteClipboardContent(content);
       } catch (e) {
         console.error('[ClipboardSyncService] Remote change callback error:', e);
@@ -128,6 +172,7 @@ class ClipboardSyncService {
 
   private _subscribeToClipboardChanges(): void {
     const callback: ClipboardChangeCallback = (content) => {
+      foregroundSyncWindow.onChange(content);
       getClipboardChangedHandler().handleAutoUpload(content);
     };
     clipboardMonitor.addCallback(callback);

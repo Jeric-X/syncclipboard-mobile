@@ -5,6 +5,7 @@ type Transfer = { abort(): void };
 
 let automatic = new AbortController();
 let pauseCount = 0;
+let pauseVersion = 0;
 let priorityCount = 0;
 let transfers: Record<TransferDirection, Transfer> | undefined;
 let reserved: Transfer | undefined;
@@ -18,6 +19,11 @@ export function registerClipboardTransfers(operations: Record<TransferDirection,
 /** Handler 收到变化时获取当前信号，暂停时中止这一轮自动同步。 */
 export function getAutoSyncSignal(): AbortSignal {
   return automatic.signal;
+}
+
+/** 识别冲突窗口内已经开始又结束的手动暂停。 */
+export function getAutoSyncPauseVersion(): number {
+  return pauseVersion;
 }
 
 /** 悬浮窗工作期间，首页普通传输不能抢占它。 */
@@ -67,6 +73,7 @@ export function pauseAutoSync(signal?: AbortSignal, direction?: TransferDirectio
     return () => {};
   }
   pauseCount++;
+  pauseVersion++;
   if (direction) {
     priorityCount++;
     if (priorityCount === 1 && transfers) {

@@ -3,6 +3,7 @@
  * 剪贴板监听器 - 监听剪贴板内容变化
  */
 
+import { foregroundSyncWindow } from '../sync/foregroundSyncWindow';
 import { AppState, Platform } from 'react-native';
 import { LocalClipboard } from './LocalClipboard';
 import { ClipboardContent, ClipboardChangeCallback, ClipboardMonitorOptions } from '@/types';
@@ -304,6 +305,7 @@ export class ClipboardMonitor {
     this.isChecking = true;
     this.recheckPending = false;
     const gen = this.checkGeneration;
+    const record = foregroundSyncWindow.beginRead('local');
     try {
       const content = await measureStartup('local.readContent', () =>
         this.clipboardManager.getClipboardContent()
@@ -311,6 +313,7 @@ export class ClipboardMonitor {
 
       // 如果在 getClipboardContent 期间 setLastContent 被调用，丢弃本次结果
       if (gen !== this.checkGeneration) return;
+      record(content);
 
       if (!content) {
         // console.log('[ClipboardMonitor] Poll: clipboard is empty');
@@ -327,6 +330,9 @@ export class ClipboardMonitor {
       }
       this.notifiedWhileStopped = undefined;
     } catch (error) {
+      if (gen === this.checkGeneration) {
+        record(null);
+      }
       console.error('[ClipboardMonitor] Failed to check clipboard:', error);
     } finally {
       this.isChecking = false;
@@ -406,7 +412,9 @@ export class ClipboardMonitor {
    */
   handleForeground(): void {
     if (!this.isMonitoring) return;
-    if (this.readOncePerForeground) this.recheckPending = this.isChecking;
+    if (this.readOncePerForeground || foregroundSyncWindow.enabled) {
+      this.recheckPending = this.isChecking;
+    }
     void this.checkClipboard();
     if (
       !this.readOncePerForeground &&
@@ -464,6 +472,9 @@ export class ClipboardMonitor {
       return;
     }
 
+    if (written) {
+      foregroundSyncWindow.beginRead('local', true)(written);
+    }
     if (written && this.hasContentChanged(written)) {
       await this.setLastContent(written);
       this.notifiedWhileStopped =

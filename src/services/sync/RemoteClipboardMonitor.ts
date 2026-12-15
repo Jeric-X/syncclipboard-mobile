@@ -4,6 +4,7 @@
  * 通过发布订阅将变化事件通知给上层（ClipboardSyncService）。
  */
 
+import { foregroundSyncWindow } from './foregroundSyncWindow';
 import { AppState } from 'react-native';
 import type { ClipboardContent } from '../../types/clipboard';
 import type { ClipboardContentType, ProfileDto } from '../../types/api';
@@ -175,11 +176,21 @@ class RemoteClipboardMonitor {
    * 重新连接并刷新。
    */
   async handleForeground(): Promise<void> {
+    const version = this.connectionVersion;
     await this.resumeAndRefresh();
+    // 如果前台刷新只加入了后台已发出的请求，本轮仍缺少独立的远端读取。
+    if (
+      version === this.connectionVersion &&
+      foregroundSyncWindow.needsRemoteRead &&
+      this.isConnected()
+    ) {
+      await this.refresh();
+    }
   }
 
   /** 丢弃在途快照与各订阅者的去重记录，保留轮询和推送连接。 */
   resetRemoteContent(): void {
+    foregroundSyncWindow.resetRemote();
     this._fetchOp.abort();
     this._fetchOp = new DedupedOperation<true, ClipboardContent>(() => true);
     this.setLastContentHash(null);
@@ -252,7 +263,9 @@ class RemoteClipboardMonitor {
         size: event.size,
       };
       this.pushVersion++;
-      this.handleRemoteContent(profileDtoToContent(profile));
+      const content = profileDtoToContent(profile);
+      foregroundSyncWindow.beginRead('remote', true)(content);
+      this.handleRemoteContent(content);
     } catch (e) {
       console.error('[RemoteClipboardMonitor] Failed to convert SignalR event:', e);
     }
@@ -306,13 +319,14 @@ class RemoteClipboardMonitor {
    */
   async fetchLatest(signal?: AbortSignal): Promise<ClipboardContent> {
     return this._fetchOp.execute(true, undefined, signal ?? null, async (sig) => {
+      const record = foregroundSyncWindow.beginRead('remote');
       const apiClient = await measureStartup('remote.getClient', () => getAPIClient());
       throwIfAborted(sig);
       const version = this.pushVersion;
       let profile = await measureStartup('remote.getClipboard', () => apiClient.getClipboard(sig));
       throwIfAborted(sig);
-      // 推送和请求重叠时，先后到达的顺序不能确定附件版本，只补查一次。
-      if (profile?.hasData && version !== this.pushVersion) {
+      // 推送和拉取重叠时，不能根据到达顺序确定文本或附件版本。
+      if (version !== this.pushVersion) {
         const retryVersion = this.pushVersion;
         profile = await apiClient.getClipboard(sig);
         throwIfAborted(sig);
@@ -322,6 +336,7 @@ class RemoteClipboardMonitor {
       }
       if (!profile) throw new Error('No clipboard data returned');
       const content: ClipboardContent = profileDtoToContent(profile);
+      record(content);
       logStartupPoint('remote.firstContent', { type: content.type, hasData: content.hasData });
       this.handleRemoteContent(content);
       clipboardSyncState.clearSyncError();

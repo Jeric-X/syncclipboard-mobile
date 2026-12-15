@@ -178,6 +178,14 @@ const zh = {
     // 同步设置
     syncAndHistorySection: '同步和历史记录',
     syncSection: '同步设置',
+    conflictWindow: '同步冲突窗口',
+    conflictWindowDesc:
+      '启动或回到前台后等待指定秒数，再同步剪贴板。此后新变化立即同步。设为 0 可关闭等待。',
+    conflictResolution: '冲突处理方式',
+    conflictResolutionDesc: '首次检查只记录基准。窗口内两端都变且内容不同时，按此规则处理。',
+    conflictSkip: '不处理',
+    conflictLocal: '本地优先（上传）',
+    conflictRemote: '远端优先（下载）',
     autoSync: '自动同步',
     autoSyncDesc: '处于前台时自动同步剪贴板',
     autoCopyTextOnly: '仅自动复制文字',

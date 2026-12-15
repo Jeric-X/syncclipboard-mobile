@@ -25,6 +25,7 @@ import { updateForegroundNotification } from '../notification/ForegroundNotifica
 import { historyService } from '../history/HistoryService';
 import { localClipboard } from '../clipboard/LocalClipboard';
 import { calculateTextHash } from '../../utils/hash';
+import { foregroundSyncWindow } from './foregroundSyncWindow';
 import { getAutoSyncSignal } from './autoSyncPause';
 import { SingletonTask, subscribeToAbort, waitAsync } from '@/utils/async';
 import i18n from '@/i18n';
@@ -44,9 +45,16 @@ export class ClipboardChangedHandler {
   private readonly checkedStartupBaseline = new Set<'local' | 'remote'>();
 
   private shouldUseStartupBaseline(
+    content: ClipboardContent,
     previousHash: string | null,
     direction: 'local' | 'remote'
   ): boolean {
+    if (foregroundSyncWindow.isLate(content)) {
+      return true;
+    }
+    if (foregroundSyncWindow.enabled && AppState.currentState !== 'background') {
+      return false;
+    }
     if (this.checkedStartupBaseline.has(direction)) {
       return false;
     }
@@ -144,7 +152,7 @@ export class ClipboardChangedHandler {
     }
     const isStartupBaseline =
       pending?.isStartupBaseline ??
-      this.shouldUseStartupBaseline(this.lastRemoteProfileHash, 'remote');
+      this.shouldUseStartupBaseline(content, this.lastRemoteProfileHash, 'remote');
     this.lastRemoteProfileHash = remoteHashOrText;
     const current = { content, isStartupBaseline };
     this.pendingRemote = current;
@@ -200,11 +208,11 @@ export class ClipboardChangedHandler {
       fileUri = addedItem.fileUri;
     }
 
-    // 悬浮层期间仍更新远端卡片和历史，跳过自动传输和复制。
+    // 暂停期间和过期的首轮读取仍更新远端卡片和历史。
     if (signal.aborted) {
       return;
     }
-    if (autoSync.aborted) {
+    if (autoSync.aborted || foregroundSyncWindow.isLate(content)) {
       if (fileUri && clipboardSyncState.getState().remoteContent === content) {
         clipboardSyncState.setRemoteContent({ ...content, fileUri });
       }
@@ -233,7 +241,12 @@ export class ClipboardChangedHandler {
     if (fileUri && !content.fileUri) {
       console.log('[ClipboardChangedHandler] Found existing file in history');
       content = { ...content, fileUri };
-    } else if (content.hasData && content.fileName && content.fileSize !== undefined) {
+    } else if (
+      content.hasData &&
+      !content.fileUri &&
+      content.fileName &&
+      content.fileSize !== undefined
+    ) {
       const downloadedContent = await this.tryAutoDownload(content, config, signal);
       if (!downloadedContent) {
         return;
@@ -293,8 +306,16 @@ export class ClipboardChangedHandler {
     config: AppConfig,
     signal: AbortSignal
   ): Promise<void> {
-    if (content.type !== 'Text' && content.type !== 'Image') return;
-    if (content.type === 'Image' && (config.autoCopyTextOnly || !content.fileUri)) return;
+    const canCopy =
+      content.type === 'Text' ||
+      (content.type === 'Image' && !config.autoCopyTextOnly && !!content.fileUri);
+    if (!canCopy) {
+      // 只下载到本机的附件不能记为已写入系统剪贴板。
+      if (content.fileUri) {
+        foregroundSyncWindow.downloaded(content);
+      }
+      return;
+    }
 
     const autoSyncEnabled = config?.autoSync ?? false;
     const bgDownloadEnabled = backgroundTasksEnabled(config) && config.enableBackgroundDownload;
@@ -352,7 +373,11 @@ export class ClipboardChangedHandler {
 
   async handleAutoUpload(content: ClipboardContent): Promise<void> {
     const signal = getAutoSyncSignal();
-    const isStartupBaseline = this.shouldUseStartupBaseline(this.lastLocalProfileHash, 'local');
+    const isStartupBaseline = this.shouldUseStartupBaseline(
+      content,
+      this.lastLocalProfileHash,
+      'local'
+    );
     const currentHash = content.profileHash || content.text;
     // 读取配置前记录本地基线。暂停会取消本次上传，但不能吞掉之后切回旧内容的变化。
     const unchanged = currentHash === this.lastLocalProfileHash;
@@ -373,6 +398,33 @@ export class ClipboardChangedHandler {
       return;
     }
 
+    await this.upload(content, signal, config);
+  }
+
+  /** 监听已在暂停期间完成去重，窗口判定后直接复用传输和通知。 */
+  async applyWindowChange(
+    source: 'local' | 'remote',
+    content: ClipboardContent,
+    signal: AbortSignal
+  ) {
+    if (source === 'local') {
+      return this.upload(content, signal, await waitAsync(configService.getConfig(), signal));
+    }
+    const displayed = clipboardSyncState.getState().remoteContent;
+    if (displayed?.fileUri && isSameDownload(content, displayed)) {
+      content = displayed;
+    }
+    const missingMetadata = !content.fileName || content.fileSize === undefined;
+    if (content.hasData && !content.fileUri && missingMetadata) {
+      return;
+    }
+    await this.remoteClipboardProcessingTask.run(
+      (token) => this.applyRemoteContent(content, content.fileUri, token, false),
+      signal
+    );
+  }
+
+  private async upload(content: ClipboardContent, signal: AbortSignal, config: AppConfig) {
     try {
       const uploaded = await uploadLocalClipboard(content, signal);
       if (signal.aborted) {
