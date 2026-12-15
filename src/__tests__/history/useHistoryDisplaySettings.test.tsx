@@ -1,5 +1,4 @@
-import { act } from 'react';
-import TestRenderer from 'react-test-renderer';
+import { act, renderHook } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { STORAGE_KEYS } from '@/types/storage';
 import { useHistoryDisplaySettings } from '@/hooks/useHistoryDisplaySettings';
@@ -19,41 +18,24 @@ it.each([
 ] as const)(
   '从 %s 恢复或重建显示设置，连续修改后保留最后的列数和其他偏好',
   async (stored, showFullImage, columns) => {
-    const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
-    const previous = env.IS_REACT_ACT_ENVIRONMENT;
-    env.IS_REACT_ACT_ENVIRONMENT = true;
-    let settings!: ReturnType<typeof useHistoryDisplaySettings>;
-    function Screen() {
-      settings = useHistoryDisplaySettings();
-      return null;
-    }
-    let root!: TestRenderer.ReactTestRenderer;
-    try {
-      await AsyncStorage.setItem(STORAGE_KEYS.HISTORY_DISPLAY_SETTINGS, stored);
-      await act(async () => {
-        root = TestRenderer.create(<Screen />);
-      });
-      expect(settings.imageGridColumns).toBe(columns);
-      await act(async () => {
-        await Promise.all([
-          settings.setImageGridColumns(2),
-          settings.setShowHistoryDebugInfo(true),
-          settings.setImageGridColumns(5),
-        ]);
-      });
-      await act(async () => root.unmount());
-      await act(async () => {
-        root = TestRenderer.create(<Screen />);
-      });
-      expect(settings).toMatchObject({
-        isLoading: false,
-        imageGridColumns: 5,
-        showFullImage,
-        showHistoryDebugInfo: true,
-      });
-    } finally {
-      await act(async () => root?.unmount());
-      env.IS_REACT_ACT_ENVIRONMENT = previous;
-    }
+    await AsyncStorage.setItem(STORAGE_KEYS.HISTORY_DISPLAY_SETTINGS, stored);
+    const { result, unmount } = await renderHook(useHistoryDisplaySettings);
+    const settings = result.current;
+    expect(settings.imageGridColumns).toBe(columns);
+    await act(async () => {
+      await Promise.all([
+        settings.setImageGridColumns(2),
+        settings.setShowHistoryDebugInfo(true),
+        settings.setImageGridColumns(5),
+      ]);
+    });
+    await unmount();
+    const restored = await renderHook(useHistoryDisplaySettings);
+    expect(restored.result.current).toMatchObject({
+      isLoading: false,
+      imageGridColumns: 5,
+      showFullImage,
+      showHistoryDebugInfo: true,
+    });
   }
 );

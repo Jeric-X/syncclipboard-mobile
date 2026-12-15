@@ -1,6 +1,5 @@
-import { act } from 'react';
-import { SettingSwitch } from '@/components/settings';
-import TestRenderer from 'react-test-renderer';
+import { act, render, type RenderResult } from '@testing-library/react-native';
+import { hostNodes } from '../helpers/renderer';
 import { Alert } from 'react-native';
 import { BackgroundSettings } from '@/screens/settings/BackgroundSettings';
 import { requestServiceRuntime } from '@/services/ServiceRuntime';
@@ -21,32 +20,25 @@ jest.mock('shizuku-clipboard', () => ({}));
 const mockEnable = jest.fn();
 const mockPause = jest.fn();
 const showMessage = jest.fn();
-let root: TestRenderer.ReactTestRenderer;
-const testGlobal = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
-let previousAct: boolean | undefined;
+let root: RenderResult;
 function toggle() {
-  return root.root.findAllByType(SettingSwitch)[0];
+  return hostNodes(root, 'setting-switch')[0];
 }
-async function render(paused: boolean) {
+async function renderSettings(paused: boolean) {
   (useSettingsStore as unknown as jest.Mock).mockReturnValue({
     config: { enableBackgroundTasks: paused },
     isTempDisabledBackgroundTasks: paused,
     setEnableBackgroundTasks: mockEnable,
     setTempDisabledBackgroundTasks: mockPause,
   });
-  await act(async () => {
-    root = TestRenderer.create(<BackgroundSettings showMessage={showMessage} />);
-  });
+  root = await render(<BackgroundSettings showMessage={showMessage} />);
 }
 beforeEach(() => {
   jest.clearAllMocks();
-  previousAct = testGlobal.IS_REACT_ACT_ENVIRONMENT;
-  testGlobal.IS_REACT_ACT_ENVIRONMENT = true;
   (requestServiceRuntime as jest.Mock).mockResolvedValue(undefined);
 });
 afterEach(async () => {
-  await act(async () => root?.unmount());
-  testGlobal.IS_REACT_ACT_ENVIRONMENT = previousAct;
+  await root?.unmount();
   jest.restoreAllMocks();
 });
 it('临时停止后，按钮等待共享运行时恢复再显示开启', async () => {
@@ -56,7 +48,7 @@ it('临时停止后，按钮等待共享运行时恢复再显示开启', async (
       release = resolve;
     })
   );
-  await render(true);
+  await renderSettings(true);
   let pending!: Promise<void>;
   await act(async () => {
     pending = toggle().props.onChange(true);
@@ -73,7 +65,7 @@ it('临时停止后，按钮等待共享运行时恢复再显示开启', async (
 });
 it('恢复失败保留关闭显示并提示原因', async () => {
   (requestServiceRuntime as jest.Mock).mockRejectedValueOnce(new Error('startup failed'));
-  await render(true);
+  await renderSettings(true);
   await act(async () => {
     await toggle().props.onChange(true);
   });
@@ -82,7 +74,7 @@ it('恢复失败保留关闭显示并提示原因', async () => {
 });
 it('永久停止后的确认开启也请求运行时', async () => {
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-  await render(false);
+  await renderSettings(false);
   await act(async () => {
     await toggle().props.onChange(true);
   });

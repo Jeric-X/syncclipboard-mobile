@@ -1,6 +1,6 @@
-import { act } from 'react';
-import { StyleSheet, TouchableOpacity, View } from 'react-native';
-import TestRenderer from 'react-test-renderer';
+import { act, render, userEvent, fireEvent } from '@testing-library/react-native';
+import { hostNodes } from '../helpers/renderer';
+import { StyleSheet } from 'react-native';
 import { saveContentDataToDirectory } from '@/utils/clipboard/clipboardContentUtils';
 import type { ProgressInfo } from '@/types/progress';
 import { CurrentClipboardCard } from '@/components/CurrentClipboardCard';
@@ -17,25 +17,14 @@ jest.mock('@/utils/clipboard/clipboardContentUtils', () => ({
 }));
 
 it('limits a multiline attachment preview even when omitting an emoji leaves only 200 units', async () => {
-  const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
-  const previous = env.IS_REACT_ACT_ENVIRONMENT;
-  env.IS_REACT_ACT_ENVIRONMENT = true;
   const text = 'a\n'.repeat(98) + 'a...';
-  let screen!: TestRenderer.ReactTestRenderer;
-  try {
-    await act(async () => {
-      screen = TestRenderer.create(
-        <CurrentClipboardCard
-          clipboard={{ type: 'Text', text, hasData: true }}
-          onPreviewImage={jest.fn()}
-        />
-      );
-    });
-    expect(screen.root.findByProps({ children: text }).props.numberOfLines).toBe(8);
-  } finally {
-    await act(async () => screen?.unmount());
-    env.IS_REACT_ACT_ENVIRONMENT = previous;
-  }
+  const screen = await render(
+    <CurrentClipboardCard
+      clipboard={{ type: 'Text', text, hasData: true }}
+      onPreviewImage={jest.fn()}
+    />
+  );
+  expect(screen.getByText(text, { normalizer: (value) => value }).props.numberOfLines).toBe(8);
 });
 
 it.each([
@@ -46,45 +35,28 @@ it.each([
   'renders the Group download control for progress %s and %i bytes',
   async (progress, bytesTransferred, totalBytes, label) => {
     const onCancelAction = jest.fn();
-    const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
-    const previous = env.IS_REACT_ACT_ENVIRONMENT;
-    env.IS_REACT_ACT_ENVIRONMENT = true;
-    let screen!: TestRenderer.ReactTestRenderer;
-    try {
-      await act(async () => {
-        screen = TestRenderer.create(
-          <CurrentClipboardCard
-            clipboard={{
-              type: 'Group',
-              text: '甲.txt\n乙.txt',
-              fileName: 'group.zip',
-              hasData: true,
-            }}
-            isRemote
-            acting
-            actionProgress={{ progress, bytesTransferred, totalBytes }}
-            onAction={jest.fn()}
-            onCancelAction={onCancelAction}
-            onPreviewImage={jest.fn()}
-          />
-        );
-      });
-      const button = screen.root.findByType(TouchableOpacity);
-      expect(button.findByProps({ children: label })).toBeDefined();
-      button.props.onPress();
-      expect(onCancelAction).toHaveBeenCalledTimes(1);
-    } finally {
-      await act(async () => screen?.unmount());
-      env.IS_REACT_ACT_ENVIRONMENT = previous;
-    }
+    const screen = await render(
+      <CurrentClipboardCard
+        clipboard={{
+          type: 'Group',
+          text: '甲.txt\n乙.txt',
+          fileName: 'group.zip',
+          hasData: true,
+        }}
+        isRemote
+        acting
+        actionProgress={{ progress, bytesTransferred, totalBytes }}
+        onAction={jest.fn()}
+        onCancelAction={onCancelAction}
+        onPreviewImage={jest.fn()}
+      />
+    );
+    await fireEvent.press(screen.getByText(label, { normalizer: (text) => text }));
+    expect(onCancelAction).toHaveBeenCalledTimes(1);
   }
 );
 
 it('文件组解压总量未知时不绘制负宽度，进度可计算后显示百分比并能取消', async () => {
-  const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
-  const previous = env.IS_REACT_ACT_ENVIRONMENT;
-  env.IS_REACT_ACT_ENVIRONMENT = true;
-  let screen!: TestRenderer.ReactTestRenderer;
   let report!: (info: ProgressInfo) => void;
   let signal!: AbortSignal;
   jest.mocked(saveContentDataToDirectory).mockImplementationOnce(
@@ -97,32 +69,20 @@ it('文件组解压总量未知时不绘制负宽度，进度可计算后显示�
         );
       })
   );
-  try {
-    await act(async () => {
-      screen = TestRenderer.create(
-        <CurrentClipboardCard
-          clipboard={{ type: 'Group', text: 'a.txt', fileUri: 'file:///group.zip', hasData: true }}
-          onPreviewImage={jest.fn()}
-        />
-      );
-    });
-    const button = () => screen.root.findByType(TouchableOpacity);
-    const widths = () =>
-      button()
-        .findAllByType(View)
-        .map((view) => StyleSheet.flatten(view.props.style)?.width);
-    await act(async () => {
-      void button().props.onPress();
-    });
-    await act(async () => report({ progress: -1, totalBytes: 0, bytesTransferred: 0 }));
-    expect(button().findByProps({ children: 'clipboard.saving' })).toBeDefined();
-    expect(widths()).not.toContain('-100%');
-    await act(async () => report({ progress: 0.5, totalBytes: 100, bytesTransferred: 50 }));
-    expect(widths()).toContain('50%');
-    await act(async () => button().props.onPress());
-    expect(signal.aborted).toBe(true);
-  } finally {
-    await act(async () => screen?.unmount());
-    env.IS_REACT_ACT_ENVIRONMENT = previous;
-  }
+  const screen = await render(
+    <CurrentClipboardCard
+      clipboard={{ type: 'Group', text: 'a.txt', fileUri: 'file:///group.zip', hasData: true }}
+      onPreviewImage={jest.fn()}
+    />
+  );
+  const widths = () =>
+    hostNodes(screen, 'View').map((view) => StyleSheet.flatten(view.props.style)?.width);
+  await userEvent.press(screen.getByText('clipboard.save'));
+  await act(async () => report({ progress: -1, totalBytes: 0, bytesTransferred: 0 }));
+  expect(screen.getByText('clipboard.saving')).toBeOnTheScreen();
+  expect(widths()).not.toContain('-100%');
+  await act(async () => report({ progress: 0.5, totalBytes: 100, bytesTransferred: 50 }));
+  expect(widths()).toContain('50%');
+  await fireEvent.press(screen.getByText(/50%/));
+  expect(signal.aborted).toBe(true);
 });

@@ -1,5 +1,4 @@
-import React, { act } from 'react';
-import TestRenderer from 'react-test-renderer';
+import { act, renderHook } from '@testing-library/react-native';
 import { Alert, Platform } from 'react-native';
 import { File } from 'expo-file-system';
 import { nativeCalculateFileHash, nativeDownloadFile } from 'native-util';
@@ -582,19 +581,10 @@ it.each(['ios', 'android'] as const)('%s 确认更新后只执行本平台的操
   const result = platform === 'ios' ? { ...updateResult, assets: [ipaAsset] } : updateResult;
   const download = jest.spyOn(updateService, 'downloadUpdate').mockResolvedValue(file);
   const share = jest.mocked(shareFile).mockResolvedValue(undefined);
-  let root!: TestRenderer.ReactTestRenderer;
-  let show!: ReturnType<typeof useUpdateDialog>['showUpdateDialog'];
-  function Dialog() {
-    show = useUpdateDialog(jest.fn()).showUpdateDialog;
-    return null;
-  }
-
   try {
     Platform.OS = platform;
-    await act(async () => {
-      root = TestRenderer.create(React.createElement(Dialog));
-    });
-    show(result);
+    const dialog = await renderHook(() => useUpdateDialog(jest.fn()));
+    dialog.result.current.showUpdateDialog(result);
     expect(download).not.toHaveBeenCalled();
     await act(async () => alert.mock.calls[0][2]![1].onPress?.());
     expect(download).toHaveBeenCalledWith(result.channel, result.latestVersion, result.assets);
@@ -613,6 +603,5 @@ it.each(['ios', 'android'] as const)('%s 确认更新后只执行本平台的操
     alert.mockRestore();
     share.mockReset();
     download.mockRestore();
-    await act(async () => root?.unmount());
   }
 });

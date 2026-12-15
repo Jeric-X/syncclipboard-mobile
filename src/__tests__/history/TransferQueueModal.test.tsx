@@ -1,16 +1,13 @@
-import { act } from 'react';
-import TestRenderer from 'react-test-renderer';
+import { act, fireEvent, render, type RenderResult } from '@testing-library/react-native';
+import { hostNode, hostNodes } from '../helpers/renderer';
 import {
   AccessibilityInfo,
   Animated,
   BackHandler,
-  FlatList,
   Keyboard,
-  Modal,
   Platform,
   StyleSheet,
   Text,
-  View,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
@@ -54,15 +51,11 @@ let mockTask = {
   bytesTransferred: 8192,
   totalBytes: -1,
 };
-const testGlobal = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
-let previousActEnvironment: boolean | undefined;
-let root: TestRenderer.ReactTestRenderer | undefined;
+let root: RenderResult | undefined;
 const start = jest.fn();
 const stop = jest.fn();
 
 beforeEach(() => {
-  previousActEnvironment = testGlobal.IS_REACT_ACT_ENVIRONMENT;
-  testGlobal.IS_REACT_ACT_ENVIRONMENT = true;
   mockTask = {
     ...mockTask,
     status: 'running',
@@ -74,49 +67,53 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await act(async () => root?.unmount());
+  await root?.unmount();
   root = undefined;
   jest.restoreAllMocks();
   jest.clearAllMocks();
-  testGlobal.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
 });
 
 function mountedRoot() {
   if (!root) {
     throw new Error('传输队列尚未挂载');
   }
-  return root.root;
+  return root;
 }
 
-async function render(visible = true, covered = false) {
-  await act(async () => {
-    const screen = (
-      <NavigationOverlayHost covered={covered}>
-        <Text testID="navigation">navigation</Text>
-        <TransferQueueModal
-          visible={visible}
-          onClose={closeQueue}
-          onRestoreAccessibilityFocus={restoreFocus}
-        />
-      </NavigationOverlayHost>
-    );
-    if (root) {
-      root.update(screen);
-    } else {
-      root = TestRenderer.create(screen);
-    }
-  });
+async function renderQueue(visible = true, covered = false) {
+  const screen = (
+    <NavigationOverlayHost covered={covered}>
+      <Text testID="navigation">navigation</Text>
+      <TransferQueueModal
+        visible={visible}
+        onClose={closeQueue}
+        onRestoreAccessibilityFocus={restoreFocus}
+      />
+    </NavigationOverlayHost>
+  );
+  if (root) {
+    await root.rerender(screen);
+  } else {
+    root = await render(screen);
+  }
+}
+
+async function layoutProgressBar() {
+  const bars = mountedRoot().container.queryAll(
+    (node) => node.props.accessibilityRole === 'progressbar'
+  );
+  expect(bars).toHaveLength(1);
+  await fireEvent.layout(bars[0], { width: 200 });
 }
 
 it('获得总大小后停止滚动，改为实际进度', async () => {
-  await render();
-  const bar = mountedRoot().findByProps({ accessibilityRole: 'progressbar' });
-  await act(async () => bar.props.onLayout({ nativeEvent: { layout: { width: 200 } } }));
+  await renderQueue();
+  await layoutProgressBar();
   mockTask = { ...mockTask, progress: 50, bytesTransferred: 16384, totalBytes: 32768 };
-  await render();
+  await renderQueue();
   expect(stop).toHaveBeenCalledTimes(1);
   expect(
-    mountedRoot().findAll(
+    mountedRoot().container.queryAll(
       (node: { props: { style?: StyleProp<ViewStyle> } }) =>
         StyleSheet.flatten(node.props.style)?.width === '50%'
     ).length
@@ -124,28 +121,27 @@ it('获得总大小后停止滚动，改为实际进度', async () => {
 });
 
 it('任务结束后停止动画', async () => {
-  await render();
-  const bar = mountedRoot().findByProps({ accessibilityRole: 'progressbar' });
-  await act(async () => bar.props.onLayout({ nativeEvent: { layout: { width: 200 } } }));
+  await renderQueue();
+  await layoutProgressBar();
   mockTask = { ...mockTask, status: 'completed', progress: 100 };
-  await render();
+  await renderQueue();
   expect(stop).toHaveBeenCalledTimes(1);
 });
 
 it('快捷卡片覆盖队列时保留列表实例，关闭卡片后恢复队列交互', async () => {
-  await render();
-  expect(mountedRoot().findAllByType(Modal)).toHaveLength(0);
-  const list = mountedRoot().findByType(FlatList);
+  await renderQueue();
+  expect(hostNodes(mountedRoot(), 'Modal')).toHaveLength(0);
+  const list = hostNode(mountedRoot(), 'RCTScrollView');
   const layer = () =>
-    mountedRoot().find((node) => node.type === View && !!node.props.onAccessibilityEscape);
+    mountedRoot().container.queryAll((node) => !!node.props.onAccessibilityEscape)[0];
   expect(layer().props.pointerEvents).toBe('auto');
-  await render(true, true);
+  await renderQueue(true, true);
   expect(layer().props.pointerEvents).toBe('none');
   expect(layer().props.accessibilityElementsHidden).toBe(true);
-  expect(mountedRoot().findByType(FlatList)).toBe(list);
-  await render();
+  expect(hostNode(mountedRoot(), 'RCTScrollView')).toBe(list);
+  await renderQueue();
   expect(layer().props.pointerEvents).toBe('auto');
-  expect(mountedRoot().findByType(FlatList)).toBe(list);
+  expect(hostNode(mountedRoot(), 'RCTScrollView')).toBe(list);
 });
 
 it('Android 只允许未被快捷卡片覆盖的队列处理返回键', async () => {
@@ -154,11 +150,11 @@ it('Android 只允许未被快捷卡片覆盖的队列处理返回键', async ()
   const remove = jest.fn();
   const subscribe = jest.spyOn(BackHandler, 'addEventListener').mockReturnValue({ remove });
   try {
-    await render();
+    await renderQueue();
     expect(subscribe).toHaveBeenCalledTimes(1);
-    await render(true, true);
+    await renderQueue(true, true);
     expect(remove).toHaveBeenCalledTimes(1);
-    await render();
+    await renderQueue();
     expect(subscribe).toHaveBeenCalledTimes(2);
     const [, goBack] = subscribe.mock.calls[1];
     expect(goBack({ type: 'hardwareBackPress', timeStamp: 0 })).toBe(true);
@@ -169,37 +165,37 @@ it('Android 只允许未被快捷卡片覆盖的队列处理返回键', async ()
 });
 
 it('退场动画被其他浮层打断，队列仍能卸载并再次打开', async () => {
-  await render();
-  await render(false);
+  await renderQueue();
+  await renderQueue(false);
   await act(async () => exitCallback()(false));
-  expect(mountedRoot().findAllByType(FlatList)).toHaveLength(0);
-  await render();
-  expect(mountedRoot().findAllByType(FlatList)).toHaveLength(1);
+  expect(hostNodes(mountedRoot(), 'RCTScrollView')).toHaveLength(0);
+  await renderQueue();
+  expect(hostNodes(mountedRoot(), 'RCTScrollView')).toHaveLength(1);
 });
 
 it('退场尚未完成就重新打开时，旧回调不能关闭新面板', async () => {
-  await render();
-  await render(false);
+  await renderQueue();
+  await renderQueue(false);
   const previousExit = exitCallback();
-  await render();
+  await renderQueue();
   await act(async () => previousExit(true));
-  expect(mountedRoot().findAllByType(FlatList)).toHaveLength(1);
+  expect(hostNodes(mountedRoot(), 'RCTScrollView')).toHaveLength(1);
   expect(restoreFocus).not.toHaveBeenCalled();
 });
 
 it('打开队列时收起搜索键盘，快捷卡片切换不会再次收起键盘', async () => {
   const dismiss = jest.spyOn(Keyboard, 'dismiss');
-  await render(false);
+  await renderQueue(false);
   expect(dismiss).not.toHaveBeenCalled();
-  await render();
-  await render(true, true);
-  await render();
+  await renderQueue();
+  await renderQueue(true, true);
+  await renderQueue();
   expect(dismiss).toHaveBeenCalledTimes(1);
 });
 
 it('从请求关闭直到退场结束，导航始终不能点击且不进入读屏焦点', async () => {
   const navigation = () => {
-    let node = mountedRoot().findByProps({ testID: 'navigation' });
+    let node = mountedRoot().getByTestId('navigation', { includeHiddenElements: true });
     while (node.props.pointerEvents === undefined) {
       if (!node.parent) {
         throw new Error('未找到导航交互层');
@@ -208,8 +204,8 @@ it('从请求关闭直到退场结束，导航始终不能点击且不进入读�
     }
     return node;
   };
-  await render();
-  await render(false);
+  await renderQueue();
+  await renderQueue(false);
   expect(navigation().props.pointerEvents).toBe('none');
   expect(navigation().props.accessibilityElementsHidden).toBe(true);
   await act(async () => exitCallback()(true));
@@ -219,10 +215,10 @@ it('从请求关闭直到退场结束，导航始终不能点击且不进入读�
 
 it('减少动态效果时直接显示和关闭面板', async () => {
   jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
-  await render();
-  expect(mountedRoot().findAllByType(FlatList)).toHaveLength(1);
-  await render(false);
-  expect(mountedRoot().findAllByType(FlatList)).toHaveLength(0);
+  await renderQueue();
+  expect(hostNodes(mountedRoot(), 'RCTScrollView')).toHaveLength(1);
+  await renderQueue(false);
+  expect(hostNodes(mountedRoot(), 'RCTScrollView')).toHaveLength(0);
   expect(timing).not.toHaveBeenCalled();
 });
 
@@ -234,10 +230,10 @@ it.each(['ios', 'android'] as const)(
     try {
       jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockResolvedValue(true);
       jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
-      await render();
-      await render(false, true);
+      await renderQueue();
+      await renderQueue(false, true);
       expect(restoreFocus).not.toHaveBeenCalled();
-      await render(false);
+      await renderQueue(false);
       expect(restoreFocus).toHaveBeenCalledTimes(1);
     } finally {
       Platform.OS = originalOS;
