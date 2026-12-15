@@ -4,7 +4,7 @@
  * Uses AWS Signature V4 for authentication
  */
 
-import { commitWhenReady } from '@/utils/DedupedOperation';
+import { commitWhenReady } from '@/services/sync/autoSyncPause';
 import { contentToProfileDto } from '@/utils/clipboard/convert';
 import { DOMParser, onErrorStopParsing, type Element } from '@xmldom/xmldom';
 import axios, { AxiosInstance } from 'axios';

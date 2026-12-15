@@ -16,17 +16,18 @@ import { clipboardSyncState } from './SyncState';
 import { configService } from '../ConfigService';
 import { abortError, throwIfAborted } from '../../utils/async';
 import { DedupedOperation } from '../../utils/DedupedOperation';
-import {
-  getAutoSyncSignal,
-  notifyClipboardChange,
-  type MonitoredClipboardChange,
-} from './autoSyncPause';
 import { logStartupPoint, measureStartup } from '../StartupTiming';
 
 /** 远程剪贴板变化回调：内容或传输哈希变化时触发 */
-export type RemoteClipboardChangedCallback = MonitoredClipboardChange;
+export type RemoteClipboardChangedCallback = (content: ClipboardContent) => void;
 
 class RemoteClipboardMonitor {
+  /** 最近一次变化通知对应的读取起点。直接写入或推送没有读取过程。 */
+  private readStartedAt?: number;
+  get lastReadStartedAt(): number | undefined {
+    return this.readStartedAt;
+  }
+
   private static _instance: RemoteClipboardMonitor | null = null;
 
   // 每个订阅者独立去重，恢复订阅后的首次刷新也能收到当前附件。
@@ -107,7 +108,7 @@ class RemoteClipboardMonitor {
     });
   }
 
-  private handleRemoteContent(content: ClipboardContent, readSignal?: AbortSignal): void {
+  private handleRemoteContent(content: ClipboardContent): void {
     const hash = content.profileHash || content.text;
     const transferDataHash = content.transferDataHash?.toUpperCase();
     this.callbacks.forEach((last, callback) => {
@@ -116,7 +117,7 @@ class RemoteClipboardMonitor {
       }
       last.hash = hash;
       last.transferDataHash = transferDataHash;
-      notifyClipboardChange(callback, content, readSignal);
+      callback(content);
     });
   }
 
@@ -257,6 +258,7 @@ class RemoteClipboardMonitor {
         size: event.size,
       };
       this.pushVersion++;
+      this.readStartedAt = undefined;
       this.handleRemoteContent(profileDtoToContent(profile));
     } catch (e) {
       console.error('[RemoteClipboardMonitor] Failed to convert SignalR event:', e);
@@ -311,7 +313,7 @@ class RemoteClipboardMonitor {
    */
   async fetchLatest(signal?: AbortSignal): Promise<ClipboardContent> {
     return this._fetchOp.execute(true, undefined, signal ?? null, async (sig) => {
-      const readSignal = getAutoSyncSignal();
+      const readStartedAt = performance.now();
       const apiClient = await measureStartup('remote.getClient', () => getAPIClient());
       throwIfAborted(sig);
       const version = this.pushVersion;
@@ -329,7 +331,8 @@ class RemoteClipboardMonitor {
       if (!profile) throw new Error('No clipboard data returned');
       const content: ClipboardContent = profileDtoToContent(profile);
       logStartupPoint('remote.firstContent', { type: content.type, hasData: content.hasData });
-      this.handleRemoteContent(content, readSignal);
+      this.readStartedAt = readStartedAt;
+      this.handleRemoteContent(content);
       clipboardSyncState.clearSyncError();
       return content;
     });

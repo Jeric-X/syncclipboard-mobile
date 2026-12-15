@@ -12,7 +12,7 @@ import {
   setRemoteClipboard,
 } from '@/services/sync/ClipboardSyncActions';
 import { pickSaveDirectory, saveToGallery } from '@/utils/fileActions';
-import { getAutoSyncSignal, pauseAutoSync } from '@/services/sync/autoSyncPause';
+import { getAutoSyncSignal } from '@/services/sync/autoSyncPause';
 import { SyncDirection } from '@/types/sync';
 import type { ClipboardContent } from '@/types/clipboard';
 import {
@@ -180,29 +180,6 @@ it('分享被同内容快捷上传替换，仅中止旧任务，保留新上传�
   expect(newUpload[1].aborted).toBe(false);
   expect(cancelClipboardTransfer).not.toHaveBeenCalled();
   expect(complete).not.toHaveBeenCalled();
-});
-
-it('仍挂载的上传卡片被新的快捷操作取代，取消后直接关闭', async () => {
-  const content: ClipboardContent = { type: 'Text', text: 'old', hasData: false };
-  jest.mocked(localClipboard.getClipboardContent).mockResolvedValueOnce(content);
-  let fail!: (error: Error) => void;
-  jest.mocked(setRemoteClipboard).mockReturnValueOnce(
-    new Promise((_resolve, reject) => {
-      fail = reject;
-    })
-  );
-  root = await render(
-    <QuickTileLoadingScreen direction={SyncDirection.Upload} onLoadingComplete={complete} />
-  );
-  const release = pauseAutoSync(new AbortController().signal, 'download');
-  try {
-    await act(async () => fail(new Error('cancelled')));
-    expect(complete).toHaveBeenCalledTimes(1);
-    expect(root.queryByText('cancelled')).toBeNull();
-    expect(cancelClipboardTransfer).not.toHaveBeenCalled();
-  } finally {
-    release();
-  }
 });
 
 it('替换下载时中止卡片信号，保留独立历史下载，迟到的完成不触发关闭', async () => {

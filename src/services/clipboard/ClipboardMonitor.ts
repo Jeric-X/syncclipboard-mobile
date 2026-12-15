@@ -9,13 +9,18 @@ import { ClipboardContent, ClipboardChangeCallback, ClipboardMonitorOptions } fr
 import { setTimer, clearTimer } from 'native-timer';
 import { subscribeToPrimaryClipChanges } from 'shizuku-clipboard';
 import { isShizukuClipboardRequested } from '@/utils/clipboardProxy';
-import { getAutoSyncSignal, notifyClipboardChange } from '../sync/autoSyncPause';
 import { logStartupPoint, measureStartup } from '@/services/StartupTiming';
 
 /**
  * 剪贴板监听器类
  */
 export class ClipboardMonitor {
+  /** 最近一次变化通知对应的读取起点。直接写入或推送没有读取过程。 */
+  private readStartedAt?: number;
+  get lastReadStartedAt(): number | undefined {
+    return this.readStartedAt;
+  }
+
   private clipboardManager: LocalClipboard;
   private callbacks: Set<ClipboardChangeCallback> = new Set();
   private isMonitoring: boolean = false;
@@ -305,7 +310,7 @@ export class ClipboardMonitor {
     this.isChecking = true;
     this.recheckPending = false;
     const gen = this.checkGeneration;
-    const readSignal = getAutoSyncSignal();
+    const readStartedAt = performance.now();
     try {
       const content = await measureStartup('local.readContent', () =>
         this.clipboardManager.getClipboardContent()
@@ -323,9 +328,11 @@ export class ClipboardMonitor {
       if (this.hasContentChanged(content)) {
         logStartupPoint('local.firstContent', { type: content.type, hasData: content.hasData });
         this.lastContent = content;
-        this.notifyCallbacks(content, undefined, readSignal);
+        this.readStartedAt = readStartedAt;
+        this.notifyCallbacks(content);
       } else if (this.notifiedWhileStopped) {
-        this.notifyCallbacks(content, this.notifiedWhileStopped, readSignal);
+        this.readStartedAt = readStartedAt;
+        this.notifyCallbacks(content, this.notifiedWhileStopped);
       }
       this.notifiedWhileStopped = undefined;
     } catch (error) {
@@ -375,13 +382,12 @@ export class ClipboardMonitor {
    */
   private notifyCallbacks(
     content: ClipboardContent,
-    alreadyNotified?: WeakSet<ClipboardChangeCallback>,
-    readSignal?: AbortSignal
+    alreadyNotified?: WeakSet<ClipboardChangeCallback>
   ): void {
     this.callbacks.forEach((callback) => {
       if (alreadyNotified?.has(callback)) return;
       try {
-        notifyClipboardChange(callback, content, readSignal);
+        callback(content);
       } catch (error) {
         console.error('[ClipboardMonitor] Callback error:', error);
       }
@@ -471,6 +477,7 @@ export class ClipboardMonitor {
       await this.setLastContent(written);
       this.notifiedWhileStopped =
         this.isMonitoring && !pausedInBackground ? undefined : new WeakSet(this.callbacks);
+      this.readStartedAt = undefined;
       this.notifyCallbacks(written);
     }
     if (!this.isMonitoring || this.readOncePerForeground) return;

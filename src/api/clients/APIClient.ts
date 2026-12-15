@@ -4,7 +4,7 @@
  */
 
 import axios, { AxiosInstance, AxiosRequestConfig, AxiosError } from 'axios';
-import { commitWhenReady } from '@/utils/DedupedOperation';
+import { commitWhenReady } from '@/services/sync/autoSyncPause';
 import { AuthService } from '../AuthService';
 import { APP_NAME, APP_VERSION } from '@/constants';
 import { ProfileDto, ServerInfo } from '@/types/api';

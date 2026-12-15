@@ -18,7 +18,7 @@ import {
   ScrollView,
   useWindowDimensions,
 } from 'react-native';
-import { isSuperseded, pauseAutoSync, type TransferDirection } from '@/services/sync/autoSyncPause';
+import { pauseAutoSync, type TransferDirection } from '@/services/sync/autoSyncPause';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from 'react-i18next';
@@ -46,7 +46,6 @@ export type QuickTask = (
 
 export interface QuickLoadingPageProps {
   task: QuickTask;
-  /** 有剪贴板传输的任务可接管同方向请求。历史导入只暂停自动同步。 */
   direction?: TransferDirection;
   /** 主 App 替换卡片时中止旧任务，不执行关闭回调。 */
   replacementSignal?: AbortSignal;
@@ -126,9 +125,7 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
       if (signal.aborted) {
         return;
       }
-      if (!isSuperseded(signal)) {
-        cancelTransfer?.();
-      }
+      cancelTransfer?.();
       controller.abort();
     };
     cancelRef.current = cancel;
@@ -140,11 +137,11 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
       await taskRef.current(signal, (handler) => {
         cancelTransfer = handler;
       });
-      if (!signal.aborted && !isSuperseded(signal)) {
+      if (!signal.aborted) {
         setState('success');
       }
     } catch (err) {
-      if (signal.aborted || isSuperseded(signal)) {
+      if (signal.aborted) {
         return;
       }
       setErrorMessage(err instanceof Error ? err.message : t('common.defaultError'));
@@ -154,9 +151,6 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
       replacementSignal?.removeEventListener('abort', abortTask);
       if (cancelRef.current === cancel) {
         cancelRef.current = undefined;
-      }
-      if (!signal.aborted && isSuperseded(signal)) {
-        onComplete();
       }
     }
   }, [direction, onComplete, replacementSignal]);

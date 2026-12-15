@@ -5,7 +5,11 @@ import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { uploadLocalClipboard } from '@/services/sync/ClipboardSyncActions';
 import { pauseAutoSync } from '@/services/sync/autoSyncPause';
 import { getClipboardSyncService } from '@/services/sync/ClipboardSyncService';
-import type { ClipboardContent } from '@/types/clipboard';
+import * as clientFactory from '@/services/ClientFactory';
+import { remoteClipboardMonitor } from '@/services/sync/RemoteClipboardMonitor';
+import { clipboardSyncState } from '@/services/sync/SyncState';
+import { historyService } from '@/services/history/HistoryService';
+import type { ClipboardContent, HistoryItem } from '@/types/clipboard';
 import { DEFAULT_APP_CONFIG } from '@/types/storage';
 
 jest.mock('expo-application', () => ({ nativeApplicationVersion: '1.0.0' }));
@@ -20,6 +24,12 @@ jest.mock('@/services/StartupTiming', () => ({
 
 const service = getClipboardSyncService();
 const drain = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+// RN 的 Jest 预设将 performance.now 替换成毫秒级 Date.now，让模拟的异步读取和恢复有明确先后。
+let now = Date.now();
+beforeEach(() => {
+  jest.mocked(performance.now).mockImplementation(() => ++now);
+});
 
 afterEach(async () => {
   AppState.currentState = 'active';
@@ -110,5 +120,40 @@ it('悬浮层中开始的本地读取在关闭后返回，只更新卡片，下�
     expect(uploadLocalClipboard).toHaveBeenCalledWith(next, expect.any(AbortSignal));
   } finally {
     close();
+  }
+});
+
+it('暂停期间远端仍通知卡片和历史，恢复后只自动复制新读取的内容', async () => {
+  jest
+    .spyOn(configService, 'getConfig')
+    .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
+  jest
+    .spyOn(configService, 'getActiveServer')
+    .mockResolvedValue({ id: 'server', type: 'webdav', url: 'https://example.com' });
+  const copy = jest.spyOn(localClipboard, 'setClipboardContent').mockResolvedValue();
+  const history = jest
+    .spyOn(historyService, 'addRemoteContent')
+    .mockResolvedValue({} as HistoryItem);
+  const getClipboard = jest.fn();
+  jest.spyOn(clientFactory, 'getAPIClient').mockResolvedValue({ getClipboard } as never);
+  await service.start();
+  const resume = pauseAutoSync();
+  try {
+    for (const text of ['paused', 'late', 'next']) {
+      getClipboard.mockImplementationOnce(async () => {
+        if (text === 'late') {
+          resume();
+        }
+        return { type: 'Text', text, hash: text, hasData: false };
+      });
+      await remoteClipboardMonitor.fetchLatest();
+      await drain();
+      expect(clipboardSyncState.getState().remoteContent?.text).toBe(text);
+      expect(history).toHaveBeenCalledWith(expect.objectContaining({ text }));
+    }
+    expect(copy).toHaveBeenCalledTimes(1);
+    expect(copy.mock.calls[0][0].text).toBe('next');
+  } finally {
+    resume();
   }
 });

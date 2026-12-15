@@ -10,8 +10,7 @@ import * as FileSystem from 'expo-file-system';
 import { ClipboardContent } from '@/types';
 import { isLocalFileReady } from '@/types/clipboard';
 import { calculateTextHash, calculateTextHashAndSize, calculateFileHash } from '@/utils/hash';
-import { abortError } from '@/utils/async';
-import { isSuperseded } from '@/services/sync/autoSyncPause';
+import { throwIfAborted } from '@/utils/async';
 import { isTextInvalid } from '@/utils/index';
 import { historyStorage, recordedAttachmentUri } from '../../storage/HistoryStorage';
 import {
@@ -24,13 +23,6 @@ import { getExistingFile } from '@/utils/fileActions';
 import { nativeSetClipboardImageFromFile } from 'native-util';
 import i18n from '@/i18n';
 import { measureStartup } from '@/services/StartupTiming';
-
-/** 复制准备期间可能发生任务替换，最后一次异步读取后再检查写入权限。 */
-function checkClipboardWrite(signal?: AbortSignal): void {
-  if (signal?.aborted || isSuperseded(signal)) {
-    throw abortError();
-  }
-}
 
 /** 超过此字符数时，本机剪贴板将文本保存为附件。 */
 const TEXT_STORAGE_THRESHOLD = 1000;
@@ -370,7 +362,7 @@ export class LocalClipboard {
         // fallback to preview text
       }
     }
-    checkClipboardWrite(signal);
+    throwIfAborted(signal);
     try {
       if (isTextInvalid(text)) {
         return;
@@ -457,7 +449,7 @@ export class LocalClipboard {
               await historyStorage.updateItem(content.profileHash, { localClipboardHash });
             }
           }
-          checkClipboardWrite(signal);
+          throwIfAborted(signal);
           await this.setImageContent(file.uri);
           this.lastCopiedImage = content.profileHash
             ? { profileHash: content.profileHash, localClipboardHash }

@@ -5,7 +5,7 @@
 
 import { DOMParser, onErrorStopParsing, type Element } from '@xmldom/xmldom';
 import { File } from 'expo-file-system';
-import { commitWhenReady } from '@/utils/DedupedOperation';
+import { commitWhenReady } from '@/services/sync/autoSyncPause';
 import { contentToProfileDto } from '@/utils/clipboard/convert';
 import { nativeUploadFile, type ProgressInfo } from 'native-util';
 import { APIClient, ISyncClipboardAPI, PutContentOptions } from './APIClient';

@@ -11,9 +11,10 @@
  * 生命周期由 LongRunningTaskManager 统一控制。
  */
 
-import type { MonitoredClipboardChange } from './autoSyncPause';
+import { ClipboardChangeCallback } from '../../types/clipboard';
 import { clipboardMonitor } from '../clipboard/ClipboardMonitor';
 import { localClipboard } from '../clipboard/LocalClipboard';
+import { getAutoSyncSignal } from './autoSyncPause';
 import { clipboardSyncState } from './SyncState';
 import { subscribeActiveClientChange } from '../ClientFactory';
 import { configService } from '../ConfigService';
@@ -107,13 +108,14 @@ class ClipboardSyncService {
   }
 
   private _subscribeToRemoteClipboard(): void {
-    const callback: RemoteClipboardChangedCallback = async (content, ...signals) => {
+    const callback: RemoteClipboardChangedCallback = async (content) => {
       try {
         // 首份内容已可展示，不必等待旧任务收尾或新文本计算哈希。
         if (clipboardSyncState.getState().loadingRemote) {
           clipboardSyncState.setRemoteContent(content);
         }
-        await getClipboardChangedHandler().processRemoteClipboardContent(content, ...signals);
+        const signal = getAutoSyncSignal(remoteClipboardMonitor.lastReadStartedAt);
+        await getClipboardChangedHandler().processRemoteClipboardContent(content, signal);
       } catch (e) {
         console.error('[ClipboardSyncService] Remote change callback error:', e);
       }
@@ -127,8 +129,14 @@ class ClipboardSyncService {
   }
 
   private _subscribeToClipboardChanges(): void {
-    const callback: MonitoredClipboardChange = (...args) => {
-      getClipboardChangedHandler().handleAutoUpload(...args);
+    const callback: ClipboardChangeCallback = (content) => {
+      const startedAt = clipboardMonitor.lastReadStartedAt;
+      const handler = getClipboardChangedHandler();
+      if (startedAt === undefined) {
+        handler.handleAutoUpload(content);
+      } else {
+        handler.handleAutoUpload(content, getAutoSyncSignal(startedAt));
+      }
     };
     clipboardMonitor.addCallback(callback);
     this._cleanups.push(() => clipboardMonitor.removeCallback(callback));
