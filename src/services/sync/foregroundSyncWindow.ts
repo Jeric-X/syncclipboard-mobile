@@ -4,7 +4,7 @@ import { sha256 } from 'js-sha256';
 import type { ServerConfig } from '@/types/api';
 import type { ClipboardContent } from '@/types/clipboard';
 import type { AppConfig } from '@/types/storage';
-import { ConflictResolution } from '@/types/sync';
+import { ConflictResolution, isConflictWindowMs } from '@/types/sync';
 import { getAutoSyncSignal, pauseAutoSync } from './autoSyncPause';
 import { subscribeToAbort } from '@/utils/async';
 import { isSameContent } from './clipboardTransfer';
@@ -64,7 +64,7 @@ export class ForegroundSyncWindow {
   configure(config: AppConfig) {
     const target = targetId(config.servers[config.activeServerIndex]);
     const changed = target !== this.target;
-    this.enabled = !!target && config.autoSync && config.conflictWindowMs > 0;
+    this.enabled = !!target && config.autoSync && isConflictWindowMs(config.conflictWindowMs);
     this.rule = config.conflictResolution;
     if (changed || !this.enabled) {
       this.cancel();

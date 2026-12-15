@@ -44,11 +44,9 @@ export enum ConflictResolution {
   Skip = 'skip',
 }
 
-/** 0 关闭窗口，最大值不超过定时器可接受的毫秒数。 */
+/** 冲突窗口为 0.1 至 10 秒，按 100 毫秒递增。 */
 export function isConflictWindowMs(value: unknown): value is number {
-  return (
-    typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 2_147_483_647
-  );
+  return typeof value === 'number' && value >= 100 && value <= 10_000 && value % 100 === 0;
 }
 
 /**

@@ -186,12 +186,11 @@ const en: DeepString<typeof zh> = {
     // Sync settings
     syncAndHistorySection: 'Sync and History',
     syncSection: 'Sync Settings',
-    conflictWindow: 'Sync conflict window',
+    conflictWindow: 'Sync wait time',
     conflictWindowDesc:
-      'Wait for changes on startup, return to the foreground, server switch or pull to refresh. Later changes sync immediately. Set to 0 to disable the wait.',
+      'When you open the app, return to the foreground, switch servers or pull to refresh, wait for both sides to respond before choosing which way to sync.',
+    invalidConflictWindow: 'Enter 0.1 to 10 seconds with at most one decimal place.',
     conflictResolution: 'Conflict handling',
-    conflictResolutionDesc:
-      'The first check only sets a baseline. This rule applies when both sides changed and their content differs.',
     conflictSkip: 'Keep both',
     conflictLocal: 'Upload local content',
     conflictRemote: 'Download remote content',

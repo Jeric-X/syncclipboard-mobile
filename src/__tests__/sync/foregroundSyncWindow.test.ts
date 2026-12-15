@@ -196,7 +196,7 @@ it('冷启动恢复指纹，读取失败、迟到和切服均不参与原判定'
   restart.cancel();
 });
 
-it('0 秒不暂停，旧规则迁移为不处理', () => {
+it('非法窗口恢复默认 1 秒，旧规则按不处理', () => {
   const migrated = migrateAppConfig(
     { conflictResolution: 'newest', conflictWindowMs: -1 },
     DEFAULT_APP_CONFIG
@@ -205,14 +205,27 @@ it('0 秒不暂停，旧规则迁移为不处理', () => {
     conflictResolution: ConflictResolution.Skip,
     conflictWindowMs: 1000,
   });
-  sync.start({ ...config, conflictWindowMs: 0 }, apply);
-  expect(sync.enabled).toBe(false);
-  expect(getAutoSyncSignal().aborted).toBe(false);
 });
 
+it.each([0, 50, 99, 101, 1250, 10001, 10100])(
+  '窗口 %i 毫秒超出范围或精度时使用默认值',
+  (conflictWindowMs) => {
+    expect(migrateAppConfig({ conflictWindowMs }, DEFAULT_APP_CONFIG).conflictWindowMs).toBe(1000);
+  }
+);
+
+it.each([100, 500, 1200, 9900, 10000])(
+  '窗口 %i 毫秒在 0.1 至 10 秒范围内时保留',
+  (conflictWindowMs) => {
+    expect(migrateAppConfig({ conflictWindowMs }, DEFAULT_APP_CONFIG).conflictWindowMs).toBe(
+      conflictWindowMs
+    );
+  }
+);
+
 it.each(['local', 'remote'] as const)('%s 监听在窗口后才就绪，放行窗口外新读取', async (side) => {
-  sync.start({ ...config, conflictWindowMs: 50 }, apply);
-  await jest.advanceTimersByTimeAsync(50);
+  sync.start({ ...config, conflictWindowMs: 100 }, apply);
+  await jest.advanceTimersByTimeAsync(100);
   expect(sync.beginRead(side)(text('A'))).toBe(true);
 });
 

@@ -134,13 +134,19 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
   const [windowInput, setWindowInput] = useState(seconds);
   useEffect(() => setWindowInput(seconds), [seconds]);
 
+  const editWindow = (input: string) => {
+    const value = input.trim().replace(',', '.');
+    // 编辑时允许暂时留空或只输入小数点，失焦时再校验范围。
+    if (/^\d*(?:\.\d?)?$/.test(value)) {
+      setWindowInput(value);
+    }
+  };
+
   const saveWindow = () => {
-    const value = windowInput.trim().replace(',', '.');
-    const ms = Math.round(Number(value) * 1000);
-    const valid = /^\d+(?:\.\d{1,3})?$/.test(value) && isConflictWindowMs(ms);
-    if (!valid) {
+    const ms = Math.round(Number(windowInput) * 1000);
+    if (!isConflictWindowMs(ms)) {
       setWindowInput(seconds);
-      showMessage(t('settings.invalidNumber'), 'error');
+      showMessage(t('settings.invalidConflictWindow'), 'error');
       return;
     }
     setWindowInput(String(ms / 1000));
@@ -368,7 +374,7 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
           label={t('settings.conflictWindow')}
           description={t('settings.conflictWindowDesc')}
           value={windowInput}
-          onChangeText={setWindowInput}
+          onChangeText={editWindow}
           onBlur={saveWindow}
           unit={t('settings.unitSecond')}
           keyboardType="decimal-pad"
@@ -376,14 +382,12 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
         />
         <SettingDropdown
           label={t('settings.conflictResolution')}
-          description={t('settings.conflictResolutionDesc')}
           value={config?.conflictResolution ?? ConflictResolution.Skip}
           options={[
             { label: t('settings.conflictSkip'), value: ConflictResolution.Skip },
             { label: t('settings.conflictLocal'), value: ConflictResolution.UseLocal },
             { label: t('settings.conflictRemote'), value: ConflictResolution.UseRemote },
           ]}
-          disabled={config?.conflictWindowMs === 0}
           onChange={(conflictResolution) => updateModule('sync', { conflictResolution })}
         />
 
@@ -394,12 +398,14 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
           onChange={handleToggleAutoCopyTextOnly}
         />
 
-        <SettingSwitch
-          label={t('settings.syncToast')}
-          description={t('settings.syncToastDesc')}
-          value={localSyncToastEnabled}
-          onChange={handleToggleSyncToast}
-        />
+        {Platform.OS === 'android' && (
+          <SettingSwitch
+            label={t('settings.syncToast')}
+            description={t('settings.syncToastDesc')}
+            value={localSyncToastEnabled}
+            onChange={handleToggleSyncToast}
+          />
+        )}
 
         <SettingInput
           label={t('settings.autoDownloadMaxSize')}
