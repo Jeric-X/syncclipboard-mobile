@@ -1,4 +1,5 @@
 import { render, type RenderResult } from '@testing-library/react-native';
+import { hostNodes } from '../helpers/renderer';
 import {
   NavigationCoveredContext,
   NavigationOverlayActiveContext,
@@ -101,7 +102,8 @@ it.each(['页面失焦', '快捷卡片', '导航浮层'])('%s 时移除菜单锚
   menu.onOpenMenu();
   mockFocused = reason !== '页面失焦';
   await root.rerender(menuFor(true));
-  expect(root.queryAllByLabelText('common.moreOptions')).toHaveLength(0);
+  // 隐藏的原生菜单仍持有锚点，必须确认实例已卸载。
+  expect(hostNodes(root, 'MenuView')).toHaveLength(0);
   menu.onPressAction({ nativeEvent: { event: 'upload' } });
   expect(upload).not.toHaveBeenCalled();
 });
