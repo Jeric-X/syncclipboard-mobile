@@ -16,7 +16,7 @@ diff --git a/node_modules/react-native-screens/android/src/main/java/com/swmansi
      ReactPointerEventsView {
 +    init {
 +        // Keep the tab area compact while Material adds the system navigation inset.
-+        minimumHeight = dpToPx(49f).roundToInt()
++        minimumHeight = dpToPx(48f).roundToInt()
 +        // Material copies the initial minimum height to the menu during construction.
 +        menuViewGroup.minimumHeight = minimumHeight
 +        itemPaddingTop = dpToPx(6f).roundToInt()
