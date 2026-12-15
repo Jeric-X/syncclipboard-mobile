@@ -3,16 +3,23 @@
  */
 
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
-import { NavigationContainer, DefaultTheme, DarkTheme } from '@react-navigation/native';
+import { PixelRatio, Platform, StyleSheet, View } from 'react-native';
+import {
+  NavigationContainer,
+  DefaultTheme,
+  DarkTheme,
+  StackActions,
+} from '@react-navigation/native';
 import {
   createNativeBottomTabNavigator,
   type NativeBottomTabIcon,
+  type NativeBottomTabNavigationOptions,
 } from '@react-navigation/bottom-tabs/unstable';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { TabBarSafeArea, usesNativeTabs } from './TabBarSafeArea';
+import { SafeAreaView } from 'react-native-screens/experimental';
+import { TabBarSafeArea } from './TabBarSafeArea';
 import { Ionicons } from '@expo/vector-icons';
+import { File, Paths } from 'expo-file-system';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from 'react-i18next';
 import { HomeScreen } from '@/screens/HomeScreen';
@@ -25,7 +32,6 @@ import { CurrentNetworkScreen } from '@/screens/settings/CurrentNetworkScreen';
 import type { SettingsStackParamList } from './types';
 
 type Tabs = { Home: undefined; History: undefined; Settings: undefined };
-const Tab = createBottomTabNavigator<Tabs>();
 const tabIcons = { Home: 'home', History: 'time', Settings: 'settings' } as const;
 const SettingsStack = createNativeStackNavigator<SettingsStackParamList>();
 
@@ -37,8 +43,23 @@ function useTabIcons() {
     async function loadIcon(
       name: (typeof tabIcons)[keyof Tabs]
     ): Promise<NativeBottomTabIcon | undefined> {
-      const source = await Ionicons.getImageSource(name, 24, 'black');
-      return source ? { type: 'image', source } : undefined;
+      // Expo 每次渲染都会生成新的临时文件，按图标和屏幕密度复用同一份位图。
+      const size = 24;
+      const scale = PixelRatio.get();
+      const cached = new File(Paths.cache, `tab-ionicons-${name}-${size}@${scale}x.png`);
+      if (!cached.exists) {
+        const source = await Ionicons.getImageSource(name, size, 'black');
+        if (!source) {
+          return undefined;
+        }
+        const rendered = new File(source.uri);
+        if (cached.exists) {
+          rendered.delete();
+        } else {
+          rendered.moveSync(cached);
+        }
+      }
+      return { type: 'image', source: { uri: cached.uri, width: size, height: size, scale } };
     }
     Promise.all([loadIcon(tabIcons.Home), loadIcon(tabIcons.History), loadIcon(tabIcons.Settings)])
       .then(([Home, History, Settings]) => {
@@ -113,23 +134,47 @@ function NativeTabs() {
   const { t } = useTranslation();
   const icons = useTabIcons();
 
+  const isAndroid = Platform.OS === 'android';
+  const platformOptions: NativeBottomTabNavigationOptions = isAndroid
+    ? {
+        headerStyle: { backgroundColor: theme.colors.surface },
+        headerTitleStyle: { fontWeight: 'bold' },
+        tabBarStyle: { backgroundColor: theme.colors.tabBarBackground },
+        tabBarActiveIndicatorEnabled: false,
+        tabBarRippleColor: 'transparent',
+        tabBarLabelVisibilityMode: 'labeled',
+        tabBarLabelStyle: { fontSize: 10, fontWeight: '400' },
+        tabBarIconSize: 25,
+        tabBarInactiveTintColor: theme.colors.tabBarInactive,
+      }
+    : {
+        // 旧版 iOS 使用系统默认材质时，切换主题后要重新选中标签才会更新背景。
+        tabBarBlurEffect: theme.isDark ? 'systemMaterialDark' : 'systemMaterialLight',
+        tabBarInactiveTintColor: theme.colors.textSecondary,
+        overrideScrollViewContentInsetAdjustmentBehavior: false,
+      };
+
+  const sceneStyle = [styles.scene, { backgroundColor: theme.colors.background }];
   return (
     <NativeTab.Navigator
-      screenLayout={({ children }) => (
-        <View style={[styles.scene, { backgroundColor: theme.colors.background }]}>{children}</View>
-      )}
+      screenLayout={({ children }) =>
+        isAndroid ? (
+          <SafeAreaView edges={{ bottom: true }} style={sceneStyle}>
+            {children}
+          </SafeAreaView>
+        ) : (
+          <View style={sceneStyle}>{children}</View>
+        )
+      }
       screenOptions={({ route }) => ({
+        ...platformOptions,
         // 延续升级前的按需挂载，避免冷启动时提前查询历史记录。
         lazy: true,
         headerShown: true,
         headerShadowVisible: false,
-        // 旧版 iOS 使用系统默认材质时，切换主题后要重新选中标签才会更新背景。
-        tabBarBlurEffect: theme.isDark ? 'systemMaterialDark' : 'systemMaterialLight',
         headerTintColor: theme.colors.text,
         tabBarActiveTintColor: theme.colors.tabBarActive,
-        tabBarInactiveTintColor: theme.colors.textSecondary,
         tabBarIcon: icons[route.name],
-        overrideScrollViewContentInsetAdjustmentBehavior: false,
       })}
     >
       <NativeTab.Screen name="Home" component={HomeScreen} options={{ title: t('nav.home') }} />
@@ -141,46 +186,28 @@ function NativeTabs() {
       <NativeTab.Screen
         name="Settings"
         component={SettingsStackNavigator}
-        options={{ title: t('nav.settings'), headerShown: false }}
+        options={{
+          title: t('nav.settings'),
+          headerShown: false,
+          tabBarRepeatedPressBehavior: isAndroid
+            ? { popToTop: false, scrollToTop: false }
+            : undefined,
+        }}
+        listeners={({ navigation }) => ({
+          tabPress: () => {
+            if (!isAndroid || !navigation.isFocused()) {
+              return;
+            }
+            // Android 原生返回会逐页关闭，草稿拦截时中间页已丢失。整栈返回只需确认一次。
+            const tabs = navigation.getState();
+            const stack = tabs.routes[tabs.index].state;
+            if (stack?.key && stack.index) {
+              navigation.dispatch({ ...StackActions.popToTop(), target: stack.key });
+            }
+          },
+        })}
       />
     </NativeTab.Navigator>
-  );
-}
-
-function AndroidTabs() {
-  const { theme } = useTheme();
-  const { t } = useTranslation();
-
-  return (
-    <Tab.Navigator
-      screenOptions={({ route }) => ({
-        headerStyle: { backgroundColor: theme.colors.surface },
-        headerShadowVisible: false,
-        headerTintColor: theme.colors.text,
-        headerTitleStyle: { fontWeight: 'bold' },
-        tabBarStyle: {
-          backgroundColor: theme.colors.tabBarBackground,
-          borderTopColor: theme.colors.tabBarBorder,
-          borderTopWidth: 1,
-          elevation: 0,
-          shadowOpacity: 0,
-        },
-        tabBarActiveTintColor: theme.colors.tabBarActive,
-        tabBarInactiveTintColor: theme.colors.tabBarInactive,
-        tabBarButton: (props) => <Pressable {...props} android_ripple={undefined} />,
-        tabBarIcon: ({ color, size }) => (
-          <Ionicons name={tabIcons[route.name]} size={size} color={color} />
-        ),
-      })}
-    >
-      <Tab.Screen name="Home" component={HomeScreen} options={{ title: t('nav.home') }} />
-      <Tab.Screen name="History" component={HistoryScreen} options={{ title: t('nav.history') }} />
-      <Tab.Screen
-        name="Settings"
-        component={SettingsStackNavigator}
-        options={{ title: t('nav.settings'), headerShown: false }}
-      />
-    </Tab.Navigator>
   );
 }
 
@@ -201,7 +228,7 @@ export const AppNavigator = () => {
 
   return (
     <NavigationContainer theme={navigationTheme}>
-      {usesNativeTabs() ? <NativeTabs /> : <AndroidTabs />}
+      <NativeTabs />
     </NavigationContainer>
   );
 };

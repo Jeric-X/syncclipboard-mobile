@@ -1,0 +1,29 @@
+diff --git a/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/gamma/tabs/container/CustomBottomNavigationView.kt b/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/gamma/tabs/container/CustomBottomNavigationView.kt
+--- a/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/gamma/tabs/container/CustomBottomNavigationView.kt
++++ b/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/gamma/tabs/container/CustomBottomNavigationView.kt
+@@ -6,6 +6,8 @@
+ import com.facebook.react.uimanager.PointerEvents
+ import com.facebook.react.uimanager.ReactPointerEventsView
+ import com.google.android.material.bottomnavigation.BottomNavigationView
++import com.swmansion.rnscreens.utils.dpToPx
++import kotlin.math.roundToInt
+
+ @SuppressLint("ViewConstructor") // Should not be restored & should only be constructed by us.
+ class CustomBottomNavigationView(
+@@ -13,6 +15,16 @@
+     val container: TabsContainer,
+ ) : BottomNavigationView(context),
+     ReactPointerEventsView {
++    init {
++        // Keep the tab area compact while Material adds the system navigation inset.
++        minimumHeight = dpToPx(49f).roundToInt()
++        // Material copies the initial minimum height to the menu during construction.
++        menuViewGroup.minimumHeight = minimumHeight
++        itemPaddingTop = dpToPx(6f).roundToInt()
++        itemPaddingBottom = dpToPx(1f).roundToInt()
++        activeIndicatorLabelPadding = dpToPx(1f).roundToInt()
++    }
++
+     private var actionOrigin: TabsActionOrigin? = null
+
+     /**
