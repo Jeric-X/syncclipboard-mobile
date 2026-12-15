@@ -25,12 +25,6 @@ jest.mock('@/services/StartupTiming', () => ({
 const service = getClipboardSyncService();
 const drain = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-// RN 的 Jest 预设将 performance.now 替换成毫秒级 Date.now，让模拟的异步读取和恢复有明确先后。
-let now = Date.now();
-beforeEach(() => {
-  jest.mocked(performance.now).mockImplementation(() => ++now);
-});
-
 afterEach(async () => {
   AppState.currentState = 'active';
   await service.stop();
@@ -85,14 +79,13 @@ it.each(['退后台前', '后台退订后', '已回前台但尚未恢复订阅']
   }
 );
 
-it('悬浮层中开始的本地读取在关闭后返回，只更新卡片，下一次修改正常上传', async () => {
+it('暂停期间开始的本地读取在恢复后通知 Handler 时可以自动上传', async () => {
   const old: ClipboardContent = {
     type: 'Text',
     text: 'old',
     profileHash: 'before-close',
     hasData: false,
   };
-  const next = { ...old, text: 'next', profileHash: 'after-close' };
   jest
     .spyOn(configService, 'getConfig')
     .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
@@ -113,17 +106,13 @@ it('悬浮层中开始的本地读取在关闭后返回，只更新卡片，下�
     await clipboardMonitor.triggerCheck();
     await drain();
     expect(clipboardMonitor.getLastContent()).toBe(old);
-    expect(uploadLocalClipboard).not.toHaveBeenCalled();
-    read.mockResolvedValue(next);
-    await clipboardMonitor.triggerCheck();
-    await drain();
-    expect(uploadLocalClipboard).toHaveBeenCalledWith(next, expect.any(AbortSignal));
+    expect(uploadLocalClipboard).toHaveBeenCalledWith(old, expect.any(AbortSignal));
   } finally {
     close();
   }
 });
 
-it('暂停期间远端仍通知卡片和历史，恢复后只自动复制新读取的内容', async () => {
+it('远端变化始终更新卡片和历史，恢复后收到的通知可以自动复制', async () => {
   jest
     .spyOn(configService, 'getConfig')
     .mockResolvedValue({ ...DEFAULT_APP_CONFIG, autoSync: true });
@@ -139,7 +128,7 @@ it('暂停期间远端仍通知卡片和历史，恢复后只自动复制新读�
   await service.start();
   const resume = pauseAutoSync();
   try {
-    for (const text of ['paused', 'late', 'next']) {
+    for (const text of ['paused', 'late']) {
       getClipboard.mockImplementationOnce(async () => {
         if (text === 'late') {
           resume();
@@ -151,8 +140,7 @@ it('暂停期间远端仍通知卡片和历史，恢复后只自动复制新读�
       expect(clipboardSyncState.getState().remoteContent?.text).toBe(text);
       expect(history).toHaveBeenCalledWith(expect.objectContaining({ text }));
     }
-    expect(copy).toHaveBeenCalledTimes(1);
-    expect(copy.mock.calls[0][0].text).toBe('next');
+    expect(copy.mock.calls.map(([content]) => content.text)).toEqual(['late']);
   } finally {
     resume();
   }

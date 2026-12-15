@@ -14,7 +14,6 @@
 import { ClipboardChangeCallback } from '../../types/clipboard';
 import { clipboardMonitor } from '../clipboard/ClipboardMonitor';
 import { localClipboard } from '../clipboard/LocalClipboard';
-import { getAutoSyncSignal } from './autoSyncPause';
 import { clipboardSyncState } from './SyncState';
 import { subscribeActiveClientChange } from '../ClientFactory';
 import { configService } from '../ConfigService';
@@ -114,8 +113,7 @@ class ClipboardSyncService {
         if (clipboardSyncState.getState().loadingRemote) {
           clipboardSyncState.setRemoteContent(content);
         }
-        const signal = getAutoSyncSignal(remoteClipboardMonitor.lastReadStartedAt);
-        await getClipboardChangedHandler().processRemoteClipboardContent(content, signal);
+        await getClipboardChangedHandler().processRemoteClipboardContent(content);
       } catch (e) {
         console.error('[ClipboardSyncService] Remote change callback error:', e);
       }
@@ -130,13 +128,7 @@ class ClipboardSyncService {
 
   private _subscribeToClipboardChanges(): void {
     const callback: ClipboardChangeCallback = (content) => {
-      const startedAt = clipboardMonitor.lastReadStartedAt;
-      const handler = getClipboardChangedHandler();
-      if (startedAt === undefined) {
-        handler.handleAutoUpload(content);
-      } else {
-        handler.handleAutoUpload(content, getAutoSyncSignal(startedAt));
-      }
+      getClipboardChangedHandler().handleAutoUpload(content);
     };
     clipboardMonitor.addCallback(callback);
     this._cleanups.push(() => clipboardMonitor.removeCallback(callback));

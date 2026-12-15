@@ -88,10 +88,8 @@ export class ClipboardChangedHandler {
     this.lastLocalProfileHash = hash;
   }
 
-  async processRemoteClipboardContent(
-    content: ClipboardContent,
-    autoSync = getAutoSyncSignal()
-  ): Promise<void> {
+  async processRemoteClipboardContent(content: ClipboardContent): Promise<void> {
+    const autoSync = getAutoSyncSignal();
     const remoteHashOrText =
       content.type === 'Text' && !content.hasData
         ? content.text
@@ -352,7 +350,8 @@ export class ClipboardChangedHandler {
     console.log('[ClipboardChangedHandler] Copied to local clipboard');
   }
 
-  async handleAutoUpload(content: ClipboardContent, signal = getAutoSyncSignal()): Promise<void> {
+  async handleAutoUpload(content: ClipboardContent): Promise<void> {
+    const signal = getAutoSyncSignal();
     const isStartupBaseline = this.shouldUseStartupBaseline(this.lastLocalProfileHash, 'local');
     const currentHash = content.profileHash || content.text;
     // 读取配置前记录本地基线。暂停会取消本次上传，但不能吞掉之后切回旧内容的变化。

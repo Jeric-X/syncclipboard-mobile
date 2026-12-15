@@ -15,12 +15,6 @@ import { logStartupPoint, measureStartup } from '@/services/StartupTiming';
  * 剪贴板监听器类
  */
 export class ClipboardMonitor {
-  /** 最近一次变化通知对应的读取起点。直接写入或推送没有读取过程。 */
-  private readStartedAt?: number;
-  get lastReadStartedAt(): number | undefined {
-    return this.readStartedAt;
-  }
-
   private clipboardManager: LocalClipboard;
   private callbacks: Set<ClipboardChangeCallback> = new Set();
   private isMonitoring: boolean = false;
@@ -310,7 +304,6 @@ export class ClipboardMonitor {
     this.isChecking = true;
     this.recheckPending = false;
     const gen = this.checkGeneration;
-    const readStartedAt = performance.now();
     try {
       const content = await measureStartup('local.readContent', () =>
         this.clipboardManager.getClipboardContent()
@@ -328,10 +321,8 @@ export class ClipboardMonitor {
       if (this.hasContentChanged(content)) {
         logStartupPoint('local.firstContent', { type: content.type, hasData: content.hasData });
         this.lastContent = content;
-        this.readStartedAt = readStartedAt;
         this.notifyCallbacks(content);
       } else if (this.notifiedWhileStopped) {
-        this.readStartedAt = readStartedAt;
         this.notifyCallbacks(content, this.notifiedWhileStopped);
       }
       this.notifiedWhileStopped = undefined;
@@ -477,7 +468,6 @@ export class ClipboardMonitor {
       await this.setLastContent(written);
       this.notifiedWhileStopped =
         this.isMonitoring && !pausedInBackground ? undefined : new WeakSet(this.callbacks);
-      this.readStartedAt = undefined;
       this.notifyCallbacks(written);
     }
     if (!this.isMonitoring || this.readOncePerForeground) return;

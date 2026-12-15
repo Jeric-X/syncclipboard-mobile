@@ -1,6 +1,5 @@
 /** 主界面和独立快捷窗口共用同一轮自动同步。手动操作使用各自的取消信号。 */
 let automatic = new AbortController();
-let lastResume: { time: number; expired: AbortSignal } | undefined;
 let pauseCount = 0;
 let priorityCount = 0;
 
@@ -63,11 +62,8 @@ export function hasPriorityTransfer(): boolean {
   return priorityCount > 0;
 }
 
-/** 恢复只对之后开始的读取生效。 */
-export function getAutoSyncSignal(readStartedAt?: number): AbortSignal {
-  if (lastResume && readStartedAt !== undefined && readStartedAt < lastResume.time) {
-    return lastResume.expired;
-  }
+/** Handler 收到变化时获取当前信号，暂停时中止这一轮自动同步。 */
+export function getAutoSyncSignal(): AbortSignal {
   return automatic.signal;
 }
 
@@ -103,7 +99,6 @@ export function pauseAutoSync(signal?: AbortSignal, direction?: TransferDirectio
     }
     pauseCount--;
     if (pauseCount === 0) {
-      lastResume = { time: performance.now(), expired: automatic.signal };
       automatic = new AbortController();
     }
   };
