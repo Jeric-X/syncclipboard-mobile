@@ -39,6 +39,7 @@ jest.mock('@/stores/transferQueueStore', () => ({
   }),
 }));
 
+const accessibility = jest.mocked(AccessibilityInfo);
 const closeQueue = jest.fn();
 const restoreFocus = jest.fn();
 const mockSubscribe = jest.fn(() => jest.fn());
@@ -56,6 +57,8 @@ const start = jest.fn();
 const stop = jest.fn();
 
 beforeEach(() => {
+  accessibility.isReduceMotionEnabled.mockResolvedValue(false);
+  accessibility.isScreenReaderEnabled.mockResolvedValue(false);
   mockTask = {
     ...mockTask,
     status: 'running',
@@ -214,7 +217,7 @@ it('从请求关闭直到退场结束，导航始终不能点击且不进入读�
 });
 
 it('减少动态效果时直接显示和关闭面板', async () => {
-  jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
+  accessibility.isReduceMotionEnabled.mockResolvedValue(true);
   await renderQueue();
   expect(hostNodes(mountedRoot(), 'RCTScrollView')).toHaveLength(1);
   await renderQueue(false);
@@ -228,8 +231,8 @@ it.each(['ios', 'android'] as const)(
     const originalOS = Platform.OS;
     Platform.OS = os;
     try {
-      jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockResolvedValue(true);
-      jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
+      accessibility.isScreenReaderEnabled.mockResolvedValue(true);
+      accessibility.isReduceMotionEnabled.mockResolvedValue(true);
       await renderQueue();
       await renderQueue(false, true);
       expect(restoreFocus).not.toHaveBeenCalled();
