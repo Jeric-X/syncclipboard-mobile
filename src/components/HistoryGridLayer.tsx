@@ -16,7 +16,11 @@ import {
   type GridHitLayout,
 } from './historyGridMotion';
 import { GridThumbnails } from './historyGridThumbnails';
-import { GridThumbnailDisplay, HISTORY_TILE_PADDING } from './HistoryImageTile';
+import {
+  GridThumbnailDisplay,
+  type GridImageFrameProps,
+  HISTORY_TILE_PADDING,
+} from './HistoryImageTile';
 
 export type GridRenderer = (info: {
   item: HistoryItem;
@@ -41,6 +45,22 @@ interface GridViewWindow {
   offset: number;
   height: number;
   lead: number;
+}
+
+// 独立于解码分辨率和列数的固定坐标系，外层裁切、间距和圆角仍按屏幕点计算。
+const IMAGE_FRAME = 128;
+
+/** 原生交叉淡化只替换同尺寸视图的内容，手势变化只缩放它的父视图。 */
+export function GridImageFrame({ cellLayout, children }: GridImageFrameProps) {
+  const frameStyle = useAnimatedStyle(() => {
+    const edge = Math.max(1, cellLayout.value.size - 2 * HISTORY_TILE_PADDING);
+    return { transform: [{ scale: edge / IMAGE_FRAME }] };
+  });
+  return (
+    <Animated.View collapsable={false} style={[styles.imageFrame, frameStyle]}>
+      {children}
+    </Animated.View>
+  );
 }
 
 export const GridCell = memo(function GridCell({
@@ -293,8 +313,6 @@ export function HistoryGridLayer({
     return () => cancelAnimationFrame(frame);
   }, [columns, data, start, end, slots, pixels, requested, thumbnails, visibleStart, visibleEnd]);
   const crossfade = requested.pinching;
-  const paused = useMemo(() => ({ thumbnails, play: false, crossfade }), [thumbnails, crossfade]);
-  const playing = useMemo(() => ({ thumbnails, play: true, crossfade }), [thumbnails, crossfade]);
   // 只改变格子边长。内边距和圆角始终使用屏幕点数，解码尺寸不参与布局。
   const cellLayout = useDerivedValue(() => ({
     columns: stride,
@@ -302,6 +320,11 @@ export function HistoryGridLayer({
     size: Math.max(viewport.value.size, viewWindow.value.width / stride),
     shiftY: 0,
   }));
+  const paused = useMemo(
+    () => ({ thumbnails, play: false, crossfade, cellLayout, Frame: GridImageFrame }),
+    [thumbnails, crossfade, cellLayout]
+  );
+  const playing = useMemo(() => ({ ...paused, play: true }), [paused]);
   const bounds = useDerivedValue(() => {
     const { offset, height } = viewWindow.value;
     const step = Math.max(1, height / 4);
@@ -345,6 +368,14 @@ export function HistoryGridLayer({
 }
 
 const styles = StyleSheet.create({
+  imageFrame: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    width: IMAGE_FRAME,
+    height: IMAGE_FRAME,
+    transformOrigin: 'top left',
+  },
   clip: { position: 'absolute', top: 0, left: 0, right: 0, overflow: 'hidden' },
   cell: { position: 'absolute' },
 });

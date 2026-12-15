@@ -32,6 +32,7 @@ import {
 import * as worklets from 'react-native-worklets';
 import {
   GridCell,
+  GridImageFrame,
   HistoryGridLayer,
   gridCellAtPoint,
   gridLayerLayout,
@@ -187,7 +188,15 @@ test.each(['motion.GIF', 'image.png', undefined])(
     const thumbnails = new GridThumbnails();
     thumbnails.ensure(record.fileUri, 120);
     const view = await render(
-      <GridThumbnailDisplay.Provider value={{ thumbnails, play: true, crossfade: false }}>
+      <GridThumbnailDisplay.Provider
+        value={{
+          Frame: GridImageFrame,
+          thumbnails,
+          play: true,
+          crossfade: false,
+          cellLayout: { value: { size: 100 } },
+        }}
+      >
         <HistoryImage item={record} />
       </GridThumbnailDisplay.Provider>
     );
@@ -265,6 +274,11 @@ test('新列首次露出即补齐，来回缩放按半列切换，跨帧跳列�
   expect(result).toEqual([3, 4, 4, 4, 4, 4, 3, 3, 3, 3, 4, 4, 3, 5, 2, 2]);
 });
 
+test('一次输入跨过多个布局只呈现起点和终点', () => {
+  expect(gridDisplayColumns(2, 2, 4.8)).toBe(5);
+  expect(gridDisplayColumns(5, 4.8, 2.3)).toBe(2);
+});
+
 test('跨列复用预载引用和同位置原生视图，完全松手后才适配新尺寸', async () => {
   const { props, viewport, window } = gridLayer();
   jest.useFakeTimers();
@@ -284,7 +298,7 @@ test('跨列复用预载引用和同位置原生视图，完全松手后才适�
     await update();
     const current = hostNodes(view, 'ExpoImage');
     expect(current[4]).toBe(initial[3]);
-    expect(current[4].props.transition).toBe(300);
+    expect(current[4].props.transition).toEqual({ effect: 'cross-dissolve', duration: 300 });
     expect(current[3].props.source).toBe(fourth);
     expect(current[4].props.source).toBe(fifth);
     viewport.columns = 3;
@@ -318,6 +332,34 @@ test('跨列复用预载引用和同位置原生视图，完全松手后才适�
     await view.unmount();
     jest.useRealTimers();
   }
+});
+
+test('快速换图只在固定大小的视图内交叉淡化，图片外框独立跟手缩放', async () => {
+  const { props, viewport, window } = gridLayer();
+  const view = await render(<HistoryGridLayer {...props} />);
+  const [read, apply] = jest.mocked(useAnimatedReaction).mock.lastCall!;
+  const original = hostNodes(view, 'ExpoImage')[3];
+  const frame = original.parent!;
+  const style = () => StyleSheet.flatten(frame.props.style);
+  const initial = style();
+  window.pinching = window.frozen = true;
+  for (const columns of [4, 3, 4, 3]) {
+    viewport.columns = columns;
+    viewport.size = 300 / columns;
+    await act(() => apply(read(), null));
+    const image = hostNodes(view, 'ExpoImage')[columns];
+    expect(image).toBe(original);
+    expect(image.parent).toBe(frame);
+    expect(image.props.transition.effect).toBe('cross-dissolve');
+    expect(style()).toMatchObject({
+      width: initial.width,
+      height: initial.height,
+      left: 0,
+      top: 0,
+    });
+    expect(style().transform).toEqual([{ scale: (viewport.size - 4) / initial.width }]);
+  }
+  await view.unmount();
 });
 
 test('从一列缩到五列时只为未覆盖的格子补小图，反向缩放不再次加载', async () => {
@@ -366,7 +408,15 @@ test('换列时预载外的目标图片还没准备好，保留原格子的图�
   const [first, second] = gridData(2);
   thumbnails.ensure(first.fileUri, 100);
   const tile = (record: HistoryItem) => (
-    <GridThumbnailDisplay.Provider value={{ thumbnails, play: false, crossfade: true }}>
+    <GridThumbnailDisplay.Provider
+      value={{
+        Frame: GridImageFrame,
+        thumbnails,
+        play: false,
+        crossfade: true,
+        cellLayout: { value: { size: 100 } },
+      }}
+    >
       <HistoryImage item={record} />
     </GridThumbnailDisplay.Provider>
   );

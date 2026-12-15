@@ -18,9 +18,17 @@ import type { HistoryItem } from '@/types/clipboard';
 
 export const HISTORY_TILE_PADDING = 2;
 
+const CROSSFADE = { effect: 'cross-dissolve', duration: 300 } as const;
+export interface GridImageFrameProps {
+  children: React.ReactNode;
+  cellLayout: { readonly value: { size: number } };
+}
+
 export const GridThumbnailDisplay = createContext<{
   play: boolean;
   crossfade: boolean;
+  Frame: React.ComponentType<GridImageFrameProps>;
+  cellLayout: GridImageFrameProps['cellLayout'];
   thumbnails: GridThumbnails;
 } | null>(null);
 
@@ -76,7 +84,7 @@ function GridThumbnail({
       contentFit="cover"
       allowDownscaling={false}
       autoplay={false}
-      transition={crossfade ? 300 : 0}
+      transition={crossfade ? CROSSFADE : 0}
       onError={onError}
       onDisplay={() => {
         displayed.current = source;
@@ -138,13 +146,15 @@ export function HistoryImage({
     };
     if (display && !fullSize) {
       return thumbnail ? (
-        <GridThumbnail
-          play={display.play}
-          crossfade={display.crossfade}
-          source={thumbnail}
-          label={label}
-          onError={handleError}
-        />
+        <display.Frame cellLayout={display.cellLayout}>
+          <GridThumbnail
+            play={display.play}
+            crossfade={display.crossfade}
+            source={thumbnail}
+            label={label}
+            onError={handleError}
+          />
+        </display.Frame>
       ) : null;
     }
     return (

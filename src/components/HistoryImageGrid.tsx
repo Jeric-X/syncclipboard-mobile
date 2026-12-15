@@ -180,16 +180,17 @@ export function HistoryImageGrid({
   const scrollCorrection = useDerivedValue(() =>
     anchor.value || handoff.value ? scrollY.value - viewportOffset.value : 0
   );
-  const displayColumns = useSharedValue(initialColumns);
+  const displayed = useSharedValue({ density: initialColumns, columns: initialColumns });
   const trailingPivot = useSharedValue(0);
   useAnimatedReaction(
     () => density.value,
-    (next, previous) => {
-      const columns = gridDisplayColumns(displayColumns.value, previous ?? next, next);
-      if (columns !== displayColumns.value) {
+    (next) => {
+      const current = displayed.value;
+      const columns = gridDisplayColumns(current.columns, current.density, next);
+      if (columns !== current.columns) {
         trailingPivot.value = pivot.value;
-        displayColumns.value = columns;
       }
+      displayed.value = { columns, density: next };
     }
   );
   const layerViewport = useDerivedValue<GridLayerViewport>(() => {
@@ -198,15 +199,18 @@ export function HistoryImageGrid({
     const position = anchor.value
       ? gridAnchorPosition(grid, index, anchor.value.start)
       : gridPosition(grid, index);
+    // 格宽和列数在同一次更新里生效，避免用上一帧的列数补画过渡布局。
+    const current = displayed.value;
+    const columns = gridDisplayColumns(current.columns, current.density, density.value);
     return {
-      columns: displayColumns.value,
-      trailing: grid.upper > displayColumns.value,
+      columns,
+      trailing: grid.upper > columns,
       nativeSize: nativeSize.value,
       offset: viewportOffset.value,
       pivot: index,
       trailingPivot: trailingPivot.value,
       pivotY: position.y,
-      correction: displayColumns.value === correctionColumn.value ? correction.value : 0,
+      correction: columns === correctionColumn.value ? correction.value : 0,
       size: grid.size,
     };
   });
@@ -407,12 +411,12 @@ export function HistoryImageGrid({
         const now = performance.now();
         const elapsed = now - lastFrame;
         lastFrame = now;
-        const next = smoothPinchSample(
-          logScale.value,
-          targetLogScale.value,
-          SCALE_TOLERANCE,
-          elapsed
-        );
+        // 一次采样跳过整列时直接跟上最新输入，不让平滑插值补播中途布局。
+        const target = anchor.value.startDensity / Math.exp(targetLogScale.value);
+        const skipped = Math.abs(target - density.value) >= 1;
+        const next = skipped
+          ? targetLogScale.value
+          : smoothPinchSample(logScale.value, targetLogScale.value, SCALE_TOLERANCE, elapsed);
         logScale.value = next;
         density.value = Math.max(
           MIN_GRID_COLUMNS,
@@ -447,6 +451,10 @@ export function HistoryImageGrid({
       if (columns !== lastSavedColumns.value) {
         lastSavedColumns.value = columns;
         scheduleOnRN(onColumnsChange, columns);
+      }
+      // 快速松手时最后一次移动可能还未到达下一帧。
+      if (Math.abs(columns - density.value) > 1) {
+        density.value = columns;
       }
       const timing = { duration: 200, easing: Easing.out(Easing.cubic) };
       density.value = withTiming(columns, timing, (finished) => {
