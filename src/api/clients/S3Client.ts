@@ -400,7 +400,7 @@ export class S3Client implements ISyncClipboardAPI {
         tokens.add(token);
       }
       if (keys.length) {
-        await commitWhenReady(signal, () => this.deleteObjects(keys, signal));
+        await this.deleteObjects(keys, signal);
       }
     } while (token);
   }
@@ -436,10 +436,8 @@ export class S3Client implements ISyncClipboardAPI {
         if (key.split('/').some((part) => part === '.' || part === '..')) {
           throw new ValidationError('Unsafe S3 object path for individual deletion');
         }
-        await commitWhenReady(signal, () => {
-          const request = this.signRequest('DELETE', key);
-          return this.client.delete(request.url, { headers: request.headers, signal });
-        });
+        const request = this.signRequest('DELETE', key);
+        await this.client.delete(request.url, { headers: request.headers, signal });
       }
     }
   }

@@ -314,7 +314,7 @@ export class WebDAVClient extends APIClient implements ISyncClipboardAPI {
       ? { Authorization: this.authService.getAuthHeader() }
       : undefined;
     try {
-      await commitWhenReady(signal, () => this.client.delete('/file/', { signal, headers }));
+      await this.client.delete('/file/', { signal, headers });
     } catch (error) {
       if (signal?.aborted) {
         throw error;

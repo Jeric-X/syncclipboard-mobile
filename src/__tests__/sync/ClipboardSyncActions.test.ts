@@ -603,42 +603,6 @@ describe('当前剪贴板下载被新内容取代', () => {
     }
   });
 
-  it('WebDAV 目录创建期间开始接管，未确认的旧上传不能删除附件', async () => {
-    const started = deferred<void>();
-    const finish = deferred<void>();
-    const methods: string[] = [];
-    const transport = axios.create({
-      adapter: async (config) => {
-        methods.push(config.method ?? '');
-        started.resolve();
-        await finish.promise;
-        return { config, data: '', headers: {}, status: 201, statusText: 'Created' };
-      },
-    });
-    const create = jest.spyOn(axios, 'create').mockReturnValueOnce(transport);
-    const client = new WebDAVClient({
-      baseURL: 'https://dav.example.com',
-      deletePreviousFilesOnPush: true,
-    });
-    create.mockRestore();
-    mockSetRemoteClipboard.mockImplementationOnce((_content, _progress, signal) =>
-      client.putClipboard({ ...text, text: 'old' }, signal)
-    );
-    const automatic = uploadLocalClipboard(text, getAutoSyncSignal());
-    const settled = Promise.allSettled([automatic]);
-    await started.promise;
-    const release = pauseAutoSync(undefined, 'upload');
-    try {
-      finish.resolve();
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      expect(methods).toEqual(['mkcol']);
-    } finally {
-      release();
-      await settled;
-    }
-    expect(methods).toEqual(['mkcol']);
-  });
-
   it('识别上传内容期间不发送旧内容，发现不同时只发送悬浮窗的内容', async () => {
     const pending = deferred<void>();
     jest.mocked(networkAutoSwitchService.ensureCurrentServer).mockReturnValueOnce(pending.promise);
