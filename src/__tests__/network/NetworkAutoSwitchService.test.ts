@@ -31,6 +31,10 @@ jest.mock('../../services/ConfigService', () => ({
   },
 }));
 
+import { Platform } from 'react-native';
+import { showNotification } from 'native-util';
+import { configService } from '../../services/ConfigService';
+import { currentNetworkService } from '../../services/CurrentNetworkService';
 import { NetworkAutoSwitchService } from '../../services/NetworkAutoSwitchService';
 import type { NetworkAutoSwitchDependencies } from '../../services/NetworkAutoSwitchService';
 import { DEFAULT_APP_CONFIG, type AppConfig } from '../../types/storage';
@@ -126,6 +130,42 @@ describe('NetworkAutoSwitchService', () => {
   beforeEach(() => {
     jest.useRealTimers();
     jest.clearAllMocks();
+  });
+
+  it.each(['system', 'toast', 'none'] as const)('iOS 自动切换按 %s 模式发送通知', async (mode) => {
+    const originalOS = Platform.OS;
+    Platform.OS = 'ios';
+    const config = createConfig();
+    config.networkAutoSwitch.notificationMode = mode;
+    const service = new NetworkAutoSwitchService();
+    try {
+      jest.mocked(configService.getConfig).mockResolvedValue(config);
+      jest
+        .mocked(configService.setActiveServerById)
+        .mockResolvedValue({ ...config, activeServerIndex: 0 });
+      jest.mocked(currentNetworkService.getSnapshot).mockResolvedValue(wifi);
+      await service.start();
+      expect(configService.setActiveServerById).toHaveBeenCalledWith('home');
+      if (mode === 'system') {
+        expect(showNotification).toHaveBeenCalledWith(
+          expect.objectContaining({ content: 'Home Wi-Fi → Home' })
+        );
+      } else {
+        expect(showNotification).not.toHaveBeenCalled();
+      }
+    } finally {
+      await service.stop();
+      Platform.OS = originalOS;
+    }
+  });
+
+  it('未命名服务器的通知只显示主机名，不泄露凭据、路径和查询参数', async () => {
+    const config = createConfig();
+    config.servers[0].name = undefined;
+    config.servers[0].url = 'https://user:pass@sync.example.org/private?token=secret';
+    const h = harness(config);
+    await h.service.start();
+    expect(h.notify).toHaveBeenCalledWith('Home Wi-Fi → sync.example.org', 'system');
   });
 
   it('启动时按当前网络切换，并仅在实际变化时通知', async () => {

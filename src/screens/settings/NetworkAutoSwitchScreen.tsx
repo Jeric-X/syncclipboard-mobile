@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -198,11 +199,15 @@ export const NetworkAutoSwitchScreen = ({ navigation }: Props) => {
   const notificationOptions: Array<{
     value: NetworkSwitchNotificationMode;
     label: string;
-  }> = [
-    { value: 'none', label: t('networkAutoSwitch.notificationNone') },
-    { value: 'toast', label: t('networkAutoSwitch.notificationToast') },
-    { value: 'system', label: t('networkAutoSwitch.notificationSystem') },
-  ];
+  }> = [{ value: 'none', label: t('networkAutoSwitch.notificationNone') }];
+  if (Platform.OS === 'android') {
+    notificationOptions.push({ value: 'toast', label: t('networkAutoSwitch.notificationToast') });
+  }
+  notificationOptions.push({ value: 'system', label: t('networkAutoSwitch.notificationSystem') });
+  // 导入 Android 配置时保留原值，iOS 上的 Toast 不显示，也不升级为系统通知。
+  const notificationMode =
+    notificationOptions.find((option) => option.value === autoSwitch.notificationMode)?.value ??
+    'none';
 
   return (
     <SafeAreaView
@@ -279,7 +284,7 @@ export const NetworkAutoSwitchScreen = ({ navigation }: Props) => {
             label={t('networkAutoSwitch.notify')}
             description={t('networkAutoSwitch.notifyDescription')}
             options={notificationOptions}
-            value={autoSwitch.notificationMode}
+            value={notificationMode}
             onChange={handleNotificationModeChange}
           />
           <SettingDropdown

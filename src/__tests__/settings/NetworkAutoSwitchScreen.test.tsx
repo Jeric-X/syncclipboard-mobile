@@ -1,9 +1,9 @@
 import { fireEvent, render } from '@testing-library/react-native';
 import type React from 'react';
-import { Alert } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import { NetworkAutoSwitchScreen } from '@/screens/settings/NetworkAutoSwitchScreen';
 import { DEFAULT_NETWORK_AUTO_SWITCH_CONFIG } from '@/types/networkAutoSwitch';
-import { hostNode } from '../helpers/renderer';
+import { hostNode, hostNodes } from '../helpers/renderer';
 
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView' }));
 jest.mock('react-native-feather', () => ({
@@ -23,13 +23,17 @@ jest.mock('@/components/settings', () => ({
   SettingSwitch: 'SettingSwitch',
   ThemedSwitch: 'ThemedSwitch',
 }));
-jest.mock('@/utils/notificationPermission', () => ({}));
+const mockRequestPermission = jest.fn();
+const mockUpdate = jest.fn();
+jest.mock('@/utils/notificationPermission', () => ({
+  requestNotificationPermission: () => mockRequestPermission(),
+}));
 jest.mock('@/services/NetworkAutoSwitchService', () => ({
   networkAutoSwitchService: { refresh: jest.fn() },
 }));
 jest.mock('@/hooks/useNetworkAutoSwitch', () => ({ useNetworkAutoSwitch: () => ({}) }));
 jest.mock('@/stores/settingsStore', () => ({
-  useSettingsStore: () => ({ config: mockConfig }),
+  useSettingsStore: () => ({ config: mockConfig, updateNetworkAutoSwitch: mockUpdate }),
 }));
 
 const mockConfig = {
@@ -79,5 +83,35 @@ it('无服务器时禁用残留规则的开关并提示先添加服务器，配�
     mockConfig.servers = [];
     alert.mockRestore();
     await root.unmount();
+  }
+});
+
+it.each(['ios', 'android'] as const)('%s 切换通知选项与授权时机', async (platform) => {
+  const originalOS = Platform.OS;
+  const previousMode = mockConfig.networkAutoSwitch.notificationMode;
+  Platform.OS = platform;
+  mockConfig.networkAutoSwitch.notificationMode = 'toast';
+  jest.clearAllMocks();
+  const props = { navigation: { navigate: jest.fn() } } as unknown as React.ComponentProps<
+    typeof NetworkAutoSwitchScreen
+  >;
+  try {
+    const root = await render(<NetworkAutoSwitchScreen {...props} />);
+    const dropdown = hostNodes(root, 'SettingDropdown').find(
+      (item) => item.props.label === 'networkAutoSwitch.notify'
+    )!;
+    const modes = dropdown.props.options.map(({ value }: { value: string }) => value);
+    expect(modes).toEqual(platform === 'ios' ? ['none', 'system'] : ['none', 'toast', 'system']);
+    expect(dropdown.props.value).toBe(platform === 'ios' ? 'none' : 'toast');
+    expect(mockUpdate).not.toHaveBeenCalled();
+    await dropdown.props.onChange('none');
+    expect(mockRequestPermission).not.toHaveBeenCalled();
+    await dropdown.props.onChange('system');
+    expect(mockRequestPermission).toHaveBeenCalledTimes(1);
+    expect(mockUpdate).toHaveBeenLastCalledWith({ notificationMode: 'system' });
+    await root.unmount();
+  } finally {
+    Platform.OS = originalOS;
+    mockConfig.networkAutoSwitch.notificationMode = previousMode;
   }
 });

@@ -99,7 +99,8 @@ export interface NativeUtilModuleType {
   getCurrentNetworkInfo(): NativeCurrentNetworkInfo;
   isLocationServicesEnabled(): boolean;
   openLocationSettings(): boolean;
-  showNotification(options: NativeNotificationOptions): boolean;
+  notificationPermission(request: boolean): Promise<boolean>;
+  showNotification(options: NativeNotificationOptions): boolean | Promise<boolean>;
   cancelNotification(id: number): boolean;
   resetSharingState(): boolean;
   calculateStringMD5Base64(data: string): string;
@@ -258,9 +259,17 @@ export function openLocationSettings(): boolean {
   return NativeUtilModule?.openLocationSettings?.() ?? false;
 }
 
-/** Show an Android system notification through the shared native-util implementation. */
-export function showNotification(options: NativeNotificationOptions): boolean {
-  return NativeUtilModule?.showNotification?.(options) ?? false;
+/** 读取 iOS 通知权限，只有显式请求时才允许系统弹出授权框。 */
+export async function iosNotificationPermission(request: boolean): Promise<boolean> {
+  if (Platform.OS !== 'ios') {
+    return false;
+  }
+  return getNativeUtilModule().notificationPermission(request);
+}
+
+/** 提交本地系统通知，Android 同步返回，iOS 等待系统接收请求。 */
+export function showNotification(options: NativeNotificationOptions): boolean | Promise<boolean> {
+  return NativeUtilModule?.showNotification(options) ?? false;
 }
 
 /** Cancel a system notification previously shown through native-util. */
