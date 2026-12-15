@@ -89,7 +89,15 @@ export type WifiLocationState =
   | 'disabled'
   | 'unavailable';
 
+export interface WidgetAppearance {
+  style: string;
+  artworkRoot: string;
+  simplifiedChinese: boolean;
+}
+
 export interface NativeUtilModuleType {
+  getWidgetAppearance(): WidgetAppearance;
+  setWidgetStyle(style: string): Promise<void>;
   startNetworkPathCheck(origin: string | null): string;
   wifiLocationPermission(request: boolean): Promise<WifiLocationState>;
   presentFilePreview(fileUri: string): Promise<boolean>;
@@ -150,6 +158,16 @@ const NativeUtilModule: NativeUtilModuleType | null =
 function getNativeUtilModule(): NativeUtilModuleType {
   if (!NativeUtilModule) throw new Error('NativeUtilModule is not available on this platform');
   return NativeUtilModule;
+}
+
+/** 桌面小组件的样式由原生端持久化，应用未启动时桌面也能恢复。 */
+export function getWidgetAppearance(): WidgetAppearance {
+  return getNativeUtilModule().getWidgetAppearance();
+}
+
+/** 应用样式并通知桌面刷新已添加的小组件。 */
+export function setWidgetStyle(style: string): Promise<void> {
+  return getNativeUtilModule().setWidgetStyle(style);
 }
 
 export const isNativeModuleAvailable = NativeUtilModule !== null;

@@ -53,6 +53,7 @@
       "./plugins/build/withQuickSettingsTileManifest.js",
       "./plugins/build/withProcessTextManifest.js",
       "./plugins/build/withQuickActionActivity.js",
+      "./plugins/build/withQuickWidgets.js",
       "./plugins/build/withShareActivity.js",
       "./plugins/build/withServiceRestartActivity.js",
       "./plugins/build/withAndroidNativeCode.js",

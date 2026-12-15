@@ -1,5 +1,8 @@
 package expo.modules.nativeutil
 
+import android.appwidget.AppWidgetManager
+import android.content.Context
+import android.content.Intent
 import android.os.Build
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
@@ -33,6 +36,38 @@ class NativeUtilModule : Module() {
 
     override fun definition() = ModuleDefinition {
         Name("NativeUtilModule")
+
+        Function("getWidgetAppearance") {
+            val context = requireNotNull(appContext.reactContext)
+            val prefs = context.getSharedPreferences("QuickWidgets", Context.MODE_PRIVATE)
+            val locale = context.resources.configuration.locales[0]
+            mapOf(
+                "style" to prefs.getString("style", "classic"),
+                "artworkRoot" to "file:///android_asset/QuickWidgetArt/",
+                "simplifiedChinese" to (locale.language == "zh")
+            )
+        }
+
+        AsyncFunction("setWidgetStyle") { style: String ->
+            val context = requireNotNull(appContext.reactContext)
+            require(context.assets.list("QuickWidgetArt")?.contains("$style.jpg") == true)
+            val prefs = context.getSharedPreferences("QuickWidgets", Context.MODE_PRIVATE)
+            check(prefs.edit().putString("style", style).commit())
+            // 只向本应用已放在桌面的组件发送显式广播，无需启动 Activity 或 JS。
+            val manager = AppWidgetManager.getInstance(context)
+            for (info in manager.installedProviders) {
+                if (info.provider.packageName != context.packageName) {
+                    continue
+                }
+                val ids = manager.getAppWidgetIds(info.provider)
+                if (ids.isNotEmpty()) {
+                    context.sendBroadcast(Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE).apply {
+                        component = info.provider
+                        putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+                    })
+                }
+            }
+        }
 
         Function("setNativeLogLevel") { severity: Int -> NativeLogger.setLogLevel(severity) }
         Function("flushNativeLogs") { NativeLogger.flush() }

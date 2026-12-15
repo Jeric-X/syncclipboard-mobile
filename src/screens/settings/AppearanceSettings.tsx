@@ -8,6 +8,7 @@ import { setExcludeFromRecents } from 'native-util';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Platform } from 'react-native';
+import { WidgetStyleSetting } from './WidgetStyleSetting';
 import type { SettingsModuleProps } from './types';
 
 /** 语言、主题和最近任务显示设置。 */
@@ -79,6 +80,10 @@ export const AppearanceSettings = ({ showMessage }: SettingsModuleProps) => {
         value={themeMode}
         onChange={(value) => setThemeMode(value)}
       />
+
+      {(Platform.OS === 'android' || Platform.OS === 'ios') && (
+        <WidgetStyleSetting showMessage={showMessage} />
+      )}
 
       {Platform.OS === 'android' && (
         <SettingSwitch
