@@ -288,6 +288,7 @@ test('跨列复用预载引用和同位置原生视图，完全松手后才适�
     const update = async () => act(() => apply(read(), null));
     await act(() => jest.runAllTimersAsync());
     const initial = hostNodes(view, 'ExpoImage');
+    await act(() => initial.forEach((image) => image.props.onDisplay()));
     const fourth = initial[3].props.source;
     const fifth = initial[4].props.source;
     expect(mockLoad).toHaveBeenCalledTimes(24);
@@ -334,11 +335,46 @@ test('跨列复用预载引用和同位置原生视图，完全松手后才适�
   }
 });
 
+test('快速从三列缩到五列时新增格子首次直接显示，松手换清晰度也不淡出', async () => {
+  const { props, viewport, window } = gridLayer(20);
+  const view = await render(<HistoryGridLayer {...props} />);
+  const [read, apply] = jest.mocked(useAnimatedReaction).mock.lastCall!;
+  const initial = hostNodes(view, 'ExpoImage');
+  await act(() => initial.forEach((image) => image.props.onDisplay()));
+  window.frozen = window.pinching = true;
+  viewport.columns = 5;
+  viewport.size = 60;
+  await act(() => apply(read(), null));
+  const images = hostNodes(view, 'ExpoImage');
+  const added = images.filter((image) => !initial.includes(image));
+  expect(added).toHaveLength(11);
+  for (const image of added) {
+    expect(image.props.transition).toBe(0);
+  }
+  expect(images[5]).toBe(initial[3]);
+  expect(images[5].props.transition.effect).toBe('cross-dissolve');
+  const previous = images.map((image) => image.props.source);
+  await act(() => added.forEach((image) => image.props.onDisplay()));
+  window.frozen = window.pinching = false;
+  viewport.nativeSize = 60;
+  await act(() => apply(read(), null));
+  const settled = hostNodes(view, 'ExpoImage');
+  expect(settled).toHaveLength(20);
+  settled.forEach((image, i) => {
+    expect(image).toBe(images[i]);
+    expect(image.props.transition).toBe(0);
+    expect(image.props.source).not.toBe(previous[i]);
+    expect(image.props.source.uri).toBe(props.data[i].fileUri);
+  });
+  await view.unmount();
+});
+
 test('快速换图只在固定大小的视图内交叉淡化，图片外框独立跟手缩放', async () => {
   const { props, viewport, window } = gridLayer();
   const view = await render(<HistoryGridLayer {...props} />);
   const [read, apply] = jest.mocked(useAnimatedReaction).mock.lastCall!;
   const original = hostNodes(view, 'ExpoImage')[3];
+  await act(() => original.props.onDisplay());
   const frame = original.parent!;
   const style = () => StyleSheet.flatten(frame.props.style);
   const initial = style();

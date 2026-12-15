@@ -56,6 +56,8 @@ function GridThumbnail({
   label: string;
   onError: () => void;
 }) {
+  // 新格子没有旧图可淡出。Android 上空视图的淡出动画可能在松手换图后继续把新图变透明。
+  const [hasDisplayed, setHasDisplayed] = useState(false);
   const image = useRef<ExpoImage>(null);
   const displayed = useRef<ImageRef | null>(null);
   const active = useRef<ImageRef | null>(null);
@@ -84,9 +86,12 @@ function GridThumbnail({
       contentFit="cover"
       allowDownscaling={false}
       autoplay={false}
-      transition={crossfade ? CROSSFADE : 0}
+      transition={crossfade && hasDisplayed ? CROSSFADE : 0}
       onError={onError}
       onDisplay={() => {
+        if (!displayed.current) {
+          setHasDisplayed(true);
+        }
         displayed.current = source;
         if (active.current === source) {
           void image.current?.startAnimating().catch(() => {});
