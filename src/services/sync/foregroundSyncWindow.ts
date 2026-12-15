@@ -64,7 +64,8 @@ export class ForegroundSyncWindow {
   configure(config: AppConfig) {
     const target = targetId(config.servers[config.activeServerIndex]);
     const changed = target !== this.target;
-    this.enabled = !!target && config.autoSync && isConflictWindowMs(config.conflictWindowMs);
+    const wait = config.conflictWindowMs;
+    this.enabled = !!target && config.autoSync && isConflictWindowMs(wait) && wait > 0;
     this.rule = config.conflictResolution;
     if (changed || !this.enabled) {
       this.cancel();

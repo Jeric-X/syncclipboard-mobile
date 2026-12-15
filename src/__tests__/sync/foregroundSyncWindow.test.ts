@@ -207,7 +207,31 @@ it('非法窗口恢复默认 1 秒，旧规则按不处理', () => {
   });
 });
 
-it.each([0, 50, 99, 101, 1250, 10001, 10100])(
+it('0 秒保留冲突偏好，立即结束已有窗口，后续启动和下拉都不暂停同步', async () => {
+  AppState.currentState = 'active';
+  await configService.importConfig(JSON.stringify(config));
+  await service.start();
+  expect(getAutoSyncSignal().aborted).toBe(true);
+  const off = { ...config, conflictWindowMs: 0, conflictResolution: ConflictResolution.UseRemote };
+  await configService.importConfig(JSON.stringify(off));
+  expect(await configService.getConfig()).toMatchObject({
+    conflictWindowMs: 0,
+    conflictResolution: ConflictResolution.UseRemote,
+  });
+  expect(getAutoSyncSignal().aborted).toBe(false);
+  await service.stop();
+  await service.start();
+  expect(foregroundSyncWindow.enabled).toBe(false);
+  const local = jest.spyOn(clipboardMonitor, 'triggerCheck').mockResolvedValue();
+  const remote = jest.spyOn(remoteClipboardMonitor, 'refresh').mockResolvedValue();
+  await service.refreshMonitor();
+  expect(local).toHaveBeenCalledTimes(1);
+  expect(remote).toHaveBeenCalledTimes(1);
+  expect(foregroundSyncWindow.readSignal).toBeUndefined();
+  expect(getAutoSyncSignal().aborted).toBe(false);
+});
+
+it.each([-100, 50, 99, 101, 1250, 10001, 10100])(
   '窗口 %i 毫秒超出范围或精度时使用默认值',
   (conflictWindowMs) => {
     expect(migrateAppConfig({ conflictWindowMs }, DEFAULT_APP_CONFIG).conflictWindowMs).toBe(1000);

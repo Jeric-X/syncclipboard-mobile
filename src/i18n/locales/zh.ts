@@ -180,11 +180,10 @@ const zh = {
     syncSection: '同步设置',
     conflictWindow: '同步等待时间',
     conflictWindowDesc:
-      '启动、回到前台、切换服务器或下拉刷新时，等待两端返回结果，再决定同步方向。',
-    invalidConflictWindow: '请输入 0.1 到 10 秒，最多一位小数',
+      '启动、回到前台、切换服务器或下拉刷新时，等待两端返回结果，再决定同步方向。设为 0 可关闭等待和冲突判定。',
+    invalidConflictWindow: '请输入 0 到 10 秒，最多一位小数',
     conflictResolution: '冲突处理方式',
-    conflictResolutionDesc:
-      '等待期间，本机和远端的内容都发生了变化，且两端内容不同时，按此设置处理。',
+    conflictResolutionDesc: '等待期间，本机和远端的内容都发生变化时的处理方法',
     conflictSkip: '不处理',
     conflictLocal: '本地优先（上传）',
     conflictRemote: '远端优先（下载）',

@@ -144,7 +144,7 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
 
   const saveWindow = () => {
     const ms = Math.round(Number(windowInput) * 1000);
-    if (!isConflictWindowMs(ms)) {
+    if (!windowInput || !isConflictWindowMs(ms)) {
       setWindowInput(seconds);
       showMessage(t('settings.invalidConflictWindow'), 'error');
       return;
@@ -381,6 +381,7 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
           placeholder="1"
         />
         <SettingDropdown
+          disabled={config?.conflictWindowMs === 0}
           label={t('settings.conflictResolution')}
           description={t('settings.conflictResolutionDesc')}
           value={config?.conflictResolution ?? ConflictResolution.Skip}
