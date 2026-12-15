@@ -105,17 +105,18 @@ it('一级页面只挂载常用模块，入口位于服务器之后并跳转到�
 });
 
 it.each(['ios', 'android'] as const)(
-  '%s 仅原生底栏需要在提示条与列表之间切换安全区',
+  '%s 列表自动避让导航栏，仅在提示条显示时给页面底部留白',
   async (platform) => {
     Platform.OS = platform;
     root = await render(screen());
+    expect(hostNode(root, 'RCTScrollView').props.contentInsetAdjustmentBehavior).toBe('automatic');
     const bottomEdges = () =>
       hostNodes(root, 'SafeAreaView').map((view) => view.props.edges.bottom);
-    expect(bottomEdges()).toEqual(platform === 'ios' ? [false, true] : []);
+    expect(bottomEdges()).toEqual(platform === 'ios' ? [false] : []);
     await act(async () => hostNode(root, 'ServerSettings').props.showMessage('已保存', 'success'));
-    expect(bottomEdges()).toEqual(platform === 'ios' ? [true, false] : []);
+    expect(bottomEdges()).toEqual(platform === 'ios' ? [true] : []);
     await act(async () => hostNode(root, 'MessageToast').props.onMessageShown());
-    expect(bottomEdges()).toEqual(platform === 'ios' ? [false, true] : []);
+    expect(bottomEdges()).toEqual(platform === 'ios' ? [false] : []);
   }
 );
 

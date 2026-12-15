@@ -146,7 +146,7 @@ export const CurrentNetworkScreen = () => {
       style={[styles.container, { backgroundColor: theme.colors.background }]}
       edges={[]}
     >
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.content}>
         {error && (
           <Text style={[styles.error, { color: theme.colors.error }]}>
             {t('networkAutoSwitch.loadingFailed', { message: error })}

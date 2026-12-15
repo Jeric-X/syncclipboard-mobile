@@ -38,12 +38,29 @@ const tabIcons: Record<keyof Tabs, NativeBottomTabIcon> = {
 };
 const SettingsStack = createNativeStackNavigator<SettingsStackParamList>();
 
+/** iOS 26 起由系统处理滚动边缘，旧版用原生导航栏材质保证文字可读。 */
+function scrollHeaderOptions(
+  isDark: boolean
+): Pick<NativeBottomTabNavigationOptions, 'headerTransparent' | 'headerBlurEffect'> {
+  if (Platform.OS !== 'ios') {
+    return {};
+  }
+  if (Number.parseInt(Platform.Version, 10) >= 26) {
+    return { headerTransparent: true };
+  }
+  return {
+    headerTransparent: true,
+    headerBlurEffect: isDark ? 'systemMaterialDark' : 'systemMaterialLight',
+  };
+}
+
 const SettingsStackNavigator = () => {
   const { t } = useTranslation();
   const { theme } = useTheme();
   return (
     <SettingsStack.Navigator
       screenOptions={({ route }) => ({
+        ...scrollHeaderOptions(theme.isDark),
         headerTitleAlign: route.name === 'SettingsMain' ? undefined : 'center',
         headerBackButtonDisplayMode: 'minimal',
         headerShadowVisible: false,
@@ -138,7 +155,11 @@ function NativeTabs() {
         tabBarIcon: tabIcons[route.name],
       })}
     >
-      <NativeTab.Screen name="Home" component={HomeScreen} options={{ title: t('nav.home') }} />
+      <NativeTab.Screen
+        name="Home"
+        component={HomeScreen}
+        options={{ title: t('nav.home'), ...scrollHeaderOptions(theme.isDark) }}
+      />
       <NativeTab.Screen
         name="History"
         component={HistoryScreen}

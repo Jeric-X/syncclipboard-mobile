@@ -12,6 +12,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useHeaderHeight } from '@react-navigation/elements';
 import { usePreventRemove } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -113,6 +114,7 @@ export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
   const [informationWarning, setInformationWarning] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const headerHeight = useHeaderHeight();
   const scrollRef = useRef<ScrollViewInstance>(null);
   const saveRef = useRef<() => Promise<void>>(async () => {});
   const triggerSave = useCallback(() => {
@@ -389,7 +391,9 @@ export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
     const result = validate();
     setErrors(result.errors);
     if (!result.rule) {
-      scrollRef.current?.scrollTo({ y: 0, animated: true });
+      // iOS 自动避让导航栏后，首项完全露出时的偏移量为负。
+      const y = Platform.OS === 'ios' ? -headerHeight : 0;
+      scrollRef.current?.scrollTo({ y, animated: true });
       return;
     }
     setSaving(true);
@@ -433,6 +437,8 @@ export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
     >
       <ScrollView
         ref={scrollRef}
+        contentInsetAdjustmentBehavior="automatic"
+        scrollToOverflowEnabled
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
       >

@@ -11,9 +11,11 @@ import {
   ScrollView,
   type ScrollViewInstance,
   RefreshControl,
+  Platform,
   TouchableOpacity,
 } from 'react-native';
 import { useTranslation } from 'react-i18next';
+import { HeaderHeightContext } from '@react-navigation/elements';
 import { TabBarSafeArea } from '@/navigation/TabBarSafeArea';
 import { useNavigation } from '@react-navigation/native';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
@@ -81,6 +83,8 @@ export function HomeScreen() {
   // 分词浮层独立避让底栏，避免消息消失时面板跟着移动。
   const insetForToast = !!message && !wordPickerText;
 
+  const headerHeight = React.useContext(HeaderHeightContext);
+  const headerInset = Platform.OS === 'ios' ? (headerHeight ?? 0) : 0;
   const scrollView = useRef<ScrollViewInstance>(null);
   const previewSession = useRef(0);
   const [imagePreview, setImagePreview] = useState<
@@ -93,8 +97,20 @@ export function HomeScreen() {
     const image = clipboardContentToItem(content, {
       profileHash: content.profileHash || content.fileUri,
     });
-    const measureSource = () =>
-      measurePreviewSource(thumbnail, scrollView.current?.getNativeScrollRef(), 8, 'contain');
+    const measureSource = () => {
+      const source = measurePreviewSource(
+        thumbnail,
+        scrollView.current?.getNativeScrollRef(),
+        8,
+        'contain'
+      );
+      // 预览浮层覆盖导航栏，动画从标题下方实际露出的部分开始。
+      if (!source || source.y >= headerInset) {
+        return source;
+      }
+      const height = source.y + source.height - headerInset;
+      return height > 0 ? { ...source, y: headerInset, height } : null;
+    };
     setImagePreview({
       session: ++previewSession.current,
       images: [image],
@@ -385,7 +401,12 @@ export function HomeScreen() {
       style={[styles.container, { backgroundColor: theme.colors.background }]}
     >
       {syncError && (
-        <View style={[styles.syncErrorBanner, { backgroundColor: theme.colors.errorBackground }]}>
+        <View
+          style={[
+            styles.syncErrorBanner,
+            { marginTop: headerInset, backgroundColor: theme.colors.errorBackground },
+          ]}
+        >
           <View style={styles.syncErrorContent}>
             <Text style={[styles.syncErrorTitle, { color: theme.colors.errorTitle }]}>
               {syncError.title}
@@ -395,6 +416,7 @@ export function HomeScreen() {
       )}
       <ScrollView
         ref={scrollView}
+        contentInsetAdjustmentBehavior="automatic"
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
         refreshControl={
@@ -528,8 +550,6 @@ export function HomeScreen() {
             </Text>
           </View>
         )}
-
-        <TabBarSafeArea bottom={!insetForToast} style={styles.bottomPadding} />
       </ScrollView>
 
       {/* 消息提示 */}
@@ -658,9 +678,6 @@ const styles = StyleSheet.create({
   infoValue: {
     fontSize: 15,
     marginTop: 4,
-  },
-  bottomPadding: {
-    flex: 0,
   },
   errorCard: {
     marginTop: 16,
