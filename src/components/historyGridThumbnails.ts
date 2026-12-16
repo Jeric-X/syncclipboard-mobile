@@ -315,12 +315,12 @@ export class GridThumbnails {
     entry.loading = false;
     entry.request = undefined;
     entry.failed = !image;
-    if (entry.image) {
+    if (entry.image && (this.frozen || this.visible.has(uri) || !source)) {
       entry.replacement = source ? { source, edge } : undefined;
       this.publishReplacements();
       return;
     }
-    // 没有旧图的格子就绪即显示，不被其他图片阻塞。
+    // 首次加载与屏外替换就绪即提交。
     entry.decodedEdge = edge;
     entry.image = source;
     this.notify(uri);
@@ -331,14 +331,20 @@ export class GridThumbnails {
     if (this.frozen) {
       return;
     }
+    let waiting = false;
     for (const uri of this.visible) {
       const entry = uri && this.entries.get(uri);
       if (entry && entry.image && entry.loading) {
-        return;
+        waiting = true;
+        break;
       }
     }
     const changed = [];
     for (const [uri, entry] of this.entries) {
+      // 屏外降级就绪就释放旧引用，不等待可见项加载完毕。
+      if (waiting && this.visible.has(uri)) {
+        continue;
+      }
       if (entry.replacement) {
         entry.image = entry.replacement.source;
         entry.decodedEdge = entry.replacement.edge;

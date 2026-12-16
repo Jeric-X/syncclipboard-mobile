@@ -353,17 +353,22 @@ export function HistoryGridLayer({
       return;
     }
 
+    let frame: number;
+    const enqueue = (first: number, last: number, adjacent = false) => {
+      for (let i = first; i < last; i++) {
+        thumbnails.preload(data[i]?.fileUri, pixels, adjacent);
+      }
+    };
     let first = start;
     let last = end;
-    let frame: number;
     const prepare = () => {
-      const complete = first <= preload.start && last >= preload.end;
-      for (let i = first; i < last; i++) {
-        thumbnails.preload(data[i]?.fileUri, pixels, i >= start && i < end);
-      }
-      if (!complete) {
-        first = Math.max(preload.start, first - columns * 2);
-        last = Math.min(preload.end, last + columns * 2);
+      const nextFirst = Math.max(preload.start, first - columns * 2);
+      const nextLast = Math.min(preload.end, last + columns * 2);
+      enqueue(nextFirst, first);
+      enqueue(last, nextLast);
+      first = nextFirst;
+      last = nextLast;
+      if (first > preload.start || last < preload.end) {
         frame = requestAnimationFrame(prepare);
       }
     };
@@ -372,8 +377,12 @@ export function HistoryGridLayer({
       thumbnails.ensure(data[i]?.fileUri, pixels);
     }
     thumbnails.setWindow(data, visibleStart, visibleEnd, false);
-    prepare();
-    return () => cancelAnimationFrame(frame);
+    enqueue(start, visibleStart, true);
+    enqueue(visibleEnd, end, true);
+    if (first > preload.start || last < preload.end) {
+      frame = requestAnimationFrame(prepare);
+      return () => cancelAnimationFrame(frame);
+    }
   }, [columns, data, start, end, slots, pixels, requested, thumbnails, visibleStart, visibleEnd]);
   // 末帧只在本次换列提交时开启淡化，后续排序或刷新不能继承它。
   const [committedSwap, setCommittedSwap] = useState<GridRequest | null>(null);
