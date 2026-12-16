@@ -3,6 +3,8 @@
  * Implements SyncClipboard server API operations
  */
 
+import type { HistoryCapabilities } from '@/services/history/historyMetadata';
+import { waitAsync } from '@/utils/async';
 import { compareHash } from '@/utils/clipboard/profileId';
 import { contentToProfileDto } from '@/utils/clipboard/convert';
 import {
@@ -41,6 +43,7 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
   private static readonly HISTORY_API_PREFIX = '/api/history';
 
   private signalR?: SignalRClient;
+  private historyCapabilities?: Promise<HistoryCapabilities>;
   private disposed = false;
 
   private getSignalR(): SignalRClient {
@@ -64,10 +67,15 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
   ): () => void {
     const connection = this.getSignalR();
     connection.onRemoteClipboardChanged(onProfile);
-    connection.onConnectionStateChanged(onState);
+    const handleState = (state: ConnectionState) => {
+      // 自动重连可能直接从 RECONNECTING 进入 CONNECTED。
+      this.historyCapabilities = undefined;
+      onState(state);
+    };
+    connection.onConnectionStateChanged(handleState);
     return () => {
       connection.offRemoteClipboardChanged(onProfile);
-      connection.offConnectionStateChanged(onState);
+      connection.offConnectionStateChanged(handleState);
     };
   }
 
@@ -91,6 +99,7 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
   }
 
   async disconnectSignalR(): Promise<void> {
+    this.historyCapabilities = undefined;
     await this.signalR?.disconnect();
   }
 
@@ -331,6 +340,36 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
     }
   }
 
+  /** 同一连接共享探测结果。取消单次等待不影响并发的推送和拉取。 */
+  getHistoryCapabilities(signal?: AbortSignal): Promise<HistoryCapabilities> {
+    if (!this.historyCapabilities) {
+      const pending = this.fetchHistoryCapabilities();
+      this.historyCapabilities = pending;
+      pending.catch(() => {
+        if (this.historyCapabilities === pending) {
+          this.historyCapabilities = undefined;
+        }
+      });
+    }
+    return waitAsync(this.historyCapabilities, signal);
+  }
+
+  private async fetchHistoryCapabilities(): Promise<HistoryCapabilities> {
+    const response = await this.client.get<
+      Partial<HistoryCapabilities> & { historySync?: boolean }
+    >('/api/capabilities', { validateStatus: (status) => status === 200 || status === 404 });
+    if (response.status === 404) {
+      return { historyTitle: false, historyTags: false };
+    }
+    if (response.data?.historySync !== true) {
+      throw new ValidationError('Server does not support history sync');
+    }
+    return {
+      historyTitle: response.data.historyTitle === true,
+      historyTags: response.data.historyTags === true,
+    };
+  }
+
   /**
    * 查询历史记录 (IHistoryAPI)
    */
@@ -443,7 +482,7 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
         update,
         signal ? { signal } : undefined
       );
-      return toRecord(record);
+      return toRecord(record || {});
     } catch (error) {
       if (error && typeof error === 'object') {
         const apiError = error as { statusCode?: number; response?: PatchResponse };
@@ -531,6 +570,12 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
     }
     if (record.lastAccessed) {
       formFields.lastAccessed = record.lastAccessed;
+    }
+    if (record.title != null) {
+      formFields.title = record.title;
+    }
+    if (record.tags != null) {
+      formFields.tags = JSON.stringify(record.tags);
     }
     if (record.starred !== undefined) {
       formFields.starred = record.starred.toString();

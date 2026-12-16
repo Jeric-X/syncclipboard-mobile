@@ -47,6 +47,8 @@ export interface HistoryChangedEvent {
   type: string;
   hasData: boolean;
   size: number;
+  title?: string | null;
+  tags?: string[] | null;
   starred: boolean;
   pinned: boolean;
   version: number;

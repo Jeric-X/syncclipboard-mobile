@@ -1,3 +1,4 @@
+import { nativeUploadMultipart } from 'native-util';
 import type { HistoryChangedEvent, RemoteHistoryChangedCallback } from 'signalr-client';
 import axios, { type InternalAxiosRequestConfig } from 'axios';
 import { HistorySyncService } from '@/services/history/HistorySyncService';
@@ -15,6 +16,7 @@ import type { ServerConfig } from '@/types/api';
 import type { HistoryRecordDto } from '@/types/history';
 import { createHistorySqlite } from '../helpers/historySqlite';
 
+jest.mock('native-util', () => ({ nativeUploadMultipart: jest.fn() }));
 jest.mock('expo-modules-core', () => ({ requireNativeModule: jest.fn() }));
 jest.mock('expo-application', () => ({ nativeApplicationVersion: '1.0.0' }));
 jest.mock('@/utils/index', () => ({ isTextInvalid: jest.fn() }));
@@ -144,6 +146,9 @@ beforeEach(async () => {
   jest
     .spyOn(SyncClipboardClient.prototype, 'getServerTime')
     .mockImplementation(newAPI.getServerTime);
+  jest
+    .spyOn(SyncClipboardClient.prototype, 'getHistoryCapabilities')
+    .mockResolvedValue({ historyTitle: false, historyTags: false });
   jest.spyOn(SyncClipboardClient.prototype, 'queryRecords').mockImplementation(newAPI.queryRecords);
   mockEnabled = true;
   active = a;
@@ -481,6 +486,8 @@ describe.each(['pull', 'push'])('desktop history merge through %s', (entry) => {
       const item = await storage.addItem({
         ...pendingItem(),
         version: localVersion,
+        title: 'local',
+        tags: ['local'],
         lastModified: time,
         pinned: true,
       });
@@ -488,6 +495,8 @@ describe.each(['pull', 'push'])('desktop history merge through %s', (entry) => {
         hash: item.profileHash,
         type: item.type,
         version: remoteVersion,
+        title: ' remote ',
+        tags: [' server ', 'server'],
         lastModified: new Date(time + gap).toISOString(),
         pinned: false,
         starred: false,
@@ -501,6 +510,8 @@ describe.each(['pull', 'push'])('desktop history merge through %s', (entry) => {
         await callback(remote);
       }
       expect(await storage.getItem(item.profileHash)).toMatchObject({
+        title: localWins ? 'local' : 'remote',
+        tags: localWins ? ['local'] : ['server'],
         pinned: localWins,
         starred: localWins,
       });
@@ -691,4 +702,323 @@ test('同一 URL 切换账号时，旧连接断开前的历史推送只属于旧
   } finally {
     disconnecting.resolve();
   }
+});
+
+test.each([
+  { historyTitle: false, historyTags: false, patches: 0 },
+  { historyTitle: true, historyTags: false, patches: 1 },
+  { historyTitle: false, historyTags: true, patches: 0 },
+])(
+  '仅向支持缺失字段的服务器补传已知非空数据 $historyTitle/$historyTags',
+  async ({ historyTitle, historyTags, patches }) => {
+    jest
+      .mocked(SyncClipboardClient.prototype.getHistoryCapabilities)
+      .mockResolvedValue({ historyTitle, historyTags });
+    const local = await storage.addItem({
+      ...pendingItem(),
+      title: 'local',
+      tags: ['old'],
+      syncStatus: HistorySyncStatus.Synced,
+    });
+    oldAPI.queryRecords.mockResolvedValueOnce([
+      { hash: local.profileHash, type: 'Text', version: 12, title: null, tags: [] },
+    ]);
+    await service.syncIncremental();
+    expect(oldAPI.updateRecord).toHaveBeenCalledTimes(patches);
+    if (patches) {
+      expect(oldAPI.updateRecord).toHaveBeenCalledWith(
+        'Text',
+        local.profileHash,
+        expect.objectContaining({ title: 'local', tags: [], version: 12 }),
+        expect.anything()
+      );
+    }
+    expect((await database.load())[0]).toMatchObject({
+      title: 'local',
+      tags: [],
+      version: 12,
+      syncStatus: HistorySyncStatus.Synced,
+    });
+  }
+);
+
+test('相同版本和时间的推送可以补全并清空字段，未知字段保留，删除后不再补传', async () => {
+  jest
+    .mocked(SyncClipboardClient.prototype.getHistoryCapabilities)
+    .mockResolvedValue({ historyTitle: true, historyTags: true });
+  const push = mockOnRemote.mock.calls.at(-1)![0];
+  const event = { type: 'Text', hash: 'A', version: 7, lastModified: new Date().toISOString() };
+  await push(event);
+  await push({ ...event, title: ' Hello ', tags: ['é', 'e\u0301'] });
+  expect((await database.load())[0]).toMatchObject({ title: 'Hello', tags: ['é'] });
+  await push({ ...event, title: '', tags: null });
+  expect((await database.load())[0]).toMatchObject({
+    title: '',
+    tags: ['é'],
+    syncStatus: HistorySyncStatus.NeedSync,
+  });
+  await push({ ...event, version: 8, isDeleted: true });
+  expect((await database.load())[0]).toMatchObject({
+    isDeleted: true,
+    tags: ['é'],
+    syncStatus: HistorySyncStatus.Synced,
+  });
+});
+
+test.each([200, 409])('PATCH %i 忽略未知字段，应用规范化及清空值', async (status) => {
+  const local = await storage.addItem({ ...pendingItem(), title: 'local', tags: ['old'] });
+  const reply = { type: local.type, hash: local.profileHash, title: null, tags: [], version: 12 };
+  if (status === 409) {
+    oldAPI.updateRecord.mockRejectedValueOnce(new SyncConflictError('conflict', reply));
+  } else {
+    oldAPI.updateRecord.mockResolvedValueOnce(reply);
+  }
+  await changeCallback()([local], 'update');
+  expect((await database.load())[0]).toMatchObject({
+    title: 'local',
+    tags: [],
+    version: 12,
+    syncStatus: HistorySyncStatus.Synced,
+  });
+});
+
+test('发送时省略未知字段，迟到的冲突回执不覆盖请求期间的标题和标签编辑', async () => {
+  const item = await storage.addItem(pendingItem());
+  oldAPI.updateRecord.mockImplementationOnce(async (_type, _hash, update) => {
+    expect(JSON.parse(JSON.stringify(update))).not.toHaveProperty('title');
+    expect(JSON.parse(JSON.stringify(update))).not.toHaveProperty('tags');
+    await storage.updateMetadata(item.profileHash, { title: 'new', tags: ['工作'] });
+    throw new SyncConflictError('late', {
+      hash: item.profileHash,
+      type: item.type,
+      title: 'remote',
+      tags: [],
+      version: 12,
+    });
+  });
+  await changeCallback()([item], 'update');
+  expect((await database.load())[0]).toMatchObject({
+    title: 'new',
+    tags: ['工作'],
+    version: 11,
+    syncStatus: HistorySyncStatus.NeedSync,
+  });
+});
+
+test('multipart 以字符串标题及 JSON 标签上传，区分未知和清空', async () => {
+  const client = new SyncClipboardClient({ baseURL: a.url });
+  const record = { hash: 'ABC', type: 'Text' } as const;
+  jest.spyOn(client, 'getRecord').mockResolvedValue(record);
+  await client.uploadRecord(record);
+  await client.uploadRecord({ ...record, title: '', tags: [] });
+  await client.uploadRecord({ ...record, title: '标题', tags: ['a,b', '中文'] });
+  expect(jest.mocked(nativeUploadMultipart).mock.calls.map((call) => call[2])).toEqual([
+    record,
+    { ...record, title: '', tags: '[]' },
+    { ...record, title: '标题', tags: '["a,b","中文"]' },
+  ]);
+});
+
+test('旧服务器能力接口 404 时继续同步，重连后重新识别标签和标题能力', async () => {
+  jest.mocked(SyncClipboardClient.prototype.getHistoryCapabilities).mockRestore();
+  const adapter = jest.fn(async (config: InternalAxiosRequestConfig) => ({
+    config,
+    status: 200,
+    statusText: 'OK',
+    headers: {},
+    data: { historySync: true, historyTags: true },
+  }));
+  adapter.mockImplementationOnce(async (config) => ({
+    config,
+    status: 404,
+    statusText: 'Not Found',
+    headers: {},
+    data: { historySync: false, historyTags: false },
+  }));
+  jest.replaceProperty(axios.defaults, 'adapter', adapter);
+  const client = new SyncClipboardClient({ baseURL: a.url });
+  const legacy = { historyTitle: false, historyTags: false };
+  await expect(
+    Promise.all([client.getHistoryCapabilities(), client.getHistoryCapabilities()])
+  ).resolves.toEqual([legacy, legacy]);
+  expect(adapter).toHaveBeenCalledTimes(1);
+  expect(adapter.mock.calls[0][0].url).toBe('/api/capabilities');
+  await client.disconnectSignalR();
+  await expect(client.getHistoryCapabilities()).resolves.toEqual({
+    historyTitle: false,
+    historyTags: true,
+  });
+});
+
+test('拉取补传只发送一次，单条非法元数据不影响同批有效记录', async () => {
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  jest
+    .mocked(SyncClipboardClient.prototype.getHistoryCapabilities)
+    .mockResolvedValue({ historyTitle: true, historyTags: true });
+  const local = await storage.addItem({
+    ...pendingItem(),
+    tags: ['local'],
+    syncStatus: HistorySyncStatus.Synced,
+  });
+  storage.setOnChangeCallback(changeCallback());
+  oldAPI.queryRecords.mockResolvedValueOnce([
+    { hash: 'bad', type: 'Text', title: 'bad\nname' },
+    { hash: local.profileHash, type: 'Text', version: 11, title: 'new' },
+  ]);
+  const pending = deferred<HistoryRecordDto>();
+  oldAPI.updateRecord.mockReturnValue(pending.promise);
+  try {
+    const syncing = service.syncIncremental();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    pending.resolve({ hash: local.profileHash, type: 'Text', version: 11, tags: ['local'] });
+    await syncing;
+    expect(oldAPI.updateRecord).toHaveBeenCalledTimes(1);
+    expect(await storage.getItem('bad')).toBeNull();
+    expect(await storage.getItem(local.profileHash)).toMatchObject({
+      title: 'new',
+      tags: ['local'],
+      syncStatus: HistorySyncStatus.Synced,
+    });
+  } finally {
+    oldAPI.updateRecord.mockResolvedValue({ version: 12 });
+    storage.setOnChangeCallback(null);
+  }
+});
+
+test('本地收藏较新时不把迟到的旧标签写回服务器，由 PATCH 回执补齐未知值', async () => {
+  const local = await storage.addItem(pendingItem());
+  oldAPI.queryRecords.mockResolvedValueOnce([
+    { type: 'Text', hash: local.profileHash, version: 9, title: 'stale', tags: ['stale'] },
+  ]);
+  oldAPI.updateRecord.mockResolvedValueOnce({ version: 10, title: 'current', tags: ['current'] });
+  await service.syncIncremental();
+  const patch = JSON.parse(JSON.stringify(oldAPI.updateRecord.mock.calls[0][2]));
+  expect(patch).not.toHaveProperty('tags');
+  expect(patch).not.toHaveProperty('title');
+  expect(await storage.getItem(local.profileHash)).toMatchObject({
+    title: 'current',
+    tags: ['current'],
+  });
+});
+
+test('仅在冲突回执版本推进且字段可补传时重试', async () => {
+  jest
+    .mocked(SyncClipboardClient.prototype.getHistoryCapabilities)
+    .mockResolvedValue({ historyTitle: true, historyTags: false });
+  const local = await storage.addItem({ ...pendingItem(), title: 'keep' });
+  const reply = new SyncConflictError('conflict', {
+    type: 'Text',
+    hash: local.profileHash,
+    version: 11,
+  });
+  oldAPI.updateRecord.mockRejectedValueOnce(reply).mockRejectedValueOnce(reply);
+  await service.syncIncremental();
+  expect(await storage.getItem(local.profileHash)).toMatchObject({
+    title: 'keep',
+    version: 11,
+    syncStatus: HistorySyncStatus.NeedSync,
+  });
+  await service.syncIncremental();
+  expect(await storage.getItem(local.profileHash)).toMatchObject({
+    title: 'keep',
+    version: 11,
+    syncStatus: HistorySyncStatus.Synced,
+  });
+});
+
+test('非法回执只保留对应记录待同步，不影响其他记录和游标', async () => {
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  await storage.addItem(pendingItem());
+  await storage.addItem({
+    ...pendingItem(),
+    profileHash: 'creating',
+    syncStatus: HistorySyncStatus.LocalOnly,
+  });
+  oldAPI.updateRecord.mockRejectedValueOnce(
+    new SyncConflictError('conflict', { type: 'Text', hash: 'sample', tags: [' '] })
+  );
+  oldAPI.uploadRecord.mockResolvedValueOnce({
+    type: 'Text',
+    hash: 'creating',
+    title: 'x'.repeat(257),
+  });
+  await service.syncIncremental();
+  expect(await storage.getLastSyncTime()).not.toBeNull();
+  expect((await storage.getItem('sample'))?.syncStatus).toBe(HistorySyncStatus.NeedSync);
+  expect((await storage.getItem('creating'))?.syncStatus).toBe(HistorySyncStatus.LocalOnly);
+  await service.syncIncremental();
+  expect((await storage.getItem('sample'))?.syncStatus).toBe(HistorySyncStatus.Synced);
+  expect((await storage.getItem('creating'))?.syncStatus).toBe(HistorySyncStatus.Synced);
+});
+
+test('服务器拒绝历史同步时，自动创建和 PATCH 均不写入', async () => {
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  jest
+    .mocked(SyncClipboardClient.prototype.getHistoryCapabilities)
+    .mockRejectedValue(new Error('unsupported'));
+  const edit = await storage.addItem(pendingItem());
+  const create = await storage.addItem({
+    ...pendingItem(),
+    profileHash: 'creating',
+    syncStatus: HistorySyncStatus.LocalOnly,
+  });
+  await changeCallback()([edit, create], 'add');
+  expect(oldAPI.updateRecord).not.toHaveBeenCalled();
+  expect(oldAPI.uploadRecord).not.toHaveBeenCalled();
+});
+
+test.each([11, 15])('上传期间另改标题，保留编辑并采用服务器标签和新版本 %i', async (version) => {
+  const item = await storage.addItem({
+    ...pendingItem(),
+    title: 'old',
+    syncStatus: HistorySyncStatus.LocalOnly,
+  });
+  oldAPI.uploadRecord.mockImplementationOnce(async () => {
+    await storage.updateMetadata(item.profileHash, { title: 'new' });
+    return { type: 'Text', hash: item.profileHash, version, title: 'old', tags: ['server'] };
+  });
+  await changeCallback()([item], 'add');
+  expect(await storage.getItem(item.profileHash)).toMatchObject({
+    title: 'new',
+    tags: ['server'],
+    version: version + 1,
+    syncStatus: HistorySyncStatus.NeedSync,
+  });
+});
+
+test('附件上传期间修改收藏和置顶，收到更高版本后保留编辑并接收远端标题', async () => {
+  const item = await storage.addItem({
+    ...pendingItem(),
+    type: 'File',
+    hasData: true,
+    pinned: false,
+    syncStatus: HistorySyncStatus.LocalOnly,
+  });
+  const signal = new AbortController().signal;
+  const sent = await storage.getSyncSnapshot(item.profileHash, signal);
+  if (!sent) {
+    throw new Error('Missing upload snapshot');
+  }
+  await storage.toggleStar(item.profileHash);
+  await storage.togglePin(item.profileHash);
+  await storage.mergeRemoteHistory(
+    [
+      {
+        ...sent,
+        version: 15,
+        title: 'server',
+        lastModified: Date.now(),
+        syncStatus: HistorySyncStatus.Synced,
+      },
+    ],
+    signal,
+    { sent }
+  );
+  expect(await storage.getItem(item.profileHash)).toMatchObject({
+    title: 'server',
+    starred: false,
+    pinned: true,
+    version: 16,
+    syncStatus: HistorySyncStatus.NeedSync,
+  });
 });

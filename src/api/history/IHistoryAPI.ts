@@ -3,6 +3,7 @@
  * 历史记录 API 接口定义
  */
 
+import type { HistoryCapabilities } from '@/services/history/historyMetadata';
 import { ProgressInfo } from 'native-util';
 import {
   HistoryRecordDto,
@@ -16,6 +17,7 @@ import { ClipboardContentType } from '@/types/api';
  * History API 接口
  */
 export interface IHistoryAPI {
+  getHistoryCapabilities(signal?: AbortSignal): Promise<HistoryCapabilities>;
   queryRecords(params: HistoryQueryParams, signal?: AbortSignal): Promise<HistoryRecordDto[]>;
   getRecord(profileId: string, signal?: AbortSignal): Promise<HistoryRecordDto>;
   updateRecord(

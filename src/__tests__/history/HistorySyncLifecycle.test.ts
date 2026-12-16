@@ -16,7 +16,7 @@ jest.mock('@/storage/HistoryStorage', () => ({
   HistoryStorage: { getInstance: () => mockStorage },
 }));
 jest.mock('@/utils/clipboard/convert', () => ({
-  dtoToHistoryItem: jest.fn(),
+  toRemoteHistoryItem: jest.fn(),
 }));
 jest.mock('@/services/history/HistoryService', () => ({
   historyService: {
@@ -62,7 +62,11 @@ const mockQueue = {
   setHistoryAPI: jest.fn(),
 };
 const mockGetConfig = jest.fn();
-const mockAPI = { queryRecords: jest.fn(), subscribeRemoteHistoryChanged: () => () => {} };
+const mockAPI = {
+  getHistoryCapabilities: async () => ({ historyTitle: false, historyTags: false }),
+  queryRecords: jest.fn(),
+  subscribeRemoteHistoryChanged: () => () => {},
+};
 let mockClient: SyncClipboardClient;
 let mockNotifyClient: ((client: SyncClipboardClient) => void) | undefined;
 

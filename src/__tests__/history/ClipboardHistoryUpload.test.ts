@@ -39,7 +39,7 @@ jest.mock('@/storage/HistoryStorage', () => ({
     getInstance: () => ({
       getLastSyncTime: async () => null,
       getItem: async (hash: string) => ({ ...mockFile, profileHash: hash, timestamp: 1 }),
-      updateSyncStatus: jest.fn(),
+      mergeRemoteHistory: jest.fn(),
     }),
   },
 }));
@@ -78,8 +78,12 @@ function holdUpload() {
 beforeEach(async () => {
   const api = Object.assign(Object.create(SyncClipboardClient.prototype) as SyncClipboardClient, {
     subscribeRemoteHistoryChanged: () => () => {},
+    getHistoryCapabilities: async () => ({ historyTitle: false, historyTags: false }),
     getRecord: jest.fn().mockRejectedValue(new RecordNotFoundError('A')),
-    uploadRecord: upload,
+    uploadRecord: async (...args: Parameters<SyncClipboardClient['uploadRecord']>) => {
+      await upload(...args);
+      return args[0];
+    },
     putClipboard: publish,
   });
   jest.mocked(getAPIClient).mockResolvedValue(api);

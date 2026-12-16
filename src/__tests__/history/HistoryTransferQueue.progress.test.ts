@@ -1,4 +1,4 @@
-import { RecordNotFoundError } from '@/errors';
+import { RecordNotFoundError, SyncConflictError } from '@/errors';
 import { calculateFileHash } from '@/utils/hash';
 
 jest.mock('@/utils/hash', () => ({
@@ -18,21 +18,17 @@ jest.mock('@/storage/HistoryStorage', () => ({
 jest.mock('@/utils/fileStorage', () => ({
   getHistoryFileDir: () => ({ uri: 'file://history', exists: true }),
 }));
-jest.mock('@/utils/clipboard/convert', () => ({
-  historyItemToContent: (item: { type: string; profileHash: string }) => ({
-    type: item.type,
-    profileHash: item.profileHash,
-  }),
-  historyItemToDto: jest.fn(),
-}));
 jest.mock('expo-file-system', () => ({
   File: jest.fn((dir: { uri: string }, name: string) => ({ uri: `${dir.uri}/${name}` })),
 }));
 
+const capabilities = { historyTitle: true, historyTags: true };
+const getHistoryCapabilities = async () => capabilities;
+
 const mockStorage = {
   getItem: jest.fn(),
   updateItem: jest.fn().mockResolvedValue(undefined),
-  updateSyncStatus: jest.fn(),
+  mergeRemoteHistory: jest.fn(),
 };
 
 beforeEach(() => {
@@ -209,6 +205,7 @@ test('clearing the queue cancels an upload, a pending download and a delayed ret
   const oldUpload = deferred<void>();
   const started = deferred<AbortSignal>();
   const api = {
+    getHistoryCapabilities,
     getRecord: jest.fn().mockRejectedValue(new RecordNotFoundError('same')),
     uploadRecord: jest.fn((_dto, _uri, signal: AbortSignal) => {
       started.resolve(signal);
@@ -243,7 +240,7 @@ test('clearing the queue cancels an upload, a pending download and a delayed ret
       ...api,
       uploadRecord: () => {
         newStarted.resolve();
-        return newUpload.promise;
+        return newUpload.promise.then(() => ({ hash: 'same', type: 'File' }));
       },
     } as unknown as IHistoryAPI);
     const replacement = queue.enqueue('File-same', 'upload', 'File-same').task;
@@ -252,7 +249,7 @@ test('clearing the queue cancels an upload, a pending download and a delayed ret
     await jest.advanceTimersByTimeAsync(5000);
     expect(queue.getActiveTasks()).toEqual([replacement]);
     expect(queue.getPendingCount()).toBe(0);
-    expect(mockStorage.updateSyncStatus).not.toHaveBeenCalled();
+    expect(mockStorage.mergeRemoteHistory).not.toHaveBeenCalled();
     expect(api.downloadData).toHaveBeenCalledTimes(1);
     newUpload.resolve();
     await expect(replacement.awaiter).resolves.toMatchObject({ profileHash: 'same' });
@@ -269,6 +266,7 @@ test('删除前只取消该记录的传输，并等待已开始的任务退出',
   const finished = deferred<void>();
   const queue = new HistoryTransferQueue();
   queue.setHistoryAPI({
+    getHistoryCapabilities,
     getRecord: jest.fn().mockRejectedValue(new RecordNotFoundError('same')),
     uploadRecord: (_dto: unknown, _uri: string, signal: AbortSignal) => {
       started.resolve(signal);
@@ -290,6 +288,162 @@ test('删除前只取消该记录的传输，并等待已开始的任务退出',
   finished.resolve();
   await cancelled;
   await expect(upload.awaiter).rejects.toMatchObject({ name: 'AbortError' });
-  expect(mockStorage.updateSyncStatus).not.toHaveBeenCalled();
+  expect(mockStorage.mergeRemoteHistory).not.toHaveBeenCalled();
   queue.clearQueue();
+});
+
+test.each(['existing', 'created', 'conflict'])(
+  '附件上传合并服务器标题和标签（%s）',
+  async (entry) => {
+    mockStorage.getItem.mockResolvedValue({ ...item, title: 'local', tags: ['local'] });
+    const remote = {
+      hash: 'same',
+      type: 'File',
+      hasData: true,
+      title: 'server',
+      tags: [],
+      version: 2,
+    } as const;
+    const getRecord = jest
+      .fn()
+      .mockResolvedValue(entry === 'existing' ? remote : { isDeleted: true });
+    const uploadRecord = jest.fn().mockResolvedValue(remote);
+    if (entry === 'conflict') {
+      uploadRecord.mockRejectedValueOnce(
+        new SyncConflictError('conflict', { ...remote, tags: [] })
+      );
+    }
+    const queue = new HistoryTransferQueue();
+    queue.setHistoryAPI({
+      getHistoryCapabilities,
+      getRecord,
+      uploadRecord,
+    } as unknown as IHistoryAPI);
+    try {
+      await queue.start();
+      await queue.enqueue('File-same', 'upload', 'same').task.awaiter;
+      expect(uploadRecord).toHaveBeenCalledTimes(entry === 'existing' ? 0 : 1);
+      if (entry !== 'existing') {
+        expect(uploadRecord.mock.calls[0][0]).toMatchObject({ title: 'local', tags: ['local'] });
+      }
+      expect(mockStorage.mergeRemoteHistory).toHaveBeenCalledWith(
+        [expect.objectContaining({ profileHash: 'SAME', title: 'server', tags: [], version: 2 })],
+        expect.anything(),
+        { sent: expect.objectContaining({ title: 'local' }), capabilities }
+      );
+    } finally {
+      await queue.stop();
+    }
+  }
+);
+
+test.each([
+  { isDeleted: true, hasData: true },
+  { isDeleted: false, hasData: false },
+])('附件冲突返回不可用的记录时不发布或删除本地文件 $isDeleted/$hasData', async (flags) => {
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  mockStorage.getItem.mockResolvedValue(item);
+  const conflict = new SyncConflictError('conflict', { type: 'File', hash: 'same', ...flags });
+  const queue = new HistoryTransferQueue({ maxConsecutiveFailures: 1 });
+  queue.setHistoryAPI({
+    getHistoryCapabilities,
+    getRecord: jest.fn().mockRejectedValue(new RecordNotFoundError('same')),
+    uploadRecord: jest.fn().mockRejectedValue(conflict),
+  } as unknown as IHistoryAPI);
+  try {
+    await queue.start();
+    await expect(queue.enqueue('File-same', 'upload', 'same').task.awaiter).rejects.toBeInstanceOf(
+      SyncConflictError
+    );
+    expect(mockStorage.mergeRemoteHistory).not.toHaveBeenCalled();
+  } finally {
+    await queue.stop();
+  }
+});
+
+test('短文本上传命中已有记录时合并标题，无需附件', async () => {
+  mockStorage.getItem.mockResolvedValue({
+    ...item,
+    type: 'Text',
+    fileUri: undefined,
+    hasData: false,
+  });
+  const remote = { type: 'Text', hash: 'same', title: 'server', hasData: false };
+  const queue = new HistoryTransferQueue({ maxConsecutiveFailures: 1 });
+  queue.setHistoryAPI({
+    getHistoryCapabilities,
+    getRecord: jest.fn().mockResolvedValue(remote),
+  } as unknown as IHistoryAPI);
+  try {
+    await queue.start();
+    await queue.enqueue('Text-same', 'upload', 'same').task.awaiter;
+    expect(mockStorage.mergeRemoteHistory).toHaveBeenCalledWith(
+      [expect.objectContaining({ profileHash: 'SAME', title: 'server', hasData: false })],
+      expect.anything(),
+      expect.objectContaining({ capabilities })
+    );
+  } finally {
+    await queue.stop();
+  }
+});
+
+test.each(['File', 'Group'] as const)(
+  '无版本的 %s 上传冲突不伪造同版本，文件组不能发布本地 ZIP 摘要',
+  async (type) => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockStorage.getItem.mockResolvedValue({ ...item, type, version: 9 });
+    const conflict = new SyncConflictError('conflict', {
+      type,
+      hash: 'same',
+      hasData: true,
+      tags: ['remote'],
+    });
+    const queue = new HistoryTransferQueue();
+    queue.setHistoryAPI({
+      getHistoryCapabilities,
+      getRecord: jest.fn().mockRejectedValue(new RecordNotFoundError('same')),
+      uploadRecord: jest.fn().mockRejectedValue(conflict),
+    } as unknown as IHistoryAPI);
+    try {
+      await queue.start();
+      const task = queue.enqueue(type + '-same', 'upload', 'same').task;
+      const upload = task.awaiter;
+      if (type === 'Group') {
+        await expect(upload).rejects.toBe(conflict);
+        expect(task.status).toBe('failed');
+      } else {
+        await expect(upload).resolves.toMatchObject({ type });
+      }
+      expect(mockStorage.mergeRemoteHistory.mock.calls[0][0][0]).toMatchObject({
+        version: 0,
+        tags: ['remote'],
+      });
+    } finally {
+      await queue.stop();
+    }
+  }
+);
+
+test('远端附件可用但标签非法时不改写本地记录，也不重传文件', async () => {
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  mockStorage.getItem.mockResolvedValue(item);
+  const queue = new HistoryTransferQueue({ maxConsecutiveFailures: 1 });
+  const uploadRecord = jest.fn();
+  queue.setHistoryAPI({
+    getHistoryCapabilities,
+    getRecord: jest
+      .fn()
+      .mockResolvedValue({ hash: 'same', type: 'File', hasData: true, tags: [' '] }),
+    uploadRecord,
+  } as unknown as IHistoryAPI);
+  try {
+    await queue.start();
+    await expect(queue.enqueue('File-same', 'upload', 'same').task.awaiter).resolves.toMatchObject({
+      type: 'File',
+    });
+    expect(uploadRecord).not.toHaveBeenCalled();
+    expect(mockStorage.mergeRemoteHistory).not.toHaveBeenCalled();
+  } finally {
+    await queue.stop();
+  }
 });

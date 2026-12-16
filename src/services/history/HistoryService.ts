@@ -26,10 +26,10 @@ export class HistoryService {
 
   constructor() {
     // 注册为 HistoryStorage 的唯一通知接收方，再由本服务向订阅者分发
-    historyStorage.setOnChangeCallback((items, action) => {
+    historyStorage.setOnChangeCallback((...args) => {
       for (const cb of this.changeCallbacks) {
         try {
-          cb(items, action);
+          cb(...args);
         } catch (error) {
           console.error('[HistoryService] Error in change callback:', error);
         }
@@ -126,6 +126,14 @@ export class HistoryService {
 
   softDeleteItems(profileHashes: string[]): Promise<void> {
     return historyStorage.softDeleteItems(profileHashes);
+  }
+
+  /** 编辑历史标题和标签，自动更新版本并通知同步服务。 */
+  updateMetadata(
+    profileHash: string,
+    changes: Pick<HistoryItem, 'title' | 'tags'>
+  ): Promise<boolean> {
+    return historyStorage.updateMetadata(profileHash, changes);
   }
 
   toggleStar(profileHash: string): Promise<boolean> {

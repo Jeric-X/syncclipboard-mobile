@@ -50,6 +50,10 @@ export interface HistoryItem {
   /** 是否已同步（已废弃，使用 syncStatus） */
   synced?: boolean;
 
+  /** 未知时省略，空字符串和空数组表示已明确清空。 */
+  title?: string;
+  tags?: readonly string[];
+
   /** 是否标记（收藏） */
   starred: boolean;
 

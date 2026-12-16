@@ -1,5 +1,6 @@
 import { openDatabaseAsync } from 'expo-sqlite';
 import { throwIfAborted } from '../utils/async';
+import type { HistoryCapabilities } from '../services/history/historyMetadata';
 import type { HistoryItem } from '../types/clipboard';
 import {
   deserializeHistoryItem,
@@ -80,7 +81,12 @@ export class HistoryDatabase {
   }
 
   /** 最终历史快照和同步游标同事务提交，失败时继续沿用旧游标。 */
-  save(items: HistoryItem[], lastSyncTime?: number | null, signal?: AbortSignal): Promise<void> {
+  save(
+    items: HistoryItem[],
+    lastSyncTime?: number | null,
+    signal?: AbortSignal,
+    capabilities?: HistoryCapabilities
+  ): Promise<void> {
     // 在排队前固定快照，避免后续内存修改改变本次写入内容。
     const root = historyDirectoryUri();
     const snapshot = new Map(
@@ -108,11 +114,17 @@ export class HistoryDatabase {
           }
         }
         if (lastSyncTime === null) {
-          await db.runAsync("DELETE FROM history_meta WHERE key = 'last_sync_time'");
+          await db.runAsync(
+            "DELETE FROM history_meta WHERE key IN ('last_sync_time', 'history_capabilities')"
+          );
         } else if (lastSyncTime !== undefined) {
           await db.runAsync(
             "INSERT OR REPLACE INTO history_meta (key, value) VALUES ('last_sync_time', ?)",
             String(lastSyncTime)
+          );
+          await db.runAsync(
+            "INSERT OR REPLACE INTO history_meta (key, value) VALUES ('history_capabilities', ?)",
+            JSON.stringify(capabilities ?? {})
           );
         }
         throwIfAborted(signal);
@@ -122,8 +134,20 @@ export class HistoryDatabase {
   }
 
   /** 游标读取也经过队列，不能越过尚未提交的数据。 */
-  getLastSyncTime(): Promise<number | null> {
+  getLastSyncTime(capabilities?: HistoryCapabilities): Promise<number | null> {
     return this.enqueue(async () => {
+      // 旧游标可能跳过已有标题或标签。首次支持任一字段时重拉记录，不触发孤儿清理。
+      if (capabilities?.historyTitle || capabilities?.historyTags) {
+        const saved = await this.requireConnection().getFirstAsync<{ value: string }>(
+          "SELECT value FROM history_meta WHERE key = 'history_capabilities'"
+        );
+        const previous: Partial<HistoryCapabilities> = saved ? JSON.parse(saved.value) : {};
+        const needsTitles = capabilities.historyTitle && !previous.historyTitle;
+        const needsTags = capabilities.historyTags && !previous.historyTags;
+        if (needsTitles || needsTags) {
+          return null;
+        }
+      }
       const row = await this.requireConnection().getFirstAsync<{ value: string }>(
         "SELECT value FROM history_meta WHERE key = 'last_sync_time'"
       );
