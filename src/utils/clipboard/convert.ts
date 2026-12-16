@@ -3,6 +3,7 @@
  * 转换工具函数
  */
 
+import { normalizeHistoryMetadata } from '@/services/history/historyMetadata';
 import { HistoryRecordDto } from '@/types/history';
 import { HistoryItem, HistorySyncStatus, createHistoryItem } from '@/types/clipboard';
 import { ClipboardContentType, ProfileDto } from '@/types/api';
@@ -271,6 +272,7 @@ export function dtoToHistoryItem(dto: HistoryRecordDto): HistoryItem {
     dataName: dto.hasData ? getDataNameFromDto(dto) : undefined,
     size: dto.size ?? 0,
     timestamp: dto.createTime ? new Date(dto.createTime).getTime() : Date.now(),
+    ...normalizeHistoryMetadata(dto),
     starred: dto.starred ?? false,
     pinned: dto.pinned ?? false,
     syncStatus: HistorySyncStatus.Synced,
@@ -279,6 +281,18 @@ export function dtoToHistoryItem(dto: HistoryRecordDto): HistoryItem {
     lastAccessed: dto.lastAccessed ? new Date(dto.lastAccessed).getTime() : Date.now(),
     isDeleted: dto.isDeleted ?? false,
   };
+}
+
+/** 远端未提供的标志保留为未知。旧服务端没有修改时间时仅比较版本号。 */
+export function toRemoteHistoryItem(dto: HistoryRecordDto) {
+  const record = dtoToHistoryItem(dto);
+  if (!Number.isFinite(record.timestamp)) {
+    record.timestamp = Date.now();
+  }
+  if (!dto.lastModified || !Number.isFinite(record.lastModified)) {
+    record.lastModified = 0;
+  }
+  return { ...record, starred: dto.starred, pinned: dto.pinned, isDeleted: dto.isDeleted };
 }
 
 /**
@@ -296,6 +310,8 @@ export function historyItemToDto(item: HistoryItem): HistoryRecordDto {
     createTime: item.timestamp ? new Date(item.timestamp).toISOString() : undefined,
     lastModified: item.lastModified ? new Date(item.lastModified).toISOString() : undefined,
     lastAccessed: item.lastAccessed ? new Date(item.lastAccessed).toISOString() : undefined,
+    title: item.title,
+    tags: item.tags?.slice(),
     starred: item.starred,
     pinned: item.pinned,
     size: item.size,

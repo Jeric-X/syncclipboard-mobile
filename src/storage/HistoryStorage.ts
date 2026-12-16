@@ -5,6 +5,7 @@
 
 import {
   type HistoryCapabilities,
+  needsMetadataBackfill,
   normalizeHistoryMetadata,
   sameTags,
 } from '../services/history/historyMetadata';
@@ -919,7 +920,15 @@ export class HistoryStorage {
   public async mergeRemoteHistory(
     records: RemoteHistoryItem[],
     signal: AbortSignal,
-    sent?: HistoryItem
+    {
+      sent,
+      capabilities,
+      source,
+    }: {
+      sent?: HistoryItem;
+      capabilities?: HistoryCapabilities;
+      source?: 'pull';
+    } = {}
   ): Promise<void> {
     await this.withHistoryLock(async () => {
       const positions = new Map<string, number>();
@@ -990,6 +999,38 @@ export class HistoryStorage {
             fileUri: remote.isDeleted ? undefined : current.fileUri,
           };
         }
+        // 上传期间的新编辑不属于发送快照。服务器抬高版本时，只重放本次实际改过的字段。
+        const pendingEdit =
+          sent &&
+          !localWins &&
+          !next.isDeleted &&
+          !current.isDeleted &&
+          current.syncStatus !== HistorySyncStatus.Synced &&
+          current.version > sent.version;
+        if (sent && pendingEdit) {
+          const titleEdited = current.title !== sent.title && current.title !== next.title;
+          const tagsEdited =
+            !sameTags(current.tags, sent.tags) && !sameTags(current.tags, next.tags);
+          // 附件传输可能长时间挂起，保留这期间的收藏和置顶变更。
+          const starEdited =
+            sent.hasData && current.starred !== sent.starred && current.starred !== next.starred;
+          const pinEdited =
+            sent.hasData && current.pinned !== sent.pinned && current.pinned !== next.pinned;
+          const hasEdits = titleEdited || tagsEdited || starEdited || pinEdited;
+          if (hasEdits) {
+            next.starred = starEdited ? current.starred : next.starred;
+            next.pinned = pinEdited ? current.pinned : next.pinned;
+            next.title = titleEdited ? current.title : next.title;
+            next.tags = tagsEdited ? current.tags : next.tags;
+            next.version = remote.version + 1;
+            next.lastModified = Math.max(current.lastModified, next.lastModified);
+            next.syncStatus = HistorySyncStatus.NeedSync;
+          }
+        }
+        // 服务器升级后，只补传其声明支持但尚未知的非空字段，沿用当前版本。
+        if (!next.isDeleted && needsMetadataBackfill(next, remote, capabilities)) {
+          next.syncStatus = HistorySyncStatus.NeedSync;
+        }
         // 保留本地文件定位信息，仅合并同步属性。
         next.text = current.text || remote.text;
         const sameFlags =
@@ -1034,7 +1075,7 @@ export class HistoryStorage {
         this.notifyChangeBatch(newItems, 'add');
       }
       if (updatedItems.length) {
-        this.notifyChangeBatch(updatedItems, 'update');
+        this.notifyChangeBatch(updatedItems, 'update', source);
       }
       await this.cleanSoftDeletedAttachments([...deletedFiles.values()]);
       await this.deleteHistoryFiles(removed);

@@ -241,6 +241,9 @@ it('清空时取消正在进行的历史同步和整理，之后仍可同步', a
   jest
     .spyOn(SyncClipboardClient.prototype, 'subscribeRemoteHistoryChanged')
     .mockReturnValue(() => {});
+  jest
+    .spyOn(SyncClipboardClient.prototype, 'getHistoryCapabilities')
+    .mockResolvedValue({ historyTitle: false, historyTags: false });
   jest.spyOn(SyncClipboardClient.prototype, 'getServerTime').mockResolvedValue(new Date());
   jest.spyOn(SyncClipboardClient.prototype, 'queryRecords').mockResolvedValue([]);
   const sync = getHistorySyncService();
