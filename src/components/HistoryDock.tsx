@@ -1,6 +1,7 @@
 import React, { useRef } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   Text,
   TextInput,
@@ -18,6 +19,7 @@ import type { Route } from 'react-native-tab-view';
 import { TopRightMenu, type MenuItemConfig } from './TopRightMenu';
 import { scopes, type BrowseFilter } from './historyBrowse';
 
+const android = Platform.OS === 'android';
 interface Props {
   syncing: boolean;
   routes: Route[];
@@ -79,11 +81,23 @@ export function HistoryDock({
   };
   const glass = [
     styles.bar,
-    !isLiquidGlassAvailable() && {
-      backgroundColor: c.surface,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: c.border,
+    !android && {
+      boxShadow: [
+        {
+          offsetX: 0,
+          offsetY: 3,
+          blurRadius: 16,
+          spreadDistance: -3,
+          color: isDark ? c.backdrop : c.borderSubtle,
+        },
+      ],
     },
+    !android &&
+      !isLiquidGlassAvailable() && {
+        backgroundColor: c.recordGlass,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: c.border,
+      },
   ];
   const tool = (
     label: string,
@@ -98,8 +112,8 @@ export function HistoryDock({
       : Icon === Trash2
         ? c.error
         : active
-          ? c.primary
-          : c.textSecondary;
+          ? c.recordAction
+          : c.recordInk;
     return (
       <Pressable
         accessibilityRole="button"
@@ -128,16 +142,26 @@ export function HistoryDock({
     .filter(Boolean)
     .join(' · ');
   return (
-    <View style={styles.dock} pointerEvents="box-none">
+    <View
+      style={[
+        styles.dock,
+        android && {
+          backgroundColor: c.surface,
+          borderTopColor: c.recordLine,
+          borderTopWidth: StyleSheet.hairlineWidth,
+        },
+      ]}
+      pointerEvents={android ? 'auto' : 'box-none'}
+    >
       {!!summary && (
         <Pressable
           onPress={() => patch({ tags: [], untagged: false, days: 0 })}
           style={[styles.note, { backgroundColor: c.background }]}
         >
-          <Text style={[styles.flex, { color: c.primary }]} numberOfLines={1}>
+          <Text style={[styles.flex, { color: c.recordAction }]} numberOfLines={1}>
             {summary}
           </Text>
-          <X stroke={c.primary} width={17} />
+          <X stroke={c.recordAction} width={17} />
         </Pressable>
       )}
       {batch && batch.hidden > 0 && (
@@ -148,12 +172,12 @@ export function HistoryDock({
           <Text style={[styles.flex, { color: c.text }]}>
             {t('history.hidden', { count: batch.hidden })}
           </Text>
-          <X stroke={c.primary} width={17} />
+          <X stroke={c.recordAction} width={17} />
         </Pressable>
       )}
       {batch && (
         <GlassView glassEffectStyle="regular" style={glass}>
-          <Text style={[styles.badge, { color: c.primary }]}>{batch.count}</Text>
+          <Text style={[styles.badge, { color: c.recordAction }]}>{batch.count}</Text>
           {tool(
             t('common.selectAll'),
             batch.all ? CheckSquare : Square,
@@ -190,13 +214,13 @@ export function HistoryDock({
         >
           <View
             pointerEvents="none"
-            style={[styles.category, { backgroundColor: c.primary + '18' }]}
+            style={[styles.category, { backgroundColor: android ? c.recordTagFill : c.recordLens }]}
           >
-            {syncing && <ActivityIndicator color={c.primary} size="small" />}
+            {syncing && <ActivityIndicator color={c.recordAction} size="small" />}
             <Text
               numberOfLines={1}
               adjustsFontSizeToFit
-              style={[styles.label, { color: c.primary }]}
+              style={[styles.label, { color: c.recordAction }]}
             >
               {routes[index].title}
             </Text>
@@ -209,6 +233,7 @@ export function HistoryDock({
           filter.starred
         )}
         {tool(t('history.tags'), Tag, tags, filter.tags.length > 0 || filter.untagged, false, more)}
+        <View style={[styles.divider, { backgroundColor: c.border }]} />
         <View ref={menuRef} collapsable={false} style={styles.tool}>
           <TopRightMenu items={menu} horizontalHitSlop={0} onVisibilityChange={popup} />
         </View>
@@ -226,7 +251,14 @@ export function HistoryDock({
         )}
       </GlassView>
       {search && (
-        <GlassView glassEffectStyle="regular" style={glass}>
+        <GlassView
+          glassEffectStyle="regular"
+          style={[
+            glass,
+            android && styles.androidSearch,
+            android && { backgroundColor: c.background },
+          ]}
+        >
           <MenuView
             {...native}
             style={styles.scope}
@@ -247,7 +279,7 @@ export function HistoryDock({
               accessibilityLabel: t(`history.${filter.scope}`),
             } as const)}
           >
-            <Text pointerEvents="none" style={[styles.label, { color: c.primary }]}>
+            <Text pointerEvents="none" style={[styles.label, { color: c.recordAction }]}>
               {t(`history.${filter.scope}`)}
             </Text>
           </MenuView>
@@ -278,9 +310,10 @@ export function HistoryDock({
   );
 }
 const styles = StyleSheet.create({
+  androidSearch: { borderRadius: 10 },
   dock: {
-    paddingHorizontal: 13,
-    paddingVertical: 7,
+    paddingHorizontal: android ? 8 : 16,
+    paddingVertical: android ? 4 : 7,
     gap: 7,
     width: '100%',
     maxWidth: 660,
@@ -289,17 +322,17 @@ const styles = StyleSheet.create({
   bar: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 28,
-    paddingHorizontal: 5,
-    minHeight: 54,
+    borderRadius: android ? 0 : 28,
+    paddingHorizontal: 7,
+    minHeight: 52,
     overflow: 'hidden',
   },
   tool: { flex: 1, height: 48, alignItems: 'center', justifyContent: 'center' },
   category: {
     flexDirection: 'row',
     gap: 3,
-    height: 41,
-    borderRadius: 22,
+    height: 36,
+    borderRadius: android ? 9 : 22,
     alignItems: 'center',
     justifyContent: 'center',
     width: '100%',
@@ -314,7 +347,7 @@ const styles = StyleSheet.create({
   },
   field: { flex: 1, fontSize: 16, paddingHorizontal: 10, height: 46 },
   divider: { width: StyleSheet.hairlineWidth, height: 20 },
-  label: { fontSize: 15, fontWeight: '600' },
+  label: { fontSize: 14, fontWeight: '600' },
   pressed: { opacity: 0.55 },
   badge: { minWidth: 36, textAlign: 'center', fontWeight: '600' },
   flex: { flex: 1 },
@@ -323,6 +356,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     minHeight: 36,
     paddingHorizontal: 15,
-    borderRadius: 20,
+    borderRadius: android ? 8 : 20,
   },
 });

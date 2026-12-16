@@ -31,7 +31,7 @@ import type { SettingsStackParamList } from './types';
 
 type Tabs = { Home: undefined; History: undefined; Settings: undefined };
 const iosTabIcons: Record<keyof Tabs, NativeBottomTabIcon> = {
-  Home: { type: 'sfSymbol', name: 'doc.on.clipboard' },
+  Home: { type: 'sfSymbol', name: 'house' },
   History: { type: 'sfSymbol', name: 'clock.arrow.circlepath' },
   Settings: { type: 'sfSymbol', name: 'gearshape' },
 };
@@ -137,18 +137,19 @@ function NativeTabs() {
         overrideScrollViewContentInsetAdjustmentBehavior: false,
       };
 
-  const sceneStyle = [styles.scene, { backgroundColor: theme.colors.background }];
   return (
     <NativeTab.Navigator
-      screenLayout={({ children }) =>
-        isAndroid ? (
+      screenLayout={({ children, route }) => {
+        const color = route.name === 'History' ? theme.colors.surface : theme.colors.background;
+        const sceneStyle = [styles.scene, { backgroundColor: color }];
+        return isAndroid ? (
           <SafeAreaView edges={{ bottom: true }} style={sceneStyle}>
             {children}
           </SafeAreaView>
         ) : (
           <View style={sceneStyle}>{children}</View>
-        )
-      }
+        );
+      }}
       screenOptions={({ route }) => ({
         ...platformOptions,
         // 原生切页先于 JS 渲染，预渲染未选中的页面以免首次切换闪白。
@@ -168,7 +169,11 @@ function NativeTabs() {
       <NativeTab.Screen
         name="History"
         component={HistoryScreen}
-        options={{ title: t('nav.history'), headerShown: false }}
+        options={{
+          title: t('nav.history'),
+          headerShown: false,
+          tabBarStyle: isAndroid ? { backgroundColor: theme.colors.surface } : undefined,
+        }}
       />
       <NativeTab.Screen
         name="Settings"
