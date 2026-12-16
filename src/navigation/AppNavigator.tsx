@@ -30,8 +30,13 @@ import { CurrentNetworkScreen } from '@/screens/settings/CurrentNetworkScreen';
 import type { SettingsStackParamList } from './types';
 
 type Tabs = { Home: undefined; History: undefined; Settings: undefined };
-// 从 Ionicons 导出的 24 pt 透明图标，由原生标签栏按选中状态着色。
-const tabIcons: Record<keyof Tabs, NativeBottomTabIcon> = {
+const iosTabIcons: Record<keyof Tabs, NativeBottomTabIcon> = {
+  Home: { type: 'sfSymbol', name: 'doc.on.clipboard' },
+  History: { type: 'sfSymbol', name: 'clock.arrow.circlepath' },
+  Settings: { type: 'sfSymbol', name: 'gearshape' },
+};
+// Android 原生标签栏按选中状态给透明图标着色。
+const androidTabIcons: Record<keyof Tabs, NativeBottomTabIcon> = {
   Home: { type: 'image', source: require('../../assets/tabs/home.png') },
   History: { type: 'image', source: require('../../assets/tabs/time.png') },
   Settings: { type: 'image', source: require('../../assets/tabs/settings.png') },
@@ -152,7 +157,7 @@ function NativeTabs() {
         headerShadowVisible: false,
         headerTintColor: theme.colors.text,
         tabBarActiveTintColor: theme.colors.tabBarActive,
-        tabBarIcon: tabIcons[route.name],
+        tabBarIcon: isAndroid ? androidTabIcons[route.name] : iosTabIcons[route.name],
       })}
     >
       <NativeTab.Screen
@@ -163,7 +168,7 @@ function NativeTabs() {
       <NativeTab.Screen
         name="History"
         component={HistoryScreen}
-        options={{ title: t('nav.history') }}
+        options={{ title: t('nav.history'), headerShown: false }}
       />
       <NativeTab.Screen
         name="Settings"

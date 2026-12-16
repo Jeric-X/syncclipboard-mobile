@@ -2,6 +2,8 @@ import { compareHash } from '@/utils/clipboard/profileId';
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   type ScrollViewInstance,
+  Text,
+  Pressable,
   AccessibilityInfo,
   StyleSheet,
   View,
@@ -22,7 +24,11 @@ import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flas
 import type { HistoryGridScrollRef } from './HistoryImageGrid';
 import type { HistoryItem } from '@/types/clipboard';
 
-type HistoryListRow = HistoryItem | null;
+import { useTheme } from '@/hooks/useTheme';
+import { useTranslation } from 'react-i18next';
+import { startOfDay } from './historyBrowse';
+type DayRow = { day: number; count: number; key: string };
+type HistoryListRow = HistoryItem | DayRow;
 type HistoryRecordListProps = Pick<
   FlashListProps<HistoryListRow>,
   | 'contentInsetAdjustmentBehavior'
@@ -33,6 +39,9 @@ type HistoryRecordListProps = Pick<
   | 'onRefresh'
 > & {
   data: HistoryItem[];
+  onDate: () => void;
+  sortField: 'timestamp' | 'lastAccessed';
+  jumpRef?: React.Ref<(day: number) => void>;
   renderItem: (info: { item: HistoryItem }) => React.ReactElement;
   ref?: React.Ref<HistoryGridScrollRef>;
 };
@@ -41,6 +50,7 @@ const duration = 210;
 const slide = { duration, reduceMotion: ReduceMotion.Never };
 const fade = { duration: 100, reduceMotion: ReduceMotion.Never };
 type Presentation = { data: HistoryItem[]; added: number; until: number };
+const RowIndex = React.createContext<number[]>([]);
 const Motion = React.createContext<Presentation>({ data: [], added: 0, until: 0 });
 
 /** FlashList 分多次测量可变高度。让内容从上次可见的位置移动到每次测量的新位置。 */
@@ -56,10 +66,11 @@ function HistoryCell({
   style: ViewStyle & { top: number };
 }) {
   const { data, added, until } = React.useContext(Motion);
-  const hash = data[index - 1]?.profileHash;
+  const itemIndex = React.useContext(RowIndex)[index];
+  const hash = data[itemIndex]?.profileHash;
   const { top, ...frame } = style;
   const position = useSharedValue(top);
-  const incoming = index > 0 && index <= added;
+  const incoming = itemIndex >= 0 && itemIndex < added;
   const animating = Date.now() < until;
   const startingOpacity = added === 1 ? 0 : 0.4;
   const opacity = useSharedValue(incoming && animating ? startingOpacity : 1);
@@ -112,7 +123,15 @@ function prependedHistory(previous: HistoryItem[], next: HistoryItem[]) {
 }
 
 /** 顶部插入时先准备布局动画，再把同一小批记录交给 FlashList。 */
-export function HistoryRecordList({ data, renderItem, ref, ...props }: HistoryRecordListProps) {
+export function HistoryRecordList({
+  data,
+  renderItem,
+  ref,
+  onDate,
+  sortField,
+  jumpRef,
+  ...props
+}: HistoryRecordListProps) {
   const list = useRef<FlashListRef<HistoryListRow>>(null);
   // 直接订阅底层 ScrollView，保留 FlashList 自己的滚动处理和回收逻辑。
   const scroll = useAnimatedRef<ScrollViewInstance>();
@@ -187,34 +206,86 @@ export function HistoryRecordList({ data, renderItem, ref, ...props }: HistoryRe
       }, 65);
     }
   }, [data, displayed, reducedMotion, ref]);
-  const rows = useMemo(() => (displayed.length ? [null, ...displayed] : displayed), [displayed]);
+  const {
+    theme: { colors: c },
+  } = useTheme();
+  const { t } = useTranslation();
+  const { rows, headers, indices } = useMemo(() => {
+    const rows: HistoryListRow[] = [];
+    const headers: number[] = [];
+    const indices: number[] = [];
+    let group: DayRow | undefined;
+    displayed.forEach((record, index) => {
+      const day = startOfDay(record[sortField] || record.timestamp || 0);
+      if (!group || group.day !== day) {
+        group = { day, count: 0, key: 'day-' + day + '-' + String(!!record.pinned) };
+        headers.push(rows.length);
+        indices.push(-1);
+        rows.push(group);
+      }
+      group.count++;
+      indices.push(index);
+      rows.push(record);
+    });
+    return { rows, headers, indices };
+  }, [displayed, sortField]);
+  React.useImperativeHandle(
+    jumpRef,
+    () => (day) => {
+      const index = headers.find((i) => (rows[i] as DayRow).day === day);
+      if (index !== undefined) {
+        void list.current?.scrollToIndex({ index, animated: false });
+      }
+    },
+    [headers, rows]
+  );
+  const today = startOfDay(Date.now());
+  const yesterday = startOfDay(today - 1);
   return (
-    <Motion.Provider value={view}>
-      <FlashList
-        {...props}
-        ref={list}
-        scrollEventThrottle={16}
-        data={rows}
-        CellRendererComponent={HistoryCell}
-        keyExtractor={(item) => item?.profileHash ?? '$history-list-start'}
-        getItemType={(item) => (item === null ? 'padding' : 'record')}
-        maintainVisibleContentPosition={{ autoscrollToTopThreshold: 0 }}
-        contentContainerStyle={displayed.length ? styles.listContent : styles.emptyListContent}
-        renderItem={({ item }) =>
-          item === null ? (
-            <View accessible={false} style={styles.listTopPadding} />
-          ) : (
-            renderItem({ item })
-          )
-        }
-      />
-    </Motion.Provider>
+    <RowIndex.Provider value={indices}>
+      <Motion.Provider value={view}>
+        <FlashList
+          {...props}
+          ref={list}
+          scrollEventThrottle={16}
+          data={rows}
+          CellRendererComponent={HistoryCell}
+          stickyHeaderIndices={headers}
+          keyboardDismissMode="on-drag"
+          keyboardShouldPersistTaps="handled"
+          keyExtractor={(item) => ('day' in item ? item.key : item.profileHash)}
+          getItemType={(item) => ('day' in item ? 'day' : 'record')}
+          maintainVisibleContentPosition={{ autoscrollToTopThreshold: 0 }}
+          contentContainerStyle={displayed.length ? styles.listContent : styles.emptyListContent}
+          renderItem={({ item }) =>
+            'day' in item ? (
+              <Pressable onPress={onDate} style={[styles.day, { backgroundColor: c.surface }]}>
+                <Text style={[styles.title, { color: c.text }]}>
+                  {item.day === today
+                    ? t('history.today')
+                    : item.day === yesterday
+                      ? t('history.yesterday')
+                      : new Date(item.day).toLocaleDateString()}{' '}
+                  ﹀
+                </Text>
+                <Text style={{ color: c.textTertiary }}>
+                  {t('history.count', { count: item.count })}
+                </Text>
+              </Pressable>
+            ) : (
+              renderItem({ item })
+            )
+          }
+        />
+      </Motion.Provider>
+    </RowIndex.Provider>
   );
 }
 
 const styles = StyleSheet.create({
   listContent: { paddingBottom: 8 },
-  listTopPadding: { height: 8 },
+  day: { flexDirection: 'row', alignItems: 'center', gap: 7, height: 38, paddingHorizontal: 17 },
+  title: { fontWeight: '600', fontSize: 14 },
   emptyListContent: {
     paddingVertical: 8,
   },
