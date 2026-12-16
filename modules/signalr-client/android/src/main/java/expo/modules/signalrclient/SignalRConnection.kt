@@ -3,6 +3,7 @@ package expo.modules.signalrclient
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Base64
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.microsoft.signalr.HubConnection
 import com.microsoft.signalr.HubConnectionBuilder
@@ -64,7 +65,22 @@ class SignalRConnection(
         connection.on("RemoteHistoryChanged", { historyJson: JsonObject ->
             NativeLogger.d(TAG, "RemoteHistoryChanged received")
             whenCurrent(connection) {
+                val title = historyJson.get("Title") ?: historyJson.get("title")
+                val tags = historyJson.get("Tags") ?: historyJson.get("tags")
+                if (title != null && !title.isJsonNull && !title.isStringValue()) {
+                    NativeLogger.d(TAG, "Ignored invalid history title")
+                    return@whenCurrent
+                }
+                val names = tags?.takeUnless { it.isJsonNull }?.let { value ->
+                    if (!value.isJsonArray || value.asJsonArray.any { !it.isStringValue() }) {
+                        NativeLogger.d(TAG, "Ignored invalid history tags")
+                        return@whenCurrent
+                    }
+                    value.asJsonArray.map { it.asString }
+                }
                 emit("onHistoryChanged", mapOf(
+                    "title" to title?.takeUnless { it.isJsonNull }?.asString,
+                    "tags" to names,
                     "hash" to getJsonString(historyJson, "Hash", ""),
                     "text" to getJsonString(historyJson, "Text", ""),
                     "type" to getJsonString(historyJson, "Type", "Text"),
@@ -191,6 +207,8 @@ class SignalRConnection(
             NativeLogger.e(TAG, "Error closing SignalR", error)
         }
     }
+
+    private fun JsonElement.isStringValue() = isJsonPrimitive && asJsonPrimitive.isString
 
     private fun getJsonString(json: JsonObject, key: String, default: String): String {
         val element = json.get(key) ?: json.get(key.replaceFirstChar { it.lowercase() })
