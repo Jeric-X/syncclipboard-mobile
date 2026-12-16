@@ -4,13 +4,19 @@
  */
 
 import { abortError } from '@/utils/async';
+import type { HistoryRecordDto } from '@/types/history';
+import { InvalidHistoryMetadataError } from './historyMetadata';
 import type { IHistoryAPI } from '@/api/history';
-import { HistoryAPINotInitializedError, RecordNotFoundError } from '@/errors';
+import { HistoryAPINotInitializedError, RecordNotFoundError, SyncConflictError } from '@/errors';
 import { withAttachmentWrite } from '@/storage/historyAttachmentWrite';
 import { HistoryStorage } from '../../storage/HistoryStorage';
-import { HistorySyncStatus, type ClipboardContent, isLocalFileReady } from '@/types/clipboard';
+import { type ClipboardContent, isLocalFileReady } from '@/types/clipboard';
 import { getHistoryFileDir } from '@/utils/fileStorage';
-import { historyItemToContent, historyItemToDto } from '@/utils/clipboard/convert';
+import {
+  historyItemToContent,
+  historyItemToDto,
+  toRemoteHistoryItem,
+} from '@/utils/clipboard/convert';
 import { File } from 'expo-file-system';
 import { calculateFileHash } from '@/utils/hash';
 import type { ProgressDetail } from '@/types/progress';
@@ -417,7 +423,11 @@ export class HistoryTransferQueue {
           error
         );
 
+        // 文件组冲突后自动重试会命中远端同名记录，无法确认两份 ZIP 字节一致。
+        const groupConflict =
+          error instanceof SyncConflictError && error.serverRecord.type === 'Group';
         if (
+          !groupConflict &&
           task.failureCount < this.config.maxConsecutiveFailures &&
           this.consecutiveFailures < this.config.maxConsecutiveFailures
         ) {
@@ -530,91 +540,96 @@ export class HistoryTransferQueue {
     };
   }
 
-  /**
-   * 执行上传任务
-   * 参照桌面客户端实现：
-   * 1. 先检查服务器是否已存在该记录
-   * 2. 如果存在，直接标记为已同步
-   * 3. 如果不存在，执行上传
-   */
+  /** 已有记录、首次上传和并发创建冲突均按当前本地版本合并，保留附件路径。 */
   private async executeUploadTask(task: TransferTask): Promise<ClipboardContent> {
     const api = this.historyAPI;
     if (!api) {
       throw new HistoryAPINotInitializedError();
     }
 
-    const { hash, item, signal } = await this.loadTransferItem(task);
-
-    // 先检查服务器上是否已存在该记录
-    try {
-      const existingRecord = await api.getRecord(task.profileId, signal);
-      // 如果服务器记录已删除，视为不存在，继续上传
-      if (existingRecord.isDeleted) {
-        console.log(
-          `[HistoryTransferQueue] Record is deleted on server, will upload: ${task.profileId}`
-        );
-      } else {
-        // 服务器已存在且未删除，直接标记为成功
-        await this.historyStorage.updateItem(
-          hash,
-          {
-            version: existingRecord.version,
-            lastModified: existingRecord.lastModified
-              ? new Date(existingRecord.lastModified).getTime()
-              : Date.now(),
-            syncStatus: HistorySyncStatus.Synced,
-          },
-          signal
-        );
-        console.log(
-          `[HistoryTransferQueue] Record already exists on server: ${task.profileId}, marked as synced`
-        );
-        return historyItemToContent(item);
+    const { item: current, signal } = await this.loadTransferItem(task);
+    const item = { ...current, tags: current.tags?.slice() };
+    const dto = historyItemToDto(item);
+    const capabilities = await api.getHistoryCapabilities(signal);
+    // 附件可用时，非法元数据不应阻断剪贴板发布或触发重复文件上传。
+    const mergeRecord = async (remote: HistoryRecordDto) => {
+      try {
+        const record = toRemoteHistoryItem(remote);
+        await this.historyStorage.mergeRemoteHistory([record], signal, {
+          sent: item,
+          capabilities,
+        });
+      } catch (error) {
+        if (!(error instanceof InvalidHistoryMetadataError)) {
+          throw error;
+        }
+        console.warn('[HistoryTransferQueue] Skipped invalid metadata', task.profileId, error);
       }
-    } catch (error) {
-      // 如果是 404 错误，继续执行上传
+    };
+    const existing = await api.getRecord(task.profileId, signal).catch((error) => {
       if (error instanceof RecordNotFoundError) {
-        console.log(
-          `[HistoryTransferQueue] Record not found on server, will upload: ${task.profileId}`
-        );
-      } else {
+        return null;
+      }
+      throw error;
+    });
+    if (signal.aborted) {
+      throw abortError();
+    }
+    // 短文本没有附件也可以直接合并已有记录。
+    const missingAttachment = item.hasData && existing?.hasData === false;
+    if (existing && !existing.isDeleted && !missingAttachment) {
+      await mergeRecord(existing);
+      return historyItemToContent(item);
+    }
+    if (!item.fileUri) {
+      throw new Error(`No file to upload: ${task.profileId}`);
+    }
+    let remote: HistoryRecordDto;
+    try {
+      const uploaded = await api.uploadRecord(dto, item.fileUri, signal, (info) => {
+        if (signal.aborted) {
+          return;
+        }
+        task.bytesTransferred = info.bytesTransferred;
+        task.totalBytes = info.totalBytes;
+        if (info.progress >= 0) {
+          task.progress = Math.round(info.progress * 100);
+        } else {
+          task.progress = -1;
+        }
+        this.notifyStatusChanged(task);
+
+        if (task.externalProgressReporter) {
+          task.externalProgressReporter({
+            progress: task.progress >= 0 ? task.progress / 100 : -1,
+            bytesTransferred: task.bytesTransferred,
+            totalBytes: task.totalBytes || 0,
+          });
+        }
+      });
+      remote = { ...uploaded, version: uploaded.version ?? dto.version };
+    } catch (error) {
+      if (!(error instanceof SyncConflictError)) {
+        throw error;
+      }
+      remote = error.serverRecord;
+      if (remote.isDeleted || remote.hasData !== true) {
+        throw error;
+      }
+      // 同一文件组可以对应不同的 ZIP，不能将冲突一方的本地摘要发布为远端摘要。
+      if (item.type === 'Group') {
+        await mergeRecord(remote);
         throw error;
       }
     }
 
-    // 服务器不存在，执行上传
-    if (!item.fileUri) {
-      throw new Error(`No file to upload: ${task.profileId}`);
-    }
-
-    const dto = historyItemToDto(item);
-
-    await api.uploadRecord(dto, item.fileUri, signal, (info) => {
-      if (signal.aborted) {
-        return;
-      }
-      task.bytesTransferred = info.bytesTransferred;
-      task.totalBytes = info.totalBytes;
-      if (info.progress >= 0) {
-        task.progress = Math.round(info.progress * 100);
-      } else {
-        task.progress = -1;
-      }
-      this.notifyStatusChanged(task);
-
-      if (task.externalProgressReporter) {
-        task.externalProgressReporter({
-          progress: task.progress >= 0 ? task.progress / 100 : -1,
-          bytesTransferred: task.bytesTransferred,
-          totalBytes: task.totalBytes || 0,
-        });
-      }
-    });
-
     if (signal.aborted) {
       throw abortError();
     }
-    await this.historyStorage.updateSyncStatus(hash, HistorySyncStatus.Synced, undefined, signal);
+    if (remote.isDeleted || remote.hasData === false) {
+      throw new SyncConflictError('Uploaded attachment is unavailable', remote);
+    }
+    await mergeRecord(remote);
 
     return historyItemToContent(item);
   }

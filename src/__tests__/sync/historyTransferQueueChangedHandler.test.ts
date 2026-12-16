@@ -196,7 +196,7 @@ describe('自动同步暂停期间的传输', () => {
 
   async function startTransfer(type: TransferTask['type']) {
     useLocalClipboardStore.getState().setCurrentContentDisplay(image);
-    jest.spyOn(historyStorage, 'updateSyncStatus').mockResolvedValue(undefined);
+    jest.spyOn(historyStorage, 'mergeRemoteHistory').mockResolvedValue(undefined);
     jest.spyOn(historyStorage, 'updateItem').mockResolvedValue(undefined);
     if (type === 'download') {
       jest
@@ -217,6 +217,7 @@ describe('自动同步暂停期间的传输', () => {
       return uri;
     };
     queue.setHistoryAPI({
+      getHistoryCapabilities: async () => ({ historyTitle: false, historyTags: false }),
       getRecord: jest.fn().mockResolvedValue({ isDeleted: true }),
       uploadRecord,
       downloadData,
