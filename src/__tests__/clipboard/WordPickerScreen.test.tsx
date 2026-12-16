@@ -1,7 +1,15 @@
 import { act, render, fireEvent, type RenderResult } from '@testing-library/react-native';
 import { hostNodes } from '../helpers/renderer';
-import { BackHandler, Platform } from 'react-native';
+import { BackHandler, Platform, StyleSheet } from 'react-native';
 import { exitCallback, timing } from '../helpers/bottomSheet';
+import {
+  GestureStateManager,
+  type GestureTouchEvent,
+  type NativeGesture,
+  type PanGesture,
+} from 'react-native-gesture-handler';
+import { createGestureController } from 'react-native-gesture-handler/jest-utils';
+import { useScrollOffset } from 'react-native-reanimated';
 import { WordPickerScreen } from '@/screens/WordPickerScreen';
 
 jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } }) }));
@@ -62,3 +70,65 @@ it.each(['android', 'ios'] as const)(
     }
   }
 );
+
+it('分词和预览各自判断起始位置，滚回顶部不误关，另一处可直接下拉收起', async () => {
+  const onComplete = jest.fn();
+  const screen = await render(<WordPickerScreen text="短文本" onComplete={onComplete} />);
+  const fail = jest.spyOn(GestureStateManager, 'fail').mockImplementation(() => {});
+  try {
+    const sheet = hostNodes(screen, 'AnimatedSheetView').find((node) => !!node.props.onLayout)!;
+    await fireEvent.layout(sheet, { height: 500 });
+    const detectors = hostNodes(screen, 'SheetGesture');
+    expect(detectors).toHaveLength(3);
+    const [pan, preview, words] = detectors.map((node) => node.props.gesture) as [
+      PanGesture,
+      NativeGesture,
+      NativeGesture,
+    ];
+    expect(preview.config.shouldCancelWhenOutside).toBe(false);
+    expect(preview.gestureRelations.waitFor).toEqual([pan.handlerTag]);
+    expect(words.gestureRelations.waitFor).toEqual([pan.handlerTag]);
+    const drag = createGestureController(pan);
+    const previewOffset = jest.mocked(useScrollOffset).mock.results.at(-2)!.value;
+    const touch = { handlerTag: pan.handlerTag, numberOfTouches: 1 } as GestureTouchEvent;
+    previewOffset.value = 60;
+    drag.begin();
+    preview.config.onTouchesDown?.(touch);
+    previewOffset.value = 0;
+    pan.config.onTouchesMove?.(touch);
+    expect(fail).toHaveBeenCalledWith(pan.handlerTag);
+    drag.fail();
+    fail.mockClear();
+
+    previewOffset.value = 60;
+    drag.begin();
+    words.config.onTouchesDown?.(touch);
+    pan.config.onTouchesMove?.(touch);
+    expect(fail).not.toHaveBeenCalled();
+    drag.activate();
+    drag.update({ translationY: 120 });
+    const offset = () => StyleSheet.flatten(sheet.props.style).transform[0].translateY;
+    expect(offset()).toBe(120);
+    drag.cancel({ translationY: 120 });
+    expect(offset()).toBe(0);
+    expect(onComplete).not.toHaveBeenCalled();
+
+    drag.begin();
+    drag.activate();
+    drag.update({ translationY: 20 });
+    drag.end({ translationY: 20, velocityY: 150 });
+    expect(offset()).toBe(0);
+    timing.mockClear();
+    drag.begin();
+    words.config.onTouchesDown?.(touch);
+    drag.activate();
+    drag.update({ translationY: 120 });
+    await act(() => drag.end({ translationY: 120, velocityY: 0 }));
+    expect(onComplete).not.toHaveBeenCalled();
+    await act(() => exitCallback()(true));
+    expect(onComplete).toHaveBeenCalledTimes(1);
+  } finally {
+    fail.mockRestore();
+    await screen.unmount();
+  }
+});

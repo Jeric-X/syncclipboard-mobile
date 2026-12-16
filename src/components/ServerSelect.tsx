@@ -1,14 +1,13 @@
 import { useRef, useState } from 'react';
 import {
   AccessibilityInfo,
-  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
   type ViewInstance,
 } from 'react-native';
-import { BottomSheetOverlay } from './BottomSheetOverlay';
+import { BottomSheetOverlay, BottomSheetScrollView } from './BottomSheetOverlay';
 import { Check, ChevronDown } from 'react-native-feather';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
@@ -102,7 +101,7 @@ export const ServerSelect = ({
         onDismiss={finishClose}
         onRestoreAccessibilityFocus={restoreFocus}
       >
-        <ScrollView
+        <BottomSheetScrollView
           bounces={false}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.options}
@@ -160,7 +159,7 @@ export const ServerSelect = ({
               </TouchableOpacity>
             );
           })}
-        </ScrollView>
+        </BottomSheetScrollView>
       </BottomSheetOverlay>
     </>
   );

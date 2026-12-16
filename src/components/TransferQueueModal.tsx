@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, FlatList, Animated, Easing } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Animated, Easing } from 'react-native';
 import { X, Upload, Download, AlertCircle, Clock, CheckCircle } from 'react-native-feather';
-import { BottomSheetOverlay } from './BottomSheetOverlay';
+import { BottomSheetOverlay, BottomSheetFlatList } from './BottomSheetOverlay';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from 'react-i18next';
 import { useTransferQueueStore } from '@/stores/transferQueueStore';
@@ -241,7 +241,7 @@ export const TransferQueueModal: React.FC<TransferQueueModalProps> = ({
           </Text>
         </View>
       ) : (
-        <FlatList
+        <BottomSheetFlatList
           data={sortedTasks}
           renderItem={renderTask}
           keyExtractor={(item) => `${item.type}-${item.profileId}`}

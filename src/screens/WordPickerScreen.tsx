@@ -9,12 +9,11 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  ScrollView,
   ToastAndroid,
   Platform,
   Switch,
 } from 'react-native';
-import { BottomSheetOverlay } from '@/components/BottomSheetOverlay';
+import { BottomSheetOverlay, BottomSheetScrollView } from '@/components/BottomSheetOverlay';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { Segment, useDefault } from 'segmentit';
 import { useTheme } from '@/hooks/useTheme';
@@ -174,7 +173,7 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
       }
     >
       {/* 选中预览 */}
-      <ScrollView
+      <BottomSheetScrollView
         style={[styles.previewContainer, { backgroundColor: theme.colors.background }]}
         nestedScrollEnabled
       >
@@ -186,10 +185,13 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
             ? tokens.filter((_, i) => selected.has(i)).join('')
             : t('wordPicker.selectionHint')}
         </Text>
-      </ScrollView>
+      </BottomSheetScrollView>
 
       {/* 分词区域 */}
-      <ScrollView style={styles.scrollView} contentContainerStyle={styles.tokensContainer}>
+      <BottomSheetScrollView
+        style={styles.scrollView}
+        contentContainerStyle={styles.tokensContainer}
+      >
         <View style={styles.tokensWrap}>
           {tokens.map((token, index) => {
             const isSelected = selected.has(index);
@@ -217,7 +219,7 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
             );
           })}
         </View>
-      </ScrollView>
+      </BottomSheetScrollView>
 
       {/* 底部操作栏 */}
       <View
