@@ -90,3 +90,18 @@ it.each([
     expect(cancel).toHaveBeenCalledTimes(1);
   }
 );
+
+it('没有标题或标签时展示正文和独立的时间及域名', async () => {
+  const item = createHistoryItem({
+    type: 'Text',
+    text: 'https://example.org/read/7',
+    profileHash: 'example',
+    hasData: false,
+    timestamp: new Date(2026, 11, 16, 13, 8).getTime(),
+  });
+  const screen = await render(
+    <HistoryListItem item={item} onCopy={jest.fn()} onShare={jest.fn()} onLongPress={jest.fn()} />
+  );
+  expect(screen.getByText(item.text)).toBeTruthy();
+  expect(screen.getByText('13:08 · example.org')).toBeTruthy();
+});

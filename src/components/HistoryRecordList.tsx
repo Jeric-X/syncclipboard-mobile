@@ -21,14 +21,21 @@ import Animated, {
   withDelay,
 } from 'react-native-reanimated';
 import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flash-list';
-import type { HistoryGridScrollRef } from './HistoryImageGrid';
+import type { PreviewOffset } from './historyImagePreviewSource';
 import type { HistoryItem } from '@/types/clipboard';
 
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from 'react-i18next';
 import { startOfDay } from './historyBrowse';
+
+export interface HistoryListRef {
+  previewOffset: PreviewOffset;
+  scrollToOffset: (options: { offset: number; animated?: boolean }) => void;
+}
+
 type DayRow = { day: number; count: number; key: string };
-type HistoryListRow = HistoryItem | DayRow;
+type ImageRow = { photos: HistoryItem[]; profileHash: string };
+type HistoryListRow = HistoryItem | DayRow | ImageRow;
 type HistoryRecordListProps = Pick<
   FlashListProps<HistoryListRow>,
   | 'contentInsetAdjustmentBehavior'
@@ -39,11 +46,13 @@ type HistoryRecordListProps = Pick<
   | 'onRefresh'
 > & {
   data: HistoryItem[];
+  gallery: boolean;
+  bottomSpace: number;
   onDate: () => void;
   sortField: 'timestamp' | 'lastAccessed';
   jumpRef?: React.Ref<(day: number) => void>;
   renderItem: (info: { item: HistoryItem }) => React.ReactElement;
-  ref?: React.Ref<HistoryGridScrollRef>;
+  ref?: React.Ref<HistoryListRef>;
 };
 
 const duration = 210;
@@ -128,6 +137,8 @@ export function HistoryRecordList({
   renderItem,
   ref,
   onDate,
+  gallery,
+  bottomSpace,
   sortField,
   jumpRef,
   ...props
@@ -209,7 +220,16 @@ export function HistoryRecordList({
   const {
     theme: { colors: c },
   } = useTheme();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const language = i18n?.language;
+  const dateLabel = useMemo(
+    () => new Intl.DateTimeFormat(language, { month: 'short', day: 'numeric' }),
+    [language]
+  );
+  const yearLabel = useMemo(
+    () => new Intl.DateTimeFormat(language, { year: 'numeric', month: 'short', day: 'numeric' }),
+    [language]
+  );
   const { rows, headers, indices } = useMemo(() => {
     const rows: HistoryListRow[] = [];
     const headers: number[] = [];
@@ -224,11 +244,20 @@ export function HistoryRecordList({
         rows.push(group);
       }
       group.count++;
+      if (gallery) {
+        const previous = rows[rows.length - 1];
+        if ('photos' in previous && previous.photos.length === 1) {
+          previous.photos.push(record);
+          return;
+        }
+        rows.push({ photos: [record], profileHash: record.profileHash });
+      } else {
+        rows.push(record);
+      }
       indices.push(index);
-      rows.push(record);
     });
     return { rows, headers, indices };
-  }, [displayed, sortField]);
+  }, [displayed, sortField, gallery]);
   React.useImperativeHandle(
     jumpRef,
     () => (day) => {
@@ -241,6 +270,19 @@ export function HistoryRecordList({
   );
   const today = startOfDay(Date.now());
   const yesterday = startOfDay(today - 1);
+  const year = new Date(today).getFullYear();
+  const heading = (day: number) => {
+    if (day === today) {
+      return t('history.today');
+    }
+    if (day === yesterday) {
+      return t('history.yesterday');
+    }
+    if (!Number.isFinite(day)) {
+      return '';
+    }
+    return new Date(day).getFullYear() === year ? dateLabel.format(day) : yearLabel.format(day);
+  };
   return (
     <RowIndex.Provider value={indices}>
       <Motion.Provider value={view}>
@@ -248,30 +290,31 @@ export function HistoryRecordList({
           {...props}
           ref={list}
           scrollEventThrottle={16}
+          scrollIndicatorInsets={{ bottom: bottomSpace }}
           data={rows}
           CellRendererComponent={HistoryCell}
           stickyHeaderIndices={headers}
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           keyExtractor={(item) => ('day' in item ? item.key : item.profileHash)}
-          getItemType={(item) => ('day' in item ? 'day' : 'record')}
+          getItemType={(item) => ('day' in item ? 'day' : 'photos' in item ? 'pair' : 'record')}
           maintainVisibleContentPosition={{ autoscrollToTopThreshold: 0 }}
-          contentContainerStyle={displayed.length ? styles.listContent : styles.emptyListContent}
+          contentContainerStyle={{ paddingBottom: bottomSpace + 10 }}
           renderItem={({ item }) =>
             'day' in item ? (
               <Pressable onPress={onDate} style={[styles.day, { backgroundColor: c.surface }]}>
-                <Text style={[styles.title, { color: c.text }]}>
-                  {item.day === today
-                    ? t('history.today')
-                    : item.day === yesterday
-                      ? t('history.yesterday')
-                      : new Date(item.day).toLocaleDateString()}{' '}
-                  ﹀
-                </Text>
-                <Text style={{ color: c.textTertiary }}>
-                  {t('history.count', { count: item.count })}
-                </Text>
+                <Text style={[styles.title, { color: c.recordInk }]}>{heading(item.day)}</Text>
+                <Text style={[styles.count, { color: c.recordSecondary }]}>· {item.count}</Text>
               </Pressable>
+            ) : 'photos' in item ? (
+              <View style={styles.pair}>
+                {item.photos.map((photo) => (
+                  <View key={photo.profileHash} style={styles.photo}>
+                    {renderItem({ item: photo })}
+                  </View>
+                ))}
+                {item.photos.length === 1 && <View style={styles.photo} />}
+              </View>
             ) : (
               renderItem({ item })
             )
@@ -283,10 +326,15 @@ export function HistoryRecordList({
 }
 
 const styles = StyleSheet.create({
-  listContent: { paddingBottom: 8 },
-  day: { flexDirection: 'row', alignItems: 'center', gap: 7, height: 38, paddingHorizontal: 17 },
-  title: { fontWeight: '600', fontSize: 14 },
-  emptyListContent: {
-    paddingVertical: 8,
+  pair: { flexDirection: 'row', gap: 8, paddingHorizontal: 14, paddingBottom: 13 },
+  photo: { flex: 1, minWidth: 0 },
+  day: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 34,
+    paddingHorizontal: 17,
   },
+  title: { fontWeight: '600', fontSize: 14 },
+  count: { fontSize: 12, fontVariant: ['tabular-nums'] },
 });

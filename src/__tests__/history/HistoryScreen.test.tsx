@@ -161,14 +161,14 @@ const mockAnimatedRef = Object.assign(
 let mockListRef: object;
 type MockListProps = {
   ref?: React.Ref<object>;
-  data: ({ profileHash: string } | null)[];
+  data: { profileHash?: string; key?: string }[];
   CellRendererComponent: React.ComponentType<{ index: number; style: { top: number } }>;
 };
 function MockList(props: MockListProps) {
   React.useImperativeHandle(props.ref, () => mockListRef);
   const Cell = props.CellRendererComponent;
   const cells = props.data.map((row, index) => (
-    <Cell key={row?.profileHash ?? 'padding'} index={index} style={{ top: index * 80 }} />
+    <Cell key={row.profileHash ?? row.key} index={index} style={{ top: index * 80 }} />
   ));
   return React.createElement('NativeHistoryList', { ...props, ref: undefined }, cells);
 }
@@ -178,10 +178,8 @@ jest.mock('expo-document-picker', () => ({ getDocumentAsync: jest.fn() }));
 jest.mock('@/screens/pickClipboardImage', () => ({ pickClipboardImage: jest.fn() }));
 jest.mock('expo-image-picker', () => ({}));
 jest.mock('expo-file-system/legacy', () => ({}));
-jest.mock('@/components/HistoryImageTile', () => ({ HistoryImageTile: 'TransitionTile' }));
 jest.mock('@/components/HistoryImageViewer', () => ({ HistoryImageViewer: 'ImagePreview' }));
 jest.mock('react-native-screens/experimental', () => ({ SafeAreaView: 'NativeSafeArea' }));
-jest.mock('@/components/HistoryImageGrid', () => ({}));
 jest.mock('@/components/HistoryListItem', () => ({ HistoryListItem: 'HistoryRow' }));
 jest.mock('@/components/TransferQueueModal', () => ({ TransferQueueModal: 'TransferSheet' }));
 jest.mock('@/components/MessageToast', () => ({ MessageToast: () => null }));
@@ -851,7 +849,9 @@ it('仅当前历史图片分类播放动图，离开页面、被遮挡或打开�
   let screen!: RenderResult;
   const grid = (active = true) => {
     const pager = hostNode(screen, 'CategoryPager').props;
-    return pager.renderScene({ route: { key: 'Image' }, active }).props.children.props;
+    const list = pager.renderScene({ route: { key: 'Image' }, active }).props.children.props;
+    expect(list.gallery).toBe(true);
+    return list.renderItem({ item: image }).props;
   };
   try {
     screen = await render(page());
@@ -865,7 +865,7 @@ it('仅当前历史图片分类播放动图，离开页面、被遮挡或打开�
     expect(grid().playAnimations).toBe(false);
     await screen.rerender(page());
     expect(grid().playAnimations).toBe(true);
-    await act(async () => grid().onPressItem(image, false));
+    await act(async () => grid().onPreviewImage(image));
     expect(grid().playAnimations).toBe(false);
     await act(async () => hostNode(screen, 'ImagePreview').props.onClose());
     expect(grid().playAnimations).toBe(true);
@@ -891,7 +891,7 @@ it('图片分类立即显示新增图片并保留滚动位置', async () => {
       return pager.renderScene({ route, active: true }).props.children.props;
     };
     const scrollToOffset = jest.fn();
-    currentGrid().activeListRef.current = { scrollToOffset };
+    currentGrid().ref({ scrollToOffset });
     mockHistory.items = [newer, older];
     mockHistory.lastAddedTimestamp++;
     await screen.rerender(<HistoryScreen />);
@@ -1053,6 +1053,41 @@ it('大图中翻页后编辑当前图片，只提交改动字段并保留预览'
     await screen.unmount();
     get.mockRestore();
     save.mockRestore();
+    mockHistory.items = [];
+  }
+});
+
+it('图片分类固定两列，日期切换时不把下一天的照片补到上一行', async () => {
+  const images = ['a', 'b', 'c', 'd'].map((profileHash, index) =>
+    createHistoryItem({
+      type: 'Image',
+      text: profileHash + '.png',
+      profileHash,
+      hasData: true,
+      timestamp: new Date(2026, 11, index === 3 ? 15 : 16, 12 - index).getTime(),
+    })
+  );
+  mockHistory.items = images;
+  mockSettings.config.needsHistoryReorganize = false;
+  mockListRef = { getNativeScrollRef: () => ({}), getAbsoluteLastScrollOffset: () => 0 };
+  const screen = await render(page());
+  let list: RenderResult | undefined;
+  try {
+    const pager = hostNode(screen, 'CategoryPager').props;
+    const scene = pager.renderScene({ route: { key: 'Image' }, active: true });
+    list = await render(scene.props.children);
+    const native = hostNode(list, 'NativeHistoryList').props;
+    expect(native.stickyHeaderIndices).toEqual([0, 3]);
+    expect(native.data).toMatchObject([
+      { count: 3 },
+      { photos: images.slice(0, 2) },
+      { photos: [images[2]] },
+      { count: 1 },
+      { photos: [images[3]] },
+    ]);
+  } finally {
+    await list?.unmount();
+    await screen.unmount();
     mockHistory.items = [];
   }
 });

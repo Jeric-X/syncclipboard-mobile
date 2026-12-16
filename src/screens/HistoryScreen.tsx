@@ -24,9 +24,9 @@ import {
   BackHandler,
 } from 'react-native';
 
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
-import { currentTransfer, TransferIndicator } from '@/components/TransferIndicator';
 import { HistoryDock } from '@/components/HistoryDock';
 import {
   HistorySheet,
@@ -49,7 +49,7 @@ import {
   NavigationOverlayActiveContext,
 } from '@/components/NavigationOverlay';
 import { TabBarSafeArea, contentExtendsUnderTabBar } from '@/navigation/TabBarSafeArea';
-import { HistoryRecordList } from '@/components/HistoryRecordList';
+import { HistoryRecordList, type HistoryListRef } from '@/components/HistoryRecordList';
 import { useNavigation, useFocusEffect, useIsFocused } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
 import { pickClipboardImage } from '@/screens/pickClipboardImage';
@@ -64,10 +64,8 @@ import { useTransferQueueStore } from '@/stores/transferQueueStore';
 import { useHistoryDisplaySettings } from '@/hooks/useHistoryDisplaySettings';
 import { HistoryItem, ClipboardContent, createHistoryItem } from '@/types/clipboard';
 import { HistoryCategoryPager } from '@/components/HistoryCategoryPager';
-import { HistoryImageTile } from '@/components/HistoryImageTile';
 import { HistoryImageViewer } from '@/components/HistoryImageViewer';
 import { measurePreviewSource, type PreviewSource } from '@/components/historyImagePreviewSource';
-import { HistoryImageGrid, type HistoryGridScrollRef } from '@/components/HistoryImageGrid';
 import { HistoryListItem } from '@/components/HistoryListItem';
 import { MessageToast } from '@/components/MessageToast';
 import { type MenuItemConfig } from '@/components/TopRightMenu';
@@ -146,22 +144,6 @@ function HistoryImportCard({ asset, onClose }: { asset: HistoryImport; onClose: 
   );
 }
 
-function GridTransfer({ item }: { item: HistoryItem }) {
-  const { theme } = useTheme();
-  const tasks = useTransferQueueStore((state) => state.tasks);
-  const transfer = currentTransfer(tasks, getProfileId(item.type, item.profileHash));
-  if (!transfer) {
-    return null;
-  }
-  return (
-    <View
-      style={[styles.gridTransfer, { backgroundColor: theme.colors.surface }]}
-      pointerEvents="none"
-    >
-      <TransferIndicator task={transfer} />
-    </View>
-  );
-}
 export function HistoryScreen() {
   const navigation = useNavigation();
   const { theme } = useTheme();
@@ -200,8 +182,6 @@ export function HistoryScreen() {
     setShowFullImage,
     showHistoryDebugInfo,
     setShowHistoryDebugInfo,
-    imageGridColumns,
-    setImageGridColumns,
     isLoading: loadingDisplaySettings,
   } = useHistoryDisplaySettings();
   const layout = useWindowDimensions();
@@ -352,7 +332,7 @@ export function HistoryScreen() {
     [setSort, loadItems]
   );
 
-  const listRef = useRef<HistoryGridScrollRef>(null);
+  const listRef = useRef<HistoryListRef>(null);
 
   // 已在历史记录页面时，再次点击导航栏按钮回到顶部
   useEffect(() => {
@@ -1072,7 +1052,7 @@ export function HistoryScreen() {
     return measurePreviewSource(
       previewNodes.current.get(category + ':' + hashKey(hash)),
       sceneViewport.current,
-      category === 'Image' ? 4 : 8,
+      category === 'Image' ? 12 : 11,
       'cover',
       offset
     );
@@ -1083,7 +1063,7 @@ export function HistoryScreen() {
     ids: string[];
     initialHash: string;
     source: PreviewSource | null;
-    previewOffset?: HistoryGridScrollRef['previewOffset'];
+    previewOffset?: HistoryListRef['previewOffset'];
   } | null>(null);
   const openGallery = useCallback(
     (item: HistoryItem, animateFromTile = true) => {
@@ -1125,28 +1105,15 @@ export function HistoryScreen() {
     }
   }, [gallery, galleryImages.length]);
 
+  const gridVisible = focused && !covered && !gallery && !showTransferQueue && !pendingImport;
   const renderItem = useCallback(
-    (
-      { item, transitionOnly }: { item: HistoryItem; transitionOnly?: boolean },
-      category: string,
-      active: boolean
-    ) => {
-      if (transitionOnly) {
-        return (
-          <>
-            <HistoryImageTile
-              item={item}
-              selecting={isMultiSelectMode}
-              selected={selectedIds.has(hashKey(item.profileHash))}
-            />
-            <GridTransfer item={item} />
-          </>
-        );
-      }
+    ({ item }: { item: HistoryItem }, category: string, active: boolean) => {
       const key = category + ':' + hashKey(item.profileHash);
       const save = activeSaves.get(getProfileId(item.type, hashKey(item.profileHash)));
       return (
         <HistoryListItem
+          filter={filter}
+          playAnimations={active && gridVisible}
           thumbnail={category === 'Image' && grid}
           allowPress={allowPress}
           onTag={onTag}
@@ -1184,6 +1151,8 @@ export function HistoryScreen() {
     },
     [
       openGallery,
+      gridVisible,
+      filter,
       grid,
       sortField,
       onTag,
@@ -1280,7 +1249,7 @@ export function HistoryScreen() {
 
   // 渲染每个 Tab 的内容
   const insetForControls = !wordPickerText && !keyboard;
-  const gridVisible = focused && !covered && !gallery && !showTransferQueue && !pendingImport;
+  const [bottomSpace, setBottomSpace] = useState(72);
   const renderScene = useCallback(
     ({
       route,
@@ -1299,59 +1268,41 @@ export function HistoryScreen() {
         refreshing: isRefreshing,
         onRefresh: historySyncEnabled ? () => handleIncrementalSync(true) : undefined,
       };
-      const renderTabItem = (info: { item: HistoryItem; transitionOnly?: boolean }) =>
-        renderItem(info, route.key, active);
+      const renderTabItem = (info: { item: HistoryItem }) => renderItem(info, route.key, active);
       return (
         <View
           ref={activeListRef ? sceneViewport : undefined}
           collapsable={false}
           style={styles.container}
         >
-          {route.key === 'Image' && grid ? (
-            <HistoryImageGrid
-              playAnimations={active && gridVisible}
-              onPressItem={isMultiSelectMode ? handleMultiSelectPress : openGallery}
-              onLongPressItem={handleItemLongPress}
-              initialColumns={imageGridColumns}
-              onColumnsChange={setImageGridColumns}
-              {...sharedProps}
-              activeListRef={activeListRef}
-              renderItem={renderTabItem}
-            />
-          ) : (
-            <HistoryRecordList
-              jumpRef={active ? jumpRef : undefined}
-              sortField={sortField}
-              onDate={() => {
-                if (allowPress()) {
-                  setPanel('dates');
-                }
-              }}
-              {...sharedProps}
-              ref={
-                activeListRef
-                  ? (list) => {
-                      activeListRef.current = list;
-                    }
-                  : undefined
+          <HistoryRecordList
+            gallery={route.key === 'Image' && grid}
+            bottomSpace={bottomSpace}
+            jumpRef={active ? jumpRef : undefined}
+            sortField={sortField}
+            onDate={() => {
+              if (allowPress()) {
+                setPanel('dates');
               }
-              renderItem={renderTabItem}
-            />
-          )}
+            }}
+            {...sharedProps}
+            ref={
+              activeListRef
+                ? (list) => {
+                    activeListRef.current = list;
+                  }
+                : undefined
+            }
+            renderItem={renderTabItem}
+          />
         </View>
       );
     },
     [
-      gridVisible,
+      bottomSpace,
       allowPress,
       grid,
       sortField,
-      isMultiSelectMode,
-      handleMultiSelectPress,
-      openGallery,
-      handleItemLongPress,
-      imageGridColumns,
-      setImageGridColumns,
       loadingDisplaySettings,
       filteredItemsByTab,
       renderItem,
@@ -1383,7 +1334,7 @@ export function HistoryScreen() {
       },
       {
         id: 'dates',
-        label: t(activeCategory === 'Image' && grid ? 'history.range' : 'history.date'),
+        label: t('history.date'),
         onPress: () => setPanel('dates'),
       },
       {
@@ -1553,17 +1504,11 @@ export function HistoryScreen() {
       );
     }
     if (panel === 'dates') {
-      const dayList =
-        activeCategory === 'Image' && grid
-          ? []
-          : Array.from(
-              new Set(visible.map((item) => startOfDay(item[sortField] || item.timestamp)))
-            );
+      const dayList = Array.from(
+        new Set(visible.map((item) => startOfDay(item[sortField] || item.timestamp)))
+      );
       return (
-        <HistorySheet
-          title={t(activeCategory === 'Image' && grid ? 'history.range' : 'history.date')}
-          close={closeSheet}
-        >
+        <HistorySheet title={t('history.date')} close={closeSheet}>
           <Text style={{ color: theme.colors.textSecondary }}>{t('history.range')}</Text>
           <View style={styles.choices}>
             {[0, 1, 7, 30].map((days) => (
@@ -1629,7 +1574,7 @@ export function HistoryScreen() {
   const sheet = renderSheet();
   if (isReorganizing && !pendingImport) {
     return (
-      <View style={[styles.reorganizingContainer, { backgroundColor: theme.colors.background }]}>
+      <View style={[styles.reorganizingContainer, { backgroundColor: theme.colors.surface }]}>
         <ActivityIndicator size="large" color={theme.colors.primary} />
         <Text style={[styles.reorganizingText, { color: theme.colors.text }]}>
           {t('history.reorganizing')}
@@ -1650,7 +1595,7 @@ export function HistoryScreen() {
           top: true,
           left: true,
           right: true,
-          bottom: insetForControls && contentExtendsUnderTabBar(),
+          bottom: false,
         }}
       >
         <HistoryCategoryPager
@@ -1663,47 +1608,73 @@ export function HistoryScreen() {
           initialWidth={layout.width}
         />
 
-        <HistoryDock
-          syncing={isSyncing}
-          routes={tabRoutes}
-          index={tabIndex}
-          counts={tabRoutes.map((route) => filteredItemsByTab[route.key].length)}
-          select={(index) => selectPage.current?.(index)}
-          filter={filter}
-          patch={patch}
-          search={searchOpen}
-          toggleSearch={setSearchOpen}
-          closeSearch={closeSearch}
-          menu={menuItems}
-          menuRef={menuButton}
-          popup={setPopup}
-          tags={() => setPanel('tags')}
-          more={() => setPanel('more')}
-          batch={
-            isMultiSelectMode
-              ? {
-                  count: chosen.length,
-                  hidden: chosen.length - visibleSelection.length,
-                  all: allSelected,
-                  starred: allStarred,
-                  selectAll: allSelected
-                    ? handleClearSelectionInCurrentTab
-                    : handleSelectAllInCurrentTab,
-                  unselectHidden: () =>
-                    useHistoryStore.setState({
-                      selectedIds: new Set(
-                        visibleSelection.map((item) => hashKey(item.profileHash))
-                      ),
-                    }),
-                  star: batchStar,
-                  tags: () => setPanel({ edit: chosen, batch: true }),
-                  remove: handleBatchDelete,
-                  exit: exitMultiSelectMode,
-                }
-              : undefined
-          }
-        />
-
+        {contentExtendsUnderTabBar() && (
+          <View pointerEvents="none" style={[styles.controls, { height: bottomSpace + 18 }]}>
+            <Svg width="100%" height="100%">
+              <Defs>
+                <LinearGradient id="dockFade" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <Stop offset="0" stopColor={theme.colors.surface} stopOpacity={0} />
+                  <Stop offset="0.26" stopColor={theme.colors.surface} stopOpacity={0.56} />
+                  <Stop offset="0.68" stopColor={theme.colors.surface} stopOpacity={0.83} />
+                  <Stop offset="1" stopColor={theme.colors.surface} stopOpacity={0.94} />
+                </LinearGradient>
+              </Defs>
+              <Rect width="100%" height="100%" fill="url(#dockFade)" />
+            </Svg>
+          </View>
+        )}
+        <SafeAreaView
+          style={styles.controls}
+          pointerEvents="box-none"
+          edges={{
+            top: false,
+            left: false,
+            right: false,
+            bottom: insetForControls && contentExtendsUnderTabBar(),
+          }}
+          onLayout={({ nativeEvent }) => setBottomSpace(Math.ceil(nativeEvent.layout.height))}
+        >
+          <HistoryDock
+            syncing={isSyncing}
+            routes={tabRoutes}
+            index={tabIndex}
+            counts={tabRoutes.map((route) => filteredItemsByTab[route.key].length)}
+            select={(index) => selectPage.current?.(index)}
+            filter={filter}
+            patch={patch}
+            search={searchOpen}
+            toggleSearch={setSearchOpen}
+            closeSearch={closeSearch}
+            menu={menuItems}
+            menuRef={menuButton}
+            popup={setPopup}
+            tags={() => setPanel('tags')}
+            more={() => setPanel('more')}
+            batch={
+              isMultiSelectMode
+                ? {
+                    count: chosen.length,
+                    hidden: chosen.length - visibleSelection.length,
+                    all: allSelected,
+                    starred: allStarred,
+                    selectAll: allSelected
+                      ? handleClearSelectionInCurrentTab
+                      : handleSelectAllInCurrentTab,
+                    unselectHidden: () =>
+                      useHistoryStore.setState({
+                        selectedIds: new Set(
+                          visibleSelection.map((item) => hashKey(item.profileHash))
+                        ),
+                      }),
+                    star: batchStar,
+                    tags: () => setPanel({ edit: chosen, batch: true }),
+                    remove: handleBatchDelete,
+                    exit: exitMultiSelectMode,
+                  }
+                : undefined
+            }
+          />
+        </SafeAreaView>
         {popup && (
           <View
             style={StyleSheet.absoluteFill}
@@ -1768,7 +1739,7 @@ const styles = StyleSheet.create({
     marginTop: 16,
     fontSize: 16,
   },
-  gridTransfer: { position: 'absolute', right: 6, bottom: 6, borderRadius: 12 },
+  controls: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   choices: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
   option: { minHeight: 45, justifyContent: 'center' },
   optionText: { fontSize: 16 },
