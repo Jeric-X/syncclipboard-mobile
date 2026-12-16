@@ -173,7 +173,9 @@ jest.mock('react-native-screens/experimental', () => ({ SafeAreaView: 'NativeSaf
 jest.mock('expo-file-system', () => ({}));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Icon' }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } }) }));
+jest.mock('@/hooks/useTheme', () => ({
+  useTheme: () => ({ theme: { colors: { imagePlaceholder: 'placeholder' } } }),
+}));
 
 const item = {
   profileHash: 'test-item',
@@ -369,6 +371,8 @@ test('三列缩到五列时新格子直接显示，松手等前景完全覆盖�
   expect(pictures[5][0]).toBe(initial[3]);
   expect(StyleSheet.flatten(pictures[5][1].parent!.props.style).opacity).toBe(0);
   expect(pictures[5][1].parent!.props.needsOffscreenAlphaCompositing).toBe(true);
+  expect(StyleSheet.flatten(pictures[5][1].props.style).backgroundColor).toBe('placeholder');
+  expect(StyleSheet.flatten(pictures[5][0].props.style).backgroundColor).toBeUndefined();
   expect(pictures[5][0].parent!.props.needsOffscreenAlphaCompositing).toBe(false);
   const images = pictures.map((group) => group[group.length - 1]);
   const previous = images.map((image) => image.props.source);
@@ -409,6 +413,7 @@ test('三列缩到五列时新格子直接显示，松手等前景完全覆盖�
   settled.forEach((image, i) => {
     expect(image).toBe(images[i]);
     expect(image.props.transition).toBe(0);
+    expect(StyleSheet.flatten(image.props.style).backgroundColor).toBeUndefined();
     expect(image.props.source).not.toBe(previous[i]);
     expect(image.props.source.uri).toBe(props.data[i].fileUri);
   });
@@ -1218,58 +1223,69 @@ test('捏合期间点击区域保留原尺寸，吸附完成再按新列数更�
   }
 });
 
-test('双指移动和吸附期间不驱动原生滚动，吸附结束只对齐一次', async () => {
-  const records = Array.from({ length: 96 }, (_, index) => ({
-    ...item,
-    profileHash: String(index),
-  }));
-  jest.mocked(useAnimatedReaction).mockClear();
-  jest.mocked(scrollTo).mockClear();
-  const view = await render(
-    <HistoryImageGrid
-      data={records}
-      initialColumns={3}
-      playAnimations
-      refreshing={false}
-      renderItem={() => null}
-      ListEmptyComponent={() => null}
-      onColumnsChange={jest.fn()}
-      onPressItem={jest.fn()}
-      onLongPressItem={jest.fn()}
-    />
-  );
-  const scroll = hostNode(view, 'NativeGridScroll');
-  scroll.props.onContentSizeChange(750, 25000);
-  scroll.props.onScroll({ contentOffset: { y: 900 } });
-  const actions = jest.mocked(useHistoryGridTouch).mock.lastCall![0];
-  const reactions = [...jest.mocked(useAnimatedReaction).mock.calls];
-  const update = () => reactions.forEach(([read, apply]) => apply(read(), null));
-  const frame = jest.spyOn(global, 'requestAnimationFrame').mockImplementation(() => 1);
-  try {
-    await act(() => {
-      actions.beginPinch(60, 180, 100);
-      actions.movePinch(162);
-      const follow = frame.mock.lastCall![0];
-      follow(16);
-      update();
-    });
-    expect(scrollTo).not.toHaveBeenCalled();
-    await act(() => actions.endPinch());
-    const finish = jest.mocked(withTiming).mock.lastCall![2]!;
-    await act(update);
-    expect(scrollTo).not.toHaveBeenCalled();
-    expect(scroll.props.animatedProps[0].contentOffset.y).toBe(900);
-    await act(() => finish(true));
-    const aligned = scroll.props.animatedProps[0].contentOffset.y;
-    expect(aligned).toBeGreaterThan(900);
-    await act(update);
-    expect(scroll.props.animatedProps[0].contentOffset.y).toBe(aligned);
-    expect(scrollTo).not.toHaveBeenCalled();
-  } finally {
-    frame.mockRestore();
-    await view.unmount();
+test.each([25000, 1000])(
+  '双指移动和吸附期间不驱动原生滚动，内容高度从 %i 就绪后只对齐一次',
+  async (initialHeight) => {
+    const records = Array.from({ length: 96 }, (_, index) => ({
+      ...item,
+      profileHash: String(index),
+    }));
+    jest.mocked(useAnimatedReaction).mockClear();
+    jest.mocked(scrollTo).mockClear();
+    const view = await render(
+      <HistoryImageGrid
+        data={records}
+        initialColumns={3}
+        playAnimations
+        refreshing={false}
+        renderItem={() => null}
+        ListEmptyComponent={() => null}
+        onColumnsChange={jest.fn()}
+        onPressItem={jest.fn()}
+        onLongPressItem={jest.fn()}
+      />
+    );
+    const scroll = hostNode(view, 'NativeGridScroll');
+    scroll.props.onContentSizeChange(750, initialHeight);
+    scroll.props.onScroll({ contentOffset: { y: 900 } });
+    const actions = jest.mocked(useHistoryGridTouch).mock.lastCall![0];
+    const reactions = [...jest.mocked(useAnimatedReaction).mock.calls];
+    const update = () => reactions.forEach(([read, apply]) => apply(read(), null));
+    const frame = jest.spyOn(global, 'requestAnimationFrame').mockImplementation(() => 1);
+    try {
+      await act(() => {
+        actions.beginPinch(60, 180, 100);
+        actions.movePinch(162);
+        const follow = frame.mock.lastCall![0];
+        follow(16);
+        update();
+      });
+      expect(scrollTo).not.toHaveBeenCalled();
+      await act(() => actions.endPinch());
+      const finish = jest.mocked(withTiming).mock.lastCall![2]!;
+      await act(update);
+      expect(scrollTo).not.toHaveBeenCalled();
+      expect(scroll.props.animatedProps[0].contentOffset.y).toBe(900);
+      await act(() => finish(true));
+      if (initialHeight === 1000) {
+        expect(scroll.props.animatedProps[0].contentOffset.y).toBe(900);
+        scroll.props.onContentSizeChange(750, 1100);
+        expect(scroll.props.animatedProps[0].contentOffset.y).toBe(900);
+        // 内容高度足够时，同一次 UI 回调内完成交接，无需再等下一帧的派生样式。
+        scroll.props.onContentSizeChange(750, 25000);
+      }
+      const aligned = scroll.props.animatedProps[0].contentOffset.y;
+      expect(aligned).toBeGreaterThan(900);
+      scroll.props.onContentSizeChange(750, 25010);
+      await act(update);
+      expect(scroll.props.animatedProps[0].contentOffset.y).toBe(aligned);
+      expect(scrollTo).not.toHaveBeenCalled();
+    } finally {
+      frame.mockRestore();
+      await view.unmount();
+    }
   }
-});
+);
 
 test.each([
   [125, 3],

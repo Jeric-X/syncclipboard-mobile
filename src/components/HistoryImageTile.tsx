@@ -178,7 +178,8 @@ function GridPicture({
         ref={image}
         accessible={false}
         accessibilityLabel={label}
-        style={[StyleSheet.absoluteFill, { backgroundColor: colors.imagePlaceholder }]}
+        // 普通显示由格子提供底色。仅在淡入期间覆盖旧图，避免透明区域透出旧内容。
+        style={[StyleSheet.absoluteFill, fade && { backgroundColor: colors.imagePlaceholder }]}
         source={source}
         contentFit="cover"
         allowDownscaling={typeof source === 'string'}
@@ -351,10 +352,9 @@ const styles = StyleSheet.create({
   cell: { width: '100%', aspectRatio: 1, padding: HISTORY_TILE_PADDING },
   tile: {
     flex: 1,
-    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  hit: { borderRadius: HISTORY_TILE_RADIUS },
+  hit: { overflow: 'hidden', borderRadius: HISTORY_TILE_RADIUS },
   selection: { borderRadius: 12 },
 });

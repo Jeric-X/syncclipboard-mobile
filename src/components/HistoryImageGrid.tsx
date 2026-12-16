@@ -39,7 +39,7 @@ import Animated, {
   withTiming,
   useAnimatedProps,
 } from 'react-native-reanimated';
-import { scheduleOnRN } from 'react-native-worklets';
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 import { MIN_GRID_COLUMNS, MAX_GRID_COLUMNS } from '@/hooks/useHistoryDisplaySettings';
 import { TabBarSafeArea } from '@/navigation/TabBarSafeArea';
 import type { HistoryItem } from '@/types/clipboard';
@@ -260,7 +260,7 @@ export function HistoryImageGrid({
     const target = Math.max(0, Math.min(grid.height - height, offset + delta));
     density.value = columns;
     anchor.value = null;
-    if (target <= Math.max(0, measuredHeight.value - height)) {
+    if (target <= Math.max(0, measuredHeight.value - height) + 1) {
       handoff.value = null;
       if (target !== scrollY.value) {
         alignedOffset.value = target;
@@ -288,30 +288,27 @@ export function HistoryImageGrid({
       settleAndScroll(0);
     },
   });
-  // 原生内容尚未增高时先让用户滚动，布局就绪后只校正一次并保留新拖动的位移。
-  useAnimatedReaction(
-    () => ({
-      pending: handoff.value,
-      measured: measuredHeight.value,
-      height: layout.value.height,
-      viewportHeight: viewport.value.height,
-    }),
-    ({ pending, measured, height, viewportHeight }) => {
-      if (!pending) {
-        return;
-      }
-      const maxOffset = Math.max(0, height - viewportHeight);
-      const target = Math.min(maxOffset, pending.target);
-      if (target > Math.max(0, measured - viewportHeight) + 1) {
-        return;
-      }
-      handoff.value = null;
-      const offset = target + scrollY.value - pending.from;
-      const destination = Math.max(0, Math.min(maxOffset, offset));
-      alignedOffset.value = destination;
-      scrollY.value = destination;
+  // 不在派生样式计算到一半时改写滚动位置。内容增高后，在同一次 UI 事件里
+  // 提交原生偏移并撤销图片位置补偿，避免两者相差一帧时露出整屏空白。
+  const contentMeasured = (measured: number) => {
+    'worklet';
+    measuredHeight.value = measured;
+    const pending = handoff.value;
+    if (!pending) {
+      return;
     }
-  );
+    const viewportHeight = viewport.value.height;
+    const maxOffset = Math.max(0, layout.value.height - viewportHeight);
+    const target = Math.min(maxOffset, pending.target);
+    if (target > Math.max(0, measured - viewportHeight) + 1) {
+      return;
+    }
+    const offset = target + scrollY.value - pending.from;
+    const destination = Math.max(0, Math.min(maxOffset, offset));
+    handoff.value = null;
+    alignedOffset.value = destination;
+    scrollY.value = destination;
+  };
   useAnimatedReaction(
     () => {
       const buffer = frame.value.height;
@@ -565,7 +562,7 @@ export function HistoryImageGrid({
       animatedProps={[offsetProps, scrollProps]}
       onScroll={onScroll}
       onContentSizeChange={(_, height) => {
-        measuredHeight.value = height;
+        scheduleOnUI(contentMeasured, height);
       }}
       scrollEventThrottle={16}
       refreshControl={Platform.OS === 'android' ? undefined : refreshControl}
