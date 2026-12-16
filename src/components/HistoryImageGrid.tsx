@@ -63,6 +63,8 @@ import {
   gridLayerPinchAnchor,
 } from './HistoryGridLayer';
 import { useCategorySwipe, useImagePageGesture } from './HistoryCategoryPager';
+import { GridHitThumbnails } from './HistoryImageTile';
+import { GridThumbnails } from './historyGridThumbnails';
 import { useHistoryGridTouch } from './useHistoryGridTouch';
 
 const AnimatedRefreshControl = Animated.createAnimatedComponent(RefreshControl);
@@ -150,6 +152,7 @@ export function HistoryImageGrid({
   const anchor = useSharedValue<GridAnchor | null>(null);
   const lastSavedColumns = useSharedValue(initialColumns);
   const nativeSize = useSharedValue(width / initialColumns);
+  const [thumbnails] = useState(() => new GridThumbnails());
   const [range, setRange] = useState({ hitStart: 0, hitEnd: 48 });
 
   useImperativeHandle(
@@ -180,6 +183,8 @@ export function HistoryImageGrid({
   );
   const displayed = useSharedValue({ density: initialColumns, columns: initialColumns });
   const trailingPivot = useSharedValue(0);
+  // 一指拖动会立刻清除手势锚点。旧格子提交前仍按起手时的残列定位。
+  const edgeColumns = useSharedValue<number | undefined>(undefined);
   useAnimatedReaction(
     () => density.value,
     (next) => {
@@ -197,6 +202,9 @@ export function HistoryImageGrid({
     // 格宽和列数在同一次更新里生效，避免用上一帧的列数补画过渡布局。
     const current = displayed.value;
     const columns = gridDisplayColumns(current.columns, current.density, density.value);
+    // 捏合点位于残列时，收回这一列的过程也要连续消化它和主网格之间的行差。
+    const edgeStart = anchor.value?.anchorOnEdge ? anchor.value.start : null;
+    const onSameEdge = edgeStart && edgeStart.lower === grid.lower && edgeStart.progress > 0;
     return {
       columns,
       trailing: grid.upper > columns,
@@ -204,6 +212,8 @@ export function HistoryImageGrid({
       offset: viewportOffset.value,
       pivot: index,
       trailingPivot: trailingPivot.value,
+      edgeColumns: edgeColumns.value,
+      edgeWeight: onSameEdge ? Math.min(1, grid.progress / edgeStart.progress) : 0,
       pivotY: gridAnchorY(grid, index, anchor.value?.start),
       correction: columns === correctionColumn.value ? correction.value : 0,
       size: grid.size,
@@ -337,7 +347,8 @@ export function HistoryImageGrid({
     latest.current = { data, onLongPressItem, onPressItem };
   }, [data, onLongPressItem, onPressItem]);
   const rememberItem = (index: number) => {
-    pressed.current = data[index];
+    const item = data[index];
+    pressed.current = thumbnails.canPress(item?.fileUri) ? item : undefined;
   };
   const activateItem = useCallback(
     (longPress: boolean, animateFromTile = false, holdIndex?: number) => {
@@ -348,7 +359,7 @@ export function HistoryImageGrid({
         return;
       }
       const item = current.data.find((entry) => compareHash(entry.profileHash, hash));
-      if (item) {
+      if (item && thumbnails.canPress(item.fileUri)) {
         if (longPress) {
           current.onLongPressItem(item);
         } else {
@@ -356,7 +367,7 @@ export function HistoryImageGrid({
         }
       }
     },
-    []
+    [thumbnails]
   );
   const cellUnderFinger = (x: number, y: number) => {
     'worklet';
@@ -411,11 +422,10 @@ export function HistoryImageGrid({
       const grid = layout.value;
       const nextOffset = anchoredOffset(grid, nextAnchor, focalY, viewport.value.height, count);
       const nextY = gridAnchorY(grid, hit.index, nextAnchor.start) - nextOffset;
+      edgeColumns.value = hit.anchorOnEdge ? nextAnchor.start.lower : undefined;
       anchor.value = nextAnchor;
       correctionColumn.value = previous.columns;
-      const rowTop =
-        gridLayerLayout(previous).shiftY + Math.floor(hit.index / previous.columns) * previous.size;
-      correction.value = rowTop - previous.offset - nextY;
+      correction.value = hit.start.y - previous.offset - nextY;
       correction.value = withTiming(0, { duration: 160 });
       const generation = ++pinchGeneration.value;
       let lastFrame = performance.now();
@@ -565,7 +575,7 @@ export function HistoryImageGrid({
       {count === 0 ? (
         <ListEmptyComponent />
       ) : (
-        <Animated.View style={contentStyle}>
+        <Animated.View style={[styles.grid, contentStyle]}>
           <View
             pointerEvents="none"
             accessibilityElementsHidden
@@ -573,6 +583,7 @@ export function HistoryImageGrid({
             style={StyleSheet.absoluteFill}
           >
             <HistoryGridLayer
+              thumbnails={thumbnails}
               playAnimations={appActive && playAnimations}
               data={data}
               renderItem={renderItem}
@@ -584,15 +595,17 @@ export function HistoryImageGrid({
             style={StyleSheet.absoluteFill}
             pointerEvents={categorySwipe?.nativePaging ? 'box-none' : 'none'}
           >
-            {data.slice(range.hitStart, range.hitEnd).map((item, offset) => (
-              <GridCell
-                key={item.profileHash}
-                index={range.hitStart + offset}
-                layout={hitLayout}
-                item={item}
-                renderItem={renderItem}
-              />
-            ))}
+            <GridHitThumbnails.Provider value={thumbnails}>
+              {data.slice(range.hitStart, range.hitEnd).map((item, offset) => (
+                <GridCell
+                  key={item.profileHash}
+                  index={range.hitStart + offset}
+                  layout={hitLayout}
+                  item={item}
+                  renderItem={renderItem}
+                />
+              ))}
+            </GridHitThumbnails.Provider>
           </View>
         </Animated.View>
       )}
@@ -633,6 +646,8 @@ export function HistoryImageGrid({
 }
 
 const styles = StyleSheet.create({
+  // 触点是从物理左边缘量起的。绘制与预览测量共用这个原点。
+  grid: { direction: 'ltr' },
   scroll: { flex: 1 },
   viewport: { flex: 1, overflow: 'hidden' },
 });

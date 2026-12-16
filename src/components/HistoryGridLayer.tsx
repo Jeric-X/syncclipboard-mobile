@@ -14,7 +14,7 @@ import {
   gridPinchAnchor,
   type GridHitLayout,
 } from './historyGridMotion';
-import { GridThumbnails } from './historyGridThumbnails';
+import type { GridThumbnails } from './historyGridThumbnails';
 import {
   GridThumbnailDisplay,
   type GridIconFrameProps,
@@ -35,6 +35,8 @@ export interface GridLayerViewport {
   pivot: number;
   pivotY: number;
   trailingPivot?: number;
+  edgeWeight?: number;
+  edgeColumns?: number;
   correction: number;
 }
 interface GridViewWindow {
@@ -66,6 +68,7 @@ export function GridIconFrame({ children, corner, cellLayout }: GridIconFramePro
 export const GridCell = memo(function GridCell({
   layout,
   index,
+  stride,
   item,
   renderItem,
   visual = false,
@@ -73,6 +76,7 @@ export const GridCell = memo(function GridCell({
 }: {
   layout: { readonly value: GridHitLayout | VisualLayout };
   index: number;
+  stride?: number;
   item: HistoryItem;
   renderItem: GridRenderer;
   visual?: boolean;
@@ -80,7 +84,9 @@ export const GridCell = memo(function GridCell({
 }) {
   const style = useAnimatedStyle(() => {
     const frame = layout.value;
-    const { size, columns, shiftY } = frame;
+    // 绘制格子的索引和每行格数必须在同一批 React 属性中提交。
+    const { size, shiftY } = frame;
+    const columns = stride ?? frame.columns;
     const x = (index % columns) * size;
     const y = Math.floor(index / columns) * size + shiftY;
     if ('scale' in frame) {
@@ -109,11 +115,22 @@ export const GridCell = memo(function GridCell({
 export function gridLayerLayout(
   viewport: GridLayerViewport,
   columns = viewport.columns,
-  size = viewport.size
+  size = viewport.size,
+  edgePivot = viewport.trailing ? (viewport.trailingPivot ?? viewport.pivot) : null
 ): GridHitLayout {
   'worklet';
   const { pivot, pivotY, correction } = viewport;
-  const origin = pivotY - Math.floor(pivot / columns) * size + correction;
+  let row = Math.floor(pivot / columns);
+  // 在残列重新起手时，按这张图实际占据的行定位。补成整列后直接按新列数定位。
+  // 一帧直接补到整数列时，旧网格仍需要起手行差，直到新列提交。
+  const filling = columns === viewport.edgeColumns && viewport.columns > columns;
+  const weight = filling ? 1 : viewport.edgeWeight;
+  if (weight && edgePivot !== null) {
+    const delta = Math.floor(edgePivot / (columns + 1)) - Math.floor(edgePivot / columns);
+    const edgeRow = Math.floor(pivot / (columns + 1)) - delta;
+    row += (edgeRow - row) * weight;
+  }
+  const origin = pivotY - row * size + correction;
   return { columns, size, shiftY: Math.min(origin, Math.max(0, viewport.offset)) };
 }
 
@@ -144,11 +161,14 @@ export function gridLayerPinchAnchor(
   const y = viewport.offset + focalY;
   const layout = gridLayoutAtX(viewport, x);
   const atTop = viewport.offset <= 0 && layout.shiftY >= 0;
-  if (atTop) {
-    const first = gridPinchAnchor(layout, 0, layout.shiftY, count);
-    return { ...first, offsetY: layout.shiftY - y };
-  }
-  return gridPinchAnchor(layout, x, y, count);
+  const hit = atTop
+    ? gridPinchAnchor(layout, 0, layout.shiftY, count)
+    : gridPinchAnchor(layout, x, y, count);
+  return {
+    ...hit,
+    anchorOnEdge: layout.columns !== viewport.columns,
+    offsetY: atTop ? layout.shiftY - y : hit.offsetY,
+  };
 }
 
 interface GridWindow {
@@ -162,6 +182,7 @@ interface GridWindow {
   trailing: boolean;
   nativeSize: number;
   pivot: number;
+  anchorOnEdge: boolean;
   frozen: boolean;
   pinching: boolean;
   preload: { start: number; end: number };
@@ -179,13 +200,17 @@ interface GridRequest extends GridWindow {
   rowOffset: number;
   stride: number;
   slots: GridSlot[];
+  crossfade: boolean;
 }
 
 function gridRequest(next: GridWindow, previous?: GridRequest): GridRequest {
   const { columns, pivot, count, visibleStart, visibleEnd, trailing } = next;
   // 焦点所在的行复用原来的格子，列表中段换列不因行号整体变化而重建视图。
+  // 残列补齐时沿用它实际绘制时的行差，避免同一张图先切到邻行再淡入。
+  const fillEdge = next.anchorOnEdge && previous?.trailing && previous.stride === columns;
+  const rowPivot = fillEdge ? previous.pivot : pivot;
   const rowOffset = previous
-    ? previous.rowOffset + Math.floor(pivot / previous.columns) - Math.floor(pivot / columns)
+    ? previous.rowOffset + Math.floor(rowPivot / previous.columns) - Math.floor(rowPivot / columns)
     : 0;
   const stride = trailing ? columns + 1 : columns;
   const delta = Math.floor(pivot / stride) - Math.floor(pivot / columns);
@@ -218,24 +243,27 @@ function gridRequest(next: GridWindow, previous?: GridRequest): GridRequest {
       }
     }
   }
-  return { ...next, rowOffset, stride, slots };
+  // 最后一次换列可能与吸附结束同帧提交。
+  const crossfade = next.pinching || (!!previous && previous.columns !== columns);
+  return { ...next, rowOffset, stride, slots, crossfade };
 }
 
 /** 网格按屏幕行列复用格子，图片按 URI 复用。换列只更新格子指向的图片。 */
 export function HistoryGridLayer({
+  thumbnails,
   playAnimations,
   data,
   renderItem,
   viewport,
   viewWindow,
 }: {
+  thumbnails: GridThumbnails;
   playAnimations: boolean;
   data: readonly HistoryItem[];
   renderItem: GridRenderer;
   viewport: DerivedValue<GridLayerViewport>;
   viewWindow: DerivedValue<GridViewWindow>;
 }) {
-  const [thumbnails] = useState(() => new GridThumbnails());
   const count = data.length;
   const window = useDerivedValue((): GridWindow => {
     const { offset, height, lead, pinching, frozen } = viewWindow.value;
@@ -261,6 +289,7 @@ export function HistoryGridLayer({
       nativeSize,
       trailing,
       pivot: trailing ? (viewport.value.trailingPivot ?? pivot) : pivot,
+      anchorOnEdge: viewport.value.edgeColumns === columns - 1,
       pinching,
       frozen,
       preload,
@@ -330,7 +359,7 @@ export function HistoryGridLayer({
     const prepare = () => {
       const complete = first <= preload.start && last >= preload.end;
       for (let i = first; i < last; i++) {
-        thumbnails.ensure(data[i]?.fileUri, pixels);
+        thumbnails.preload(data[i]?.fileUri, pixels, i >= start && i < end);
       }
       if (!complete) {
         first = Math.max(preload.start, first - columns * 2);
@@ -346,7 +375,15 @@ export function HistoryGridLayer({
     prepare();
     return () => cancelAnimationFrame(frame);
   }, [columns, data, start, end, slots, pixels, requested, thumbnails, visibleStart, visibleEnd]);
-  const crossfade = requested.pinching;
+  // 末帧只在本次换列提交时开启淡化，后续排序或刷新不能继承它。
+  const [committedSwap, setCommittedSwap] = useState<GridRequest | null>(null);
+  const finalSwap = requested.crossfade && !requested.pinching;
+  const crossfade = requested.pinching || (finalSwap && committedSwap !== requested);
+  useLayoutEffect(() => {
+    if (finalSwap) {
+      setCommittedSwap(requested);
+    }
+  }, [finalSwap, requested]);
   const cellLayout = useDerivedValue((): VisualLayout => {
     // 新列提交前仍由现有列铺满宽度。缩放和圆角补偿每帧只计算一次。
     const size = Math.max(viewport.value.size, viewWindow.value.width / stride);
@@ -368,13 +405,16 @@ export function HistoryGridLayer({
     height: bounds.value.height,
     transform: [{ translateY: bounds.value.top + viewWindow.value.correction }],
   }));
+  // React 提交新格子之前，绘制沿用当前格子的残列行差。
+  const edgePivot = requested.trailing ? requested.pivot : null;
   const planeStyle = useAnimatedStyle(() => ({
     // 覆盖当前列数能达到的最大格宽，不随手势逐帧重排父容器。
     height: Math.ceil(count / columns) * (viewWindow.value.width / Math.max(1, columns - 1)),
     transform: [
       {
         translateY:
-          gridLayerLayout(viewport.value, columns, cellLayout.value.size).shiftY - bounds.value.top,
+          gridLayerLayout(viewport.value, columns, cellLayout.value.size, edgePivot).shiftY -
+          bounds.value.top,
       },
     ],
   }));
@@ -391,6 +431,7 @@ export function HistoryGridLayer({
               <GridCell
                 layout={cellLayout}
                 index={position}
+                stride={stride}
                 hidden={hidden}
                 item={data[index]}
                 renderItem={renderItem}

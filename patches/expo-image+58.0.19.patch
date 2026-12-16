@@ -1,120 +1,197 @@
+diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/GlideModelProvider.kt b/node_modules/expo-image/android/src/main/java/expo/modules/image/GlideModelProvider.kt
+--- a/node_modules/expo-image/android/src/main/java/expo/modules/image/GlideModelProvider.kt
++++ b/node_modules/expo-image/android/src/main/java/expo/modules/image/GlideModelProvider.kt
+@@ -24,8 +24,12 @@
+   override fun getGlideModel() = GlideUrlWrapper(glideUrl)
+ }
+
++// A file resized in place must start a new request even though its URI is unchanged.
+ data class RawModelProvider(
+-  private val data: String
++  private val data: String,
++  private val width: Int = 0,
++  private val height: Int = 0,
++  private val cacheKey: String? = null
+ ) : GlideModelProvider {
+   override fun getGlideModel() = data
+ }
+diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/records/SourceMap.kt b/node_modules/expo-image/android/src/main/java/expo/modules/image/records/SourceMap.kt
+--- a/node_modules/expo-image/android/src/main/java/expo/modules/image/records/SourceMap.kt
++++ b/node_modules/expo-image/android/src/main/java/expo/modules/image/records/SourceMap.kt
+@@ -131,7 +131,7 @@
+     }
+
+     if (isLocalFileUri()) {
+-      return RawModelProvider(parsedUri!!.toString())
++      return RawModelProvider(parsedUri!!.toString(), width, height, cacheKey)
+     }
+
+     val glideUrl = if (cacheKey == null) {
+diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/ImageLoadTask.kt b/node_modules/expo-image/android/src/main/java/expo/modules/image/ImageLoadTask.kt
+--- a/node_modules/expo-image/android/src/main/java/expo/modules/image/ImageLoadTask.kt
++++ b/node_modules/expo-image/android/src/main/java/expo/modules/image/ImageLoadTask.kt
+@@ -16,6 +16,38 @@
+   private val source: SourceMap,
+   private val options: ImageLoadOptions
+ ) {
++  // Glide samples GIFs by the smaller of the two scale factors, rounded down
++  // to a power of two. Constrain the first frame before probing for animation.
++  private fun gifSize(uri: String): Int? {
++    val edge = options.maxWidth
++    if (edge <= 0 || edge != options.maxHeight) {
++      return null
++    }
++    val path = android.net.Uri.parse(uri).path ?: return null
++    val header = ByteArray(10)
++    java.io.FileInputStream(path).use { input ->
++      if (input.read(header) != header.size) {
++        return null
++      }
++    }
++    val bytes = java.nio.ByteBuffer.wrap(header)
++    if (bytes.int != 0x47494638) { // GIF8
++      return null
++    }
++    bytes.order(java.nio.ByteOrder.LITTLE_ENDIAN)
++    val width = bytes.getShort(6).toInt() and 0xffff
++    val height = bytes.getShort(8).toInt() and 0xffff
++    var sample = 1
++    while (maxOf(width, height) > edge * sample) {
++      sample *= 2
++    }
++    // A one-pixel target cannot express this sample. Decode only a still frame.
++    if (minOf(width, height) < sample && maxOf(width, height) > 4096) {
++      return 0
++    }
++    return maxOf(1, minOf(width, height) / sample)
++  }
++
+   suspend fun load(): Image {
+     val context =
+       this@ImageLoadTask.appContext.reactContext ?: throw Exceptions.ReactContextLost()
+@@ -25,11 +57,21 @@
+
+     try {
+       val drawable = withContext(Dispatchers.IO) {
++        val file = this@ImageLoadTask.source.uri?.takeIf { it.startsWith("file:") }
++        val sampleEdge = file?.let { gifSize(it) }
++        val gifEdge = sampleEdge?.takeIf { it > 0 }
+         Glide
+           .with(context)
+           .asDrawable()
+           .load(model)
+           .centerInside()
++          .customize(`when` = sampleEdge == 0) {
++            apply(RequestOptions().dontAnimate())
++          }
++          .customize(`when` = file != null) {
++            diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.NONE)
++            skipMemoryCache(true)
++          }
+           // loadAsync has no configurable decode format; ARGB_8888 is the widest, so its size cap is a safe upper bound.
+           .customize(`when` = options.maxWidth <= 0 && options.maxHeight <= 0) {
+             downsample(SafeDownsampleStrategy(DecodeFormat.ARGB_8888))
+@@ -37,7 +79,7 @@
+           .customize(options.tintColor) {
+             apply(RequestOptions().set(CustomOptions.tintColor, it))
+           }
+-          .submit(options.maxWidth, options.maxHeight)
++          .submit(gifEdge ?: options.maxWidth, gifEdge ?: options.maxHeight)
+           .get()
+       }
+
 diff --git a/node_modules/expo-image/ios/ImageView.swift b/node_modules/expo-image/ios/ImageView.swift
 --- a/node_modules/expo-image/ios/ImageView.swift
 +++ b/node_modules/expo-image/ios/ImageView.swift
-@@ -56,10 +56,18 @@
-
-   var pendingOperation: SDWebImageCombinedOperation?
-
-+  private static let localImageSizes: NSCache<NSURL, NSValue> = {
-+    let cache = NSCache<NSURL, NSValue>()
-+    cache.countLimit = 512
-+    return cache
-+  }()
-+  private var sizeLookup: Task<Void, Never>?
-+
-   private struct SourceLoad {
+@@ -60,6 +60,7 @@
      let id: Int
      let sourceIndex: Int
      let isThumbnail: Bool
-+    let localCoverURL: URL?
++    let localThumbnailURL: URL?
    }
 
    private struct RenderedImage {
-@@ -234,7 +242,11 @@
+@@ -234,7 +235,11 @@
 
      renderedImage = nil
      latestLoadID += 1
 -    let load = SourceLoad(id: latestLoadID, sourceIndex: sourceIndex, isThumbnail: thumbnailPixelSize != nil)
-+    let localCover = enforceEarlyResizing && contentFit == .cover && source.uri?.isFileURL == true
++    let localThumbnail = enforceEarlyResizing && source.uri?.isFileURL == true
 +    let load = SourceLoad(
 +      id: latestLoadID, sourceIndex: sourceIndex, isThumbnail: thumbnailPixelSize != nil,
-+      localCoverURL: localCover ? source.uri : nil
++      localThumbnailURL: localThumbnail ? source.uri : nil
 +    )
 
      // Some loaders (e.g. PhotoLibraryAssetLoader) may need to know the screen scale.
      context[ImageView.screenScaleKey] = screenScale
-@@ -252,6 +264,31 @@
-       return
-     }
-
-+    if let url = load.localCoverURL, let target = thumbnailPixelSize {
-+      guard target.width > 0, target.height > 0 else { return }
-+      if let size = Self.localImageSizes.object(forKey: url as NSURL)?.cgSizeValue {
-+        context[.imageThumbnailPixelSize] = coverThumbnailLimit(source: size, target: target)
-+      } else {
-+        sizeLookup = Task { [weak self] in
-+          guard !Task.isCancelled else { return }
-+          let size = await Task.detached(priority: .userInitiated) {
-+            localImagePixelSize(url)
-+          }.value
-+          guard let self, !Task.isCancelled, load.id == self.latestLoadID, self.bestSource?.uri == url else { return }
-+          self.sizeLookup = nil
-+          if let size {
-+            Self.localImageSizes.setObject(NSValue(cgSize: size), forKey: url as NSURL)
-+            context[.imageThumbnailPixelSize] = coverThumbnailLimit(source: size, target: target)
-+          }
-+          self.loadImage(from: source, context: context, load: load)
-+        }
-+        return
-+      }
+@@ -269,6 +274,11 @@
+   /// It seems that `UIImageView` can't tint some vector graphics. If the `tintColor` prop is specified,
+   /// we tell the SVG coder to decode to a bitmap instead. This will become useless when we switch to SVGNative coder.
+   private func thumbnailPixelSize(for source: ImageSource?) -> CGSize? {
++    // Locally loaded animations in a transformed view supply their decode size in pixels.
++    if enforceEarlyResizing, let source, source.uri?.isFileURL == true,
++       source.width > 0, source.height > 0 {
++      return CGSize(width: source.width * source.scale, height: source.height * source.scale)
 +    }
-+    loadImage(from: source, context: context, load: load)
-+  }
-+
-+  private func loadImage(from source: ImageSource, context: SDWebImageContext, load: SourceLoad) {
-     onLoadStart([:])
-
-     pendingOperation = imageManager.loadImage(
-@@ -306,6 +343,10 @@
+     let isPhotoLibraryAsset = source?.isPhotoLibraryAsset ?? false
+     guard imageTintColor != nil || enforceEarlyResizing || isPhotoLibraryAsset else {
+       return nil
+@@ -306,6 +316,10 @@
      _ imageUrl: URL?,
      load: SourceLoad
    ) {
-+    // A cancelled thumbnail can still finish after the tile has been reused or cleared.
-+    if let url = load.localCoverURL {
++    // Cancelled requests can still finish after the next size is displayed.
++    if let url = load.localThumbnailURL {
 +      guard load.id == latestLoadID, bestSource?.uri == url else { return }
 +    }
      if let error = error {
        let code = (error as NSError).code
 
-@@ -962,6 +1003,8 @@
-   }
+diff --git a/node_modules/expo-image/ios/Image.swift b/node_modules/expo-image/ios/Image.swift
+--- a/node_modules/expo-image/ios/Image.swift
++++ b/node_modules/expo-image/ios/Image.swift
+@@ -1,6 +1,7 @@
+ // Copyright 2024-present 650 Industries. All rights reserved.
 
-   func cancelPendingOperation() {
-+    sizeLookup?.cancel()
-+    sizeLookup = nil
-     pendingOperation?.cancel()
-     pendingOperation = nil
-     pendingSVGVariablesTask?.cancel()
-diff --git a/node_modules/expo-image/ios/Utils/ImageUtils.swift b/node_modules/expo-image/ios/Utils/ImageUtils.swift
---- a/node_modules/expo-image/ios/Utils/ImageUtils.swift
-+++ b/node_modules/expo-image/ios/Utils/ImageUtils.swift
-@@ -1,5 +1,6 @@
- // Copyright 2022-present 650 Industries. All rights reserved.
-
-+import ImageIO
- internal import SDWebImage
  import ExpoModulesCore
++internal import SDWebImage
 
-@@ -312,3 +313,22 @@
-     return results.compactMap { $0 }
+ internal final class Image: SharedRef<UIImage> {
+   override var nativeRefType: String {
+@@ -8,6 +9,10 @@
    }
- }
-+
-+// Read only the local file header. ImageIO applies EXIF orientation when decoding a thumbnail.
-+func localImagePixelSize(_ url: URL) -> CGSize? {
-+  guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-+        let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-+        let width = info[kCGImagePropertyPixelWidth] as? CGFloat,
-+        let height = info[kCGImagePropertyPixelHeight] as? CGFloat,
-+        width > 0, height > 0 else { return nil }
-+  let orientation = info[kCGImagePropertyOrientation] as? Int ?? 1
-+  return (5...8).contains(orientation) ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
-+}
-+
-+func coverThumbnailLimit(source: CGSize, target: CGSize) -> CGSize {
-+  guard source.width > 0, source.height > 0 else { return target }
-+  let scale = min(1, max(target.width / source.width, target.height / source.height))
-+  // A square limit on the longest edge works for both raw and EXIF-rotated pixels.
-+  let edge = ceil(max(source.width, source.height) * scale)
-+  return CGSize(width: edge, height: edge)
-+}
+
+   var isAnimated: Bool {
++    // AnimatedImage.images would preload every frame just to answer this question.
++    if let animated = ref as? SDAnimatedImage {
++      return animated.animatedImageFrameCount > 1
++    }
+     return !(ref.images?.isEmpty ?? true)
+   }
+
+diff --git a/node_modules/expo-image/ios/ImageLoader.swift b/node_modules/expo-image/ios/ImageLoader.swift
+--- a/node_modules/expo-image/ios/ImageLoader.swift
++++ b/node_modules/expo-image/ios/ImageLoader.swift
+@@ -24,9 +24,10 @@
+       return tinted
+     }
+
+-    // This loader uses only the disk cache. We may want to give more control on this, but the memory cache
+-    // doesn't make much sense for shared refs as they're kept in memory as long as their JS objects.
+-    var context = createSDWebImageContext(forSource: source, cachePolicy: .disk)
++    // Local clipboard files are managed by the app and can be restored at the same URL.
++    let local = source.uri?.isFileURL == true
++    let loadingOptions: SDWebImageOptions = local ? [.retryFailed] : []
++    var context = createSDWebImageContext(forSource: source, cachePolicy: local ? .none : .disk)
+
+     if let maxSize = options.getMaxSize() {
+       // Note that setting the thumbnail size rasterizes vector images into a bitmap.
+@@ -35,7 +36,7 @@
+     context[.imagePreserveAspectRatio] = true
+
+     let image = try await withCheckedThrowingContinuation { continuation in
+-      imageManager.loadImage(with: source.uri, context: context, progress: nil) { image, _, error, _, _, _ in
++      imageManager.loadImage(with: source.uri, options: loadingOptions, context: context, progress: nil) { image, _, error, _, _, _ in
+         if let image {
+           continuation.resume(returning: image)
+         } else {

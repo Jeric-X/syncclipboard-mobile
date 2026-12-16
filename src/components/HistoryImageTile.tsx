@@ -27,6 +27,8 @@ export interface GridIconFrameProps {
   cellLayout: { readonly value: { scale: number } };
 }
 
+export const GridHitThumbnails = createContext<GridThumbnails | null>(null);
+
 export const GridThumbnailDisplay = createContext<{
   play: boolean;
   crossfade: boolean;
@@ -35,22 +37,9 @@ export const GridThumbnailDisplay = createContext<{
   thumbnails: GridThumbnails;
 } | null>(null);
 
-// iOS 的 AnimatedImage 在读取 isAnimated 时会预解码全部帧。
-// 已有格式信息时仅排除明确的静态格式，PNG 也可能是 APNG。
-function mayAnimate(source: GridThumbnailSource) {
-  if (typeof source === 'string') {
-    return true;
-  }
-  const type = source.mediaType;
-  if (!type) {
-    return source.isAnimated !== false;
-  }
-  return type !== 'image/jpeg' && type !== 'image/tiff' && type !== 'application/pdf';
-}
-
 interface Picture {
+  uri: string;
   source: GridThumbnailSource;
-  slot: number;
 }
 
 interface GridPictureProps {
@@ -61,8 +50,8 @@ interface GridPictureProps {
 }
 
 interface TileSwap extends Picture {
-  uri: string;
   shown: boolean;
+  pendingUri?: string;
   previous?: Picture;
 }
 
@@ -72,42 +61,73 @@ function GridThumbnail({
   source,
   uri,
   ...props
-}: GridPictureProps & { crossfade: boolean; uri: string }) {
-  const [swap, setSwap] = useState<TileSwap>({ source, uri, slot: 0, shown: false });
+}: Omit<GridPictureProps, 'source'> & {
+  source?: GridThumbnailSource;
+  crossfade: boolean;
+  uri: string;
+}) {
+  const thumbnails = useContext(GridThumbnailDisplay)?.thumbnails;
+  const [swap, setSwap] = useState<TileSwap | null>(() =>
+    source ? { source, uri, shown: false } : null
+  );
+  const pending = swap?.pendingUri === uri;
+  const blocked = pending || !!swap?.previous;
+  useLayoutEffect(() => {
+    if (blocked) {
+      return thumbnails?.blockPress(uri);
+    }
+  }, [blocked, thumbnails, uri]);
+  const finish = useCallback(() => {
+    setSwap((current) =>
+      current && current === swap ? { ...current, previous: undefined } : current
+    );
+  }, [swap]);
+  if (!swap) {
+    if (source) {
+      setSwap({ source, uri, shown: false });
+    }
+    return null;
+  }
+  // 吸附可能先于解码结束。只为捏合时开始的换图保留旧帧，普通列表更新不能延用旧内容。
+  if (!source && !pending) {
+    // 目标尚未就绪时丢弃中间帧，避免继续等待已经过期的原生加载事件。
+    const base = swap.previous ? { ...swap.previous, shown: true } : swap;
+    setSwap(crossfade && base.shown ? { ...base, pendingUri: uri } : null);
+    return null;
+  }
   // 松手换清晰度时让当前淡化走完，再在已完全可见的视图上更新引用。
   const sameFile = uri === swap.uri;
   const upgrading = swap.previous && sameFile;
-  if (source !== swap.source && !upgrading) {
+  if (source && source !== swap.source && !upgrading) {
     // 手势换向时始终从最后完整显示的图过渡到最新目标，不排队播放中间图片。
-    const base = swap.previous ?? { source: swap.source, slot: swap.slot };
-    const returning = source === base.source;
+    const base = swap.previous ?? { uri: swap.uri, source: swap.source };
+    const returning = uri === base.uri && !!swap.previous;
     const hasBase = swap.shown || !!swap.previous;
-    const canFade = crossfade && !sameFile && !returning && hasBase;
+    const canFade = (crossfade || pending) && !sameFile && !returning && hasBase;
     setSwap({
       source,
       uri,
-      slot: canFade ? 1 - base.slot : base.slot,
       previous: canFade ? base : undefined,
       shown: returning || (sameFile && swap.shown),
     });
+  } else if (source && swap.pendingUri) {
+    setSwap({ ...swap, pendingUri: undefined });
   }
 
-  const finish = useCallback(() => {
-    setSwap((current) => (current === swap ? { ...current, previous: undefined } : current));
-  }, [swap]);
   return (
     <>
       {swap.previous && (
         <GridPicture
-          key={swap.previous.slot}
+          key={swap.previous.uri}
           label={props.label}
           source={swap.previous.source}
           play={false}
         />
       )}
       <GridPicture
-        key={swap.slot}
+        key={swap.uri}
         {...props}
+        onError={pending ? undefined : props.onError}
         source={swap.source}
         onShown={() => {
           if (!swap.shown) {
@@ -129,10 +149,15 @@ function GridPicture({
   onShown,
   fade = false,
   onFadeComplete,
-}: GridPictureProps & { onShown?: () => void; fade?: boolean; onFadeComplete?: () => void }) {
+}: GridPictureProps & {
+  onShown?: () => void;
+  fade?: boolean;
+  onFadeComplete?: () => void;
+}) {
   const {
     theme: { colors },
   } = useTheme();
+  // 格子保持挂载。图片按文件复用，同文件升级不重建，快速换向的新前景从全透明开始。
   const [opacity] = useState(() => new Animated.Value(fade ? 0 : 1));
   useLayoutEffect(() => {
     if (!onFadeComplete) {
@@ -151,22 +176,39 @@ function GridPicture({
     return () => animation.stop();
   }, [opacity, onFadeComplete]);
   const image = useRef<ExpoImage>(null);
-  const displayed = useRef<GridThumbnailSource | null>(null);
-  const active = useRef<GridThumbnailSource | null>(null);
+  const animation = 'animation' in source ? source.animation : undefined;
+  const thumbnails = useContext(GridThumbnailDisplay)?.thumbnails;
+  const shown = useRef<GridThumbnailSource | undefined>(undefined);
+  const keepDisplayedFrame = () => {
+    const last = shown.current;
+    if (!animation || !last || !('animation' in last)) {
+      return false;
+    }
+    if (last.animation.uri !== animation.uri) {
+      return false;
+    }
+    // Glide 保留了上一帧。失败时不要再发一次旧尺寸的文件请求。
+    thumbnails?.markAnimationFailed(source);
+    return true;
+  };
+  const playback = animation?.uri ?? source;
+  const displayed = useRef<typeof playback | null>(null);
+  const active = useRef<typeof playback | null>(null);
+  const animated = 'animation' in source || source.isAnimated !== false;
+  const enabled = play && animated;
   useLayoutEffect(() => {
     const view = image.current;
-    const enabled = play && mayAnimate(source);
-    active.current = enabled ? source : null;
-    if (enabled && displayed.current === source) {
+    active.current = enabled ? playback : null;
+    if (enabled && displayed.current === playback) {
       void view?.startAnimating().catch(() => {});
     }
     return () => {
       active.current = null;
-      if (enabled && displayed.current === source) {
+      if (enabled && displayed.current === playback) {
         void view?.stopAnimating().catch(() => {});
       }
     };
-  }, [play, source]);
+  }, [enabled, playback]);
 
   return (
     // 透明图片的底色和图像作为整体淡入，避免两者分别叠加透明度。
@@ -180,17 +222,27 @@ function GridPicture({
         accessibilityLabel={label}
         // 普通显示由格子提供底色。仅在淡入期间覆盖旧图，避免透明区域透出旧内容。
         style={[StyleSheet.absoluteFill, fade && { backgroundColor: colors.imagePlaceholder }]}
-        source={source}
+        source={'animation' in source ? source.animation : source}
+        cachePolicy="none"
         contentFit="cover"
-        allowDownscaling={typeof source === 'string'}
+        // 已按长边解码的动图不能按固定的视图边界再降采样。
+        allowDownscaling={'animation' in source && !source.fitLongEdge}
+        enforceEarlyResizing={!!animation}
         autoplay={false}
         transition={0}
-        onError={onError}
+        onError={() => {
+          if (!keepDisplayedFrame()) {
+            onError?.();
+          }
+        }}
         onDisplay={() => {
+          shown.current = source;
           onShown?.();
-          displayed.current = source;
-          if (active.current === source) {
+          displayed.current = playback;
+          if (active.current === playback) {
             void image.current?.startAnimating().catch(() => {});
+          } else if (animated) {
+            void image.current?.stopAnimating().catch(() => {});
           }
         }}
       />
@@ -226,19 +278,13 @@ export function HistoryImage({
   const display = useContext(GridThumbnailDisplay);
   const { fileUri } = item;
   const pool = fullSize ? undefined : display?.thumbnails;
-  // 仅在捏合换列时保留同一格的旧图，预载外的图片到达后再交叉淡化。
-  const last = useRef<GridThumbnailSource | null | undefined>(undefined);
   const subscribe = useCallback(
     (listener: () => void) => (fileUri && pool ? pool.subscribe(fileUri, listener) : () => {}),
     [fileUri, pool]
   );
-  const thumbnail = useSyncExternalStore(subscribe, () => {
-    const next = fileUri && pool ? pool.get(fileUri) : undefined;
-    return next === undefined && display?.crossfade ? last.current : next;
-  });
-  useLayoutEffect(() => {
-    last.current = thumbnail;
-  }, [thumbnail]);
+  const thumbnail = useSyncExternalStore(subscribe, () =>
+    fileUri && pool ? pool.get(fileUri) : undefined
+  );
   const failed = item === failedItem || thumbnail === null;
   const label = item.dataName || item.text || t('common.typeImage');
   if (fileUri && !failed) {
@@ -247,16 +293,16 @@ export function HistoryImage({
       onError?.(item);
     };
     if (display && !fullSize) {
-      return thumbnail ? (
+      return (
         <GridThumbnail
           play={display.play}
           crossfade={display.crossfade}
           uri={fileUri}
-          source={thumbnail}
+          source={thumbnail ?? undefined}
           label={label}
           onError={handleError}
         />
-      ) : null;
+      );
     }
     return (
       <Image
@@ -332,6 +378,12 @@ export function HistoryImageHitTarget({
   onLongPress: () => void;
 }) {
   const { t } = useTranslation();
+  const thumbnails = useContext(GridHitThumbnails);
+  const guard = (action: () => void) => () => {
+    if (!thumbnails || thumbnails.canPress(item.fileUri)) {
+      action();
+    }
+  };
   return (
     <View style={styles.cell}>
       <Pressable
@@ -340,8 +392,8 @@ export function HistoryImageHitTarget({
         accessibilityRole="button"
         accessibilityLabel={item.dataName || item.text || t('common.typeImage')}
         accessibilityState={{ selected }}
-        onPress={onPress}
-        onLongPress={onLongPress}
+        onPress={guard(onPress)}
+        onLongPress={guard(onLongPress)}
       />
     </View>
   );
