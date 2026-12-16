@@ -145,10 +145,10 @@ async function mountPager(keys: string[], touched: string, fileUri?: string) {
       pan.activate();
     },
     isSettled: () => pager.isCurrentPageSettled(),
-    pinchFail() {
+    pinchFail(touches = 2) {
       const fail = jest.spyOn(GestureStateManager, 'fail').mockImplementation(() => {});
       try {
-        down(movement()[0], 2);
+        down(movement()[0], touches);
         return fail.mock.calls.map(([tag]) => tag);
       } finally {
         fail.mockRestore();
@@ -245,7 +245,7 @@ async function mountZoomPage(x: number, y: number) {
     width: 300 * density,
     height: 400 * density,
   }));
-  const page = await mountPager(['a'], 'a', 'file:///a.png');
+  const page = await mountPager(['a', 'b'], 'a', 'file:///a.png');
   const [tap] = page.composition().gestures[0].gestures as TapGesture[];
   const doubleTap = createGestureController(tap);
   const transform = () => jest.mocked(useAnimatedStyle).mock.lastCall![0]().transform;
@@ -274,7 +274,7 @@ test.each([
   [180, 440, 40, -80],
 ])('双击 (%i, %i) 时，缩放和平移始终使用相同进度', async (x, y, dx, dy) => {
   const page = await mountZoomPage(x, y);
-  const { zoom, transform } = page;
+  const { zoom } = page;
   try {
     expect(zoom(3, 2)).toEqual([
       { translateX: dx / 2 },
@@ -283,25 +283,8 @@ test.each([
       { scale: 2 },
     ]);
     // 中途再次双击，沿原路径缩回。
-    const returning = zoom(1, 1.5);
-    expect(returning).toEqual([
+    expect(zoom(1, 1.5)).toEqual([
       { translateX: dx / 4 },
-      { translateY: dy / 4 },
-      { rotate: '0deg' },
-      { scale: 1.5 },
-    ]);
-
-    // 拖动接管的首帧保持原位置，回弹尚未完成也能立即平移。
-    jest.mocked(withTiming).mockReturnValueOnce({
-      x: dx / 4 - Math.sign(dx) * Math.min(25, Math.abs(dx / 4)),
-      y: dy / 4,
-    });
-    page.start();
-    expect(transform()).toEqual(returning);
-    const move = -Math.sign(dx) * 5;
-    page.move(move);
-    expect(transform()).toEqual([
-      { translateX: dx / 4 + move },
       { translateY: dy / 4 },
       { rotate: '0deg' },
       { scale: 1.5 },
@@ -311,35 +294,51 @@ test.each([
   }
 });
 
-test.each([1, 0.5])('双击动画被打断，剩余回弹进度为 %f 时捏合保持焦点', async (remaining) => {
-  const page = await mountZoomPage(60, 210);
+test.each([false, true])('双击动画期间开始的拖动和捏合整次忽略（还原 %s）', async (restore) => {
+  const page = await mountZoomPage(340, 590);
   try {
-    page.zoom(3, 2);
+    page.zoom(3, 3);
+    if (restore) {
+      page.zoom(1, 1);
+    }
+    // 倍率已经到达终点，动画完成回调还未执行。
+    const finish = jest.mocked(withTiming).mock.lastCall![2]!;
+    const before = page.transform();
+    expect(page.pinchFail(1)).toEqual([page.movement()[0].handlerTag]);
+    page.start();
+    page.move(-100);
+    expect(page.scroll).not.toHaveBeenCalled();
+    finish(true);
+    page.move(120, 150);
+    page.release(120, 0, true, 150);
+    expect(page.transform()).toEqual(before);
+    expect(page.close).not.toHaveBeenCalled();
+    expect(page.scroll).not.toHaveBeenCalled();
+
+    // 抬手后新的触摸正常响应。
+    expect(page.pinchFail()).toEqual([]);
+    page.start();
+    page.move(0, 20);
+    expect(page.transform()).not.toEqual(before);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('没有落指事件的捏合也不能中断双击动画', async () => {
+  const page = await mountZoomPage(340, 590);
+  try {
+    const before = page.zoom(3, 3);
+    const finish = jest.mocked(withTiming).mock.lastCall![2]!;
     const pinch = createGestureController(page.movement()[0]);
     const center = { focalX: 200, focalY: 400 };
-    // 在动画中点 (125, 100) 接管，越过当前边界 (100, 0) 的部分正在回弹。
-    if (remaining < 1) {
-      jest.mocked(withTiming).mockReturnValueOnce({ x: 25 * remaining, y: 100 * remaining });
-      page.start();
-      page.secondFinger();
-    }
     pinch.begin();
     pinch.activate(center);
-    const x = 100 + 25 * remaining;
-    const y = 100 * remaining;
-    pinch.update({ ...center, scale: 1 });
-    expect(page.transform()).toMatchObject([{ translateX: x }, { translateY: y }, {}, {}]);
-    pinch.update({ ...center, focalX: 180, scale: 1 });
-    expect(page.transform()).toMatchObject([{ translateX: x - 20 }, { translateY: y }, {}, {}]);
-    pinch.update({ ...center, scale: 1 });
-    expect(page.transform()).toMatchObject([{ translateX: x }, { translateY: y }, {}, {}]);
-    pinch.update({ ...center, scale: 1.5 });
-    expect(page.transform()).toEqual([
-      { translateX: x * 1.5 },
-      { translateY: y * 1.5 },
-      { rotate: '0deg' },
-      { scale: 3 },
-    ]);
+    pinch.update({ ...center, scale: 0.5 });
+    expect(page.transform()).toEqual(before);
+    finish(true);
+    pinch.update({ ...center, scale: 0.5 });
+    expect(page.transform()).toEqual(before);
   } finally {
     await page.unmount();
   }

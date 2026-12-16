@@ -108,8 +108,7 @@ export function HistoryImagePage({
   const offsetX = useSharedValue(0);
   const offsetY = useSharedValue(0);
   const zoomAnchor = useSharedValue<ZoomAnchor | null>(null);
-  const settlingOffset = useSharedValue({ x: 0, y: 0 });
-  const start = useSharedValue({ scale: 1, x: 0, y: 0, extra: { x: 0, y: 0 } });
+  const pinchStart = useSharedValue<ZoomAnchor | null>(null);
   const panStart = useSharedValue({ origin: { x: 0, y: 0 }, limit: { x: 0, y: 0 } });
   const dragTarget = useSharedValue<ReturnType<typeof getImageDragTarget> | null>(null);
   const dismissStart = useSharedValue(0);
@@ -161,29 +160,11 @@ export function HistoryImagePage({
     return { x: end.x * fraction, y: end.y * fraction };
   }
 
-  function settleImage() {
-    'worklet';
-    const extra = settlingOffset.value;
-    if (extra.x || extra.y) {
-      settlingOffset.value = withTiming({ x: 0, y: 0 }, { duration: 120 });
-    }
-  }
-
   function stopImageMotion() {
     'worklet';
     cancelAnimation(scale);
     cancelAnimation(offsetX);
     cancelAnimation(offsetY);
-    const anchor = zoomAnchor.value;
-    if (anchor) {
-      const position = zoomPosition(anchor, scale.value);
-      const origin = boundedOffset(position.x, position.y, scale.value);
-      zoomAnchor.value = null;
-      offsetX.value = origin.x;
-      offsetY.value = origin.y;
-      // 回弹只影响显示，拖动、翻页和退出仍从正常边界内开始。
-      settlingOffset.value = { x: position.x - origin.x, y: position.y - origin.y };
-    }
   }
 
   function moveImage(x: number, y: number, zoom: number) {
@@ -191,7 +172,6 @@ export function HistoryImagePage({
     const position = boundedOffset(x, y, zoom);
     offsetX.value = position.x;
     offsetY.value = position.y;
-    return position;
   }
 
   // 与横向 FlatList 的 scrollToIndex 使用同一个从左起算的页偏移。
@@ -211,7 +191,7 @@ export function HistoryImagePage({
     enabled: !!uri,
     block: pager,
     onTouchesDown: (event) => {
-      if (otherPageIsDragging()) {
+      if (zoomAnchor.value || otherPageIsDragging()) {
         GestureStateManager.fail(event.handlerTag);
         return;
       }
@@ -221,35 +201,34 @@ export function HistoryImagePage({
       }
     },
     onActivate: (event) => {
+      // 触控板捏合可能没有落指事件，激活时仍需拦截整次手势。
+      if (zoomAnchor.value) {
+        pinchStart.value = null;
+        return;
+      }
       stopImageMotion();
-      // 捏合时固定手指下的内容，松手后再收回剩余越界量。
-      cancelAnimation(settlingOffset);
       const origin = boundedOffset(offsetX.value, offsetY.value, scale.value);
-      start.value = {
+      pinchStart.value = {
         scale: scale.value,
-        extra: settlingOffset.value,
-        x: event.focalX - width / 2 - origin.x - settlingOffset.value.x,
-        y: event.focalY - height / 2 - origin.y - settlingOffset.value.y,
+        x: event.focalX - width / 2 - origin.x,
+        y: event.focalY - height / 2 - origin.y,
       };
     },
     onUpdate: (event) => {
-      const maxScale = Math.max(5, fitted.value.doubleTapScale, start.value.scale);
-      const next = clamp(start.value.scale * event.scale, 1, maxScale);
-      const factor = next / start.value.scale;
-      const x = event.focalX - width / 2 - start.value.x * factor;
-      const y = event.focalY - height / 2 - start.value.y * factor;
-      const position = moveImage(x, y, next);
-      // 以接管时的越界量为限，焦点往返移动时能沿原路返回。
-      const extra = start.value.extra;
-      if (extra.x || extra.y) {
-        settlingOffset.value = {
-          x: clamp(x - position.x, Math.min(0, extra.x), Math.max(0, extra.x)),
-          y: clamp(y - position.y, Math.min(0, extra.y), Math.max(0, extra.y)),
-        };
+      const start = pinchStart.value;
+      if (!start) {
+        return;
       }
+      const maxScale = Math.max(5, fitted.value.doubleTapScale, start.scale);
+      const next = clamp(start.scale * event.scale, 1, maxScale);
+      const factor = next / start.scale;
+      moveImage(
+        event.focalX - width / 2 - start.x * factor,
+        event.focalY - height / 2 - start.y * factor,
+        next
+      );
       scale.value = next;
     },
-    onDeactivate: settleImage,
   });
 
   // 手指从当前画面续拖，但每次有效滑动都从上次已选的目标图推进一页。
@@ -357,14 +336,14 @@ export function HistoryImagePage({
         cancelAnimation(offsetY);
         coasting.value = false;
       }
-      dragTarget.value = 'pending';
+      // 动画期间落指的拖动仍拦截原生翻页，但直到抬手都不移动图片、翻页或退出。
+      dragTarget.value = zoomAnchor.value ? null : 'pending';
     },
     onActivate: () => {
       if (dragTarget.value !== 'pending') {
         return;
       }
       stopImageMotion();
-      settleImage();
       panStart.value = {
         origin: boundedOffset(offsetX.value, offsetY.value, scale.value),
         limit: panLimit(scale.value),
@@ -483,8 +462,6 @@ export function HistoryImagePage({
     const position = zoomAnchor.value
       ? zoomPosition(zoomAnchor.value, scale.value)
       : boundedOffset(offsetX.value, offsetY.value, scale.value);
-    const x = position.x + settlingOffset.value.x;
-    const y = position.y + settlingOffset.value.y + dismissY.value;
     const p = progress.value;
     const from = source.value;
     // 按来源卡片的图片显示方式匹配缩略图，再展开到预览页。
@@ -498,8 +475,8 @@ export function HistoryImagePage({
     const shiftY = from ? from.centerY - (from.y + from.height / 2) : 0;
     return {
       transform: [
-        { translateX: x * p + shiftX * (1 - p) },
-        { translateY: y * p + shiftY * (1 - p) },
+        { translateX: position.x * p + shiftX * (1 - p) },
+        { translateY: (position.y + dismissY.value) * p + shiftY * (1 - p) },
         { rotate: `${(thumbnailTurns.value * (1 - p) + turns.value * p) * 90}deg` },
         { scale: initialScale + (previewScale - initialScale) * p },
       ],
