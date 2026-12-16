@@ -9,6 +9,11 @@
   <string name="fg_action_stop">Stop</string>
   <string name="fg_timeout_content">System limits background tasks to 6 hours after the main screen is closed. Tap to restart.</string>
 
+  <!-- Home screen widgets -->
+  <string name="widget_actions">Upload &amp; Download</string>
+  <string name="widget_upload">Upload</string>
+  <string name="widget_download">Download</string>
+
   <!-- Shortcut -->
   <string name="shortcut_download_label">Download</string>
   <string name="shortcut_upload_label">Upload</string>

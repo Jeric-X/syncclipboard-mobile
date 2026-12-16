@@ -17,6 +17,14 @@
       "buildNumber": "1",
       "deploymentTarget": "16.4",
       "supportsTablet": true,
+      "privacyManifests": {
+        "NSPrivacyAccessedAPITypes": [
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+            "NSPrivacyAccessedAPITypeReasons": ["1C8F.1"]
+          }
+        ]
+      },
       "infoPlist": {
         "UIApplicationShortcutItems": [
           {
@@ -53,6 +61,7 @@
       "./plugins/build/withQuickSettingsTileManifest.js",
       "./plugins/build/withProcessTextManifest.js",
       "./plugins/build/withQuickActionActivity.js",
+      "./plugins/build/withQuickWidgets.js",
       "./plugins/build/withShareActivity.js",
       "./plugins/build/withServiceRestartActivity.js",
       "./plugins/build/withAndroidNativeCode.js",

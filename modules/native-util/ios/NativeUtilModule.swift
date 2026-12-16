@@ -10,6 +10,21 @@ import QuickLook
 import UIKit
 import UniformTypeIdentifiers
 import UserNotifications
+import WidgetKit
+
+private enum WidgetAppearance {
+  static var defaults: UserDefaults? {
+    guard let group = Bundle.main.object(forInfoDictionaryKey: "ExpoShareIntoAppGroupId") as? String,
+          FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) != nil else {
+      return nil
+    }
+    return UserDefaults(suiteName: group)
+  }
+
+  static var artwork: URL? {
+    Bundle.main.builtInPlugInsURL?.appendingPathComponent("QuickWidgets.appex/QuickWidgetArt", isDirectory: true)
+  }
+}
 
 private struct LocalNotificationOptions: Record {
   @Field var id: Int
@@ -151,6 +166,27 @@ public final class NativeUtilModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("NativeUtilModule")
+
+    Function("getWidgetAppearance") { () -> [String: Any] in
+      let style = WidgetAppearance.defaults?.string(forKey: "quickWidgetStyle") ?? "classic"
+      return [
+        "style": style,
+        "artworkRoot": WidgetAppearance.artwork?.absoluteString ?? "",
+        "simplifiedChinese": Bundle.main.preferredLocalizations.first == "zh-Hans"
+      ]
+    }
+
+    AsyncFunction("setWidgetStyle") { (style: String) in
+      guard let defaults = WidgetAppearance.defaults,
+            let directory = WidgetAppearance.artwork,
+            try FileManager.default.contentsOfDirectory(atPath: directory.path).contains(style + ".jpg") else {
+        throw NSError(domain: "QuickWidgets", code: 1, userInfo: [
+          NSLocalizedDescriptionKey: "Widget art or shared app group unavailable."
+        ])
+      }
+      defaults.set(style, forKey: "quickWidgetStyle")
+      WidgetCenter.shared.reloadAllTimelines()
+    }
     Events("onUploadProgress", "onDownloadProgress", "onHashProgress", "onZipProgress", "onCopyProgress")
 
     OnCreate {

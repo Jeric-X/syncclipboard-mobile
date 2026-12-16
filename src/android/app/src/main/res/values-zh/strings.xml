@@ -9,6 +9,11 @@
   <string name="fg_action_stop">永久停止</string>
   <string name="fg_timeout_content">系统限制后台任务在主界面关闭后24小时内最多运行6小时，点击重新启动</string>
 
+  <!-- Home screen widgets -->
+  <string name="widget_actions">上传与下载</string>
+  <string name="widget_upload">上传</string>
+  <string name="widget_download">下载</string>
+
   <!-- Shortcut -->
   <string name="shortcut_download_label">下载剪贴板</string>
   <string name="shortcut_upload_label">上传剪贴板</string>
