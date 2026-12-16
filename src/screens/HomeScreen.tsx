@@ -16,6 +16,7 @@ import {
   TouchableOpacity,
 } from 'react-native';
 import { useTranslation } from 'react-i18next';
+import { Cloud, Smartphone } from 'react-native-feather';
 import { HeaderHeightContext } from '@react-navigation/elements';
 import { TabBarSafeArea } from '@/navigation/TabBarSafeArea';
 import { useNavigation } from '@react-navigation/native';
@@ -26,7 +27,11 @@ import { useTheme } from '@/hooks/useTheme';
 import { useLocalClipboardStore } from '@/stores/localClipboardStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useClipboardSyncServiceStore } from '@/serviceState/ClipboardSyncState';
-import { ClipboardContent } from '@/types/clipboard';
+import { historyService } from '@/services/history/HistoryService';
+import { compareHash } from '@/utils/clipboard/profileId';
+import { MetadataEditor } from '@/components/MetadataEditor';
+import type { HistoryChangeCallback } from '@/storage/HistoryStorage';
+import { ClipboardContent, type HistoryItem } from '@/types/clipboard';
 import { HistoryImageViewer } from '@/components/HistoryImageViewer';
 import { measurePreviewSource } from '@/components/historyImagePreviewSource';
 import { clipboardContentToItem } from '@/utils/clipboard/convert';
@@ -57,6 +62,23 @@ import type { ProgressInfo } from '@/types/progress';
 import { updateService } from '@/services/update';
 import { useUpdateDialog } from '@/hooks/useUpdateDialog';
 
+function ClipboardHeading({ remote = false }: { remote?: boolean }) {
+  const { theme } = useTheme();
+  const { t } = useTranslation();
+  const Icon = remote ? Cloud : Smartphone;
+  return (
+    <View style={styles.heading}>
+      <Icon width={19} height={19} stroke={theme.colors.textSecondary} />
+      <Text
+        accessibilityRole="header"
+        style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}
+      >
+        {t(remote ? 'home.remoteClipboard' : 'home.localClipboard')}
+      </Text>
+    </View>
+  );
+}
+
 const uploadLabels = {
   preparing: 'home.preparingUpload',
   copy: 'home.copyingFile',
@@ -65,6 +87,49 @@ const uploadLabels = {
   upload: 'home.uploadingFile',
 } as const;
 
+/** 用协议摘要关联真实记录，避免上一份剪贴板的异步结果覆盖当前内容。 */
+function useClipboardRecord(content: ClipboardContent | null | undefined) {
+  const hash = content?.profileHash;
+  const type = content?.type;
+  const [record, setRecord] = useState<HistoryItem>();
+  useEffect(() => {
+    if (!hash) {
+      setRecord(undefined);
+      return;
+    }
+    let stale = false;
+    const update: HistoryChangeCallback = (items, action) => {
+      const item = items.find(
+        (entry) => compareHash(entry.profileHash, hash) && entry.type === type
+      );
+      if (action !== 'clear' && !item) {
+        return;
+      }
+      stale = true;
+      setRecord(action === 'clear' || action === 'delete' || item?.isDeleted ? undefined : item);
+    };
+    historyService.addChangeCallback(update);
+    void historyService
+      .getItem(hash)
+      .then((item) => {
+        if (!stale) {
+          setRecord(item && !item.isDeleted && item.type === type ? item : undefined);
+        }
+      })
+      .catch(() => {
+        if (!stale) {
+          setRecord(undefined);
+        }
+      });
+    return () => {
+      stale = true;
+      historyService.removeChangeCallback(update);
+    };
+  }, [hash, type]);
+  return record && record.type === type && compareHash(record.profileHash, hash)
+    ? record
+    : undefined;
+}
 export function HomeScreen() {
   const covered = React.useContext(NavigationCoveredContext);
   const { theme } = useTheme();
@@ -136,6 +201,12 @@ export function HomeScreen() {
   const syncError = useClipboardSyncServiceStore((s) => s.syncError);
 
   const { currentContent } = useLocalClipboardStore();
+  const remoteRecord = useClipboardRecord(remoteContent);
+  const localRecord = useClipboardRecord(currentContent);
+  const [editing, setEditing] = useState<HistoryItem>();
+  const previewRecord = [remoteRecord, localRecord].find((record) =>
+    compareHash(record?.profileHash, imagePreview?.initialHash)
+  );
   const { isLoaded, getActiveServer } = useSettingsStore();
   const { showUpdateDialog } = useUpdateDialog(showMessage);
 
@@ -434,9 +505,7 @@ export function HomeScreen() {
           <>
             {/* 远程剪贴板 */}
             <View style={styles.section}>
-              <Text style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}>
-                {t('home.remoteClipboard')}
-              </Text>
+              <ClipboardHeading remote />
               {loadingRemote ? (
                 <View style={[styles.loadingCard, { backgroundColor: theme.colors.surface }]}>
                   <Text style={[styles.loadingText, { color: theme.colors.textSecondary }]}>
@@ -446,6 +515,8 @@ export function HomeScreen() {
               ) : (
                 <CurrentClipboardCard
                   clipboard={remoteContent}
+                  record={remoteRecord}
+                  onEdit={setEditing}
                   isRemote={true}
                   onAction={handleDownloadRemoteFile}
                   acting={downloadingRemote}
@@ -477,11 +548,11 @@ export function HomeScreen() {
 
             {/* 本地剪贴板 */}
             <View style={styles.section}>
-              <Text style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}>
-                {t('home.localClipboard')}
-              </Text>
+              <ClipboardHeading />
               <CurrentClipboardCard
                 clipboard={currentContent}
+                record={localRecord}
+                onEdit={setEditing}
                 isRemote={false}
                 onAction={handleUpload}
                 acting={uploadingClipboard}
@@ -531,9 +602,11 @@ export function HomeScreen() {
           </>
         ) : (
           <>
-            {/* 未配置服务器时只显示本地剪贴板 */}
+            <ClipboardHeading />
             <CurrentClipboardCard
               clipboard={currentContent}
+              record={localRecord}
+              onEdit={setEditing}
               isRemote={false}
               onPreviewImage={openImagePreview}
               onWordPick={setWordPickerText}
@@ -555,10 +628,18 @@ export function HomeScreen() {
       </ScrollView>
 
       {/* 消息提示 */}
+      {editing && (
+        <MetadataEditor
+          records={[editing]}
+          tags={editing.tags ?? []}
+          close={() => setEditing(undefined)}
+        />
+      )}
       {imagePreview ? (
         <HistoryImageViewer
           key={imagePreview.session}
           {...imagePreview}
+          onEdit={previewRecord ? () => setEditing(previewRecord) : undefined}
           onClose={() => setImagePreview((current) => (current === imagePreview ? null : current))}
         />
       ) : (
@@ -631,16 +712,16 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   section: {
-    marginBottom: 24,
+    marginBottom: 22,
   },
-  sectionTitle: {
-    fontSize: 13,
-    fontWeight: '600',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    marginBottom: 12,
-    paddingHorizontal: 4,
+  heading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    marginBottom: 9,
+    paddingHorizontal: 6,
   },
+  sectionTitle: { fontSize: 16, fontWeight: '600' },
   loadingCard: {
     borderRadius: 12,
     padding: 16,
@@ -653,17 +734,17 @@ const styles = StyleSheet.create({
   },
   emptyState: {
     marginTop: 16,
-    padding: 24,
-    borderRadius: 12,
+    padding: 16,
+    borderRadius: 22,
     alignItems: 'center',
   },
   emptyStateTitle: {
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: '600',
     marginBottom: 8,
   },
   emptyStateText: {
-    fontSize: 15,
+    fontSize: 14,
     textAlign: 'center',
     lineHeight: 22,
   },

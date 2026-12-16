@@ -1,6 +1,6 @@
 import { compareHash } from '@/utils/clipboard/profileId';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StatusBar, StyleSheet, View } from 'react-native';
 import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
   clamp,
@@ -32,7 +32,8 @@ import { darkColors } from '@/theme/colors';
 import { useMessageStore } from '@/stores/messageStore';
 import { useTransferQueueStore } from '@/stores/transferQueueStore';
 import { getHistoryTransferQueue } from '@/services/history/HistoryTransferQueue';
-import { formatFileSize, getProfileId } from '@/utils';
+import { TransferIndicator, currentTransfer } from './TransferIndicator';
+import { getProfileId } from '@/utils';
 import { HistorySyncStatus, type HistoryItem } from '@/types/clipboard';
 
 type ItemAction = (item: HistoryItem) => void;
@@ -45,38 +46,12 @@ interface Props {
   onClose: () => void;
   onDelete?: ItemAction;
   onStar?: ItemAction;
+  onEdit?: ItemAction;
   onSave: ItemAction;
   onShare: ItemAction;
   onCopy?: ItemAction;
   onUpload?: ItemAction;
   onDownload?: ItemAction;
-}
-
-function ImageDownloadProgress({ profileId }: { profileId: string }) {
-  const { t } = useTranslation();
-  const { theme } = useTheme();
-  const progress = useTransferQueueStore((state) => {
-    const task = state.tasks.find(
-      (entry) =>
-        compareHash(entry.profileId, profileId) &&
-        entry.type === 'download' &&
-        entry.status === 'running'
-    );
-    if (!task) {
-      return null;
-    }
-    return task.progress >= 0
-      ? `${Math.round(task.progress)}%`
-      : formatFileSize(task.bytesTransferred);
-  });
-  if (progress === null) {
-    return null;
-  }
-  return (
-    <Text style={[styles.downloadProgress, { color: theme.colors.textSecondary }]}>
-      {t('history.downloadingProgress', { progress })}
-    </Text>
-  );
 }
 
 /** 当前历史分类中的图片浏览器。底栏操作始终作用于当前可见图片。 */
@@ -89,6 +64,7 @@ export function HistoryImageViewer({
   onClose,
   onDelete,
   onStar,
+  onEdit,
   onSave,
   onShare,
   onCopy,
@@ -233,14 +209,8 @@ export function HistoryImageViewer({
     });
   };
   const profileId = item && getProfileId(item.type, item.profileHash);
-  const transferType = useTransferQueueStore(
-    (state) =>
-      state.tasks.find(
-        (task) =>
-          compareHash(task.profileId, profileId) &&
-          (task.status === 'running' || task.status === 'pending')
-      )?.type
-  );
+  const tasks = useTransferQueueStore((state) => state.tasks);
+  const transfer = currentTransfer(tasks, profileId);
   const attemptedDownload = useRef<string | null>(null);
   useEffect(() => {
     if (!compareHash(attemptedDownload.current, profileId)) {
@@ -386,6 +356,12 @@ export function HistoryImageViewer({
                     showsHorizontalScrollIndicator={false}
                     contentContainerStyle={styles.actions}
                   >
+                    {onEdit &&
+                      button(t('common.edit'), 'create-outline', () => {
+                        if (isCurrentPageSettled()) {
+                          onEdit(item);
+                        }
+                      })}
                     {onDelete && button(t('common.delete'), 'trash-outline', deleteVisibleImage)}
                     {onStar &&
                       button(
@@ -394,21 +370,13 @@ export function HistoryImageViewer({
                         () => onStar(item),
                         item.starred
                       )}
-                    {profileId && transferType && (onDownload || onUpload) ? (
-                      <>
-                        {transferType === 'download' && (
-                          <ImageDownloadProgress profileId={profileId} />
-                        )}
-                        {button(
-                          t(
-                            transferType === 'upload'
-                              ? 'history.cancelUpload'
-                              : 'history.cancelDownload'
-                          ),
-                          'close-circle-outline',
-                          () => getHistoryTransferQueue().cancelTask(profileId, transferType)
-                        )}
-                      </>
+                    {profileId && transfer && (onDownload || onUpload) ? (
+                      <TransferIndicator
+                        task={transfer}
+                        onCancel={() =>
+                          getHistoryTransferQueue().cancelTask(profileId, transfer.type)
+                        }
+                      />
                     ) : (
                       <>
                         {available &&
@@ -458,7 +426,6 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   actions: { flexGrow: 1, justifyContent: 'flex-end' },
-  downloadProgress: { alignSelf: 'center', fontSize: 14, fontVariant: ['tabular-nums'] },
   disabledButton: { opacity: 0.5 },
   button: { minWidth: 48, height: 52, alignItems: 'center', justifyContent: 'center' },
 });
