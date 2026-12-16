@@ -13,6 +13,7 @@ import {
   type TapGesture,
 } from 'react-native-gesture-handler';
 import { createGestureController } from 'react-native-gesture-handler/jest-utils';
+import { useAnimatedStyle, withTiming } from 'react-native-reanimated';
 import { HistoryImagePage } from '@/components/HistoryImagePage';
 import { useHistoryImagePager, type ImagePageGestures } from '@/components/useHistoryImagePager';
 import type { HistoryItem } from '@/types/clipboard';
@@ -52,7 +53,7 @@ jest.mock('react-native-reanimated', () => ({
     },
   }),
   cancelAnimation: jest.fn(),
-  withTiming: (target: number) => target,
+  withTiming: jest.fn((target: number) => target),
   clamp: (value: number, low: number, high: number) => Math.max(low, Math.min(high, value)),
 }));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Icon' }));
@@ -79,7 +80,7 @@ function renderPage(
       gestures={gestures}
       source={{ value: null } as React.ComponentProps<typeof HistoryImagePage>['source']}
       turns={shared}
-      progress={shared}
+      progress={{ value: 1 } as typeof shared}
       dismissY={shared}
       thumbnailTurns={shared}
       onClose={close}
@@ -236,6 +237,110 @@ test('双击优先于单击，捏合和拖动同时识别并阻止原生翻页',
   expect(pinch.config.block).toBe(page.gestures.pager);
   expect(pan.config.block).toBe(page.gestures.pager);
   await page.unmount();
+});
+
+async function mountZoomPage(x: number, y: number) {
+  const density = PixelRatio.get();
+  const probe = jest.spyOn(Image, 'getSize').mockImplementation(async () => ({
+    width: 300 * density,
+    height: 400 * density,
+  }));
+  const page = await mountPager(['a'], 'a', 'file:///a.png');
+  const [tap] = page.composition().gestures[0].gestures as TapGesture[];
+  const doubleTap = createGestureController(tap);
+  const transform = () => jest.mocked(useAnimatedStyle).mock.lastCall![0]().transform;
+  return {
+    ...page,
+    transform,
+    zoom(target: number, scale: number) {
+      jest.mocked(withTiming).mockReturnValueOnce(scale);
+      doubleTap.begin();
+      doubleTap.activate();
+      doubleTap.end({ x, y });
+      expect(jest.mocked(withTiming).mock.lastCall![0]).toBe(target);
+      return transform();
+    },
+    async unmount() {
+      probe.mockRestore();
+      await page.unmount();
+    },
+  };
+}
+
+// 400 × 800 的面板中，三倍放大后最多向右平移 250、向下平移 200。
+test.each([
+  [60, 210, 250, 200],
+  [340, 590, -250, -200],
+  [180, 440, 40, -80],
+])('双击 (%i, %i) 时，缩放和平移始终使用相同进度', async (x, y, dx, dy) => {
+  const page = await mountZoomPage(x, y);
+  const { zoom, transform } = page;
+  try {
+    expect(zoom(3, 2)).toEqual([
+      { translateX: dx / 2 },
+      { translateY: dy / 2 },
+      { rotate: '0deg' },
+      { scale: 2 },
+    ]);
+    // 中途再次双击，沿原路径缩回。
+    const returning = zoom(1, 1.5);
+    expect(returning).toEqual([
+      { translateX: dx / 4 },
+      { translateY: dy / 4 },
+      { rotate: '0deg' },
+      { scale: 1.5 },
+    ]);
+
+    // 拖动接管的首帧保持原位置，回弹尚未完成也能立即平移。
+    jest.mocked(withTiming).mockReturnValueOnce({
+      x: dx / 4 - Math.sign(dx) * Math.min(25, Math.abs(dx / 4)),
+      y: dy / 4,
+    });
+    page.start();
+    expect(transform()).toEqual(returning);
+    const move = -Math.sign(dx) * 5;
+    page.move(move);
+    expect(transform()).toEqual([
+      { translateX: dx / 4 + move },
+      { translateY: dy / 4 },
+      { rotate: '0deg' },
+      { scale: 1.5 },
+    ]);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test.each([1, 0.5])('双击动画被打断，剩余回弹进度为 %f 时捏合保持焦点', async (remaining) => {
+  const page = await mountZoomPage(60, 210);
+  try {
+    page.zoom(3, 2);
+    const pinch = createGestureController(page.movement()[0]);
+    const center = { focalX: 200, focalY: 400 };
+    // 在动画中点 (125, 100) 接管，越过当前边界 (100, 0) 的部分正在回弹。
+    if (remaining < 1) {
+      jest.mocked(withTiming).mockReturnValueOnce({ x: 25 * remaining, y: 100 * remaining });
+      page.start();
+      page.secondFinger();
+    }
+    pinch.begin();
+    pinch.activate(center);
+    const x = 100 + 25 * remaining;
+    const y = 100 * remaining;
+    pinch.update({ ...center, scale: 1 });
+    expect(page.transform()).toMatchObject([{ translateX: x }, { translateY: y }, {}, {}]);
+    pinch.update({ ...center, focalX: 180, scale: 1 });
+    expect(page.transform()).toMatchObject([{ translateX: x - 20 }, { translateY: y }, {}, {}]);
+    pinch.update({ ...center, scale: 1.5 });
+    expect(page.transform()).toEqual([
+      { translateX: x * 1.5 },
+      { translateY: y * 1.5 },
+      { rotate: '0deg' },
+      { scale: 3 },
+    ]);
+  } finally {
+    await page.unmount();
+  }
 });
 
 test('翻页途中未对齐的图片拒绝捏合，取消后释放翻页手势', async () => {

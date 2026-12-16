@@ -41,6 +41,8 @@ const PAGE_TURN_WIDTH_FRACTION = 3 / 16;
 const PAGE_FLICK_MIN_DISTANCE = 9;
 const PAGE_FLICK_MIN_VELOCITY = 450;
 
+type ZoomAnchor = { scale: number; x: number; y: number };
+
 interface ImagePageProps {
   item: HistoryItem;
   width: number;
@@ -105,6 +107,8 @@ export function HistoryImagePage({
   const scale = useSharedValue(1);
   const offsetX = useSharedValue(0);
   const offsetY = useSharedValue(0);
+  const zoomAnchor = useSharedValue<ZoomAnchor | null>(null);
+  const settlingOffset = useSharedValue({ x: 0, y: 0 });
   const start = useSharedValue({ scale: 1, x: 0, y: 0 });
   const panStart = useSharedValue({ origin: { x: 0, y: 0 }, limit: { x: 0, y: 0 } });
   const dragTarget = useSharedValue<ReturnType<typeof getImageDragTarget> | null>(null);
@@ -149,11 +153,37 @@ export function HistoryImagePage({
     return { x: clamp(x, -limit.x, limit.x), y: clamp(y, -limit.y, limit.y) };
   }
 
+  function zoomPosition(anchor: ZoomAnchor, zoom: number) {
+    'worklet';
+    // 只约束放大端的位置，沿同一条路径缩放和平移，避免中途碰到逐帧变化的边界。
+    const end = boundedOffset(anchor.x, anchor.y, anchor.scale);
+    const fraction = (zoom - 1) / (anchor.scale - 1);
+    return { x: end.x * fraction, y: end.y * fraction };
+  }
+
+  function settleImage() {
+    'worklet';
+    const extra = settlingOffset.value;
+    if (extra.x || extra.y) {
+      settlingOffset.value = withTiming({ x: 0, y: 0 }, { duration: 120 });
+    }
+  }
+
   function stopImageMotion() {
     'worklet';
     cancelAnimation(scale);
     cancelAnimation(offsetX);
     cancelAnimation(offsetY);
+    const anchor = zoomAnchor.value;
+    if (anchor) {
+      const position = zoomPosition(anchor, scale.value);
+      const origin = boundedOffset(position.x, position.y, scale.value);
+      zoomAnchor.value = null;
+      offsetX.value = origin.x;
+      offsetY.value = origin.y;
+      // 回弹只影响显示，拖动、翻页和退出仍从正常边界内开始。
+      settlingOffset.value = { x: position.x - origin.x, y: position.y - origin.y };
+    }
   }
 
   function moveImage(x: number, y: number, zoom: number) {
@@ -161,6 +191,7 @@ export function HistoryImagePage({
     const position = boundedOffset(x, y, zoom);
     offsetX.value = position.x;
     offsetY.value = position.y;
+    return position;
   }
 
   // 与横向 FlatList 的 scrollToIndex 使用同一个从左起算的页偏移。
@@ -191,24 +222,33 @@ export function HistoryImagePage({
     },
     onActivate: (event) => {
       stopImageMotion();
+      // 捏合时固定手指下的内容，松手后再收回剩余越界量。
+      cancelAnimation(settlingOffset);
       const origin = boundedOffset(offsetX.value, offsetY.value, scale.value);
       start.value = {
         scale: scale.value,
-        x: event.focalX - width / 2 - origin.x,
-        y: event.focalY - height / 2 - origin.y,
+        x: event.focalX - width / 2 - origin.x - settlingOffset.value.x,
+        y: event.focalY - height / 2 - origin.y - settlingOffset.value.y,
       };
     },
     onUpdate: (event) => {
       const maxScale = Math.max(5, fitted.value.doubleTapScale, start.value.scale);
       const next = clamp(start.value.scale * event.scale, 1, maxScale);
       const factor = next / start.value.scale;
-      moveImage(
-        event.focalX - width / 2 - start.value.x * factor,
-        event.focalY - height / 2 - start.value.y * factor,
-        next
-      );
+      const x = event.focalX - width / 2 - start.value.x * factor;
+      const y = event.focalY - height / 2 - start.value.y * factor;
+      const position = moveImage(x, y, next);
+      const extra = settlingOffset.value;
+      if (extra.x || extra.y) {
+        // 捏合扩大可平移范围时，已能跟随焦点的部分不再叠加回弹。
+        settlingOffset.value = {
+          x: clamp(x - position.x, Math.min(0, extra.x), Math.max(0, extra.x)),
+          y: clamp(y - position.y, Math.min(0, extra.y), Math.max(0, extra.y)),
+        };
+      }
       scale.value = next;
     },
+    onDeactivate: settleImage,
   });
 
   // 手指从当前画面续拖，但每次有效滑动都从上次已选的目标图推进一页。
@@ -323,6 +363,7 @@ export function HistoryImagePage({
         return;
       }
       stopImageMotion();
+      settleImage();
       panStart.value = {
         origin: boundedOffset(offsetX.value, offsetY.value, scale.value),
         limit: panLimit(scale.value),
@@ -387,15 +428,27 @@ export function HistoryImagePage({
       if (event.canceled || !hasSize) {
         return;
       }
-      const next = scale.value > 1 ? 1 : fitted.value.doubleTapScale;
+      const zoomOut = scale.value > 1;
+      const next = zoomOut ? 1 : fitted.value.doubleTapScale;
       const target = boundedOffset(
         (width / 2 - event.x) * (next - 1),
         (height / 2 - event.y) * (next - 1),
         next
       );
-      offsetX.value = withTiming(target.x, { duration: 200 });
-      offsetY.value = withTiming(target.y, { duration: 200 });
-      scale.value = withTiming(next, { duration: 200 });
+      // 放大途中再次双击，沿原路径返回，避免按中间帧的边界重新定位。
+      if (!zoomOut) {
+        zoomAnchor.value = { ...target, scale: next };
+      } else if (!zoomAnchor.value) {
+        const origin = boundedOffset(offsetX.value, offsetY.value, scale.value);
+        zoomAnchor.value = { ...origin, scale: scale.value };
+      }
+      offsetX.value = target.x;
+      offsetY.value = target.y;
+      scale.value = withTiming(next, { duration: 200 }, (finished) => {
+        if (finished) {
+          zoomAnchor.value = null;
+        }
+      });
     },
   });
   const tap = useTapGesture({
@@ -426,7 +479,11 @@ export function HistoryImagePage({
     };
   });
   const imageStyle = useAnimatedStyle(() => {
-    const position = boundedOffset(offsetX.value, offsetY.value, scale.value);
+    const position = zoomAnchor.value
+      ? zoomPosition(zoomAnchor.value, scale.value)
+      : boundedOffset(offsetX.value, offsetY.value, scale.value);
+    const x = position.x + settlingOffset.value.x;
+    const y = position.y + settlingOffset.value.y + dismissY.value;
     const p = progress.value;
     const from = source.value;
     // 按来源卡片的图片显示方式匹配缩略图，再展开到预览页。
@@ -440,8 +497,8 @@ export function HistoryImagePage({
     const shiftY = from ? from.centerY - (from.y + from.height / 2) : 0;
     return {
       transform: [
-        { translateX: position.x * p + shiftX * (1 - p) },
-        { translateY: (position.y + dismissY.value) * p + shiftY * (1 - p) },
+        { translateX: x * p + shiftX * (1 - p) },
+        { translateY: y * p + shiftY * (1 - p) },
         { rotate: `${(thumbnailTurns.value * (1 - p) + turns.value * p) * 90}deg` },
         { scale: initialScale + (previewScale - initialScale) * p },
       ],
