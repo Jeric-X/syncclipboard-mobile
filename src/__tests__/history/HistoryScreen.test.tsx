@@ -12,6 +12,7 @@ import { NavigationOverlay, NavigationOverlayHost } from '@/components/Navigatio
 import * as DocumentPicker from 'expo-document-picker';
 import { pickClipboardImage } from '@/screens/pickClipboardImage';
 import { useMessageStore } from '@/stores/messageStore';
+import { scrolledPreviewSource } from '@/components/historyImagePreviewSource';
 import { HistoryScreen } from '@/screens/HistoryScreen';
 import { historyService } from '@/services/history/HistoryService';
 import { pickSaveDirectory } from '@/utils/fileActions';
@@ -132,6 +133,8 @@ jest.mock('react-native-reanimated', () => ({
   __esModule: true,
   default: { View: 'AnimatedHistoryCell' },
   useReducedMotion: () => false,
+  useAnimatedRef: () => mockAnimatedRef,
+  useScrollOffset: () => mockSharedValue(0),
   ReduceMotion: { Never: 'never' },
   useSharedValue: (v: number) => mockSharedValue(v),
   useAnimatedStyle: (read: () => unknown) => read(),
@@ -139,6 +142,12 @@ jest.mock('react-native-reanimated', () => ({
   withTiming: (v: number, config: { duration: number }) => mockTiming(v, config),
   withDelay: (ms: number, v: number) => mockDelay(ms, v),
 }));
+const mockAnimatedRef = Object.assign(
+  jest.fn((node: object) => {
+    mockAnimatedRef.current = node;
+  }),
+  { current: null as object | null }
+);
 let mockListRef: object;
 type MockListProps = {
   ref?: React.Ref<object>;
@@ -600,6 +609,50 @@ it.each([true, false])(
   }
 );
 
+it('历史预览按关闭时的图片和滚动位置跟随列表，反向滚动恢复裁切区域，离屏时失去目标', async () => {
+  const first = { type: 'Image', profileHash: 'first' };
+  const next = { type: 'Image', profileHash: 'next' };
+  mockHistory.items = [first, next];
+  mockSettings.config.needsHistoryReorganize = false;
+  const screen = await render(<HistoryScreen />);
+  const rect = (y: number, height: number) => ({
+    getBoundingClientRect: () => ({
+      x: 0,
+      left: 0,
+      right: 100,
+      width: 100,
+      y,
+      top: y,
+      bottom: y + height,
+      height,
+    }),
+  });
+  try {
+    const pager = hostNode(screen, 'CategoryPager').props;
+    const scene = pager.renderScene({ route: pager.navigationState.routes[0], active: true });
+    const list = scene.props.children.props;
+    const offset = { value: 120 };
+    list.ref({ previewOffset: offset });
+    scene.props.ref.current = rect(100, 400);
+    list.renderItem({ item: next }).props.previewRef(rect(80, 100));
+    await act(async () => list.renderItem({ item: first }).props.onPreviewImage(first));
+    const viewer = hostNode(screen, 'ImagePreview').props;
+    expect(viewer.previewOffset).toBe(offset);
+    offset.value = 200;
+    const target = viewer.measureSource(next.profileHash, offset.value);
+    expect(target).toMatchObject({ y: 100, height: 80, centerY: 130 });
+    expect(scrolledPreviewSource(target, 200)).toBe(target);
+    expect(scrolledPreviewSource(target, 240)).toMatchObject({ y: 100, height: 40, centerY: 90 });
+    expect(scrolledPreviewSource(target, 160)).toMatchObject({ y: 120, height: 100, centerY: 170 });
+    expect(scrolledPreviewSource(target, 280)).toBeNull();
+    expect(scrolledPreviewSource(target, -170)).toMatchObject({ y: 450, height: 50, centerY: 500 });
+    expect(scrolledPreviewSource(target, -220)).toBeNull();
+  } finally {
+    await screen.unmount();
+    mockHistory.items = [];
+  }
+});
+
 it('确认删除后继续预览剩余图片，删除最后一张才关闭', async () => {
   const d = { type: 'Image', profileHash: 'D' };
   const e = { type: 'Image', profileHash: 'E' };
@@ -661,12 +714,18 @@ it('新增记录由列表保持浏览位置，只有再次点击历史标签才�
       const route = pager.navigationState.routes[0];
       return pager.renderScene({ route, active: true }).props.children;
     };
+    let nativeScroll = {};
     mockListRef = {
+      getNativeScrollRef: () => nativeScroll,
       scrollToOffset,
       getAbsoluteLastScrollOffset: () => offset,
       prepareForLayoutAnimationRender: prepare,
     };
     list = await render(currentList());
+    expect(mockAnimatedRef.current).toBe(nativeScroll);
+    nativeScroll = {};
+    await list.rerender(React.cloneElement(currentList(), { onRefresh: jest.fn() }));
+    expect(mockAnimatedRef.current).toBe(nativeScroll);
     const nativeList = () => hostNode(list, 'NativeHistoryList').props;
     const firstKey = () => nativeList().keyExtractor(nativeList().data[0], 0);
     const topAnchor = firstKey();

@@ -994,13 +994,14 @@ export function HistoryScreen() {
   useLayoutEffect(() => {
     activeCategoryRef.current = activeCategory;
   }, [activeCategory]);
-  const measurePreview = useCallback((hash: string): PreviewSource | null => {
+  const measurePreview = useCallback((hash: string, offset?: number): PreviewSource | null => {
     const category = activeCategoryRef.current;
     return measurePreviewSource(
       previewNodes.current.get(category + ':' + hashKey(hash)),
       sceneViewport.current,
       category === 'Image' ? 4 : 8,
-      'cover'
+      'cover',
+      offset
     );
   }, []);
   const gallerySession = useRef(0);
@@ -1009,6 +1010,7 @@ export function HistoryScreen() {
     ids: string[];
     initialHash: string;
     source: PreviewSource | null;
+    previewOffset?: HistoryGridScrollRef['previewOffset'];
   } | null>(null);
   const openGallery = useCallback(
     (item: HistoryItem, animateFromTile = true) => {
@@ -1018,6 +1020,7 @@ export function HistoryScreen() {
         .map((image) => hashKey(image.profileHash));
       setGallery({
         session: ++gallerySession.current,
+        previewOffset: listRef.current?.previewOffset,
         ids,
         initialHash: item.profileHash,
         source: animateFromTile ? measurePreview(item.profileHash) : null,
@@ -1563,6 +1566,7 @@ export function HistoryScreen() {
           initialHash={gallery.initialHash}
           initialSource={gallery.source}
           measureSource={measurePreview}
+          previewOffset={gallery.previewOffset}
           onClose={() => setGallery((current) => (current === gallery ? null : current))}
           onDelete={handlePreviewDelete}
           onStar={handleToggleStar}
