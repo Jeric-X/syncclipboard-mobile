@@ -54,6 +54,7 @@ interface TileSwap extends Picture {
   shown: boolean;
   pendingUri?: string;
   previous?: Picture;
+  reversing?: boolean;
 }
 
 // 只有实际换图的格子临时保留旧图。旧图始终不透明，新图覆盖它后再移除，避免两张图同时半透明露出白底。
@@ -78,11 +79,25 @@ function GridThumbnail({
       return thumbnails?.blockPress(uri);
     }
   }, [blocked, thumbnails, uri]);
+  // 淡化中回到原图时，前景从当前透明度退回去，不直接卸载一整批图片。
+  // 只允许捏合启动反向过渡，已启动的过渡在吸附结束后继续。普通数据更新直接替换。
+  const returningToBase = !!source && swap?.previous?.uri === uri;
+  const reversing = returningToBase && swap.shown && (crossfade || !!swap.reversing);
   const finish = useCallback(() => {
-    setSwap((current) =>
-      current && current === swap ? { ...current, previous: undefined } : current
-    );
-  }, [swap]);
+    setSwap((current) => {
+      // 同一批原生回调可能先更新 shown。只核对换图的双方和方向，不能丢掉底图错误。
+      if (!current || current.previous !== swap?.previous) {
+        return current;
+      }
+      if (current.source !== swap?.source || current.reversing !== swap.reversing) {
+        return current;
+      }
+      if (reversing && current.previous) {
+        return { ...current.previous, shown: true };
+      }
+      return { ...current, previous: undefined };
+    });
+  }, [swap, reversing]);
   if (!swap) {
     if (source) {
       setSwap({ source, uri, shown: false });
@@ -93,28 +108,38 @@ function GridThumbnail({
   if (!source && !pending) {
     // 目标尚未就绪时丢弃中间帧，避免继续等待已经过期的原生加载事件。
     const base = swap.previous ? { ...swap.previous, shown: true } : swap;
-    setSwap(crossfade && base.shown ? { ...base, pendingUri: uri } : null);
+    setSwap(crossfade ? { ...base, pendingUri: uri } : null);
     return null;
   }
   // 松手换清晰度时让当前淡化走完，再在已完全可见的视图上更新引用。
   const sameFile = uri === swap.uri;
   const upgrading = swap.previous && sameFile;
-  if (source && source !== swap.source && !upgrading) {
+  if (source && source !== swap.source && !upgrading && !reversing) {
     // 手势换向时始终从最后完整显示的图过渡到最新目标，不排队播放中间图片。
     const base = swap.previous ?? { uri: swap.uri, source: swap.source };
     const returning = uri === base.uri && !!swap.previous;
-    const hasBase = swap.shown || !!swap.previous;
-    const canFade = (crossfade || pending) && !sameFile && !returning && hasBase;
+    // 已绑定旧图就能作为底图，原生显示回调可能晚于换列。只等前景就绪再淡入。
+    const canFade = (crossfade || pending) && !sameFile && !returning;
     setSwap({
       source,
       uri,
       previous: canFade ? base : undefined,
       shown: returning || (sameFile && swap.shown),
     });
-  } else if (source && swap.pendingUri) {
-    setSwap({ ...swap, pendingUri: undefined });
+  } else if (source && (swap.pendingUri || reversing !== !!swap.reversing)) {
+    setSwap({ ...swap, pendingUri: undefined, reversing });
   }
 
+  const handleForegroundError = () => {
+    if (pending) {
+      setSwap((current) => (current === swap ? null : current));
+    } else if (reversing || source !== swap.source) {
+      // 旧尺寸失败时结束淡化，立即绑定最新请求，不把错误算给新图。
+      finish();
+    } else {
+      props.onError?.();
+    }
+  };
   return (
     <>
       {swap.previous && (
@@ -122,20 +147,24 @@ function GridThumbnail({
           key={swap.previous.uri}
           label={props.label}
           source={swap.previous.source}
-          play={false}
+          play={reversing && props.play}
+          // 底图首帧失败时移除失效视图，反向时会重新绑定。已反向则直接处理目标图错误。
+          onError={reversing && swap.previous.source === source ? props.onError : finish}
         />
       )}
       <GridPicture
         key={swap.uri}
         {...props}
-        onError={pending ? undefined : props.onError}
+        play={!reversing && props.play}
+        onError={handleForegroundError}
         source={swap.source}
         onShown={() => {
-          if (!swap.shown) {
+          if (swap.previous && !swap.shown) {
             setSwap((current) => (current === swap ? { ...current, shown: true } : current));
           }
         }}
         fade={!!swap.previous}
+        reverse={reversing}
         onFadeComplete={swap.previous && swap.shown ? finish : undefined}
       />
     </>
@@ -149,10 +178,12 @@ function GridPicture({
   onError,
   onShown,
   fade = false,
+  reverse = false,
   onFadeComplete,
 }: GridPictureProps & {
   onShown?: () => void;
   fade?: boolean;
+  reverse?: boolean;
   onFadeComplete?: () => void;
 }) {
   const {
@@ -165,17 +196,21 @@ function GridPicture({
       return;
     }
     const animation = Animated.timing(opacity, {
-      toValue: 1,
+      toValue: reverse ? 0 : 1,
       duration: CROSSFADE_MS,
       useNativeDriver: true,
     });
+    let active = true;
     animation.start(({ finished }) => {
-      if (finished) {
+      if (active && finished) {
         onFadeComplete();
       }
     });
-    return () => animation.stop();
-  }, [opacity, onFadeComplete]);
+    return () => {
+      active = false;
+      animation.stop();
+    };
+  }, [opacity, onFadeComplete, reverse]);
   const image = useRef<ExpoImage>(null);
   const animation = 'animation' in source ? source.animation : undefined;
   const thumbnails = useContext(GridThumbnailDisplay)?.thumbnails;
@@ -215,7 +250,7 @@ function GridPicture({
     // 透明图片的底色和图像作为整体淡入，避免两者分别叠加透明度。
     <Animated.View
       needsOffscreenAlphaCompositing={fade}
-      style={[StyleSheet.absoluteFill, { opacity }]}
+      style={[StyleSheet.absoluteFill, fade ? { opacity } : styles.opaque]}
     >
       <ExpoImage
         ref={image}
@@ -414,6 +449,7 @@ export function HistoryImageHitTarget({
 
 const styles = StyleSheet.create({
   measuring: { opacity: 0 },
+  opaque: { opacity: 1 },
   cell: { width: '100%', aspectRatio: 1, padding: HISTORY_TILE_PADDING },
   tile: {
     flex: 1,
