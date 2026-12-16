@@ -1107,6 +1107,30 @@ test('预载池识别到 GIF 后释放文件引用，不触发整段动图解码
   expect(pool.get(uri)).toMatchObject({ animation: { uri, width: 4096, height: 4096 } });
 });
 
+test.each([
+  { platform: 'Android', mediaType: undefined, preload: 800, visible: 3200 },
+  { platform: 'iOS', mediaType: 'image/gif', preload: 1448, visible: 2048 },
+])(
+  '$platform 动图播放器进屏后才从预载预算升级到可见预算',
+  async ({ mediaType, preload, visible }) => {
+    const pool = new GridThumbnails();
+    const uri = 'file:///large.gif';
+    jest
+      .spyOn(Image, 'getSize')
+      .mockImplementationOnce(async () => ({ width: 3200, height: 3200 }));
+    const animated = { ...mockReference(uri), mediaType, isAnimated: true };
+    mockLoad.mockResolvedValueOnce(animated);
+    pool.preload(uri, 2048, true);
+    await act(async () => {});
+    expect(pool.get(uri)).toMatchObject({ animation: { width: preload, height: preload } });
+    pool.ensure(uri, 2048);
+    expect(pool.get(uri)).toMatchObject({ animation: { width: visible, height: visible } });
+    pool.preload(uri, 2048);
+    expect(pool.get(uri)).toMatchObject({ animation: { width: preload, height: preload } });
+    expect(mockLoad).toHaveBeenCalledTimes(1);
+  }
+);
+
 test('动图首次加载和放大都按二次幂采样限制单帧大小', async () => {
   const pool = new GridThumbnails();
   const uri = 'file:///large.gif';

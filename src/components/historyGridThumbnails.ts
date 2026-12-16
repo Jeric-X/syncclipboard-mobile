@@ -17,12 +17,12 @@ type ImageSize = { width: number; height: number } | null;
 
 // Glide 的 GIF 采样倍率向下取整到 2 的幂。先确定满足边长和像素上限的最小倍率，
 // 再按短边给独立播放器指定尺寸，避免大图在放大到单列时退回原图解码。
-function animationSampleEdge(pixels: number, size: ImageSize, gif: boolean) {
-  let edge = Math.min(pixels, Math.floor(Math.sqrt(MAX_THUMBNAIL_PIXELS)));
+function animationSampleEdge(pixels: number, size: ImageSize, limit: number, gif: boolean) {
+  let edge = Math.min(pixels, Math.floor(Math.sqrt(limit)));
   if (size && size.width > 0 && size.height > 0) {
     const long = Math.max(size.width, size.height);
     const short = Math.min(size.width, size.height);
-    const budget = Math.min(MAX_THUMBNAIL_PIXELS, FULL_DETAIL_ASPECT_RATIO * pixels ** 2);
+    const budget = Math.min(limit, FULL_DETAIL_ASPECT_RATIO * pixels ** 2);
     const ratio = Math.max(long / MAX_THUMBNAIL_EDGE, Math.sqrt((long * short) / budget));
     const sample = Math.max(1, 2 ** Math.ceil(Math.log2(ratio)));
     edge = Math.max(1, Math.min(edge, Math.floor(short / sample)));
@@ -40,12 +40,13 @@ function animationSource(
   uri: string,
   pixels: number,
   size: ImageSize,
+  limit: number,
   fitLongEdge: boolean,
   attempt = 0
 ) {
   const edge = fitLongEdge
-    ? thumbnailEdge(size, pixels, MAX_THUMBNAIL_PIXELS)
-    : animationSampleEdge(pixels, size, /\.gif$/i.test(uri));
+    ? thumbnailEdge(size, pixels, limit)
+    : animationSampleEdge(pixels, size, limit, /\.gif$/i.test(uri));
   const retry = attempt ? { cacheKey: uri + '#' + attempt } : {};
   return {
     animation: { uri, width: edge, height: edge, scale: 1, ...retry },
@@ -231,6 +232,7 @@ export class GridThumbnails {
         uri,
         pixels,
         previous.image.size,
+        limit,
         previous.image.fitLongEdge,
         attempt
       );
@@ -313,6 +315,7 @@ export class GridThumbnails {
           uri,
           entry.pixels,
           size ?? { width: image.width, height: image.height },
+          entry.limit,
           !!image.mediaType
         )
       : image;
