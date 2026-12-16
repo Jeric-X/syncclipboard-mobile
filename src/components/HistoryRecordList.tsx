@@ -1,16 +1,25 @@
 import { compareHash } from '@/utils/clipboard/profileId';
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, StyleSheet, View, type ViewStyle } from 'react-native';
+import {
+  type ScrollViewInstance,
+  AccessibilityInfo,
+  StyleSheet,
+  View,
+  type ViewStyle,
+} from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useAnimatedProps,
   useReducedMotion,
+  useAnimatedRef,
+  useScrollOffset,
   ReduceMotion,
   useSharedValue,
   withTiming,
   withDelay,
 } from 'react-native-reanimated';
 import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flash-list';
+import type { HistoryGridScrollRef } from './HistoryImageGrid';
 import type { HistoryItem } from '@/types/clipboard';
 
 type HistoryListRow = HistoryItem | null;
@@ -25,7 +34,7 @@ type HistoryRecordListProps = Pick<
 > & {
   data: HistoryItem[];
   renderItem: (info: { item: HistoryItem }) => React.ReactElement;
-  ref?: React.Ref<FlashListRef<HistoryListRow>>;
+  ref?: React.Ref<HistoryGridScrollRef>;
 };
 
 const duration = 210;
@@ -105,7 +114,25 @@ function prependedHistory(previous: HistoryItem[], next: HistoryItem[]) {
 /** 顶部插入时先准备布局动画，再把同一小批记录交给 FlashList。 */
 export function HistoryRecordList({ data, renderItem, ref, ...props }: HistoryRecordListProps) {
   const list = useRef<FlashListRef<HistoryListRow>>(null);
-  React.useImperativeHandle(ref, () => list.current!, []);
+  // 直接订阅底层 ScrollView，保留 FlashList 自己的滚动处理和回收逻辑。
+  const scroll = useAnimatedRef<ScrollViewInstance>();
+  const previewOffset = useScrollOffset(scroll);
+  useLayoutEffect(() => {
+    // 切换下拉刷新可能替换原生节点。FlashList 声明返回组件类型，实际返回挂载实例。
+    const node: unknown = list.current?.getNativeScrollRef();
+    if (node && node !== scroll.current) {
+      previewOffset.value = 0;
+      scroll(node as ScrollViewInstance);
+    }
+  });
+  React.useImperativeHandle(
+    ref,
+    () => ({
+      previewOffset,
+      scrollToOffset: (options) => list.current?.scrollToOffset(options),
+    }),
+    [previewOffset]
+  );
   const initialMotion = useReducedMotion();
   const [reducedMotion, setReducedMotion] = useState(initialMotion);
   React.useEffect(() => {
@@ -166,6 +193,7 @@ export function HistoryRecordList({ data, renderItem, ref, ...props }: HistoryRe
       <FlashList
         {...props}
         ref={list}
+        scrollEventThrottle={16}
         data={rows}
         CellRendererComponent={HistoryCell}
         keyExtractor={(item) => item?.profileHash ?? '$history-list-start'}

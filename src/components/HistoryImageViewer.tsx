@@ -1,5 +1,5 @@
 import { compareHash } from '@/utils/clipboard/profileId';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
@@ -11,7 +11,7 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
-import { scheduleOnRN } from 'react-native-worklets';
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
@@ -19,7 +19,11 @@ import { nearestQuarterTurn, imageQuarterTurn } from './historyImageRotation';
 import { hasImageAttachment } from './HistoryImageTile';
 import { HistoryImagePage } from './HistoryImagePage';
 import { useHistoryImagePager } from './useHistoryImagePager';
-import type { PreviewSource } from './historyImagePreviewSource';
+import {
+  scrolledPreviewSource,
+  type PreviewOffset,
+  type PreviewSource,
+} from './historyImagePreviewSource';
 import { NavigationOverlay } from './NavigationOverlay';
 import { StarIcon } from './StarIcon';
 import { MessageToast } from './MessageToast';
@@ -36,7 +40,8 @@ interface Props {
   images: HistoryItem[];
   initialHash: string;
   initialSource: PreviewSource | null;
-  measureSource: (hash: string) => PreviewSource | null;
+  previewOffset?: PreviewOffset;
+  measureSource: (hash: string, offset?: number) => PreviewSource | null;
   onClose: () => void;
   onDelete?: ItemAction;
   onStar?: ItemAction;
@@ -80,6 +85,7 @@ export function HistoryImageViewer({
   initialHash,
   initialSource,
   measureSource,
+  previewOffset,
   onClose,
   onDelete,
   onStar,
@@ -95,7 +101,41 @@ export function HistoryImageViewer({
   const dismissY = useSharedValue(0);
   const progress = useSharedValue(0);
   const source = useSharedValue(initialSource);
+  const returnTarget = useSharedValue<PreviewSource | null>(null);
+  const fadeStart = useSharedValue(0);
+  const pageStyle = useAnimatedStyle(() => ({
+    opacity: fadeStart.value > 0 ? progress.value / fadeStart.value : 1,
+  }));
   const closing = useRef(false);
+  const fadeReturn = useCallback(() => {
+    'worklet';
+    if (returnTarget.value) {
+      // 保留最后可见的裁切框。直接清空 source 会让图片跳回全屏。
+      returnTarget.value = null;
+      fadeStart.value = progress.value;
+    }
+  }, [returnTarget, fadeStart, progress]);
+  useLayoutEffect(() => {
+    // 历史数据变化可能引起列表锚点补偿，旧位置和滚动量已不能推算新落点。
+    if (closing.current && previewOffset) {
+      scheduleOnUI(fadeReturn);
+    }
+  }, [images, previewOffset, fadeReturn]);
+  useAnimatedReaction(
+    () => previewOffset?.value,
+    (offset) => {
+      const target = returnTarget.value;
+      if (!target || offset === undefined) {
+        return;
+      }
+      const next = offset === null ? null : scrolledPreviewSource(target, offset);
+      if (next) {
+        source.value = next;
+      } else {
+        fadeReturn();
+      }
+    }
+  );
   const started = useRef(false);
   const [phase, setPhase] = useState<'opening' | 'open' | 'closing'>('opening');
   const markOpen = useCallback(() => {
@@ -182,7 +222,10 @@ export function HistoryImageViewer({
     closing.current = true;
     setPhase('closing');
     thumbnailTurns.value = nearestQuarterTurn(turns.value, 0);
-    source.value = item ? measureSource(item.profileHash) : null;
+    const offset = previewOffset?.value;
+    const target = item && offset !== null ? measureSource(item.profileHash, offset) : null;
+    source.value = target;
+    returnTarget.value = target;
     progress.value = withTiming(0, { duration: 260 }, (finished) => {
       if (finished) {
         scheduleOnRN(onClose);
@@ -275,6 +318,7 @@ export function HistoryImageViewer({
           {width > 0 && pageHeight > 0 && (
             <GestureDetector gesture={pageGestures.pager}>
               <Animated.FlatList
+                style={pageStyle}
                 onScroll={trackPageScroll}
                 scrollEventThrottle={16}
                 ref={list}

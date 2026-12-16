@@ -64,6 +64,7 @@ import {
 } from './HistoryGridLayer';
 import { useCategorySwipe, useImagePageGesture } from './HistoryCategoryPager';
 import { GridHitThumbnails } from './HistoryImageTile';
+import type { PreviewOffset } from './historyImagePreviewSource';
 import { GridThumbnails } from './historyGridThumbnails';
 import { useHistoryGridTouch } from './useHistoryGridTouch';
 
@@ -80,6 +81,7 @@ function subscribeToAppState(notify: () => void) {
 const isAppActive = () => AppState.currentState === 'active';
 
 export interface HistoryGridScrollRef {
+  previewOffset: PreviewOffset;
   scrollToOffset: (options: { offset: number; animated?: boolean }) => void;
 }
 
@@ -155,15 +157,6 @@ export function HistoryImageGrid({
   const [thumbnails] = useState(() => new GridThumbnails());
   const [range, setRange] = useState({ hitStart: 0, hitEnd: 48 });
 
-  useImperativeHandle(
-    activeListRef,
-    () => ({
-      scrollToOffset: ({ offset, animated = false }) =>
-        scroll.current?.scrollTo({ y: offset, animated }),
-    }),
-    [scroll]
-  );
-
   const layout = useDerivedValue(() => gridGeometry(viewport.value.width, density.value, count));
   // 捏合时按焦点准备可见区域，滚动命令发出后也无需等待事件才挂载目标行。
   const viewportOffset = useDerivedValue(() =>
@@ -176,6 +169,17 @@ export function HistoryImageGrid({
       count,
       handoff.value
     )
+  );
+  // 捏合与吸附期间按锚点换列，滚动量无法代表单张图片的位移。
+  const previewOffset = useDerivedValue(() => (anchor.value ? null : viewportOffset.value));
+  useImperativeHandle(
+    activeListRef,
+    () => ({
+      previewOffset,
+      scrollToOffset: ({ offset, animated = false }) =>
+        scroll.current?.scrollTo({ y: offset, animated }),
+    }),
+    [scroll, previewOffset]
   );
   const displayed = useSharedValue({
     columns: initialColumns,
