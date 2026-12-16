@@ -331,6 +331,8 @@ test.each([1, 0.5])('双击动画被打断，剩余回弹进度为 %f 时捏合�
     expect(page.transform()).toMatchObject([{ translateX: x }, { translateY: y }, {}, {}]);
     pinch.update({ ...center, focalX: 180, scale: 1 });
     expect(page.transform()).toMatchObject([{ translateX: x - 20 }, { translateY: y }, {}, {}]);
+    pinch.update({ ...center, scale: 1 });
+    expect(page.transform()).toMatchObject([{ translateX: x }, { translateY: y }, {}, {}]);
     pinch.update({ ...center, scale: 1.5 });
     expect(page.transform()).toEqual([
       { translateX: x * 1.5 },

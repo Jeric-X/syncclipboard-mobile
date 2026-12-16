@@ -109,7 +109,7 @@ export function HistoryImagePage({
   const offsetY = useSharedValue(0);
   const zoomAnchor = useSharedValue<ZoomAnchor | null>(null);
   const settlingOffset = useSharedValue({ x: 0, y: 0 });
-  const start = useSharedValue({ scale: 1, x: 0, y: 0 });
+  const start = useSharedValue({ scale: 1, x: 0, y: 0, extra: { x: 0, y: 0 } });
   const panStart = useSharedValue({ origin: { x: 0, y: 0 }, limit: { x: 0, y: 0 } });
   const dragTarget = useSharedValue<ReturnType<typeof getImageDragTarget> | null>(null);
   const dismissStart = useSharedValue(0);
@@ -227,6 +227,7 @@ export function HistoryImagePage({
       const origin = boundedOffset(offsetX.value, offsetY.value, scale.value);
       start.value = {
         scale: scale.value,
+        extra: settlingOffset.value,
         x: event.focalX - width / 2 - origin.x - settlingOffset.value.x,
         y: event.focalY - height / 2 - origin.y - settlingOffset.value.y,
       };
@@ -238,9 +239,9 @@ export function HistoryImagePage({
       const x = event.focalX - width / 2 - start.value.x * factor;
       const y = event.focalY - height / 2 - start.value.y * factor;
       const position = moveImage(x, y, next);
-      const extra = settlingOffset.value;
+      // 以接管时的越界量为限，焦点往返移动时能沿原路返回。
+      const extra = start.value.extra;
       if (extra.x || extra.y) {
-        // 捏合扩大可平移范围时，已能跟随焦点的部分不再叠加回弹。
         settlingOffset.value = {
           x: clamp(x - position.x, Math.min(0, extra.x), Math.max(0, extra.x)),
           y: clamp(y - position.y, Math.min(0, extra.y), Math.max(0, extra.y)),
