@@ -1,28 +1,44 @@
 diff --git a/node_modules/@react-native-menu/menu/android/src/main/java/com/reactnativemenu/MenuView.kt b/node_modules/@react-native-menu/menu/android/src/main/java/com/reactnativemenu/MenuView.kt
 --- a/node_modules/@react-native-menu/menu/android/src/main/java/com/reactnativemenu/MenuView.kt
 +++ b/node_modules/@react-native-menu/menu/android/src/main/java/com/reactnativemenu/MenuView.kt
-@@ -22,5 +22,5 @@
+@@ -22,5 +22,6 @@
    private lateinit var mActions: ReadableArray
    private var mIsAnchoredToRight = false
 -  private val mPopupMenu: PopupMenu = PopupMenu(context, this)
 +  private var mPopupMenu = PopupMenu(context, this)
++  private var destructiveColor = Color.RED
    private var mIsMenuDisplayed = false
    private var mIsOnLongPress = false
-@@ -105,4 +105,14 @@
+@@ -105,4 +106,19 @@
        mPopupMenu.dismiss()
      }
 +  }
 +
 +  fun setThemeVariant(variant: String?) {
 +    val popupContext = when (variant) {
-+      "dark" -> ContextThemeWrapper(context, android.R.style.Theme_DeviceDefault)
-+      "light" -> ContextThemeWrapper(context, android.R.style.Theme_DeviceDefault_Light)
++      "dark" -> ContextThemeWrapper(context, R.style.SyncClipboardMenuDark)
++      "light" -> ContextThemeWrapper(context, R.style.SyncClipboardMenuLight)
 +      else -> context
++    }
++    destructiveColor = when (variant) {
++      "dark" -> 0xFFFF453A.toInt()
++      "light" -> 0xFFFF3B30.toInt()
++      else -> Color.RED
 +    }
 +    mPopupMenu.dismiss()
 +    mPopupMenu = PopupMenu(popupContext, this)
    }
 
+@@ -187,7 +203,7 @@
+       if (destructive) {
+-        menuItem.title = getMenuItemTextWithColor(menuItem.title.toString(), Color.RED)
++        menuItem.title = getMenuItemTextWithColor(menuItem.title.toString(), destructiveColor)
+         if (imageName != null) {
+           val icon = menuItem.icon
+-          icon?.setTintList(ColorStateList.valueOf(Color.RED))
++          icon?.setTintList(ColorStateList.valueOf(destructiveColor))
+           menuItem.icon = icon
+         }
 diff --git a/node_modules/@react-native-menu/menu/android/src/main/java/com/reactnativemenu/MenuViewManagerBase.kt b/node_modules/@react-native-menu/menu/android/src/main/java/com/reactnativemenu/MenuViewManagerBase.kt
 --- a/node_modules/@react-native-menu/menu/android/src/main/java/com/reactnativemenu/MenuViewManagerBase.kt
 +++ b/node_modules/@react-native-menu/menu/android/src/main/java/com/reactnativemenu/MenuViewManagerBase.kt
@@ -36,3 +52,53 @@ diff --git a/node_modules/@react-native-menu/menu/android/src/main/java/com/reac
 +  }
 
    @ReactProp(name = "actions")
+diff --git a/node_modules/@react-native-menu/menu/android/src/main/res/drawable/syncclipboard_menu_background.xml b/node_modules/@react-native-menu/menu/android/src/main/res/drawable/syncclipboard_menu_background.xml
+new file mode 100644
+--- /dev/null
++++ b/node_modules/@react-native-menu/menu/android/src/main/res/drawable/syncclipboard_menu_background.xml
+@@ -0,0 +1,11 @@
++<inset xmlns:android="http://schemas.android.com/apk/res/android"
++    android:insetLeft="8dp"
++    android:insetRight="8dp"
++    android:insetTop="3dp"
++    android:insetBottom="5dp">
++    <shape android:shape="rectangle">
++        <solid android:color="?android:attr/colorBackgroundFloating" />
++        <corners android:radius="12dp" />
++        <padding android:top="5dp" android:bottom="5dp" />
++    </shape>
++</inset>
+diff --git a/node_modules/@react-native-menu/menu/android/src/main/res/values/syncclipboard_menu.xml b/node_modules/@react-native-menu/menu/android/src/main/res/values/syncclipboard_menu.xml
+new file mode 100644
+--- /dev/null
++++ b/node_modules/@react-native-menu/menu/android/src/main/res/values/syncclipboard_menu.xml
+@@ -0,0 +1,29 @@
++<resources>
++    <style name="SyncClipboardMenuLight" parent="@android:style/Theme.Material.Light">
++        <item name="android:popupMenuStyle">@style/SyncClipboardMenuPopup</item>
++        <item name="android:textAppearanceLargePopupMenu">@style/SyncClipboardMenuLabel</item>
++        <item name="android:colorBackgroundFloating">#FFFFFF</item>
++        <item name="android:textColorPrimary">#17171A</item>
++        <item name="android:colorAccent">#007AFF</item>
++        <item name="android:colorControlActivated">?android:attr/colorAccent</item>
++    </style>
++
++    <style name="SyncClipboardMenuDark" parent="@android:style/Theme.Material">
++        <item name="android:popupMenuStyle">@style/SyncClipboardMenuPopup</item>
++        <item name="android:textAppearanceLargePopupMenu">@style/SyncClipboardMenuLabel</item>
++        <item name="android:colorBackgroundFloating">#2C2C2E</item>
++        <item name="android:textColorPrimary">#FFFFFF</item>
++        <item name="android:colorAccent">#0A84FF</item>
++        <item name="android:colorControlActivated">?android:attr/colorAccent</item>
++    </style>
++
++    <style name="SyncClipboardMenuPopup" parent="@android:style/Widget.Material.PopupMenu">
++        <item name="android:popupBackground">@drawable/syncclipboard_menu_background</item>
++        <item name="android:popupElevation">4dp</item>
++    </style>
++
++    <style name="SyncClipboardMenuLabel" parent="@android:style/TextAppearance.Material.Body1">
++        <item name="android:textColor">?android:attr/textColorPrimary</item>
++        <item name="android:textSize">15sp</item>
++    </style>
++</resources>
