@@ -10,7 +10,7 @@ let mockFocused = true;
 let mockDark = false;
 jest.mock('@react-navigation/native', () => ({ useIsFocused: () => mockFocused }));
 jest.mock('@react-native-menu/menu', () => ({ MenuView: 'MenuView' }));
-jest.mock('react-native-feather', () => ({ MoreVertical: 'MoreVertical' }));
+jest.mock('react-native-feather', () => ({ MoreHorizontal: 'MoreHorizontal' }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('@/hooks/useTheme', () => ({
   useTheme: () => ({ theme: { colors: {}, isDark: mockDark } }),

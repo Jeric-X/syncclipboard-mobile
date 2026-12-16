@@ -3,7 +3,7 @@ import { useIsFocused } from '@react-navigation/native';
 import { I18nManager, StyleSheet, View } from 'react-native';
 import { MenuView, type MenuAction, type NativeActionEvent } from '@react-native-menu/menu';
 import { useTranslation } from 'react-i18next';
-import { MoreVertical } from 'react-native-feather';
+import { MoreHorizontal } from 'react-native-feather';
 import { useTheme } from '@/hooks/useTheme';
 import { NavigationCoveredContext, NavigationOverlayActiveContext } from './NavigationOverlay';
 
@@ -21,6 +21,7 @@ export interface MenuItemConfig {
 interface TopRightMenuProps {
   items: MenuItemConfig[];
   horizontalHitSlop?: number;
+  onVisibilityChange?: (visible: boolean) => void;
 }
 
 function toAction(item: MenuItemConfig): MenuAction {
@@ -59,6 +60,7 @@ function MenuButton({
   items,
   actions,
   horizontalHitSlop = 10,
+  onVisibilityChange,
 }: TopRightMenuProps & { actions: MenuAction[] }) {
   const { theme } = useTheme();
   const { t } = useTranslation();
@@ -67,8 +69,9 @@ function MenuButton({
     selected.current = false;
     return () => {
       selected.current = true;
+      onVisibilityChange?.(false);
     };
-  }, []);
+  }, [onVisibilityChange]);
 
   const selectItem = ({ nativeEvent }: NativeActionEvent) => {
     if (selected.current) {
@@ -91,10 +94,13 @@ function MenuButton({
 
   return (
     <MenuView
+      preferredMenuElementOrder={onVisibilityChange ? 'fixed' : undefined}
       actions={actions}
       onOpenMenu={() => {
         selected.current = false;
+        onVisibilityChange?.(true);
       }}
+      onCloseMenu={() => onVisibilityChange?.(false)}
       onPressAction={selectItem}
       themeVariant={theme.isDark ? 'dark' : 'light'}
       isAnchoredToRight={!I18nManager.isRTL}
@@ -102,7 +108,7 @@ function MenuButton({
       {...accessibility}
     >
       <View style={styles.headerButton} pointerEvents="none">
-        <MoreVertical color={theme.colors.text} width={24} height={24} />
+        <MoreHorizontal stroke={theme.colors.textSecondary} width={23} height={23} />
       </View>
     </MenuView>
   );

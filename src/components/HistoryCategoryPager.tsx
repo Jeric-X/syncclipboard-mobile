@@ -151,6 +151,8 @@ function CategoryTab({
 }
 
 interface Props {
+  allowPressRef?: React.Ref<() => boolean>;
+  selectPageRef?: React.Ref<(index: number) => void>;
   navigationState: { index: number; routes: Route[] };
   initialWidth: number;
   nativePaging: boolean;
@@ -161,6 +163,8 @@ interface Props {
 /** 分类、横条和页面共用同一个位置；读屏开启时使用原生分页。 */
 export function HistoryCategoryPager({
   navigationState,
+  selectPageRef,
+  allowPressRef,
   initialWidth,
   nativePaging,
   onIndexChange,
@@ -456,34 +460,46 @@ export function HistoryCategoryPager({
   };
   // iOS 切换读屏时若同时扩宽内容，原生滚动区可能仍按单页宽度把偏移归零。
   const viewportWidth = Platform.OS === 'ios' || nativePaging ? width * tabCount : width;
+  const selectPage = (logical: number) => {
+    if (nativePaging) {
+      nativePhase.current = 'idle';
+      nativeDragging.value = false;
+    }
+    scheduleOnUI(settle, physicalIndex(logical), Math.abs(logical - index) <= 1);
+  };
+  React.useImperativeHandle(selectPageRef, () => selectPage);
+  // 滑动时列表项与手指一起移动，原生 Pressable 仍可能在松手时命中原记录。
+  React.useImperativeHandle(
+    allowPressRef,
+    () => () => nativePaging || axis.value !== 'horizontal',
+    [axis, nativePaging]
+  );
   const orderedRoutes = rtl ? [...routes].reverse() : routes;
   return (
     <View style={styles.pager} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
-      <View role="tablist" style={[styles.tabBar, { backgroundColor: theme.colors.surface }]}>
-        {routes.map((route, logical) => (
-          <CategoryTab
-            key={route.key}
-            route={route}
-            index={logical}
-            selected={index === logical}
-            position={position}
-            onPress={() => {
-              Keyboard.dismiss();
-              if (nativePaging) {
-                nativePhase.current = 'idle';
-                nativeDragging.value = false;
-              }
-              scheduleOnUI(settle, physicalIndex(logical), Math.abs(logical - index) <= 1);
-            }}
-          />
-        ))}
-        <Reanimated.View
-          pointerEvents="none"
-          style={[styles.indicatorTab, { width: width / tabCount }, indicatorStyle]}
-        >
-          <View style={[styles.tabIndicator, { backgroundColor: theme.colors.primary }]} />
-        </Reanimated.View>
-      </View>
+      {!selectPageRef && (
+        <View role="tablist" style={[styles.tabBar, { backgroundColor: theme.colors.surface }]}>
+          {routes.map((route, logical) => (
+            <CategoryTab
+              key={route.key}
+              route={route}
+              index={logical}
+              selected={index === logical}
+              position={position}
+              onPress={() => {
+                Keyboard.dismiss();
+                selectPage(logical);
+              }}
+            />
+          ))}
+          <Reanimated.View
+            pointerEvents="none"
+            style={[styles.indicatorTab, { width: width / tabCount }, indicatorStyle]}
+          >
+            <View style={[styles.tabIndicator, { backgroundColor: theme.colors.primary }]} />
+          </Reanimated.View>
+        </View>
+      )}
       <SwipeContext.Provider value={controls}>
         <PageViewport
           pan={pan}
