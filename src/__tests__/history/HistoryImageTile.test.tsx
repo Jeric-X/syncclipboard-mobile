@@ -40,6 +40,7 @@ import {
 } from '@/components/HistoryGridLayer';
 import {
   anchoredOffset,
+  gridColumnState,
   gridDisplayColumns,
   gridGeometry,
   gridAnchorY,
@@ -243,6 +244,7 @@ function gridLayer(count = 40) {
       offset: 0,
       columns: 3,
       trailing: false,
+      deferSwap: false,
       nativeSize: 100,
       size: 100,
       pivot: 0,
@@ -264,6 +266,7 @@ function gridLayer(count = 40) {
   const data = gridData(count);
   const props = {
     thumbnails: new GridThumbnails(),
+    refreshing: false,
     data,
     viewport,
     viewWindow,
@@ -283,6 +286,29 @@ test('新列首次露出即补齐，来回缩放按半列切换，跨帧跳列�
   expect(result).toEqual([3, 4, 4, 4, 4, 4, 3, 3, 3, 3, 4, 4, 3, 5, 2, 2]);
 });
 
+test('整列和半列换图都等目标稳定 300ms，反向撤销，跨列重新计时', () => {
+  let state = { columns: 3, confirmed: 3, since: 0 };
+  let density = 3;
+  const move = (next: number, now: number) => {
+    state = gridColumnState(state, density, next, now);
+    density = next;
+    return state.confirmed;
+  };
+  expect(move(3.01, 10)).toBe(3);
+  expect(move(3.6, 309)).toBe(3);
+  expect(move(3.6, 310)).toBe(4);
+  expect(move(3.49, 320)).toBe(4);
+  expect(move(3.51, 600)).toBe(4);
+  expect(move(3.51, 920)).toBe(4);
+  expect(move(3.49, 930)).toBe(4);
+  expect(move(3.3, 1229)).toBe(4);
+  expect(move(3.3, 1230)).toBe(3);
+  expect(move(3.51, 1240)).toBe(3);
+  expect(move(4.1, 1480)).toBe(3);
+  expect(move(4.3, 1779)).toBe(3);
+  expect(move(4.3, 1780)).toBe(5);
+});
+
 test('一次输入跨过多个布局只呈现起点和终点', () => {
   expect(gridDisplayColumns(2, 2, 4.8)).toBe(5);
   expect(gridDisplayColumns(5, 4.8, 2.3)).toBe(2);
@@ -299,6 +325,60 @@ function gridPictures(view: RenderResult) {
   }
   return Array.from(frames.values());
 }
+
+test('防抖期间补齐新格子，连续跳列只在最终目标确认时交叉淡化', async () => {
+  const { props, viewport, window } = gridLayer();
+  const view = await render(<HistoryGridLayer {...props} />);
+  const [read, apply] = jest.mocked(useAnimatedReaction).mock.lastCall!;
+  const original = gridPictures(view)[3][0];
+  await act(() => original.props.onDisplay());
+  window.pinching = window.frozen = true;
+  viewport.deferSwap = true;
+  for (const columns of [4, 5]) {
+    viewport.columns = columns;
+    viewport.size = 300 / columns;
+    await act(() => apply(read(), null));
+    const pictures = gridPictures(view);
+    expect(pictures[columns]).toHaveLength(1);
+    expect(pictures[columns][0]).toBe(original);
+    expect(pictures[columns][0].props.source.uri).toBe('file:///3');
+    expect(pictures[columns - 1][0].props.source.uri).toBe('file:///' + (columns - 1));
+  }
+  // 同步改变原索引指向时，不得插入第三张过渡图。
+  const reordered = [...props.data];
+  [reordered[2], reordered[3]] = [reordered[3], reordered[2]];
+  await view.rerender(<HistoryGridLayer {...props} data={reordered} />);
+  const held = gridPictures(view)[5];
+  expect(held).toHaveLength(1);
+  expect(held[0].props.source.uri).toBe('file:///3');
+  viewport.deferSwap = false;
+  await act(() => apply(read(), null));
+  const final = gridPictures(view)[5];
+  expect(final.map((image) => image.props.source.uri)).toEqual(['file:///3', 'file:///5']);
+  await view.unmount();
+});
+
+test('防抖不保留加载失败的占位符，新进入屏幕的缓冲行直接用目标图', async () => {
+  const { props, viewport, window } = gridLayer();
+  for (let i = 0; i < 3; i++) {
+    mockLoad.mockImplementationOnce(async (uri) => mockReference(uri));
+  }
+  mockLoad.mockRejectedValueOnce(new Error('decode'));
+  const view = await render(<HistoryGridLayer {...props} />);
+  expect(hostNodes(view, 'Icon')).toHaveLength(1);
+  const [read, apply] = jest.mocked(useAnimatedReaction).mock.lastCall!;
+  window.pinching = window.frozen = true;
+  viewport.columns = 4;
+  viewport.deferSwap = true;
+  viewport.size = 75;
+  await act(() => apply(read(), null));
+  const pictures = gridPictures(view);
+  // 原第 4 张在新布局首行末尾仍是占位符，因此读取原生图片时跳过该格。
+  expect(hostNodes(view, 'Icon')).toHaveLength(1);
+  expect(pictures[3][0].props.source.uri).toBe('file:///4');
+  expect(pictures[7][0].props.source.uri).toBe('file:///8');
+  await view.unmount();
+});
 
 test('跨列复用预载引用和同位置原生视图，完全松手后才适配新尺寸', async () => {
   const { props, viewport, window } = gridLayer();
@@ -651,16 +731,17 @@ test('只等屏内已有图的替换引用，重新捏合会推迟整批提交',
       })
   );
   data.forEach((record) => thumbnails.ensure(record.fileUri, 200));
-  thumbnails.setWindow(data, 0, 3, false);
+  const visible = new Set(data.slice(0, 3).map((entry) => entry.fileUri));
+  thumbnails.setWindow(visible, false);
   await act(async () => {});
   expect(thumbnails.get(missing.fileUri)).toBeTruthy();
   expect(thumbnails.get(second.fileUri)).toBe(before[1]);
-  thumbnails.setWindow(data, 0, 3, true);
+  thumbnails.setWindow(visible, true);
   notify.mockClear();
   await act(async () => finish(mockReference(first.fileUri)));
   expect(notify).not.toHaveBeenCalled();
   expect(thumbnails.get(first.fileUri)).toBe(before[0]);
-  thumbnails.setWindow(data, 0, 3, false);
+  thumbnails.setWindow(visible, false);
   expect(notify).toHaveBeenCalledTimes(1);
   expect(thumbnails.get(first.fileUri)).not.toBe(before[0]);
   expect(thumbnails.get(second.fileUri)).not.toBe(before[1]);
@@ -686,6 +767,28 @@ test('主布局末行未填满时仍画出能命中的右侧残列', async () =>
   const images = hostNodes(view, 'ExpoImage');
   expect(images).toHaveLength(2);
   expect(images[1].props.source.uri).toBe('file:///15');
+  await view.unmount();
+});
+
+test('右侧露出的第 4 列也优先于已排队的屏外预载', async () => {
+  const { props, viewport, window, data } = gridLayer(60);
+  viewport.trailing = true;
+  window.height = 600;
+  window.pinching = window.frozen = true;
+  const release: (() => void)[] = [];
+  for (const entry of data.slice(40, 46)) {
+    mockLoad.mockImplementationOnce(
+      (uri) => new Promise((resolve) => release.push(() => resolve(mockReference(uri))))
+    );
+    props.thumbnails.preload(entry.fileUri, 100);
+  }
+  props.thumbnails.preload(data[46].fileUri, 100);
+  const view = await render(<HistoryGridLayer {...props} />);
+  expect(release).toHaveLength(6);
+  await act(() => release.forEach((finish) => finish()));
+  const loaded = mockLoad.mock.calls.map(([uri]) => uri);
+  expect(loaded.slice(-1)).toEqual([data[46].fileUri]);
+  expect(loaded).toEqual(expect.arrayContaining(['file:///19', 'file:///23']));
   await view.unmount();
 });
 
@@ -751,7 +854,7 @@ test('屏外长图分摊预载预算，进屏先用原引用再提升清晰度�
   const uri = data[1].fileUri!;
   jest.spyOn(Image, 'getSize').mockImplementationOnce(async () => ({ width: 1080, height: 10800 }));
   pool.trim(data, 0, 108);
-  pool.setWindow(data, 0, 1, false);
+  pool.setWindow(new Set([data[0].fileUri]), false);
   pool.preload(uri, 348);
   await act(async () => {});
   const original = pool.get(uri);
@@ -880,7 +983,9 @@ test('动图首次播放失败后刷新，沿用原记录也能重试', async ()
   const view = await render(<HistoryGridLayer {...props} />);
   await act(() => hostNode(view, 'ExpoImage').props.onError());
   expect(hostNodes(view, 'Icon')).toHaveLength(1);
-  await view.rerender(<HistoryGridLayer {...props} data={[...props.data]} />);
+  await view.rerender(<HistoryGridLayer {...props} refreshing />);
+  expect(hostNodes(view, 'Icon')).toHaveLength(1);
+  await view.rerender(<HistoryGridLayer {...props} refreshing={false} />);
   expect(hostNode(view, 'ExpoImage').props.source).toMatchObject({
     uri,
     cacheKey: expect.any(String),
@@ -1643,6 +1748,7 @@ test('连续缩放只更新变换和圆角补偿，松手替换解码尺寸时�
   const viewWindow = { value: { width: 300, offset: 0, height: 300, lead: 0, correction: 0 } };
   const props = {
     thumbnails: new GridThumbnails(),
+    refreshing: false,
     data: [item],
     renderItem: () => null,
     viewport,

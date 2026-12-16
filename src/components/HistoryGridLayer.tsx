@@ -30,6 +30,7 @@ export interface GridLayerViewport {
   offset: number;
   columns: number;
   trailing: boolean;
+  deferSwap?: boolean;
   nativeSize: number;
   size: number;
   pivot: number;
@@ -180,6 +181,7 @@ interface GridWindow {
   size: number;
   columns: number;
   trailing: boolean;
+  deferSwap?: boolean;
   nativeSize: number;
   pivot: number;
   anchorOnEdge: boolean;
@@ -191,6 +193,7 @@ interface GridWindow {
 interface GridSlot {
   key: string;
   index: number;
+  heldItem?: HistoryItem;
   position: number;
   visible: boolean;
   hidden?: boolean;
@@ -203,7 +206,12 @@ interface GridRequest extends GridWindow {
   crossfade: boolean;
 }
 
-function gridRequest(next: GridWindow, previous?: GridRequest): GridRequest {
+function gridRequest(
+  next: GridWindow,
+  data: readonly HistoryItem[],
+  thumbnails: GridThumbnails,
+  previous?: GridRequest
+): GridRequest {
   const { columns, pivot, count, visibleStart, visibleEnd, trailing } = next;
   // 焦点所在的行复用原来的格子，列表中段换列不因行号整体变化而重建视图。
   // 残列补齐时沿用它实际绘制时的行差，避免同一张图先切到邻行再淡入。
@@ -236,21 +244,31 @@ function gridRequest(next: GridWindow, previous?: GridRequest): GridRequest {
   }
   // 反向捏合时复用刚退出屏幕的原生视图。只保留本次手势已挂载的格子，隐藏期间暂停播放，松手吸附后释放。
   if (next.pinching && previous) {
-    const active = new Set(slots.map((slot) => slot.key));
+    const active = new Map(slots.map((slot) => [slot.key, slot]));
     for (const slot of previous.slots) {
-      if (slot.index < count && !active.has(slot.key)) {
+      const target = active.get(slot.key);
+      if (!target && slot.index < count) {
         slots.push({ ...slot, hidden: true, visible: false });
+      } else if (target && next.deferSwap && slot.visible) {
+        // 只延迟同一位置的换图。新露出的格子直接补图，目标索引照常参与预载。
+        // 同步可能改变列表顺序，保留记录本身，避免旧索引指向其他图片。
+        const held = slot.heldItem ?? data[slot.index];
+        if (thumbnails.canHold(held?.fileUri)) {
+          target.heldItem = held;
+        }
       }
     }
   }
   // 最后一次换列可能与吸附结束同帧提交。
-  const crossfade = next.pinching || (!!previous && previous.columns !== columns);
+  const crossfade =
+    next.pinching || !!previous?.deferSwap || (!!previous && previous.columns !== columns);
   return { ...next, rowOffset, stride, slots, crossfade };
 }
 
 /** 网格按屏幕行列复用格子，图片按 URI 复用。换列只更新格子指向的图片。 */
 export function HistoryGridLayer({
   thumbnails,
+  refreshing,
   playAnimations,
   data,
   renderItem,
@@ -258,6 +276,7 @@ export function HistoryGridLayer({
   viewWindow,
 }: {
   thumbnails: GridThumbnails;
+  refreshing: boolean;
   playAnimations: boolean;
   data: readonly HistoryItem[];
   renderItem: GridRenderer;
@@ -288,6 +307,7 @@ export function HistoryGridLayer({
       columns,
       nativeSize,
       trailing,
+      deferSwap: viewport.value.deferSwap,
       pivot: trailing ? (viewport.value.trailingPivot ?? pivot) : pivot,
       anchorOnEdge: viewport.value.edgeColumns === columns - 1,
       pinching,
@@ -295,10 +315,13 @@ export function HistoryGridLayer({
       preload,
     };
   });
-  const [requested, setRequested] = useState(() => gridRequest(window.value));
-  const request = useCallback((next: GridWindow) => {
-    setRequested((previous) => gridRequest(next, previous));
-  }, []);
+  const [requested, setRequested] = useState(() => gridRequest(window.value, data, thumbnails));
+  const request = useCallback(
+    (next: GridWindow) => {
+      setRequested((previous) => gridRequest(next, data, thumbnails, previous));
+    },
+    [data, thumbnails]
+  );
   useAnimatedReaction(
     () => window.value,
     (next, previous) => {
@@ -313,6 +336,7 @@ export function HistoryGridLayer({
         next.visibleEnd !== previous?.visibleEnd ||
         next.columns !== previous?.columns ||
         next.trailing !== previous?.trailing ||
+        next.deferSwap !== previous?.deferSwap ||
         (next.trailing && next.pivot !== previous?.pivot) ||
         next.nativeSize !== previous?.nativeSize ||
         next.frozen !== previous?.frozen ||
@@ -323,7 +347,7 @@ export function HistoryGridLayer({
       }
     }
   );
-  const { columns, nativeSize, start, end, visibleStart, visibleEnd, slots, stride } = requested;
+  const { columns, nativeSize, start, end, slots, stride } = requested;
   // 缓冲区之外的新图只解码一次。大幅缩小时避免按单列大图尺寸补满整屏小图。
   const decodeSize = requested.frozen ? Math.min(nativeSize, requested.size) : nativeSize;
   const targetPixels = PixelRatio.getPixelSizeForLayoutSize(
@@ -334,21 +358,28 @@ export function HistoryGridLayer({
   useLayoutEffect(() => () => thumbnails.clear(), [thumbnails]);
   useLayoutEffect(() => {
     // 附件可能已重新下载。只在数据刷新时重试，避免在逐帧预载时反复解码坏图。
-    thumbnails.forgetFailures();
-  }, [data, thumbnails]);
+    if (!refreshing) {
+      thumbnails.forgetFailures();
+    }
+  }, [data, refreshing, thumbnails]);
   useLayoutEffect(() => {
-    const { preload } = requested;
+    const { preload, visibleStart, visibleEnd } = requested;
     if (!requested.pinching) {
       // 吸附之后仍可单指长距离滚动，缓存范围跟随滚动窗口。
       thumbnails.trim(data, preload.start, preload.end);
     }
+    // 残列可能越过主网格的可见范围，按实际可见的格子安排解码优先级。
+    const visible = new Set<HistoryItem['fileUri']>();
+    for (const slot of slots) {
+      if (slot.visible) {
+        visible.add(data[slot.index]?.fileUri);
+      }
+    }
     if (requested.frozen) {
-      thumbnails.setWindow(data, visibleStart, visibleEnd, true);
+      thumbnails.setWindow(visible, true);
       // 捏合期间只补超出缓冲区的可见项。保留已有图片，反向捏合无需重载。
-      for (const slot of slots) {
-        if (slot.visible) {
-          thumbnails.ensure(data[slot.index]?.fileUri, pixels, true);
-        }
+      for (const uri of visible) {
+        thumbnails.ensure(uri, pixels, true);
       }
       return;
     }
@@ -373,17 +404,17 @@ export function HistoryGridLayer({
       }
     };
     // 可见项先入队，再逐批加入屏外预载。
-    for (let i = visibleStart; i < visibleEnd; i++) {
-      thumbnails.ensure(data[i]?.fileUri, pixels);
+    for (const uri of visible) {
+      thumbnails.ensure(uri, pixels);
     }
-    thumbnails.setWindow(data, visibleStart, visibleEnd, false);
+    thumbnails.setWindow(visible, false);
     enqueue(start, visibleStart, true);
     enqueue(visibleEnd, end, true);
     if (first > preload.start || last < preload.end) {
       frame = requestAnimationFrame(prepare);
       return () => cancelAnimationFrame(frame);
     }
-  }, [columns, data, start, end, slots, pixels, requested, thumbnails, visibleStart, visibleEnd]);
+  }, [columns, data, start, end, slots, pixels, requested, thumbnails, refreshing]);
   // 末帧只在本次换列提交时开启淡化，后续排序或刷新不能继承它。
   const [committedSwap, setCommittedSwap] = useState<GridRequest | null>(null);
   const finalSwap = requested.crossfade && !requested.pinching;
@@ -430,7 +461,7 @@ export function HistoryGridLayer({
   return (
     <Animated.View style={[styles.clip, windowStyle]} pointerEvents="none">
       <Animated.View style={planeStyle}>
-        {slots.map(({ key, index, position, visible, hidden }) => {
+        {slots.map(({ key, index, heldItem, position, visible, hidden }) => {
           if (index >= count) {
             return null;
           }
@@ -442,7 +473,7 @@ export function HistoryGridLayer({
                 index={position}
                 stride={stride}
                 hidden={hidden}
-                item={data[index]}
+                item={heldItem ?? data[index]}
                 renderItem={renderItem}
                 visual
               />

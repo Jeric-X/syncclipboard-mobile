@@ -29,6 +29,32 @@ export function gridDisplayColumns(current: number, previous: number, density: n
   return Math.max(lower, Math.min(upper, current));
 }
 
+const COLUMN_SWAP_DELAY_MS = 300;
+
+interface GridColumnState {
+  columns: number;
+  confirmed: number;
+  since: number;
+}
+
+/** 列数决定格子的位置。只有目标列数稳定后，才允许已有格子换图。 */
+export function gridColumnState(
+  current: GridColumnState,
+  previous: number,
+  density: number,
+  now: number
+): GridColumnState {
+  'worklet';
+  const columns = gridDisplayColumns(current.columns, previous, density);
+  if (columns !== current.columns) {
+    return { columns, confirmed: current.confirmed, since: now };
+  }
+  if (columns !== current.confirmed && now - current.since >= COLUMN_SWAP_DELAY_MS) {
+    return { ...current, confirmed: columns };
+  }
+  return current;
+}
+
 /** 由当前格宽计算相邻整列之间的进度，供列表高度和焦点纵坐标共用。 */
 export function gridGeometry(width: number, density: number, count: number): GridGeometry {
   'worklet';

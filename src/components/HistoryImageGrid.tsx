@@ -47,7 +47,7 @@ import {
   anchoredOffset,
   gridViewportOffset,
   type GridHitLayout,
-  gridDisplayColumns,
+  gridColumnState,
   gridGeometry,
   gridAnchorY,
   smoothPinchSample,
@@ -181,33 +181,25 @@ export function HistoryImageGrid({
   const scrollCorrection = useDerivedValue(() =>
     anchor.value || handoff.value ? scrollY.value - viewportOffset.value : 0
   );
-  const displayed = useSharedValue({ density: initialColumns, columns: initialColumns });
+  const displayed = useSharedValue({
+    columns: initialColumns,
+    confirmed: initialColumns,
+    since: 0,
+  });
   const trailingPivot = useSharedValue(0);
   // 一指拖动会立刻清除手势锚点。旧格子提交前仍按起手时的残列定位。
   const edgeColumns = useSharedValue<number | undefined>(undefined);
-  useAnimatedReaction(
-    () => density.value,
-    (next) => {
-      const current = displayed.value;
-      const columns = gridDisplayColumns(current.columns, current.density, next);
-      if (columns !== current.columns) {
-        trailingPivot.value = pivot.value;
-      }
-      displayed.value = { columns, density: next };
-    }
-  );
   const layerViewport = useDerivedValue<GridLayerViewport>(() => {
     const grid = layout.value;
     const index = Math.max(0, Math.min(pivot.value, count - 1));
-    // 格宽和列数在同一次更新里生效，避免用上一帧的列数补画过渡布局。
-    const current = displayed.value;
-    const columns = gridDisplayColumns(current.columns, current.density, density.value);
+    const { columns, confirmed } = displayed.value;
     // 捏合点位于残列时，收回这一列的过程也要连续消化它和主网格之间的行差。
     const edgeStart = anchor.value?.anchorOnEdge ? anchor.value.start : null;
     const onSameEdge = edgeStart && edgeStart.lower === grid.lower && edgeStart.progress > 0;
     return {
       columns,
       trailing: grid.upper > columns,
+      deferSwap: columns !== confirmed,
       nativeSize: nativeSize.value,
       offset: viewportOffset.value,
       pivot: index,
@@ -443,10 +435,20 @@ export function HistoryImageGrid({
           ? targetLogScale.value
           : smoothPinchSample(logScale.value, targetLogScale.value, SCALE_TOLERANCE, elapsed);
         logScale.value = next;
-        density.value = Math.max(
+        const nextDensity = Math.max(
           MIN_GRID_COLUMNS,
           Math.min(MAX_GRID_COLUMNS, anchor.value.startDensity / Math.exp(next))
         );
+        // 复用跟手帧计时，静止时也能确认换列，跳列和反向不会留下旧定时器。
+        const current = displayed.value;
+        const state = gridColumnState(current, density.value, nextDensity, now);
+        if (state.columns !== current.columns) {
+          trailingPivot.value = pivot.value;
+        }
+        if (state !== current) {
+          displayed.value = state;
+        }
+        density.value = nextDensity;
         requestAnimationFrame(followInput);
       };
       requestAnimationFrame(followInput);
@@ -472,6 +474,11 @@ export function HistoryImageGrid({
         ? anchor.value.startDensity / Math.exp(targetLogScale.value)
         : density.value;
       const columns = Math.max(MIN_GRID_COLUMNS, Math.min(MAX_GRID_COLUMNS, Math.round(intended)));
+      // 松手直接采用最终列数，吸附动画不再经过中间换图点。
+      if (columns !== displayed.value.columns) {
+        trailingPivot.value = pivot.value;
+      }
+      displayed.value = { columns, confirmed: columns, since: 0 };
       snapColumns.value = columns;
       if (columns !== lastSavedColumns.value) {
         lastSavedColumns.value = columns;
@@ -584,6 +591,7 @@ export function HistoryImageGrid({
           >
             <HistoryGridLayer
               thumbnails={thumbnails}
+              refreshing={refreshing}
               playAnimations={appActive && playAnimations}
               data={data}
               renderItem={renderItem}

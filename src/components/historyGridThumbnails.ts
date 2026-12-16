@@ -130,6 +130,12 @@ export class GridThumbnails {
     return this.entries.get(uri)?.image;
   }
 
+  // 防抖期间仅保留已加载的旧图，失败或仍在排队的格子直接跟随新目标。
+  canHold(uri: HistoryItem['fileUri']) {
+    const entry = uri ? this.entries.get(uri) : undefined;
+    return !!entry?.image && !entry.failed;
+  }
+
   // 播放器在新尺寸解码完成前一直保留旧帧。忽略已经过期的失败通知。
   markAnimationFailed(failed: GridThumbnailSource) {
     if ('animation' in failed) {
@@ -146,8 +152,8 @@ export class GridThumbnails {
     this.visible.clear();
   }
 
-  setWindow(data: readonly HistoryItem[], start: number, end: number, frozen: boolean) {
-    this.visible = new Set(data.slice(start, end).map((item) => item.fileUri));
+  setWindow(visible: Set<HistoryItem['fileUri']>, frozen: boolean) {
+    this.visible = visible;
     this.frozen = frozen;
     this.publishReplacements();
   }
