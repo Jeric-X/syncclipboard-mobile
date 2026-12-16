@@ -309,9 +309,10 @@ export function HistoryGridLayer({
       Math.min(count, Math.ceil((top + height) / size) * columns)
     );
     const preload = scrollThumbnailWindow(top, height, size, columns, count, lead);
-    // 普通滚动直接挂载整个预载范围。边界按批次移动，避免每挪一行都重建一行视图。
-    const start = pinching ? Math.max(0, visibleStart - columns) : preload.start;
-    const end = pinching ? Math.min(count, visibleEnd + columns) : preload.end;
+    // 滚动时上下各提前挂载一屏完整行。捏合只补相邻行，原有格子由 gridRequest 保留。
+    const rows = pinching ? 1 : Math.max(1, Math.floor(height / size));
+    const start = Math.max(0, visibleStart - rows * columns);
+    const end = Math.min(count, visibleEnd + rows * columns);
     return {
       count,
       start,
@@ -340,6 +341,11 @@ export function HistoryGridLayer({
   useAnimatedReaction(
     () => window.value,
     (next, previous) => {
+      // 捏合时只补可见图片，屏外预载范围的变化留到吸附后统一处理。
+      const preloadChanged =
+        !next.pinching &&
+        (next.preload.start !== previous?.preload.start ||
+          next.preload.end !== previous?.preload.end);
       if (
         next.count !== previous?.count ||
         next.start !== previous?.start ||
@@ -352,7 +358,8 @@ export function HistoryGridLayer({
         (next.trailing && next.pivot !== previous?.pivot) ||
         next.nativeSize !== previous?.nativeSize ||
         next.frozen !== previous?.frozen ||
-        next.pinching !== previous?.pinching
+        next.pinching !== previous?.pinching ||
+        preloadChanged
       ) {
         scheduleOnRN(request, next);
       }
@@ -395,21 +402,37 @@ export function HistoryGridLayer({
       return;
     }
 
-    // 可见项先入队。屏外从邻行向两端扩展，不因下一次滚动中断未入队的预载。
+    let frame: number;
+    const enqueue = (first: number, last: number) => {
+      for (let i = first; i < last; i++) {
+        // 只有紧邻屏幕的一行暂时保留高清引用，其余已挂载的格子仍用屏外预算。
+        const adjacent = i >= visibleStart - columns && i < visibleEnd + columns;
+        thumbnails.preload(data[i]?.fileUri, pixels, adjacent);
+      }
+    };
+    let first = start;
+    let last = end;
+    const prepare = () => {
+      const nextFirst = Math.max(preload.start, first - columns * 2);
+      const nextLast = Math.min(preload.end, last + columns * 2);
+      enqueue(nextFirst, first);
+      enqueue(last, nextLast);
+      first = nextFirst;
+      last = nextLast;
+      if (first > preload.start || last < preload.end) {
+        frame = requestAnimationFrame(prepare);
+      }
+    };
+    // 可见项先入队，再逐批加入屏外预载。
     for (const uri of visible) {
       thumbnails.ensure(uri, pixels);
     }
     thumbnails.setWindow(visible, false);
-    for (let delta = 0; visibleEnd + delta < end || visibleStart - delta > start; delta++) {
-      const after = visibleEnd + delta;
-      const before = visibleStart - delta - 1;
-      const adjacent = delta < columns;
-      if (after < end) {
-        thumbnails.preload(data[after]?.fileUri, pixels, adjacent);
-      }
-      if (before >= start) {
-        thumbnails.preload(data[before]?.fileUri, pixels, adjacent);
-      }
+    enqueue(start, visibleStart);
+    enqueue(visibleEnd, end);
+    if (first > preload.start || last < preload.end) {
+      frame = requestAnimationFrame(prepare);
+      return () => cancelAnimationFrame(frame);
     }
   }, [columns, data, start, end, slots, pixels, requested, thumbnails, refreshing]);
   // 末帧只在本次换列提交时开启淡化，后续排序或刷新不能继承它。
@@ -421,12 +444,9 @@ export function HistoryGridLayer({
       setCommittedSwap(requested);
     }
   }, [finalSwap, requested]);
-  // 滚动只需移动整张网格。先分离格宽标量，避免偏移变化触发所有格子的变换计算。
-  const cellSize = useDerivedValue(() =>
-    Math.max(viewport.value.size, viewWindow.value.width / stride)
-  );
   const cellLayout = useDerivedValue((): VisualLayout => {
-    const size = cellSize.value;
+    // 新列提交前仍由现有列铺满宽度。缩放和圆角补偿每帧只计算一次。
+    const size = Math.max(viewport.value.size, viewWindow.value.width / stride);
     const scale = Math.max(1, size - 2 * HISTORY_TILE_PADDING) / IMAGE_FRAME;
     return { columns: stride, size, shiftY: 0, scale, radius: HISTORY_TILE_RADIUS / scale };
   });

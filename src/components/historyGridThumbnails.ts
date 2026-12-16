@@ -213,13 +213,9 @@ export class GridThumbnails {
       return;
     }
     if (previous?.loading) {
-      // 排队和读取尺寸时直接调整目标。已有底图时才允许新尺寸取代在途解码。
+      // 排队或读取尺寸时可直接调整目标。已开始解码时，只有实际边长变化才重发请求。
       const request = previous.request;
-      if (
-        !request ||
-        !previous.image ||
-        request.edge === thumbnailEdge(request.size, pixels, limit)
-      ) {
+      if (!request || request.edge === thumbnailEdge(request.size, pixels, limit)) {
         previous.pixels = pixels;
         previous.limit = limit;
         return;
@@ -265,20 +261,12 @@ export class GridThumbnails {
   private drain() {
     while (this.active < MAX_CONCURRENT_LOADS && this.queue.size) {
       let uri = this.queue.values().next().value;
-      // 先填空白格，再升级已有图，最后才处理屏外预载。
-      let upgrade: string | undefined;
       for (const visible of this.visible) {
-        if (!visible || !this.queue.has(visible)) {
-          continue;
-        }
-        if (!this.entries.get(visible)?.image) {
+        if (visible && this.queue.has(visible)) {
           uri = visible;
-          upgrade = undefined;
           break;
         }
-        upgrade ??= visible;
       }
-      uri = upgrade ?? uri;
       if (!uri) {
         break;
       }
@@ -330,22 +318,8 @@ export class GridThumbnails {
     if (animated) {
       image.release();
     }
-    entry.request = undefined;
-    // 首图解码期间目标边长变了。成功就先显示，失败也不阻止新尺寸的请求。
-    const targetEdge = thumbnailEdge(size, entry.pixels, entry.limit);
-    if (!animated && edge !== targetEdge) {
-      // 离屏后若已降至预载预算，不能把尚未显示过的高清图挂到屏外格子。
-      if (edge > targetEdge && !this.visible.has(uri)) {
-        image?.release();
-      } else if (image) {
-        entry.decodedEdge = edge;
-        entry.image = image;
-        this.notify(uri);
-      }
-      this.queue.add(uri);
-      return;
-    }
     entry.loading = false;
+    entry.request = undefined;
     entry.failed = !image;
     if (entry.image && (this.frozen || this.visible.has(uri) || !source)) {
       entry.replacement = source ? { source, edge } : undefined;
