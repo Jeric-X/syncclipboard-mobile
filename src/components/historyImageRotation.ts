@@ -31,11 +31,11 @@ export function fitRotatedImage(
   const scale = Math.min(1, scaleToFit);
   const fittedWidth = width * scale;
   const fittedHeight = height * scale;
-  // 只要初始预览有一边贴屏，双击就至少让另一边也贴屏。
+  // 小图至少放大到一边贴屏，已贴屏的图片则让另一边也贴屏。
   const touchesEdge = scaleToFit <= 1 + Number.EPSILON;
   const doubleTapScale = touchesEdge
     ? Math.max(DOUBLE_TAP_SCALE, viewportWidth / fittedWidth, viewportHeight / fittedHeight)
-    : DOUBLE_TAP_SCALE;
+    : Math.max(DOUBLE_TAP_SCALE, scaleToFit);
   return {
     width: fittedWidth,
     height: fittedHeight,
