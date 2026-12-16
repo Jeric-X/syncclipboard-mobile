@@ -39,7 +39,7 @@ import Animated, {
   withTiming,
   useAnimatedProps,
 } from 'react-native-reanimated';
-import { scheduleOnRN } from 'react-native-worklets';
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 import { MIN_GRID_COLUMNS, MAX_GRID_COLUMNS } from '@/hooks/useHistoryDisplaySettings';
 import { TabBarSafeArea } from '@/navigation/TabBarSafeArea';
 import type { HistoryItem } from '@/types/clipboard';
@@ -47,10 +47,9 @@ import {
   anchoredOffset,
   gridViewportOffset,
   type GridHitLayout,
+  gridColumnState,
   gridGeometry,
-  gridPosition,
-  gridPinchAnchor,
-  gridAnchorPosition,
+  gridAnchorY,
   smoothPinchSample,
   trackOutsideBand,
 } from './historyGridMotion';
@@ -58,12 +57,14 @@ import {
   GridCell,
   HistoryGridLayer,
   type GridRenderer,
-  useGridCrossfade,
+  type GridLayerViewport,
   gridLayerLayout,
   gridCellAtPoint,
   gridLayerPinchAnchor,
 } from './HistoryGridLayer';
 import { useCategorySwipe, useImagePageGesture } from './HistoryCategoryPager';
+import { GridHitThumbnails } from './HistoryImageTile';
+import { GridThumbnails } from './historyGridThumbnails';
 import { useHistoryGridTouch } from './useHistoryGridTouch';
 
 const AnimatedRefreshControl = Animated.createAnimatedComponent(RefreshControl);
@@ -99,7 +100,7 @@ interface Props {
   onRefresh?: () => void;
 }
 
-type GridAnchor = ReturnType<typeof gridPinchAnchor> & {
+type GridAnchor = ReturnType<typeof gridLayerPinchAnchor> & {
   focusY: number;
   contentHeight: number;
   startDensity: number;
@@ -134,8 +135,8 @@ export function HistoryImageGrid({
   const density = useSharedValue(initialColumns);
   const pinchActive = useSharedValue(false);
   const pivot = useSharedValue(0);
-  const corrections = useSharedValue<number[]>([]);
-  const correctionWeight = useSharedValue(0);
+  const correctionColumn = useSharedValue(initialColumns);
+  const correction = useSharedValue(0);
   const targetLogScale = useSharedValue(0);
   const snapColumns = useSharedValue(initialColumns);
   const logScale = useSharedValue(0);
@@ -143,31 +144,16 @@ export function HistoryImageGrid({
   const handoff = useSharedValue<{ target: number; from: number } | null>(null);
   const scrollY = useSharedValue(0);
   const alignedOffset = useSharedValue(0);
-  // 松手时与图片层的位置在同一次属性更新中提交。
+  // 原生位置负责滚动、读屏和预览测量。图片独立使用逻辑视口，避免跨帧交接闪白。
   const offsetProps = useAnimatedProps(() => ({ contentOffset: { x: 0, y: alignedOffset.value } }));
   const preloadLead = useSharedValue(height);
   const scroll = useAnimatedRef<ScrollViewInstance>();
   const count = data.length;
   const anchor = useSharedValue<GridAnchor | null>(null);
-  const {
-    columns: layers,
-    active,
-    revision,
-    markReady,
-    composition,
-    selectLayer,
-  } = useGridCrossfade(initialColumns);
   const lastSavedColumns = useSharedValue(initialColumns);
-  // 保持视口铺满，缩小时在刚露出下一列时开始计时过渡。
-  useAnimatedReaction(
-    () => Math.ceil(density.value),
-    (columns, previous) => {
-      if (columns !== previous) {
-        scheduleOnRN(selectLayer, columns);
-      }
-    }
-  );
-  const [range, setRange] = useState({ hitStart: 0, hitEnd: 48, dominant: initialColumns });
+  const nativeSize = useSharedValue(width / initialColumns);
+  const [thumbnails] = useState(() => new GridThumbnails());
+  const [range, setRange] = useState({ hitStart: 0, hitEnd: 48 });
 
   useImperativeHandle(
     activeListRef,
@@ -191,41 +177,64 @@ export function HistoryImageGrid({
       handoff.value
     )
   );
-  // 双指及吸附期间，焦点的位移只作用于图层与点击区域。
-  const scrollCorrection = useDerivedValue(() =>
-    anchor.value || handoff.value ? scrollY.value - viewportOffset.value : 0
-  );
-  const layerViewport = useDerivedValue(() => {
+  const displayed = useSharedValue({
+    columns: initialColumns,
+    confirmed: initialColumns,
+    since: 0,
+  });
+  const trailingPivot = useSharedValue(0);
+  // 一指拖动会立刻清除手势锚点。旧格子提交前仍按起手时的残列定位。
+  const edgeColumns = useSharedValue<number | undefined>(undefined);
+  const layerViewport = useDerivedValue<GridLayerViewport>(() => {
     const grid = layout.value;
     const index = Math.max(0, Math.min(pivot.value, count - 1));
-    const position = anchor.value
-      ? gridAnchorPosition(grid, index, anchor.value.start)
-      : gridPosition(grid, index);
+    const { columns, confirmed } = displayed.value;
+    // 捏合点位于残列时，收回这一列的过程也要连续消化它和主网格之间的行差。
+    const edgeStart = anchor.value?.anchorOnEdge ? anchor.value.start : null;
+    const onSameEdge = edgeStart && edgeStart.lower === grid.lower && edgeStart.progress > 0;
     return {
-      width,
+      columns,
+      trailing: grid.upper > columns,
+      deferSwap: columns !== confirmed,
+      nativeSize: nativeSize.value,
       offset: viewportOffset.value,
       pivot: index,
-      pivotY: position.y,
-      corrections: corrections.value,
-      remaining: correctionWeight.value,
+      trailingPivot: trailingPivot.value,
+      edgeColumns: edgeColumns.value,
+      edgeWeight: onSameEdge ? Math.min(1, grid.progress / edgeStart.progress) : 0,
+      pivotY: gridAnchorY(grid, index, anchor.value?.start),
+      correction: columns === correctionColumn.value ? correction.value : 0,
       size: grid.size,
     };
   });
-  const viewWindow = useDerivedValue(() => ({
-    offset: viewportOffset.value,
-    height: frame.value.height,
-    lead: preloadLead.value,
-    correction: scrollCorrection.value,
-  }));
-  const hitShiftY = useDerivedValue(() => {
-    const hit = gridLayerLayout(layerViewport.value, composition.value.dominant);
-    return hit.shiftY + scrollCorrection.value;
+  // 手势直接按 layerViewport 命中图片。捏合期间无需逐帧移动读屏和预览测量节点。
+  const hitLayout = useSharedValue<GridHitLayout>({
+    columns: initialColumns,
+    size: width / initialColumns,
+    shiftY: 0,
   });
-  const hitLayout = useDerivedValue<GridHitLayout>(() => ({
-    columns: composition.value.dominant,
-    size: layout.value.size,
-    shiftY: hitShiftY.value,
-  }));
+  useAnimatedReaction(
+    () => {
+      if (anchor.value) {
+        return null;
+      }
+      const hit = gridLayerLayout(layerViewport.value);
+      const pendingOffset = handoff.value ? scrollY.value - viewportOffset.value : 0;
+      return { ...hit, shiftY: hit.shiftY + pendingOffset };
+    },
+    (next, previous) => {
+      if (!next) {
+        return;
+      }
+      if (
+        next.columns !== previous?.columns ||
+        next.size !== previous.size ||
+        next.shiftY !== previous.shiftY
+      ) {
+        hitLayout.value = next;
+      }
+    }
+  );
   const contentStyle = useAnimatedStyle(() => {
     if (anchor.value) {
       // 两指按住时保持原生内容高度，避免 ScrollView 自动钳制滚动位置。
@@ -245,7 +254,7 @@ export function HistoryImageGrid({
     const target = Math.max(0, Math.min(grid.height - height, offset + delta));
     density.value = columns;
     anchor.value = null;
-    if (target <= Math.max(0, measuredHeight.value - height)) {
+    if (target <= Math.max(0, measuredHeight.value - height) + 1) {
       handoff.value = null;
       if (target !== scrollY.value) {
         alignedOffset.value = target;
@@ -273,30 +282,26 @@ export function HistoryImageGrid({
       settleAndScroll(0);
     },
   });
-  // 原生内容尚未增高时先让用户滚动，布局就绪后只校正一次并保留新拖动的位移。
-  useAnimatedReaction(
-    () => ({
-      pending: handoff.value,
-      measured: measuredHeight.value,
-      height: layout.value.height,
-      viewportHeight: viewport.value.height,
-    }),
-    ({ pending, measured, height, viewportHeight }) => {
-      if (!pending) {
-        return;
-      }
-      const maxOffset = Math.max(0, height - viewportHeight);
-      const target = Math.min(maxOffset, pending.target);
-      if (target > Math.max(0, measured - viewportHeight) + 1) {
-        return;
-      }
-      handoff.value = null;
-      const offset = target + scrollY.value - pending.from;
-      const destination = Math.max(0, Math.min(maxOffset, offset));
-      alignedOffset.value = destination;
-      scrollY.value = destination;
+  // 内容增高后补交原生偏移。等待期间单指滚动的位移也要计入。
+  const contentMeasured = (measured: number) => {
+    'worklet';
+    measuredHeight.value = measured;
+    const pending = handoff.value;
+    if (!pending) {
+      return;
     }
-  );
+    const viewportHeight = viewport.value.height;
+    const maxOffset = Math.max(0, layout.value.height - viewportHeight);
+    const target = Math.min(maxOffset, pending.target);
+    if (target > Math.max(0, measured - viewportHeight) + 1) {
+      return;
+    }
+    const offset = target + scrollY.value - pending.from;
+    const destination = Math.max(0, Math.min(maxOffset, offset));
+    handoff.value = null;
+    alignedOffset.value = destination;
+    scrollY.value = destination;
+  };
   useAnimatedReaction(
     () => {
       const buffer = frame.value.height;
@@ -305,14 +310,13 @@ export function HistoryImageGrid({
       const firstHit = Math.max(0, Math.floor((hitTop - buffer) / hit.size) * hit.columns);
       const lastHit = Math.ceil((hitTop + 2 * buffer) / hit.size) * hit.columns;
       return {
-        dominant: hit.columns,
         hitStart: Math.floor(firstHit / 24) * 24,
         hitEnd: Math.min(count, Math.ceil(lastHit / 24) * 24),
       };
     },
     (next, previous) => {
       const rangeChanged = next.hitStart !== previous?.hitStart || next.hitEnd !== previous?.hitEnd;
-      if (rangeChanged || next.dominant !== previous?.dominant) {
+      if (rangeChanged) {
         scheduleOnRN(setRange, next);
       }
     }
@@ -331,7 +335,8 @@ export function HistoryImageGrid({
     latest.current = { data, onLongPressItem, onPressItem };
   }, [data, onLongPressItem, onPressItem]);
   const rememberItem = (index: number) => {
-    pressed.current = data[index];
+    const item = data[index];
+    pressed.current = thumbnails.canPress(item?.fileUri) ? item : undefined;
   };
   const activateItem = useCallback(
     (longPress: boolean, animateFromTile = false, holdIndex?: number) => {
@@ -342,7 +347,7 @@ export function HistoryImageGrid({
         return;
       }
       const item = current.data.find((entry) => compareHash(entry.profileHash, hash));
-      if (item) {
+      if (item && thumbnails.canPress(item.fileUri)) {
         if (longPress) {
           current.onLongPressItem(item);
         } else {
@@ -350,17 +355,11 @@ export function HistoryImageGrid({
         }
       }
     },
-    []
+    [thumbnails]
   );
   const cellUnderFinger = (x: number, y: number) => {
     'worklet';
-    return gridCellAtPoint(
-      layerViewport.value,
-      composition.value,
-      x,
-      y + viewportOffset.value,
-      count
-    );
+    return gridCellAtPoint(layerViewport.value, x, y + viewportOffset.value, count);
   };
   const pressedColumns = useSharedValue(0);
   const categorySwipe = useCategorySwipe();
@@ -388,10 +387,14 @@ export function HistoryImageGrid({
         return;
       }
       const previous = layerViewport.value;
-      const hit = gridLayerPinchAnchor(previous, composition.value, x, focalY, count);
+      const hit = gridLayerPinchAnchor(previous, x, focalY, count);
       handoff.value = null;
       cancelAnimation(density);
       pivot.value = hit.index;
+      // 在右侧残列上重新捏合时，保留它与主布局之间原有的行号差。
+      if (!previous.trailing) {
+        trailingPivot.value = hit.index;
+      }
       alignedOffset.value = scrollY.value;
       pinchActive.value = true;
       targetLogScale.value = 0;
@@ -406,20 +409,12 @@ export function HistoryImageGrid({
       };
       const grid = layout.value;
       const nextOffset = anchoredOffset(grid, nextAnchor, focalY, viewport.value.height, count);
-      const nextY = gridAnchorPosition(grid, hit.index, nextAnchor.start).y - nextOffset;
-      const offsets: number[] = [];
-      // 在淡化途中换焦点时，每一层都从刚才的屏幕坐标继续移动。
-      for (let col = MIN_GRID_COLUMNS; col <= MAX_GRID_COLUMNS; col++) {
-        if (composition.value.alpha[col] > 0) {
-          const layer = gridLayerLayout(previous, col);
-          const rowTop = layer.shiftY + Math.floor(hit.index / col) * layer.size;
-          offsets[col] = rowTop - previous.offset - nextY;
-        }
-      }
+      const nextY = gridAnchorY(grid, hit.index, nextAnchor.start) - nextOffset;
+      edgeColumns.value = hit.anchorOnEdge ? nextAnchor.start.lower : undefined;
       anchor.value = nextAnchor;
-      corrections.value = offsets;
-      correctionWeight.value = 1;
-      correctionWeight.value = withTiming(0, { duration: 160 });
+      correctionColumn.value = previous.columns;
+      correction.value = hit.start.y - previous.offset - nextY;
+      correction.value = withTiming(0, { duration: 160 });
       const generation = ++pinchGeneration.value;
       let lastFrame = performance.now();
       const followInput = () => {
@@ -429,17 +424,27 @@ export function HistoryImageGrid({
         const now = performance.now();
         const elapsed = now - lastFrame;
         lastFrame = now;
-        const next = smoothPinchSample(
-          logScale.value,
-          targetLogScale.value,
-          SCALE_TOLERANCE,
-          elapsed
-        );
+        // 一次采样跳过整列时直接跟上最新输入，不让平滑插值补播中途布局。
+        const target = anchor.value.startDensity / Math.exp(targetLogScale.value);
+        const skipped = Math.abs(target - density.value) >= 1;
+        const next = skipped
+          ? targetLogScale.value
+          : smoothPinchSample(logScale.value, targetLogScale.value, SCALE_TOLERANCE, elapsed);
         logScale.value = next;
-        density.value = Math.max(
+        const nextDensity = Math.max(
           MIN_GRID_COLUMNS,
           Math.min(MAX_GRID_COLUMNS, anchor.value.startDensity / Math.exp(next))
         );
+        // 复用跟手帧计时，静止时也能确认换列，跳列和反向不会留下旧定时器。
+        const current = displayed.value;
+        const state = gridColumnState(current, density.value, nextDensity, now);
+        if (state.columns !== current.columns) {
+          trailingPivot.value = pivot.value;
+        }
+        if (state !== current) {
+          displayed.value = state;
+        }
+        density.value = nextDensity;
         requestAnimationFrame(followInput);
       };
       requestAnimationFrame(followInput);
@@ -465,10 +470,19 @@ export function HistoryImageGrid({
         ? anchor.value.startDensity / Math.exp(targetLogScale.value)
         : density.value;
       const columns = Math.max(MIN_GRID_COLUMNS, Math.min(MAX_GRID_COLUMNS, Math.round(intended)));
+      // 松手直接采用最终列数，吸附动画不再经过中间换图点。
+      if (columns !== displayed.value.columns) {
+        trailingPivot.value = pivot.value;
+      }
+      displayed.value = { columns, confirmed: columns, since: 0 };
       snapColumns.value = columns;
       if (columns !== lastSavedColumns.value) {
         lastSavedColumns.value = columns;
         scheduleOnRN(onColumnsChange, columns);
+      }
+      // 快速松手时最后一次移动可能还未到达下一帧。
+      if (Math.abs(columns - density.value) > 1) {
+        density.value = columns;
       }
       const timing = { duration: 200, easing: Easing.out(Easing.cubic) };
       density.value = withTiming(columns, timing, (finished) => {
@@ -478,6 +492,24 @@ export function HistoryImageGrid({
       });
     },
   });
+  // 捏合结束后可能还留有一指，或者仍在吸附。两者都结束才更新解码尺寸。
+  const frozen = useDerivedValue(() => anchor.value !== null || !scrollEnabled.value);
+  useAnimatedReaction(
+    () => (frozen.value ? 0 : viewport.value.width / snapColumns.value),
+    (size) => {
+      if (size > 0) {
+        nativeSize.value = size;
+      }
+    }
+  );
+  const viewWindow = useDerivedValue(() => ({
+    width: viewport.value.width,
+    offset: viewportOffset.value,
+    height: frame.value.height,
+    lead: preloadLead.value,
+    pinching: anchor.value !== null,
+    frozen: frozen.value || nativeSize.value !== viewport.value.width / snapColumns.value,
+  }));
   // iOS 停用原生手势不会停掉 UIScrollView。单独更新滚动开关，避免重发上次的定位偏移。
   const scrollProps = useAnimatedProps(() => ({ scrollEnabled: scrollEnabled.value }));
   const refreshProps = useAnimatedProps(() => ({ enabled: scrollEnabled.value }));
@@ -510,7 +542,8 @@ export function HistoryImageGrid({
     onTouchesDown: touchDown,
     onDeactivate: (event) => {
       if (!event.canceled && canPressImage?.() !== false) {
-        scheduleOnRN(activateItem, false, pressedColumns.value === composition.value.dominant);
+        const aligned = !anchor.value && pressedColumns.value === layerViewport.value.columns;
+        scheduleOnRN(activateItem, false, aligned);
       }
     },
   });
@@ -536,7 +569,7 @@ export function HistoryImageGrid({
       animatedProps={[offsetProps, scrollProps]}
       onScroll={onScroll}
       onContentSizeChange={(_, height) => {
-        measuredHeight.value = height;
+        scheduleOnUI(contentMeasured, height);
       }}
       scrollEventThrottle={16}
       refreshControl={Platform.OS === 'android' ? undefined : refreshControl}
@@ -544,43 +577,22 @@ export function HistoryImageGrid({
       {count === 0 ? (
         <ListEmptyComponent />
       ) : (
-        <Animated.View style={contentStyle}>
-          <View
-            pointerEvents="none"
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
-            style={StyleSheet.absoluteFill}
-          >
-            {layers.map((columns) => (
-              <HistoryGridLayer
-                key={columns}
-                columns={columns}
-                composition={composition}
-                revision={columns === active && layers.length > 1 ? revision : undefined}
-                markReady={markReady}
-                preloadEnabled={columns === active}
-                playAnimations={appActive && playAnimations && columns === range.dominant}
-                data={data}
-                renderItem={renderItem}
-                viewport={layerViewport}
-                viewWindow={viewWindow}
-                width={width}
-              />
-            ))}
-          </View>
+        <Animated.View style={[styles.grid, contentStyle]}>
           <View
             style={StyleSheet.absoluteFill}
             pointerEvents={categorySwipe?.nativePaging ? 'box-none' : 'none'}
           >
-            {data.slice(range.hitStart, range.hitEnd).map((item, offset) => (
-              <GridCell
-                key={item.profileHash}
-                index={range.hitStart + offset}
-                layout={hitLayout}
-                item={item}
-                renderItem={renderItem}
-              />
-            ))}
+            <GridHitThumbnails.Provider value={thumbnails}>
+              {data.slice(range.hitStart, range.hitEnd).map((item, offset) => (
+                <GridCell
+                  key={item.profileHash}
+                  index={range.hitStart + offset}
+                  layout={hitLayout}
+                  item={item}
+                  renderItem={renderItem}
+                />
+              ))}
+            </GridHitThumbnails.Provider>
           </View>
         </Animated.View>
       )}
@@ -607,6 +619,25 @@ export function HistoryImageGrid({
           }}
         />
       )}
+      {/* 保留一份图片视图。原生滚动位置和变换可能分帧生效，绘制不随原生内容一起跳转。 */}
+      {count > 0 && (
+        <View
+          pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={[StyleSheet.absoluteFill, styles.grid]}
+        >
+          <HistoryGridLayer
+            thumbnails={thumbnails}
+            refreshing={refreshing}
+            playAnimations={appActive && playAnimations}
+            data={data}
+            renderItem={renderItem}
+            viewport={layerViewport}
+            viewWindow={viewWindow}
+          />
+        </View>
+      )}
       <InterceptingGestureDetector gesture={native}>
         {Platform.OS === 'android' && refreshControl ? (
           <VirtualGestureDetector gesture={refresh}>
@@ -621,6 +652,8 @@ export function HistoryImageGrid({
 }
 
 const styles = StyleSheet.create({
+  // 触点是从物理左边缘量起的。绘制与预览测量共用这个原点。
+  grid: { direction: 'ltr' },
   scroll: { flex: 1 },
   viewport: { flex: 1, overflow: 'hidden' },
 });

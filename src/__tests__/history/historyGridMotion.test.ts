@@ -1,17 +1,10 @@
 import {
   scrollThumbnailWindow,
   gridGeometry,
-  leftAlignedGridOrigins,
   gridViewportOffset,
-  gridMotionOrigins,
-  gridHitShift,
   gridTapIndex,
-  layerCoverage,
-  gridPosition,
   gridPinchAnchor,
-  gridAnchorPosition,
-  layerPosition,
-  matchingIndex,
+  gridAnchorY,
   smoothPinchSample,
   trackOutsideBand,
 } from '@/components/historyGridMotion';
@@ -25,37 +18,12 @@ test('小幅来回移动时保持原值，超过容差后连续跟随', () => {
   expect(trackOutsideBand(previous, 0.021, 0.01)).toBeCloseTo(0.011);
 });
 
-test('深处的缩略图跨越整列边界时位置和尺寸连续', () => {
-  const width = 402;
-  const index = 8993;
-  const samples = [2.99999, 3, 3.00001, 3.47, 4];
-  const positions = samples.map((density) => {
-    const layout = gridGeometry(width, density, 10000);
-    const point = gridPosition(layout, index);
-    return { ...point, size: layout.size };
-  });
-  for (const neighbor of [positions[0], positions[2]]) {
-    expect(neighbor.x).toBeCloseTo(positions[1].x, 1);
-    expect(neighbor.size).toBeCloseTo(positions[1].size, 2);
-    expect(Math.abs(neighbor.y - positions[1].y)).toBeLessThan(5);
-  }
-});
-
-test('两个布局在同一个格子交接，手指压住的图片两层重合', () => {
-  const pivot = 781;
-  for (const density of [2, 2.01, 2.5, 2.99, 3, 3.6, 5.95]) {
-    const grid = gridGeometry(402, density, 900);
-    const origin = gridPosition(grid, pivot);
-    expect(layerPosition(grid, grid.lower, pivot, pivot, origin)).toEqual(origin);
-    expect(layerPosition(grid, grid.upper, pivot, pivot, origin)).toEqual(origin);
-    for (let index = pivot - 30; index < pivot + 30; index++) {
-      const other = matchingIndex(index, grid.lower, grid.upper, pivot, 900);
-      if (other >= 0) {
-        expect(layerPosition(grid, grid.lower, index, pivot, origin)).toEqual(
-          layerPosition(grid, grid.upper, other, pivot, origin)
-        );
-      }
-    }
+test('深处的焦点跨越整列边界时纵向位置和尺寸连续', () => {
+  const center = gridGeometry(402, 3, 10000);
+  for (const density of [2.99999, 3.00001]) {
+    const neighbor = gridGeometry(402, density, 10000);
+    expect(neighbor.size).toBeCloseTo(center.size, 2);
+    expect(Math.abs(gridAnchorY(neighbor, 8993) - gridAnchorY(center, 8993))).toBeLessThan(5);
   }
 });
 
@@ -85,115 +53,58 @@ test('相同时间内的缩放响应与采样频率无关', () => {
   expect(sample(8)).toBeCloseTo(sample(16), 4);
 });
 
-test('吸附尚未结束时，新捏合以新手指位置上的图片为焦点', () => {
-  for (const density of [3, 3.2, 3.8, 4]) {
-    const grid = gridGeometry(400, density, 80);
-    const columns = grid.progress < 0.5 ? grid.lower : grid.upper;
-    const origin = { x: 90, y: 380 };
-    const point = layerPosition(grid, columns, 19, 12, origin);
-    const hit = gridPinchAnchor(
-      grid,
-      12,
-      origin,
-      point.x + grid.size * 0.3,
-      point.y + grid.size * 0.7,
-      80
-    );
-    expect(hit.index).toBe(19);
-    expect(hit.xFraction).toBeCloseTo(0.3);
+test('同一格宽按实际显示列数选取新焦点，保留手指在图内的高度', () => {
+  for (const columns of [3, 4]) {
+    const layout = { columns, size: 110, shiftY: 380 };
+    const hit = gridPinchAnchor(layout, 143, 677, 80);
+    expect(hit.index).toBe(2 * columns + 1);
+    expect(hit.start.y).toBe(600);
     expect(hit.yFraction).toBeCloseTo(0.7);
   }
 });
 
-test('顶部换行中的图片重新成为焦点时，零滚动偏移下仍留在手指原位', () => {
+test('换列中途重新捏合，从当前行的位置继续，到两端整列时回到标准布局', () => {
   const grid = gridGeometry(400, 3.25, 12);
-  const point = layerPosition(grid, 3, 3, 0, { x: 0, y: 0 });
-  const fingerY = point.y + grid.size / 2;
-  const hit = gridPinchAnchor(grid, 0, { x: 0, y: 0 }, grid.size / 2, fingerY, 12);
-  const start = gridAnchorPosition(grid, hit.index, hit.start);
-  expect(start.y + hit.yFraction * grid.size).toBeCloseTo(fingerY);
-  for (const density of [3, 4]) {
-    const end = gridGeometry(400, density, 12);
-    expect(gridAnchorPosition(end, hit.index, hit.start)).toEqual(gridPosition(end, hit.index));
+  const layout = { columns: 3, size: grid.size, shiftY: 10 };
+  const hit = gridPinchAnchor(layout, 60, 10 + grid.size * 1.5, 12);
+  const start = { ...hit.start, lower: grid.lower, progress: grid.progress };
+  expect(gridAnchorY(grid, hit.index, start)).toBeCloseTo(10 + grid.size);
+  for (const columns of [3, 4]) {
+    const end = gridGeometry(400, columns, 12);
+    expect(gridAnchorY(end, hit.index, start)).toBe(gridAnchorY(end, hit.index));
   }
 });
 
-test('捏住只在另一层显示的格子时选中该图，空白处只追踪最近图片的边缘', () => {
-  const grid = gridGeometry(400, 3.15, 8);
-  const origin = { x: 0, y: 0 };
-  const fourth = gridPinchAnchor(grid, 0, origin, 3.1 * grid.size, grid.size / 2, 8);
-  expect(fourth.index).toBe(3);
-  expect(fourth.xFraction).toBeCloseTo(0.1);
-  const empty = gridPinchAnchor(grid, 0, origin, 600, 800, 1);
+test('短网格下方取最近的一列，末行空格比较前一行与末行的距离', () => {
+  const layout = { columns: 3, size: 100, shiftY: 0 };
+  expect([50, 150, 250].map((x) => gridPinchAnchor(layout, x, 125, 3).index)).toEqual([0, 1, 2]);
+  expect(gridPinchAnchor(layout, 250, 112, 4).index).toBe(2);
+  expect(gridPinchAnchor(layout, 112, 180, 4).index).toBe(3);
+  const empty = gridPinchAnchor(layout, 600, 800, 1);
   expect(empty.index).toBe(0);
-  expect([empty.xFraction, empty.yFraction]).toEqual([1, 1]);
-  expect(600 + empty.offsetX).toBeCloseTo(grid.size);
-  expect(800 + empty.offsetY).toBeCloseTo(grid.size);
+  expect(empty.yFraction).toBe(1);
+  expect(800 + empty.offsetY).toBe(layout.size);
 });
 
-test('在短网格下方捏合时，以最近一列的图片为锚点', () => {
-  const grid = gridGeometry(300, 3, 3);
-  const origin = { x: 0, y: 0 };
-  expect([50, 150, 250].map((x) => gridPinchAnchor(grid, 0, origin, x, 125, 3).index)).toEqual([
-    0, 1, 2,
-  ]);
-  const partial = gridGeometry(300, 3, 4);
-  expect(gridPinchAnchor(partial, 0, origin, 250, 112, 4).index).toBe(2);
-});
-
-test('次要布局的格子与主要布局的外沿重合时，优先命中实际格子', () => {
-  const grid = gridGeometry(360, 2.25, 3);
-  expect(gridPinchAnchor(grid, 0, { x: 0, y: 0 }, 320, 80, 3).index).toBe(2);
-});
-
-test('吸附期间点击按最终列数及滚动位置选图', () => {
-  const grid = gridGeometry(360, 3, 90);
-  const initial = gridPinchAnchor(grid, 0, { x: 0, y: 0 }, 60, 9 * 120 + 60, 90);
+test('吸附期间根据目标滚动位置保持焦点图片的屏幕高度', () => {
+  const initial = gridPinchAnchor({ columns: 3, size: 120, shiftY: 0 }, 60, 9 * 120 + 60, 90);
   const final = gridGeometry(360, 4, 90);
-  const shift = gridHitShift(final, initial, 90, 400, 625, 90);
-  // 最终焦点为索引 27 的中心，最终滚动偏移 495；原生滚动值尚在 625。
-  expect(shift).toBe(130);
-  expect(layerPosition(final, 4, 27, 0, { x: 0, y: shift }).y - 625).toBe(45);
+  const offset = gridViewportOffset(final, initial, 90, 400, 625, 90);
+  expect(offset).toBe(495);
+  expect(gridAnchorY(final, 27) - offset).toBe(45);
 });
 
-test('换位置重新捏合的第一帧，两层所有图片都留在原位，并逐渐靠拢', () => {
-  const grid = gridGeometry(360, 3.25, 80);
-  const lower = { x: 0, y: 0 },
-    upper = { x: 12, y: 4 };
-  const hit = gridPinchAnchor(grid, 0, lower, 30, grid.size + 30, 80, upper);
-  expect(hit.index).toBe(3);
-  for (const remaining of [1, 0.5, 0]) {
-    const origin = gridAnchorPosition(grid, hit.index, hit.start);
-    const next = gridMotionOrigins(grid, origin, hit.start, remaining);
-    for (const [columns, before, after] of [
-      [3, lower, next.lower],
-      [4, upper, next.upper],
-    ] as const) {
-      for (const index of [0, 3, 4, 19]) {
-        const old = layerPosition(grid, columns, index, 0, before);
-        const aligned = layerPosition(grid, columns, index, hit.index, origin);
-        const shown = layerPosition(grid, columns, index, hit.index, after);
-        expect(shown.x).toBeCloseTo(aligned.x + (old.x - aligned.x) * remaining);
-        expect(shown.y).toBeCloseTo(aligned.y + (old.y - aligned.y) * remaining);
-      }
-    }
-  }
-});
-test('错开的两层按实际覆盖面积淡出末行空格', () => {
-  expect(layerCoverage({ x: 50, y: 100 }, 100, 2, 0, { x: 0, y: 0 }, 3)).toBeCloseTo(0.5);
-});
-
-test('原生滚动尚未就位时，按最终图片位置点按，间隙及空白处不激活', () => {
+test('点按使用内容坐标，间隙及空白处不激活', () => {
   const layout = { columns: 4, size: 100, shiftY: 150 };
-  expect(gridTapIndex(layout, 250, 50, 350, 12)).toBe(10);
-  expect(gridTapIndex(layout, 201, 50, 350, 12)).toBe(-1);
-  expect(gridTapIndex(layout, 250, 150, 350, 12)).toBe(-1);
+  expect(gridTapIndex(layout, 250, 400, 12)).toBe(10);
+  expect(gridTapIndex(layout, 201, 400, 12)).toBe(-1);
+  expect(gridTapIndex(layout, 250, 500, 12)).toBe(-1);
 });
 
-test('普通滚动时原生滚动值一直变化，点击区域的额外偏移始终为零', () => {
+test('普通滚动时直接使用原生滚动值', () => {
   const grid = gridGeometry(360, 4, 90);
   for (const scrollY of [0, 1, 36, 180, 180.5, 36, 0]) {
-    expect(gridHitShift(grid, null, 0, 400, scrollY, 90)).toBe(0);
+    expect(gridViewportOffset(grid, null, 0, 400, scrollY, 90)).toBe(scrollY);
   }
 });
 
@@ -201,30 +112,31 @@ test('捏合时实际图片从三列连续过渡到五列，穿过整数列也�
   const initial = gridGeometry(360, 3, 10000);
   const pivot = 8987;
   const focus = { x: 312, y: 241 };
-  const scroll = gridPosition(initial, pivot).y + 32 - focus.y;
-  const anchor = gridPinchAnchor(initial, 0, { x: 0, y: 0 }, focus.x, scroll + focus.y, 10000);
+  const scroll = gridAnchorY(initial, pivot) + 32 - focus.y;
+  const anchor = gridPinchAnchor(
+    { columns: 3, size: initial.size, shiftY: 0 },
+    focus.x,
+    scroll + focus.y,
+    10000
+  );
   expect(anchor.index).toBe(pivot);
-  for (const density of [3.4, 3.99, 4, 4.01, 4.6, 5.01, 4, 3.5]) {
+  for (const density of [3.4, 3.99, 4, 4.01, 4.6, 5, 4, 3.5]) {
     const grid = gridGeometry(360, density, 10000);
-    const origin = {
-      x: focus.x,
-      y:
-        gridAnchorPosition(grid, pivot, anchor.start).y -
-        gridViewportOffset(grid, anchor, focus.y, 640, scroll, 10000),
-    };
-    expect(origin.y + anchor.yFraction * grid.size).toBeCloseTo(focus.y);
+    const offset = gridViewportOffset(grid, anchor, focus.y, 640, scroll, 10000);
+    const top = gridAnchorY(grid, pivot, anchor.start) - offset;
+    expect(top + anchor.yFraction * grid.size).toBeCloseTo(focus.y);
     expect(grid.lower).toBe(Math.floor(density));
     expect(grid.upper).toBe(Math.ceil(density));
     if (density === 4) {
       // 索引 8987 和 8984 在同一行，三列布局中两张图片位于不同行。
-      expect(layerPosition(grid, 4, 8984, pivot, origin).y).toBe(origin.y);
+      expect(gridAnchorY(grid, 8984)).toBe(gridAnchorY(grid, pivot));
     }
   }
 });
 
 test('短列表在双指上下移动时保留原先的列表边界', () => {
   const grid = gridGeometry(360, 4, 7);
-  const hit = gridPinchAnchor(grid, 0, { x: 0, y: 0 }, 137, 220, 7);
+  const hit = gridPinchAnchor({ columns: 4, size: grid.size, shiftY: 0 }, 137, 220, 7);
   expect(gridViewportOffset(grid, hit, 250, 640, 0, 7)).toBe(0);
 });
 
@@ -232,78 +144,48 @@ test('深列表收尾时再次捏合，将冻结列表中的手指位置还原�
   const count = 1000;
   const physicalOffset = 35200;
   const focus = { x: 60, y: 200 };
-  const startGrid = gridGeometry(360, 3, count);
   const start = gridPinchAnchor(
-    startGrid,
-    0,
-    { x: 0, y: 0 },
+    { columns: 3, size: 120, shiftY: 0 },
     focus.x,
     physicalOffset + focus.y,
     count
   );
   const grid = gridGeometry(360, 3.8, count);
-  const origin = gridAnchorPosition(grid, start.index, start.start);
   const offset = gridViewportOffset(grid, start, focus.y, 640, physicalOffset, count);
-  const hit = gridPinchAnchor(grid, start.index, origin, focus.x, offset + focus.y, count);
+  const shiftY = gridAnchorY(grid, start.index) - Math.floor(start.index / 4) * grid.size;
+  const hit = gridPinchAnchor(
+    { columns: 4, size: grid.size, shiftY },
+    focus.x,
+    offset + focus.y,
+    count
+  );
+  hit.start.progress = grid.progress;
+  hit.start.lower = grid.lower;
   const nextOffset = gridViewportOffset(grid, hit, focus.y, 640, physicalOffset, count);
-  expect(
-    gridAnchorPosition(grid, hit.index, hit.start).y - nextOffset + hit.yFraction * grid.size
-  ).toBeCloseTo(focus.y + hit.offsetY);
+  expect(nextOffset).toBeCloseTo(offset);
   const final = gridGeometry(360, 4, count);
   const aligned = gridViewportOffset(final, hit, focus.y, 640, physicalOffset, count);
   expect(gridViewportOffset(final, null, focus.y, 640, aligned, count)).toBe(aligned);
 });
 
-test('原生列表等待增高时接着拖动，图片跟随新拖动的距离', () => {
+test('原生列表等待增高时接着拖动，图片和点按目标跟随新拖动的距离', () => {
   const grid = gridGeometry(360, 3, 1000);
   const pending = { target: 35000, from: 12000 };
   expect(gridViewportOffset(grid, null, 200, 640, 12000, 1000, pending)).toBe(35000);
-  expect(gridViewportOffset(grid, null, 200, 640, 12060, 1000, pending)).toBe(35060);
+  const offset = gridViewportOffset(grid, null, 200, 640, 12060, 1000, pending);
+  expect(offset).toBe(35060);
   expect(gridViewportOffset(grid, null, 200, 640, 35060, 1000)).toBe(35060);
-  const hit = {
-    columns: 3,
-    size: grid.size,
-    shiftY: gridHitShift(grid, null, 200, 640, 12060, 1000, pending),
-  };
-  expect(gridTapIndex(hit, 60, 40, 12060, 1000)).toBe(3 * Math.floor(35100 / grid.size));
+  const layout = { columns: 3, size: grid.size, shiftY: 0 };
+  expect(gridTapIndex(layout, 60, offset + 40, 1000)).toBe(3 * Math.floor(35100 / grid.size));
 });
 
-test('一到六列的每个中间布局共用左边缘，只有右侧能出现或退出一列', () => {
-  const width = 390;
-  for (const pivot of [0, 7, 547, 899]) {
-    for (let columns = 1; columns < 6; columns++) {
-      for (const fraction of [0, 0.01, 0.5, 0.99, 1, 0.99, 0.5, 0.01, 0]) {
-        const grid = gridGeometry(width, columns + fraction, 900);
-        const vertical = { lower: { x: 24, y: 310 }, upper: { x: 137, y: 327 } };
-        const origins = leftAlignedGridOrigins(grid, pivot, vertical);
-        for (const [cols, point, previous] of [
-          [grid.lower, origins.lower, vertical.lower],
-          [grid.upper, origins.upper, vertical.upper],
-        ] as const) {
-          expect(point.y).toBe(previous.y);
-          const first = pivot - (pivot % cols);
-          expect(layerPosition(grid, cols, first, pivot, point).x).toBeCloseTo(0);
-          expect(layerPosition(grid, cols, first + cols - 1, pivot, point).x).toBeCloseTo(
-            (cols - 1) * grid.size
-          );
-        }
-        if (grid.lower !== grid.upper) {
-          expect(grid.lower * grid.size).toBeLessThan(width);
-          expect(grid.upper * grid.size).toBeGreaterThan(width);
-        }
-      }
-    }
-  }
-});
-
-test('单指滚动为前后图片留出解码时间，按少量完整行挂载', () => {
+test('沿滚动方向预载两屏，反向保留一屏，按完整行更新', () => {
   const first = scrollThumbnailWindow(3100, 600, 100, 4, 400, 600);
   const next = scrollThumbnailWindow(3300, 600, 100, 4, 400, 600);
-  expect(first.start).toBeLessThanOrEqual(4 * (31 - 6));
-  expect(first.end).toBeGreaterThanOrEqual(4 * (37 + 18));
+  // 每屏六行，每批两行，预载边界向外取整。
+  expect(first).toEqual({ start: 4 * 24, end: 4 * 50 });
   const backward = scrollThumbnailWindow(3100, 600, 100, 4, 400, -600);
-  expect(backward.start).toBeLessThanOrEqual(4 * (31 - 18));
-  expect(backward.end).toBeGreaterThanOrEqual(4 * (37 + 6));
+  expect(backward).toEqual({ start: 4 * 18, end: 4 * 44 });
   expect(scrollThumbnailWindow(3099, 600, 100, 4, 400, 599)).toEqual(first);
   expect(next.end - first.end).toBe(8);
   expect(scrollThumbnailWindow(0, 600, 100, 4, 7, 600)).toEqual({ start: 0, end: 7 });

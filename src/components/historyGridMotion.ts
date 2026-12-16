@@ -1,4 +1,8 @@
-type Point = { x: number; y: number };
+export interface GridHitLayout {
+  columns: number;
+  size: number;
+  shiftY: number;
+}
 
 interface GridGeometry {
   lower: number;
@@ -10,7 +14,48 @@ interface GridGeometry {
   height: number;
 }
 
-/** 以实际边长为插值参数，同一张图可在相邻列数的两个位置之间连续移动。 */
+/** 缩小时一露出新列就补齐。反向跨过半列后，再次经过半列才换回。 */
+export function gridDisplayColumns(current: number, previous: number, density: number) {
+  'worklet';
+  const lower = Math.floor(density);
+  const upper = Math.ceil(density);
+  const half = lower + 0.5;
+  if (density > previous && (previous <= lower || density >= half)) {
+    return upper;
+  }
+  if (density < previous && previous >= half && density <= half) {
+    return lower;
+  }
+  return Math.max(lower, Math.min(upper, current));
+}
+
+const COLUMN_SWAP_DELAY_MS = 300;
+
+interface GridColumnState {
+  columns: number;
+  confirmed: number;
+  since: number;
+}
+
+/** 列数决定格子的位置。只有目标列数稳定后，才允许已有格子换图。 */
+export function gridColumnState(
+  current: GridColumnState,
+  previous: number,
+  density: number,
+  now: number
+): GridColumnState {
+  'worklet';
+  const columns = gridDisplayColumns(current.columns, previous, density);
+  if (columns !== current.columns) {
+    return { columns, confirmed: current.confirmed, since: now };
+  }
+  if (columns !== current.confirmed && now - current.since >= COLUMN_SWAP_DELAY_MS) {
+    return { ...current, confirmed: columns };
+  }
+  return current;
+}
+
+/** 由当前格宽计算相邻整列之间的进度，供列表高度和焦点纵坐标共用。 */
 export function gridGeometry(width: number, density: number, count: number): GridGeometry {
   'worklet';
   const lower = Math.floor(density);
@@ -29,16 +74,6 @@ export function gridGeometry(width: number, density: number, count: number): Gri
     size,
     progress,
     height: lowerHeight + (upperHeight - lowerHeight) * progress,
-  };
-}
-
-export function gridPosition(grid: GridGeometry, index: number) {
-  'worklet';
-  const x = (index % grid.lower) * grid.lowerSize;
-  const y = Math.floor(index / grid.lower) * grid.lowerSize;
-  return {
-    x: x + ((index % grid.upper) * grid.upperSize - x) * grid.progress,
-    y: y + (Math.floor(index / grid.upper) * grid.upperSize - y) * grid.progress,
   };
 }
 
@@ -62,126 +97,59 @@ export function smoothPinchSample(
   return previous + (target - previous) * (1 - Math.exp(-elapsedMs / responseMs));
 }
 
-/** 两个列数共用同一个焦点和格距；重排的图片在同一格内交接。 */
-export function layerPosition(
-  grid: GridGeometry,
-  columns: number,
-  index: number,
-  pivot: number,
-  origin: { x: number; y: number }
-) {
+/**
+ * 按实际显示的列数和纵向原点定位焦点。末行未填满时比较它和上一行的最近图片。
+ */
+export function gridPinchAnchor(layout: GridHitLayout, x: number, y: number, count: number) {
   'worklet';
-  return {
-    x: origin.x + ((index % columns) - (pivot % columns)) * grid.size,
-    y: origin.y + (Math.floor(index / columns) - Math.floor(pivot / columns)) * grid.size,
+  const { columns, size, shiftY } = layout;
+  const col = Math.floor(x / size);
+  const lastRow = Math.floor((count - 1) / columns);
+  const row = Math.max(0, Math.min(lastRow, Math.floor((y - shiftY) / size)));
+  const closestInRow = (candidate: number) => {
+    const lastCol = Math.min(columns, count - candidate * columns) - 1;
+    const column = Math.max(0, Math.min(lastCol, col));
+    const left = column * size;
+    const top = shiftY + candidate * size;
+    const gapX = Math.max(0, left - x, x - left - size);
+    const gapY = Math.max(0, top - y, y - top - size);
+    return { index: candidate * columns + column, top, distance: gapX * gapX + gapY * gapY };
   };
-}
-
-export function matchingIndex(
-  index: number,
-  columns: number,
-  otherColumns: number,
-  pivot: number,
-  count: number
-) {
-  'worklet';
-  const col = (pivot % otherColumns) + (index % columns) - (pivot % columns);
-  const row =
-    Math.floor(pivot / otherColumns) + Math.floor(index / columns) - Math.floor(pivot / columns);
-  const match = row * otherColumns + col;
-  if (col < 0 || col >= otherColumns || row < 0 || match >= count) {
-    return -1;
-  }
-  return match;
-}
-
-/** 在当前占比最大的布局中，从屏幕上的格子反查图片。尾行空格取最近的图片。 */
-export function gridPinchAnchor(
-  grid: GridGeometry,
-  pivot: number,
-  origin: { x: number; y: number },
-  x: number,
-  y: number,
-  count: number,
-  upperOrigin = origin
-) {
-  'worklet';
-  const dominant = grid.progress < 0.5 ? grid.lower : grid.upper;
-  const other = dominant === grid.lower ? grid.upper : grid.lower;
-  const cellAt = (columns: number) => {
-    const layer = columns === grid.lower ? origin : upperOrigin;
-    const dx = Math.floor((x - layer.x) / grid.size);
-    const dy = Math.floor((y - layer.y) / grid.size);
-    const row = Math.floor(pivot / columns) + dy;
-    const col = (pivot % columns) + dx;
-    const lastRow = Math.floor((count - 1) / columns);
-    const closestInRow = (candidateRow: number) => {
-      const lastCol = Math.min(columns, count - candidateRow * columns) - 1;
-      const index = candidateRow * columns + Math.max(0, Math.min(lastCol, col));
-      const point = layerPosition(grid, columns, index, pivot, layer);
-      const gapX = Math.max(0, point.x - x, x - point.x - grid.size);
-      const gapY = Math.max(0, point.y - y, y - point.y - grid.size);
-      const inside = candidateRow === row && col === index % columns;
-      return { columns, index, inside, distance: gapX * gapX + gapY * gapY };
-    };
-    const nearestRow = Math.max(0, Math.min(lastRow, row));
-    const candidate = closestInRow(nearestRow);
-    if (nearestRow === lastRow && lastRow > 0 && candidate.distance > 0) {
-      const above = closestInRow(lastRow - 1);
-      if (above.distance < candidate.distance) {
-        return above;
-      }
-    }
-    return candidate;
-  };
-  let cell = cellAt(dominant);
-  if (!cell.inside && dominant !== other) {
-    const alternate = cellAt(other);
-    if (alternate.inside || alternate.distance < cell.distance) {
-      cell = alternate;
+  let cell = closestInRow(row);
+  if (row === lastRow && row > 0 && cell.distance > 0) {
+    const above = closestInRow(row - 1);
+    if (above.distance < cell.distance) {
+      cell = above;
     }
   }
-  const lower = layerPosition(grid, grid.lower, cell.index, pivot, origin);
-  const upper = layerPosition(grid, grid.upper, cell.index, pivot, upperOrigin);
-  const point = cell.columns === grid.lower ? lower : upper;
-  const xFraction = Math.max(0, Math.min(1, (x - point.x) / grid.size));
-  const yFraction = Math.max(0, Math.min(1, (y - point.y) / grid.size));
+  const yFraction = Math.max(0, Math.min(1, (y - cell.top) / size));
   return {
     index: cell.index,
-    start: {
-      ...point,
-      lower: grid.lower,
-      progress: grid.progress,
-      lowerOffset: { x: lower.x - point.x, y: lower.y - point.y },
-      upperOffset: { x: upper.x - point.x, y: upper.y - point.y },
-    },
-    xFraction,
+    start: { y: cell.top, lower: columns, progress: 0 },
     yFraction,
-    offsetX: point.x + xFraction * grid.size - x,
-    offsetY: point.y + yFraction * grid.size - y,
+    offsetY: cell.top + yFraction * size - y,
   };
 }
 
-/** 中途重新捏合时，从当前屏幕上的位置过渡到下一整列的位置。 */
-export function gridAnchorPosition(
+/** 换列时只插值焦点的纵坐标。中途重新捏合时从图片所在行的实际位置接续。 */
+export function gridAnchorY(
   grid: GridGeometry,
   index: number,
-  start: ReturnType<typeof gridPinchAnchor>['start']
+  start?: ReturnType<typeof gridPinchAnchor>['start']
 ) {
   'worklet';
-  const position = gridPosition(grid, index);
-  if (grid.lower === grid.upper || grid.lower !== start.lower || start.progress === 0) {
-    return position;
+  const lowerY = Math.floor(index / grid.lower) * grid.lowerSize;
+  const upperY = Math.floor(index / grid.upper) * grid.upperSize;
+  const resume =
+    start && start.progress > 0 && grid.lower === start.lower && grid.lower !== grid.upper;
+  if (!resume) {
+    return lowerY + (upperY - lowerY) * grid.progress;
   }
   const towardUpper = grid.progress > start.progress;
-  const columns = towardUpper ? grid.upper : grid.lower;
-  const size = towardUpper ? grid.upperSize : grid.lowerSize;
+  const target = towardUpper ? upperY : lowerY;
   const remaining = towardUpper ? 1 - start.progress : start.progress;
   const fraction = Math.abs(grid.progress - start.progress) / remaining;
-  return {
-    x: start.x + ((index % columns) * size - start.x) * fraction,
-    y: start.y + (Math.floor(index / columns) * size - start.y) * fraction,
-  };
+  return start.y + (target - start.y) * fraction;
 }
 
 export function anchoredOffset(
@@ -192,8 +160,8 @@ export function anchoredOffset(
   count: number
 ) {
   'worklet';
-  const point = gridAnchorPosition(grid, Math.min(count - 1, anchor.index), anchor.start);
-  const y = point.y + anchor.yFraction * grid.size - (focusY + anchor.offsetY);
+  const top = gridAnchorY(grid, Math.min(count - 1, anchor.index), anchor.start);
+  const y = top + anchor.yFraction * grid.size - (focusY + anchor.offsetY);
   return Math.max(0, Math.min(Math.max(0, grid.height - viewportHeight), y));
 }
 
@@ -214,98 +182,11 @@ export function gridViewportOffset(
   return pending ? pending.target + scrollY - pending.from : scrollY;
 }
 
-/** 可点击的格子固定在吸附终点，抵消原生 ScrollView 仍在变化的偏移。 */
-export function gridHitShift(
-  grid: GridGeometry,
-  anchor: ReturnType<typeof gridPinchAnchor> | null,
-  focusY: number,
-  height: number,
-  scrollY: number,
-  count: number,
-  pending: { target: number; from: number } | null = null
-) {
-  'worklet';
-  return scrollY - gridViewportOffset(grid, anchor, focusY, height, scrollY, count, pending);
-}
-
-/** 交接时两层位置分别连续。到达整数列或交接动画结束后，两层使用同一原点。 */
-export function gridMotionOrigins(
-  grid: GridGeometry,
-  origin: Point,
-  start: ReturnType<typeof gridPinchAnchor>['start'] | undefined,
-  remaining: number
-) {
-  'worklet';
-  if (
-    !start ||
-    !remaining ||
-    grid.lower === grid.upper ||
-    grid.lower !== start.lower ||
-    start.progress === 0
-  ) {
-    return { lower: origin, upper: origin };
-  }
-  const weight =
-    remaining *
-    Math.min(grid.progress / start.progress, (1 - grid.progress) / (1 - start.progress));
-  const shifted = (offset: Point) => ({
-    x: origin.x + offset.x * weight,
-    y: origin.y + offset.y * weight,
-  });
-  return { lower: shifted(start.lowerOffset), upper: shifted(start.upperOffset) };
-}
-
-/** 两套布局各自从左边缘排起；换行的纵向位置继续跟随手指。 */
-export function leftAlignedGridOrigins(
-  grid: GridGeometry,
-  pivot: number,
-  origins: { lower: Point; upper: Point }
-) {
-  'worklet';
-  return {
-    lower: { x: (pivot % grid.lower) * grid.size, y: origins.lower.y },
-    upper: { x: (pivot % grid.upper) * grid.size, y: origins.upper.y },
-  };
-}
-
-/** 另一层的完整行和尾行在该格子内占据的面积比例。 */
-export function layerCoverage(
-  point: Point,
-  size: number,
-  columns: number,
-  pivot: number,
-  origin: Point,
-  count: number
-) {
-  'worklet';
-  const left = origin.x - (pivot % columns) * size;
-  const top = origin.y - Math.floor(pivot / columns) * size;
-  const full = Math.floor(count / columns);
-  const overlap = (at: number, from: number, length: number) =>
-    Math.max(0, Math.min(at + size, from + length) - Math.max(at, from));
-  const body = overlap(point.x, left, columns * size) * overlap(point.y, top, full * size);
-  const tail =
-    overlap(point.x, left, (count % columns) * size) * overlap(point.y, top + full * size, size);
-  return Math.min(1, (body + tail) / (size * size));
-}
-
-export interface GridHitLayout {
-  columns: number;
-  size: number;
-  shiftY: number;
-}
-
-/** 手指落在视口的坐标，映射到吸附终点的图片。 */
-export function gridTapIndex(
-  layout: GridHitLayout,
-  x: number,
-  y: number,
-  scrollY: number,
-  count: number
-) {
+/** 按当前网格的内容坐标命中，排除格间空隙。 */
+export function gridTapIndex(layout: GridHitLayout, x: number, y: number, count: number) {
   'worklet';
   const { size, columns, shiftY } = layout;
-  const contentY = y + scrollY - shiftY;
+  const contentY = y - shiftY;
   const col = Math.floor(x / size);
   const row = Math.floor(contentY / size);
   const index = row * columns + col;
@@ -328,8 +209,9 @@ export function scrollThumbnailWindow(
 ) {
   'worklet';
   const bias = Math.max(-height, Math.min(height, lead));
-  const before = 2 * height - bias;
-  const after = 2 * height + bias;
+  // 不含当前视口。沿滚动方向预载 2 屏，另一侧保留 1 屏，反向滚动时逐步交换。
+  const before = (3 * height - bias) / 2;
+  const after = (3 * height + bias) / 2;
   const batchRows = Math.max(1, Math.ceil(height / size / 4));
   const batchHeight = size * batchRows;
   const batchItems = columns * batchRows;

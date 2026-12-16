@@ -112,6 +112,9 @@
         ]
       },
       "android": {
+        "buildFromSource": [
+          "expo-image"
+        ],
         "exclude": [
           "expo-quick-actions"
         ]
