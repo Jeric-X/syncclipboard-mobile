@@ -17,18 +17,21 @@ import type { GridThumbnails, GridThumbnailSource } from './historyGridThumbnail
 import type { HistoryItem } from '@/types/clipboard';
 
 export const HISTORY_TILE_PADDING = 2;
+export const HISTORY_TILE_RADIUS = 4;
 
 const CROSSFADE_MS = 300;
-export interface GridImageFrameProps {
+
+export interface GridIconFrameProps {
   children: React.ReactNode;
-  cellLayout: { readonly value: { size: number } };
+  corner?: boolean;
+  cellLayout: { readonly value: { scale: number } };
 }
 
 export const GridThumbnailDisplay = createContext<{
   play: boolean;
   crossfade: boolean;
-  Frame: React.ComponentType<GridImageFrameProps>;
-  cellLayout: GridImageFrameProps['cellLayout'];
+  IconFrame: React.ComponentType<GridIconFrameProps>;
+  cellLayout: GridIconFrameProps['cellLayout'];
   thumbnails: GridThumbnails;
 } | null>(null);
 
@@ -244,16 +247,14 @@ export function HistoryImage({
     };
     if (display && !fullSize) {
       return thumbnail ? (
-        <display.Frame cellLayout={display.cellLayout}>
-          <GridThumbnail
-            play={display.play}
-            crossfade={display.crossfade}
-            uri={fileUri}
-            source={thumbnail}
-            label={label}
-            onError={handleError}
-          />
-        </display.Frame>
+        <GridThumbnail
+          play={display.play}
+          crossfade={display.crossfade}
+          uri={fileUri}
+          source={thumbnail}
+          label={label}
+          onError={handleError}
+        />
       ) : null;
     }
     return (
@@ -274,12 +275,17 @@ export function HistoryImage({
       />
     );
   }
-  return (
+  const icon = (
     <Ionicons
       name="image-outline"
       size={fullSize ? 40 : 24}
       color={fullSize ? colors.textTertiary : colors.textSecondary}
     />
+  );
+  return display && !fullSize ? (
+    <display.IconFrame cellLayout={display.cellLayout}>{icon}</display.IconFrame>
+  ) : (
+    icon
   );
 }
 
@@ -291,14 +297,15 @@ interface TileProps {
 
 /** 图片和命中区域分离，换列时保留格子的原生视图。 */
 export function HistoryImageTile({ item, selecting, selected }: TileProps) {
+  const display = useContext(GridThumbnailDisplay);
   const {
     theme: { colors },
   } = useTheme();
   return (
-    <View style={styles.cell}>
-      <View style={[styles.tile, { backgroundColor: colors.imagePlaceholder }]}>
-        <HistoryImage item={item} />
-        {selecting && (
+    <View style={[styles.tile, { backgroundColor: colors.imagePlaceholder }]}>
+      <HistoryImage item={item} />
+      {selecting && display && (
+        <display.IconFrame corner cellLayout={display.cellLayout}>
           <View style={[styles.selection, { backgroundColor: colors.surface }]}>
             <Ionicons
               name={selected ? 'checkmark-circle' : 'ellipse-outline'}
@@ -306,8 +313,8 @@ export function HistoryImageTile({ item, selecting, selected }: TileProps) {
               color={selected ? colors.primary : colors.textSecondary}
             />
           </View>
-        )}
-      </View>
+        </display.IconFrame>
+      )}
     </View>
   );
 }
@@ -328,7 +335,7 @@ export function HistoryImageHitTarget({
     <View style={styles.cell}>
       <Pressable
         ref={previewRef}
-        style={styles.tile}
+        style={[styles.tile, styles.hit]}
         accessibilityRole="button"
         accessibilityLabel={item.dataName || item.text || t('common.typeImage')}
         accessibilityState={{ selected }}
@@ -347,7 +354,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 4,
   },
-  selection: { position: 'absolute', right: 4, top: 4, borderRadius: 12 },
+  hit: { borderRadius: HISTORY_TILE_RADIUS },
+  selection: { borderRadius: 12 },
 });

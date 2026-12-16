@@ -214,10 +214,33 @@ export function HistoryImageGrid({
       size: grid.size,
     };
   });
-  const hitLayout = useDerivedValue<GridHitLayout>(() => {
-    const hit = gridLayerLayout(layerViewport.value);
-    return { ...hit, shiftY: hit.shiftY + scrollCorrection.value };
+  // 手势直接按 layerViewport 命中图片。捏合期间无需逐帧移动读屏和预览测量节点。
+  const hitLayout = useSharedValue<GridHitLayout>({
+    columns: initialColumns,
+    size: width / initialColumns,
+    shiftY: 0,
   });
+  useAnimatedReaction(
+    () => {
+      if (anchor.value) {
+        return null;
+      }
+      const hit = gridLayerLayout(layerViewport.value);
+      return { ...hit, shiftY: hit.shiftY + scrollCorrection.value };
+    },
+    (next, previous) => {
+      if (!next) {
+        return;
+      }
+      if (
+        next.columns !== previous?.columns ||
+        next.size !== previous.size ||
+        next.shiftY !== previous.shiftY
+      ) {
+        hitLayout.value = next;
+      }
+    }
+  );
   const contentStyle = useAnimatedStyle(() => {
     if (anchor.value) {
       // 两指按住时保持原生内容高度，避免 ScrollView 自动钳制滚动位置。
@@ -515,7 +538,8 @@ export function HistoryImageGrid({
     onTouchesDown: touchDown,
     onDeactivate: (event) => {
       if (!event.canceled && canPressImage?.() !== false) {
-        scheduleOnRN(activateItem, false, pressedColumns.value === layerViewport.value.columns);
+        const aligned = !anchor.value && pressedColumns.value === layerViewport.value.columns;
+        scheduleOnRN(activateItem, false, aligned);
       }
     },
   });

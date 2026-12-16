@@ -18,7 +18,8 @@ import {
 import { GridThumbnails } from './historyGridThumbnails';
 import {
   GridThumbnailDisplay,
-  type GridImageFrameProps,
+  type GridIconFrameProps,
+  HISTORY_TILE_RADIUS,
   HISTORY_TILE_PADDING,
 } from './HistoryImageTile';
 
@@ -47,20 +48,20 @@ interface GridViewWindow {
   lead: number;
 }
 
-// 独立于解码分辨率和列数的固定坐标系，外层裁切、间距和圆角仍按屏幕点计算。
+// 图片和裁切框共用固定尺寸。相邻格子的原点相距 size，图像边长始终少两个内边距。
 const IMAGE_FRAME = 128;
 
-/** 原生交叉淡化只替换同尺寸视图的内容，手势变化只缩放它的父视图。 */
-export function GridImageFrame({ cellLayout, children }: GridImageFrameProps) {
-  const frameStyle = useAnimatedStyle(() => {
-    const edge = Math.max(1, cellLayout.value.size - 2 * HISTORY_TILE_PADDING);
-    return { transform: [{ scale: edge / IMAGE_FRAME }] };
-  });
-  return (
-    <Animated.View collapsable={false} style={[styles.imageFrame, frameStyle]}>
-      {children}
-    </Animated.View>
-  );
+interface VisualLayout extends GridHitLayout {
+  scale: number;
+  radius: number;
+}
+
+// 仅在显示选择标记或占位图标时抵消外层缩放，让图标和边距保持固定大小。
+export function GridIconFrame({ children, corner, cellLayout }: GridIconFrameProps) {
+  const style = useAnimatedStyle(() => ({
+    transform: [{ scale: 1 / cellLayout.value.scale }],
+  }));
+  return <Animated.View style={[corner && styles.corner, style]}>{children}</Animated.View>;
 }
 
 export const GridCell = memo(function GridCell({
@@ -71,7 +72,7 @@ export const GridCell = memo(function GridCell({
   visual = false,
   hidden = false,
 }: {
-  layout: DerivedValue<GridHitLayout>;
+  layout: { readonly value: GridHitLayout | VisualLayout };
   index: number;
   item: HistoryItem;
   renderItem: GridRenderer;
@@ -79,16 +80,27 @@ export const GridCell = memo(function GridCell({
   hidden?: boolean;
 }) {
   const style = useAnimatedStyle(() => {
-    const { size, columns, shiftY } = layout.value;
-    return {
-      left: (index % columns) * size,
-      top: Math.floor(index / columns) * size + shiftY,
-      width: size,
-      height: size,
-    };
+    const frame = layout.value;
+    const { size, columns, shiftY } = frame;
+    const x = (index % columns) * size;
+    const y = Math.floor(index / columns) * size + shiftY;
+    if ('scale' in frame) {
+      return {
+        borderRadius: frame.radius,
+        transform: [
+          { translateX: x + HISTORY_TILE_PADDING },
+          { translateY: y + HISTORY_TILE_PADDING },
+          { scale: frame.scale },
+        ],
+      };
+    }
+    // 供读屏和预览测量的原生节点只在布局稳定后调整尺寸。
+    return { left: x, top: y, width: size, height: size };
   });
   return (
-    <Animated.View style={[styles.cell, style, hidden && styles.hidden]}>
+    <Animated.View
+      style={[styles.cell, visual && styles.imageFrame, style, hidden && styles.hidden]}
+    >
       {renderItem({ item, transitionOnly: visual })}
     </Animated.View>
   );
@@ -265,6 +277,11 @@ export function HistoryGridLayer({
   useAnimatedReaction(
     () => window.value,
     (next, previous) => {
+      // 捏合时只补可见图片，屏外预载范围的变化留到吸附后统一处理。
+      const preloadChanged =
+        !next.pinching &&
+        (next.preload.start !== previous?.preload.start ||
+          next.preload.end !== previous?.preload.end);
       if (
         next.count !== previous?.count ||
         next.visibleStart !== previous?.visibleStart ||
@@ -275,8 +292,7 @@ export function HistoryGridLayer({
         next.nativeSize !== previous?.nativeSize ||
         next.frozen !== previous?.frozen ||
         next.pinching !== previous?.pinching ||
-        next.preload.start !== previous?.preload.start ||
-        next.preload.end !== previous?.preload.end
+        preloadChanged
       ) {
         scheduleOnRN(request, next);
       }
@@ -335,15 +351,14 @@ export function HistoryGridLayer({
     return () => cancelAnimationFrame(frame);
   }, [columns, data, start, end, slots, pixels, requested, thumbnails, visibleStart, visibleEnd]);
   const crossfade = requested.pinching;
-  // 只改变格子边长。内边距和圆角始终使用屏幕点数，解码尺寸不参与布局。
-  const cellLayout = useDerivedValue(() => ({
-    columns: stride,
-    // 新列提交前仍由现有列铺满宽度。
-    size: Math.max(viewport.value.size, viewWindow.value.width / stride),
-    shiftY: 0,
-  }));
+  const cellLayout = useDerivedValue((): VisualLayout => {
+    // 新列提交前仍由现有列铺满宽度。缩放和圆角补偿每帧只计算一次。
+    const size = Math.max(viewport.value.size, viewWindow.value.width / stride);
+    const scale = Math.max(1, size - 2 * HISTORY_TILE_PADDING) / IMAGE_FRAME;
+    return { columns: stride, size, shiftY: 0, scale, radius: HISTORY_TILE_RADIUS / scale };
+  });
   const paused = useMemo(
-    () => ({ thumbnails, play: false, crossfade, cellLayout, Frame: GridImageFrame }),
+    () => ({ thumbnails, play: false, crossfade, cellLayout, IconFrame: GridIconFrame }),
     [thumbnails, crossfade, cellLayout]
   );
   const playing = useMemo(() => ({ ...paused, play: true }), [paused]);
@@ -358,7 +373,8 @@ export function HistoryGridLayer({
     transform: [{ translateY: bounds.value.top + viewWindow.value.correction }],
   }));
   const planeStyle = useAnimatedStyle(() => ({
-    height: Math.ceil(count / columns) * cellLayout.value.size,
+    // 覆盖当前列数能达到的最大格宽，不随手势逐帧重排父容器。
+    height: Math.ceil(count / columns) * (viewWindow.value.width / Math.max(1, columns - 1)),
     transform: [
       {
         translateY:
@@ -393,8 +409,9 @@ export function HistoryGridLayer({
 }
 
 const styles = StyleSheet.create({
+  corner: { position: 'absolute', right: 0, top: 0, padding: 4, transformOrigin: 'top right' },
   imageFrame: {
-    position: 'absolute',
+    overflow: 'hidden',
     left: 0,
     top: 0,
     width: IMAGE_FRAME,

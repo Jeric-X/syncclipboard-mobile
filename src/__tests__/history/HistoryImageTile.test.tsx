@@ -32,7 +32,7 @@ import {
 import * as worklets from 'react-native-worklets';
 import {
   GridCell,
-  GridImageFrame,
+  GridIconFrame,
   HistoryGridLayer,
   gridCellAtPoint,
   gridLayerLayout,
@@ -190,11 +190,11 @@ test.each(['motion.GIF', 'image.png', undefined])(
     const view = await render(
       <GridThumbnailDisplay.Provider
         value={{
-          Frame: GridImageFrame,
           thumbnails,
           play: true,
           crossfade: false,
-          cellLayout: { value: { size: 100 } },
+          IconFrame: GridIconFrame,
+          cellLayout: { value: { scale: 0.75 } },
         }}
       >
         <HistoryImage item={record} />
@@ -429,7 +429,8 @@ test('快速换图只在固定大小的视图内交叉淡化，图片外框独�
     viewport.columns = columns;
     viewport.size = 300 / columns;
     await act(() => apply(read(), null));
-    const group = gridPictures(view)[columns];
+    const pictures = gridPictures(view);
+    const group = pictures[columns];
     expect(group[0]).toBe(original);
     expect(group).toHaveLength(columns === 3 ? 1 : 2);
     const target = group[group.length - 1];
@@ -442,7 +443,18 @@ test('快速换图只在固定大小的视图内交叉淡化，图片外框独�
       left: 0,
       top: 0,
     });
-    expect(style().transform).toEqual([{ scale: (viewport.size - 4) / initial.width }]);
+    const scale = (viewport.size - 4) / initial.width;
+    expect(style().transform).toEqual([
+      { translateX: 2 },
+      { translateY: viewport.size + 2 },
+      { scale },
+    ]);
+    expect(style().borderRadius * scale).toBeCloseTo(4);
+    const right = StyleSheet.flatten(pictures[columns + 1][0].parent!.parent!.props.style);
+    const below = StyleSheet.flatten(pictures[columns * 2][0].parent!.parent!.props.style);
+    const edge = scale * initial.width;
+    expect(right.transform[0].translateX - style().transform[0].translateX - edge).toBeCloseTo(4);
+    expect(below.transform[1].translateY - style().transform[1].translateY - edge).toBeCloseTo(4);
   }
   await view.unmount();
 });
@@ -495,11 +507,11 @@ test('换列时预载外的目标图片还没准备好，保留原格子的图�
   const tile = (record: HistoryItem) => (
     <GridThumbnailDisplay.Provider
       value={{
-        Frame: GridImageFrame,
         thumbnails,
         play: false,
         crossfade: true,
-        cellLayout: { value: { size: 100 } },
+        IconFrame: GridIconFrame,
+        cellLayout: { value: { scale: 0.75 } },
       }}
     >
       <HistoryImage item={record} />
@@ -1160,6 +1172,52 @@ test('iOS 网格在底栏上方露出末行后，原列数松手仍停留在末�
   }
 });
 
+test('捏合期间点击区域保留原尺寸，吸附完成再按新列数更新', async () => {
+  jest.mocked(useAnimatedReaction).mockClear();
+  const view = await render(
+    <HistoryImageGrid
+      data={gridData(10)}
+      initialColumns={3}
+      playAnimations
+      refreshing={false}
+      renderItem={({ transitionOnly }) => (transitionOnly ? null : <View testID="touch-frame" />)}
+      ListEmptyComponent={() => null}
+      onColumnsChange={jest.fn()}
+      onPressItem={jest.fn()}
+      onLongPressItem={jest.fn()}
+    />
+  );
+  const node = view.getAllByTestId('touch-frame')[1].parent!;
+  const hook = jest.mocked(useAnimatedStyle);
+  const call = hook.mock.results.findIndex((result) => node.props.style.includes(result.value));
+  const hit = () => hook.mock.calls[call][0]() as { width: number; left: number };
+  const start = hit();
+  const actions = jest.mocked(useHistoryGridTouch).mock.lastCall![0];
+  const reactions = [...jest.mocked(useAnimatedReaction).mock.calls];
+  const update = () => reactions.forEach(([read, apply]) => apply(read(), null));
+  const frame = jest.spyOn(global, 'requestAnimationFrame').mockImplementation(() => 1);
+  try {
+    await act(() => {
+      actions.beginPinch(60, 180, 100);
+      actions.movePinch(24);
+      frame.mock.lastCall![0](16);
+      update();
+    });
+    expect(hit()).toEqual(start);
+    await act(() => actions.endPinch());
+    const finish = jest.mocked(withTiming).mock.lastCall![2]!;
+    await act(update);
+    expect(hit()).toEqual(start);
+    await act(() => finish(true));
+    await act(update);
+    expect(hit().width).toBeCloseTo((start.width * 3) / 5);
+    expect(hit().left).toBeCloseTo(hit().width);
+  } finally {
+    frame.mockRestore();
+    await view.unmount();
+  }
+});
+
 test('双指移动和吸附期间不驱动原生滚动，吸附结束只对齐一次', async () => {
   const records = Array.from({ length: 96 }, (_, index) => ({
     ...item,
@@ -1249,7 +1307,7 @@ test.each([
   }
 });
 
-test('缩放直接改变格宽，松手替换解码尺寸时布局保持不变', async () => {
+test('连续缩放只更新变换和圆角补偿，松手替换解码尺寸时布局保持不变', async () => {
   const viewport = {
     value: {
       offset: 0,
@@ -1275,11 +1333,15 @@ test('缩放直接改变格宽，松手替换解码尺寸时布局保持不变',
   viewWindow.value.offset = 300;
   viewport.value.size = 90;
   await view.rerender(<HistoryGridLayer {...props} />);
-  expect(StyleSheet.flatten(cell.props.style).width).toBe(100);
+  const fixed = StyleSheet.flatten(cell.props.style);
+  expect(fixed.transform[2].scale * fixed.width).toBeCloseTo(96);
   viewWindow.value.width = 270;
   await view.rerender(<HistoryGridLayer {...props} />);
   expect(hostNodes(view, 'AnimatedThumbnail')[2]).toBe(cell);
-  expect(StyleSheet.flatten(cell.props.style)).toMatchObject({ width: 90, height: 90 });
+  const resized = StyleSheet.flatten(cell.props.style);
+  expect(resized).toMatchObject({ width: fixed.width, height: fixed.height, left: 0, top: 0 });
+  expect(resized.transform[2].scale * fixed.width).toBeCloseTo(86);
+  expect(resized.borderRadius * resized.transform[2].scale).toBeCloseTo(4);
   const clip = hostNodes(view, 'AnimatedThumbnail')[0];
   expect(StyleSheet.flatten(clip.props.style).transform).toEqual([{ translateY: 225 }]);
   expect(StyleSheet.flatten(plane.props.style).transform).toEqual([{ translateY: -225 }]);
