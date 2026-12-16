@@ -1415,6 +1415,25 @@ test('从列表顶部放大时用第一张图作锚点，滚入列表后仍以�
   expect(scrolled.yFraction).toBeCloseTo(25 / 120);
 });
 
+test('一到五列之间来回缩放时首列保持左对齐，右侧露出的列可以直接命中', () => {
+  const { viewport } = gridLayer();
+  const width = 390;
+  for (let columns = 1; columns < 5; columns++) {
+    for (const fraction of [0.1, 0.5, 0.9]) {
+      viewport.size = width / (columns + fraction);
+      for (const trailing of [true, false]) {
+        viewport.columns = trailing ? columns : columns + 1;
+        viewport.trailing = trailing;
+        const y = viewport.size / 2;
+        expect(gridCellAtPoint(viewport, 3, y, 40).index).toBe(0);
+        const edge = columns * viewport.size;
+        expect(gridCellAtPoint(viewport, edge + 1, y, 40).index).toBe(-1);
+        expect(gridCellAtPoint(viewport, edge + 3, y, 40).index).toBe(columns);
+      }
+    }
+  }
+});
+
 test('右缘按新列数命中，边距固定为两点', () => {
   const viewport = {
     offset: 0,

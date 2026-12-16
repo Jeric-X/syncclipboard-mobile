@@ -49,9 +49,7 @@ import {
   type GridHitLayout,
   gridDisplayColumns,
   gridGeometry,
-  gridPosition,
-  gridPinchAnchor,
-  gridAnchorPosition,
+  gridAnchorY,
   smoothPinchSample,
   trackOutsideBand,
 } from './historyGridMotion';
@@ -100,7 +98,7 @@ interface Props {
   onRefresh?: () => void;
 }
 
-type GridAnchor = ReturnType<typeof gridPinchAnchor> & {
+type GridAnchor = ReturnType<typeof gridLayerPinchAnchor> & {
   focusY: number;
   contentHeight: number;
   startDensity: number;
@@ -196,9 +194,6 @@ export function HistoryImageGrid({
   const layerViewport = useDerivedValue<GridLayerViewport>(() => {
     const grid = layout.value;
     const index = Math.max(0, Math.min(pivot.value, count - 1));
-    const position = anchor.value
-      ? gridAnchorPosition(grid, index, anchor.value.start)
-      : gridPosition(grid, index);
     // 格宽和列数在同一次更新里生效，避免用上一帧的列数补画过渡布局。
     const current = displayed.value;
     const columns = gridDisplayColumns(current.columns, current.density, density.value);
@@ -209,7 +204,7 @@ export function HistoryImageGrid({
       offset: viewportOffset.value,
       pivot: index,
       trailingPivot: trailingPivot.value,
-      pivotY: position.y,
+      pivotY: gridAnchorY(grid, index, anchor.value?.start),
       correction: columns === correctionColumn.value ? correction.value : 0,
       size: grid.size,
     };
@@ -415,7 +410,7 @@ export function HistoryImageGrid({
       };
       const grid = layout.value;
       const nextOffset = anchoredOffset(grid, nextAnchor, focalY, viewport.value.height, count);
-      const nextY = gridAnchorPosition(grid, hit.index, nextAnchor.start).y - nextOffset;
+      const nextY = gridAnchorY(grid, hit.index, nextAnchor.start) - nextOffset;
       anchor.value = nextAnchor;
       correctionColumn.value = previous.columns;
       const rowTop =

@@ -11,7 +11,6 @@ import type { HistoryItem } from '@/types/clipboard';
 import {
   scrollThumbnailWindow,
   gridTapIndex,
-  gridGeometry,
   gridPinchAnchor,
   type GridHitLayout,
 } from './historyGridMotion';
@@ -130,12 +129,11 @@ function gridLayoutAtX(viewport: GridLayerViewport, x: number) {
 
 export function gridCellAtPoint(viewport: GridLayerViewport, x: number, y: number, count: number) {
   'worklet';
-  const { columns, size, shiftY } = gridLayoutAtX(viewport, x);
-  const index = gridTapIndex({ columns, size, shiftY }, x, y, 0, count);
-  return { columns, index };
+  const layout = gridLayoutAtX(viewport, x);
+  return { columns: layout.columns, index: gridTapIndex(layout, x, y, count) };
 }
 
-/** 从实际可见的图层取捏合锚点。已经贴顶时，以第一张图的上沿为换列原点。 */
+/** 从手指所在列取捏合锚点。已经贴顶时，以第一张图的上沿为换列原点。 */
 export function gridLayerPinchAnchor(
   viewport: GridLayerViewport,
   x: number,
@@ -144,15 +142,13 @@ export function gridLayerPinchAnchor(
 ) {
   'worklet';
   const y = viewport.offset + focalY;
-  const { columns, size, shiftY } = gridLayoutAtX(viewport, x);
-  const grid = gridGeometry(columns * size, columns, count);
-  const origin = { x: 0, y: shiftY };
-  const atTop = viewport.offset <= 0 && shiftY >= 0;
+  const layout = gridLayoutAtX(viewport, x);
+  const atTop = viewport.offset <= 0 && layout.shiftY >= 0;
   if (atTop) {
-    const first = gridPinchAnchor(grid, 0, origin, 0, shiftY, count);
-    return { ...first, offsetY: shiftY - y };
+    const first = gridPinchAnchor(layout, 0, layout.shiftY, count);
+    return { ...first, offsetY: layout.shiftY - y };
   }
-  return gridPinchAnchor(grid, 0, origin, x, y, count);
+  return gridPinchAnchor(layout, x, y, count);
 }
 
 interface GridWindow {
