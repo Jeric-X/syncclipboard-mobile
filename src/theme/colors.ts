@@ -23,6 +23,19 @@ export const lightColors = {
   // 背景色
   background: '#F2F2F7',
   surface: '#FFFFFF',
+  recordInk: '#17191E',
+  recordSecondary: '#626671',
+  recordLine: '#E9EBEF',
+  recordAction: '#0069C9',
+  recordTag: '#0768D6',
+  recordTagFill: '#EAF3FF',
+  recordHighlight: '#FFE6A4',
+  recordText: '#246ECB',
+  recordLink: '#7550C8',
+  recordImage: '#148177',
+  recordFile: '#CC5935',
+  recordLens: '#48566317',
+  recordGlass: '#F4F6FAF5',
   card: '#FFFFFF',
 
   // 文本色
@@ -91,6 +104,19 @@ export const darkColors = {
   // 背景色
   background: '#000000',
   surface: '#1C1C1E',
+  recordInk: '#F5F5F7',
+  recordSecondary: '#AAAEB8',
+  recordLine: '#35353B',
+  recordAction: '#73BEFF',
+  recordTag: '#68B0FF',
+  recordTagFill: '#172F4A',
+  recordHighlight: '#725014',
+  recordText: '#7BB5FC',
+  recordLink: '#B496FF',
+  recordImage: '#61D2BF',
+  recordFile: '#FF916E',
+  recordLens: '#FFFFFF22',
+  recordGlass: '#24262EF5',
   card: '#2C2C2E',
 
   // 文本色

@@ -2,6 +2,7 @@ import React, { useState, useRef } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -327,7 +328,7 @@ const styles = StyleSheet.create({
   close: {
     width: 32,
     height: 32,
-    borderRadius: 16,
+    borderRadius: Platform.OS === 'android' ? 8 : 16,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -341,13 +342,13 @@ const styles = StyleSheet.create({
     minHeight: 38,
     justifyContent: 'center',
     paddingHorizontal: 14,
-    borderRadius: 20,
+    borderRadius: Platform.OS === 'android' ? 8 : 20,
     maxWidth: '100%',
   },
   input: { paddingHorizontal: 13, minHeight: 45, borderRadius: 12, fontSize: 16 },
   save: {
     height: 46,
-    borderRadius: 24,
+    borderRadius: Platform.OS === 'android' ? 10 : 24,
     alignItems: 'center',
     justifyContent: 'center',
     marginVertical: 9,
