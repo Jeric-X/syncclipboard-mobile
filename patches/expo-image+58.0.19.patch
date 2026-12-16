@@ -18,11 +18,25 @@ diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/Gl
 diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/records/SourceMap.kt b/node_modules/expo-image/android/src/main/java/expo/modules/image/records/SourceMap.kt
 --- a/node_modules/expo-image/android/src/main/java/expo/modules/image/records/SourceMap.kt
 +++ b/node_modules/expo-image/android/src/main/java/expo/modules/image/records/SourceMap.kt
-@@ -131,7 +131,7 @@
+@@ -66,7 +66,8 @@
+   @Field override val height: Int = 0,
+   @Field override val scale: Double = 1.0,
+   @Field val headers: Map<String, String>? = null,
+-  @Field val cacheKey: String? = null
++  @Field val cacheKey: String? = null,
++  @Field val gridGif: Boolean = false
+ ) : Source, Record {
+   private var parsedUri: Uri? = null
+
+@@ -131,7 +132,11 @@
      }
 
      if (isLocalFileUri()) {
 -      return RawModelProvider(parsedUri!!.toString())
++      if (gridGif) {
++        val path = parsedUri?.path ?: return null
++        return expo.modules.image.GridGifFile(java.io.File(path))
++      }
 +      return RawModelProvider(parsedUri!!.toString(), width, height, cacheKey)
      }
 
@@ -30,7 +44,7 @@ diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/re
 diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/ImageLoadTask.kt b/node_modules/expo-image/android/src/main/java/expo/modules/image/ImageLoadTask.kt
 --- a/node_modules/expo-image/android/src/main/java/expo/modules/image/ImageLoadTask.kt
 +++ b/node_modules/expo-image/android/src/main/java/expo/modules/image/ImageLoadTask.kt
-@@ -16,6 +16,42 @@
+@@ -16,6 +16,110 @@
    private val source: SourceMap,
    private val options: ImageLoadOptions
  ) {
@@ -70,15 +84,97 @@ diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/Im
 +    return maxOf(1, minOf(width, height) / sample)
 +  }
 +
++  private companion object {
++    val gifProbes = android.util.LruCache<String, Int>(128)
++  }
++
++  // Scan GIF block lengths without allocating Glide's per-frame objects and palettes.
++  // Zero means a still image. Negative means the next refresh should retry.
++  private fun gifMetadataBytes(uri: String): Int {
++    val path = android.net.Uri.parse(uri).path ?: return -1
++    val file = java.io.File(path)
++    val budget = 100 * 1024 * 1024
++    if (file.length() > options.gifPlaybackFileLimit) {
++      return 0
++    }
++    val key = "$path:${file.length()}:${file.lastModified()}"
++    if (options.reuseGifMetadata) {
++      gifProbes.get(key)?.let { return it }
++    }
++    val result = try {
++      java.io.DataInputStream(java.io.FileInputStream(file).buffered()).use { input ->
++        fun skipBytes(count: Int) {
++          if (input.skipBytes(count) != count) {
++            throw java.io.EOFException()
++          }
++        }
++        fun palette(flags: Int): Int {
++          if (flags and 0x80 == 0) {
++            return 0
++          }
++          skipBytes(3 * (2 shl (flags and 7)))
++          return 256 * 4 // Glide expands every color table to int[256].
++        }
++        skipBytes(10)
++        val flags = input.readUnsignedByte()
++        skipBytes(2)
++        var cost = palette(flags)
++        var frames = 0
++        while (true) {
++          when (input.readUnsignedByte()) {
++            0x3b -> break
++            0x21 -> skipBytes(1) // Extension label
++            0x2c -> {
++              skipBytes(8)
++              cost += 128 + palette(input.readUnsignedByte())
++              if (cost > budget) {
++                return 0
++              }
++              frames++
++              skipBytes(1) // LZW minimum code size
++            }
++            else -> return -1
++          }
++          var length = input.readUnsignedByte()
++          while (length > 0) {
++            skipBytes(length)
++            length = input.readUnsignedByte()
++          }
++        }
++        if (frames > 1) { cost } else { 0 }
++      }
++    } catch (_: java.io.IOException) {
++      return -1
++    }
++    if (result > 0) {
++      gifProbes.put(key, result)
++    }
++    return result
++  }
++
    suspend fun load(): Image {
      val context =
        this@ImageLoadTask.appContext.reactContext ?: throw Exceptions.ReactContextLost()
-@@ -25,11 +61,21 @@
+@@ -24,12 +128,35 @@
+     val model = sourceToLoad?.getGlideModel()
 
      try {
++      var metadataBytes = 0
        val drawable = withContext(Dispatchers.IO) {
 +        val file = this@ImageLoadTask.source.uri?.takeIf { it.startsWith("file:") }
 +        val sampleEdge = file?.let { gifSize(it) }
++        // Never create an animated decoder just to decide whether the grid can play a GIF.
++        if (options.gifPlaybackFileLimit > 0 && sampleEdge != null) {
++          if (sampleEdge > 0) {
++            metadataBytes = gifMetadataBytes(file)
++          }
++          val frame = Glide.with(context).asBitmap().load(model)
++            .dontAnimate().centerInside()
++            .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.NONE)
++            .skipMemoryCache(true)
++            .submit(options.maxWidth, options.maxHeight).get()
++          return@withContext BitmapDrawable(context.resources, frame)
++        }
 +        val gifEdge = sampleEdge?.takeIf { it > 0 }
          Glide
            .with(context)
@@ -95,7 +191,7 @@ diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/Im
            // loadAsync has no configurable decode format; ARGB_8888 is the widest, so its size cap is a safe upper bound.
            .customize(`when` = options.maxWidth <= 0 && options.maxHeight <= 0) {
              downsample(SafeDownsampleStrategy(DecodeFormat.ARGB_8888))
-@@ -37,7 +83,7 @@
+@@ -37,7 +164,7 @@
            .customize(options.tintColor) {
              apply(RequestOptions().set(CustomOptions.tintColor, it))
            }
@@ -104,6 +200,15 @@ diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/Im
            .get()
        }
 
+@@ -45,7 +172,7 @@
+         drawable.setTint(options.tintColor)
+       }
+
+-      return Image(drawable)
++      return Image(drawable, metadataBytes)
+     } catch (e: Exception) {
+       throw ImageLoadFailed(e)
+     }
 diff --git a/node_modules/expo-image/ios/ImageView.swift b/node_modules/expo-image/ios/ImageView.swift
 --- a/node_modules/expo-image/ios/ImageView.swift
 +++ b/node_modules/expo-image/ios/ImageView.swift
@@ -151,6 +256,15 @@ diff --git a/node_modules/expo-image/ios/ImageView.swift b/node_modules/expo-ima
      if let error = error {
        let code = (error as NSError).code
 
+@@ -742,6 +756,8 @@
+   }
+
+   private func setImage(_ image: UIImage?, contentFit: ContentFit, isPlaceholder: Bool) {
++    // A positive limit below one frame selects SDWebImage's minimum one-frame buffer.
++    sdImageView.maxBufferSize = enforceEarlyResizing && image?.sd_imageFormat == .GIF ? 1 : 0
+     sdImageView.contentMode = contentFit.toContentMode()
+
+     if isPlaceholder {
 diff --git a/node_modules/expo-image/ios/Image.swift b/node_modules/expo-image/ios/Image.swift
 --- a/node_modules/expo-image/ios/Image.swift
 +++ b/node_modules/expo-image/ios/Image.swift
@@ -176,7 +290,53 @@ diff --git a/node_modules/expo-image/ios/Image.swift b/node_modules/expo-image/i
 diff --git a/node_modules/expo-image/ios/ImageLoader.swift b/node_modules/expo-image/ios/ImageLoader.swift
 --- a/node_modules/expo-image/ios/ImageLoader.swift
 +++ b/node_modules/expo-image/ios/ImageLoader.swift
-@@ -24,9 +24,10 @@
+@@ -2,6 +2,7 @@
+
+ internal import SDWebImage
+ import ExpoModulesCore
++import ImageIO
+
+ internal final class ImageLoader {
+   nonisolated(unsafe) static let shared = ImageLoader()
+@@ -10,6 +11,37 @@
+     cache: SDImageCache.shared,
+     loader: SDImageLoadersManager.shared
+   )
++
++  private func hasGIFTrailer(_ url: URL) -> Bool {
++    guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count >= 13 else {
++      return false
++    }
++    // The GIF stream can end before padding or other trailing data. Skip image
++    // and extension blocks by length, since pixel data may contain 0x3b too.
++    func paletteSize(_ flags: UInt8) -> Int {
++      flags & 0x80 == 0 ? 0 : 3 * (2 << (flags & 7))
++    }
++    var offset = 13 + paletteSize(data[10])
++    while offset < data.count {
++      switch data[offset] {
++      case 0x3b:
++        return true
++      case 0x21:
++        offset += 2
++      case 0x2c:
++        guard offset + 9 < data.count else { return false }
++        offset += 11 + paletteSize(data[offset + 9])
++      default:
++        return false
++      }
++      while offset < data.count {
++        let length = Int(data[offset])
++        offset += 1 + length
++        if length == 0 { break }
++      }
++    }
++    return false
++  }
+
+   func load(_ source: ImageSource, options: ImageLoadOptions) async throws -> UIImage {
+     // `maxSize` isn't applied to asset catalog images. Downscaling a bundled asset through
+@@ -24,9 +56,39 @@
        return tinted
      }
 
@@ -185,12 +345,41 @@ diff --git a/node_modules/expo-image/ios/ImageLoader.swift b/node_modules/expo-i
 -    var context = createSDWebImageContext(forSource: source, cachePolicy: .disk)
 +    // Local clipboard files are managed by the app and can be restored at the same URL.
 +    let local = source.uri?.isFileURL == true
++    // Keep a static first frame even for files whose extension does not identify the GIF.
++    if options.gifPlaybackFileLimit > 0, local, let url = source.uri, let edge = options.maxWidth, edge > 0,
++       let input = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
++       CGImageSourceGetType(input) as String? == "com.compuserve.gif" {
++      let settings: [CFString: Any] = [
++        kCGImageSourceCreateThumbnailFromImageAlways: true,
++        kCGImageSourceThumbnailMaxPixelSize: edge,
++        kCGImageSourceCreateThumbnailWithTransform: true
++      ]
++      guard let frame = CGImageSourceCreateThumbnailAtIndex(input, 0, settings as CFDictionary) else {
++        throw ImageLoadingFailed()
++      }
++      let poster = UIImage(cgImage: frame)
++      if let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
++         bytes > options.gifPlaybackFileLimit {
++        return poster
++      }
++      let count = CGImageSourceGetCount(input)
++      // Image I/O can report complete frames while later frames are still being written.
++      if !hasGIFTrailer(url) {
++        poster.sd_imageFormat = .GIF
++        poster.sd_extendedObject = NSNumber(value: -1)
++      } else if count > 1 {
++        poster.sd_imageFormat = .GIF
++        // Reserve metadata for SDImageIOCoderFrame objects independently of the frame buffer.
++        poster.sd_extendedObject = NSNumber(value: count * 128)
++      }
++      return poster
++    }
 +    let loadingOptions: SDWebImageOptions = local ? [.retryFailed] : []
 +    var context = createSDWebImageContext(forSource: source, cachePolicy: local ? .none : .disk)
 
      if let maxSize = options.getMaxSize() {
        // Note that setting the thumbnail size rasterizes vector images into a bitmap.
-@@ -35,7 +36,7 @@
+@@ -35,7 +97,7 @@
      context[.imagePreserveAspectRatio] = true
 
      let image = try await withCheckedThrowingContinuation { continuation in
@@ -199,3 +388,114 @@ diff --git a/node_modules/expo-image/ios/ImageLoader.swift b/node_modules/expo-i
          if let image {
            continuation.resume(returning: image)
          } else {
+diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/records/ImageLoadOptions.kt b/node_modules/expo-image/android/src/main/java/expo/modules/image/records/ImageLoadOptions.kt
+--- a/node_modules/expo-image/android/src/main/java/expo/modules/image/records/ImageLoadOptions.kt
++++ b/node_modules/expo-image/android/src/main/java/expo/modules/image/records/ImageLoadOptions.kt
+@@ -12,5 +12,9 @@
+   @Field
+   val maxHeight: Int = SIZE_ORIGINAL,
+   @Field
+-  val tintColor: Int? = null
++  val tintColor: Int? = null,
++  @Field
++  val gifPlaybackFileLimit: Int = 0,
++  @Field
++  val reuseGifMetadata: Boolean = false
+ ) : Record
+diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/Image.kt b/node_modules/expo-image/android/src/main/java/expo/modules/image/Image.kt
+--- a/node_modules/expo-image/android/src/main/java/expo/modules/image/Image.kt
++++ b/node_modules/expo-image/android/src/main/java/expo/modules/image/Image.kt
+@@ -4,7 +4,7 @@
+ import android.graphics.drawable.Drawable
+ import expo.modules.kotlin.sharedobjects.SharedRef
+
+-class Image(ref: Drawable) : SharedRef<Drawable>(ref) {
++class Image(ref: Drawable, val gifMetadataBytes: Int = 0) : SharedRef<Drawable>(ref) {
+   override val nativeRefType: String = "image"
+
+   override fun getAdditionalMemoryPressure(): Int {
+diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageModule.kt b/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageModule.kt
+--- a/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageModule.kt
++++ b/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageModule.kt
+@@ -250,8 +250,11 @@
+         }
+         false
+       }
+-      Property<Any?>("mediaType") { ->
+-        null // not easily supported on Android https://github.com/bumptech/glide/issues/1378#issuecomment-236879983
++      Property("mediaType") { image: Image ->
++        if (image.gifMetadataBytes != 0) { "image/gif" } else { null }
++      }
++      Property("gifMetadataBytes") { image: Image ->
++        image.gifMetadataBytes
+       }
+     }
+
+diff --git a/node_modules/expo-image/ios/ImageLoadOptions.swift b/node_modules/expo-image/ios/ImageLoadOptions.swift
+--- a/node_modules/expo-image/ios/ImageLoadOptions.swift
++++ b/node_modules/expo-image/ios/ImageLoadOptions.swift
+@@ -3,6 +3,7 @@
+ import ExpoModulesCore
+
+ internal struct ImageLoadOptions: Record {
++  @Field var gifPlaybackFileLimit: Int = 0
+   @Field var maxWidth: Int?
+   @Field var maxHeight: Int?
+   @Field var tintColor: UIColor? = nil
+diff --git a/node_modules/expo-image/ios/ImageModule.swift b/node_modules/expo-image/ios/ImageModule.swift
+--- a/node_modules/expo-image/ios/ImageModule.swift
++++ b/node_modules/expo-image/ios/ImageModule.swift
+@@ -327,6 +327,9 @@
+       Property("height", \.ref.size.height)
+       Property("scale", \.ref.scale)
+       Property("isAnimated", \.isAnimated)
++      Property("gifMetadataBytes") { image in
++        (image.ref.sd_extendedObject as? NSNumber)?.intValue ?? 0
++      }
+       Property("mediaType") { image in
+         return imageFormatToMediaType(image.ref.sd_imageFormat)
+       }
+diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageAppGlideModule.kt b/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageAppGlideModule.kt
+--- a/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageAppGlideModule.kt
++++ b/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageAppGlideModule.kt
+@@ -7,6 +7,11 @@
+ import com.bumptech.glide.Registry
+ import com.bumptech.glide.annotation.GlideModule
+ import com.bumptech.glide.load.engine.cache.InternalCacheDiskCacheFactory
++import com.bumptech.glide.load.Options
++import com.bumptech.glide.load.model.ByteBufferFileLoader
++import com.bumptech.glide.load.model.ModelLoader
++import com.bumptech.glide.load.model.ModelLoaderFactory
++import com.bumptech.glide.load.model.MultiModelLoaderFactory
+ import com.bumptech.glide.load.resource.gif.ByteBufferGifDecoder
+ import com.bumptech.glide.load.resource.gif.GifDrawable
+ import com.bumptech.glide.load.resource.gif.StreamGifDecoder
+@@ -38,6 +43,7 @@
+
+   override fun registerComponents(context: Context, glide: Glide, registry: Registry) {
+     super.registerComponents(context, glide, registry)
++    registry.append(GridGifFile::class.java, ByteBuffer::class.java, GridGifLoader())
+
+     // APNG4Android's GIF decoder can crash on small interlaced frames. Prepending
+     // Glide's decoders keeps GIFs animated without routing them through that decoder.
+@@ -49,3 +55,20 @@
+     registry.prepend(ByteBuffer::class.java, GifDrawable::class.java, byteBufferDecoder)
+   }
+ }
++
++// Only grid GIF players use the mapped loader. Do not fall back to StreamGifDecoder:
++// its growing byte array and final copy would invalidate the grid's memory estimate.
++internal data class GridGifFile(val file: java.io.File) : GlideModelProvider {
++  override fun getGlideModel() = this
++}
++
++private class GridGifLoader : ModelLoaderFactory<GridGifFile, ByteBuffer>, ModelLoader<GridGifFile, ByteBuffer> {
++  private val files = ByteBufferFileLoader()
++
++  override fun build(multiFactory: MultiModelLoaderFactory) = this
++  override fun teardown() = Unit
++  override fun handles(model: GridGifFile) = true
++
++  override fun buildLoadData(model: GridGifFile, width: Int, height: Int, options: Options) =
++    files.buildLoadData(model.file, width, height, options)
++}

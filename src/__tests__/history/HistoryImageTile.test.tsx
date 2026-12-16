@@ -72,8 +72,11 @@ function MockImage({
 function mockReference(uri: string) {
   return { uri, release: jest.fn() };
 }
-const mockLoad = jest.fn(async (uri: string, _options: { maxWidth: number; maxHeight: number }) =>
-  mockReference(uri)
+const mockLoad = jest.fn(
+  async (
+    uri: string,
+    _options: { maxWidth: number; maxHeight: number; gifPlaybackFileLimit: number }
+  ) => mockReference(uri)
 );
 jest.mock('expo-image', () => ({
   Image: Object.assign(
@@ -176,7 +179,15 @@ jest.mock('react-native-reanimated', () => ({
 }));
 
 jest.mock('react-native-screens/experimental', () => ({ SafeAreaView: 'NativeSafeArea' }));
-jest.mock('expo-file-system', () => ({}));
+const mockFileSize = jest.fn((_uri: string) => 1024);
+jest.mock('expo-file-system', () => ({
+  File: class {
+    size: number;
+    constructor(uri: string) {
+      this.size = mockFileSize(uri);
+    }
+  },
+}));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Icon' }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('@/hooks/useTheme', () => ({
@@ -426,6 +437,7 @@ test('跨列复用预载引用和同位置原生视图，完全松手后才适�
     await update();
     expect(mockLoad).toHaveBeenCalledWith('file:///3', {
       maxWidth: Math.ceil(PixelRatio.getPixelSizeForLayoutSize(71) / 4) * 4,
+      gifPlaybackFileLimit: 30 * 1024 * 1024,
       maxHeight: Math.ceil(PixelRatio.getPixelSizeForLayoutSize(71) / 4) * 4,
     });
     expect(hostNodes(view, 'ExpoImage')[3].props.source).not.toBe(fourth);
@@ -608,7 +620,11 @@ test('从一列缩到五列时只为未覆盖的格子补小图，反向缩放�
     await act(() => apply(read(), null));
     const edge = PixelRatio.getPixelSizeForLayoutSize(56);
     expect(mockLoad).toHaveBeenCalledTimes(18);
-    expect(mockLoad).toHaveBeenCalledWith('file:///2', { maxWidth: edge, maxHeight: edge });
+    expect(mockLoad).toHaveBeenCalledWith('file:///2', {
+      maxWidth: edge,
+      maxHeight: edge,
+      gifPlaybackFileLimit: 30 * 1024 * 1024,
+    });
     viewport.columns = 4;
     viewport.size = 75;
     await act(() => apply(read(), null));
@@ -870,6 +886,7 @@ test.each([
     expect(mockLoad).toHaveBeenCalledWith('file:///screenshot', {
       maxWidth: edge,
       maxHeight: edge,
+      gifPlaybackFileLimit: 30 * 1024 * 1024,
     });
   }
 );
@@ -884,11 +901,19 @@ test('屏外长图分摊预载预算，进屏先用原引用再提升清晰度�
   pool.preload(uri, 348);
   await act(async () => {});
   const original = pool.get(uri);
-  expect(mockLoad).toHaveBeenCalledWith(uri, { maxWidth: 1144, maxHeight: 1144 });
+  expect(mockLoad).toHaveBeenCalledWith(uri, {
+    maxWidth: 1144,
+    maxHeight: 1144,
+    gifPlaybackFileLimit: 30 * 1024 * 1024,
+  });
   pool.ensure(uri, 348);
   expect(pool.get(uri)).toBe(original);
   await act(async () => {});
-  expect(mockLoad).toHaveBeenCalledWith(uri, { maxWidth: 3480, maxHeight: 3480 });
+  expect(mockLoad).toHaveBeenCalledWith(uri, {
+    maxWidth: 3480,
+    maxHeight: 3480,
+    gifPlaybackFileLimit: 30 * 1024 * 1024,
+  });
   expect(pool.get(uri)).not.toBe(original);
   pool.preload(uri, 348, true);
   await act(async () => {});
@@ -910,15 +935,44 @@ test('屏外长图分摊预载预算，进屏先用原引用再提升清晰度�
   expect(mockLoad).toHaveBeenCalledTimes(3);
 });
 
-test('超长截图限制纹理边长，单列大图限制解码像素总量', async () => {
-  const thumbnails = new GridThumbnails();
-  jest.spyOn(Image, 'getSize').mockImplementationOnce(async () => ({ width: 1080, height: 30000 }));
-  thumbnails.ensure('file:///long', 1080);
-  thumbnails.ensure('file:///square', 2048);
+test('预载窗口尚未确定时仍按 8 MiB 预载，进屏后才使用更大的单图预算', async () => {
+  const pool = new GridThumbnails();
+  const uri = 'file:///square';
+  pool.preload(uri, 2048);
   await act(async () => {});
-  expect(mockLoad).toHaveBeenCalledWith('file:///long', { maxWidth: 4096, maxHeight: 4096 });
-  expect(mockLoad).toHaveBeenCalledWith('file:///square', { maxWidth: 1448, maxHeight: 1448 });
+  expect(mockLoad).toHaveBeenLastCalledWith(uri, {
+    maxWidth: 1448,
+    maxHeight: 1448,
+    gifPlaybackFileLimit: 30 * 1024 * 1024,
+  });
+  pool.ensure(uri, 2048);
+  await act(async () => {});
+  expect(mockLoad).toHaveBeenLastCalledWith(uri, {
+    maxWidth: 2048,
+    maxHeight: 2048,
+    gifPlaybackFileLimit: 30 * 1024 * 1024,
+  });
 });
+
+test.each([
+  [1080, 2400, 1080, 2400],
+  [1080, 30000, 1080, 4096],
+  [4096, 4096, 2048, 2048],
+  [4096, 4096, 4096, 3620],
+])(
+  '单列 %i × %i 图片按 %i 像素格宽解码，长边受 4096 像素和 50 MiB 位图预算限制',
+  async (width, height, pixels, edge) => {
+    const thumbnails = new GridThumbnails();
+    jest.spyOn(Image, 'getSize').mockImplementationOnce(async () => ({ width, height }));
+    thumbnails.ensure('file:///image', pixels);
+    await act(async () => {});
+    expect(mockLoad).toHaveBeenCalledWith('file:///image', {
+      maxWidth: edge,
+      maxHeight: edge,
+      gifPlaybackFileLimit: 30 * 1024 * 1024,
+    });
+  }
+);
 
 test('长图按短边取解码尺寸，替换分辨率时保留旧图并丢弃过期请求', async () => {
   const data = gridData(1);
@@ -926,7 +980,11 @@ test('长图按短边取解码尺寸，替换分辨率时保留旧图并丢弃�
   jest.spyOn(Image, 'getSize').mockImplementationOnce(async () => ({ width: 500, height: 3000 }));
   thumbnails.ensure(data[0].fileUri, 100);
   await act(async () => {});
-  expect(mockLoad).toHaveBeenCalledWith('file:///0', { maxWidth: 600, maxHeight: 600 });
+  expect(mockLoad).toHaveBeenCalledWith('file:///0', {
+    maxWidth: 600,
+    maxHeight: 600,
+    gifPlaybackFileLimit: 30 * 1024 * 1024,
+  });
   const original = thumbnails.get('file:///0');
   let resolve!: (ref: ReturnType<typeof mockReference>) => void;
   mockLoad.mockImplementationOnce(
@@ -1069,43 +1127,294 @@ test.each(['image/png', 'image/webp'])('识别 %s 的动图并释放原生引用
   expect(pool.get(uri)).toMatchObject({ animation: { uri, width: 360 } });
 });
 
-test('预载池识别到 GIF 后释放文件引用，不触发整段动图解码', async () => {
+function mockGifPoster(uri: string) {
+  return { ...mockReference(uri), mediaType: 'image/gif', isAnimated: false };
+}
+
+test.each(['ios', 'android'] as const)(
+  '%s 的 GIF 文件超过 30 MiB 一个字节时只保留首帧，不创建播放器',
+  async (os) => {
+    const platform = jest.replaceProperty(Platform, 'OS', os);
+    try {
+      const { props } = gridLayer(1);
+      const poster = mockGifPoster('file:///0');
+      mockLoad.mockResolvedValueOnce(poster);
+      mockFileSize.mockReturnValueOnce(30 * 1024 * 1024 + 1);
+      const view = await render(<HistoryGridLayer {...props} />);
+      expect(mockLoad).toHaveBeenCalledWith(
+        poster.uri,
+        expect.objectContaining({ gifPlaybackFileLimit: 30 * 1024 * 1024 })
+      );
+      expect(hostNodes(view, 'ExpoImage')).toHaveLength(1);
+      expect(hostNode(view, 'ExpoImage').props.source).toBe(poster);
+      expect(poster.release).not.toHaveBeenCalled();
+      await view.unmount();
+    } finally {
+      platform.restore();
+    }
+  }
+);
+
+test('超预算 GIF 在预载与可见之间切换时复用相同采样的首帧', async () => {
   const pool = new GridThumbnails();
-  const uri = 'file:///large.gif';
-  const gif = {
-    uri,
-    release: jest.fn(),
-    mediaType: 'image/gif',
-    get isAnimated() {
-      throw new Error('eager decode');
-    },
-  };
-  jest.spyOn(Image, 'getSize').mockImplementationOnce(async () => ({ width: 1080, height: 10800 }));
-  mockLoad.mockResolvedValueOnce(gif);
-  pool.ensure(uri, 300);
+  const poster = mockGifPoster('file:///large.gif');
+  jest.spyOn(Image, 'getSize').mockImplementationOnce(async () => ({ width: 480, height: 662 }));
+  mockLoad.mockResolvedValueOnce(poster);
+  mockFileSize.mockReturnValueOnce(30 * 1024 * 1024 + 1);
+  pool.preload(poster.uri, 480);
   await act(async () => {});
-  expect(gif.release).toHaveBeenCalledTimes(1);
-  expect(pool.get(uri)).toMatchObject({ animation: { uri, width: 3000, height: 3000 } });
-  pool.ensure(uri, 540);
-  expect(pool.get(uri)).toMatchObject({ animation: { uri, width: 4096, height: 4096 } });
+  pool.ensure(poster.uri, 480);
+  await act(async () => {});
+  expect(mockLoad).toHaveBeenCalledTimes(1);
+  expect(pool.get(poster.uri)).toBe(poster);
 });
+
+test('GIF 文件很小但原始画布和解码缓冲区超过单张 100 MiB 时不播放', async () => {
+  const pool = new GridThumbnails();
+  const poster = mockGifPoster('file:///no-extension');
+  jest.spyOn(Image, 'getSize').mockImplementationOnce(async () => ({ width: 2800, height: 4000 }));
+  mockLoad.mockResolvedValueOnce(poster);
+  pool.ensure(poster.uri, 2800);
+  await act(async () => {});
+  const first = pool.get(poster.uri);
+  expect(first).toBe(poster);
+  if (!first || 'animation' in first) {
+    throw new Error('expected poster');
+  }
+  expect(pool.gifs.get(first)).toBeUndefined();
+});
+
+test('包含大量局部调色板的 GIF 也要计入帧元数据', async () => {
+  const { props } = gridLayer(1);
+  const poster = { ...mockGifPoster('file:///0'), gifMetadataBytes: 97 * 1024 * 1024 };
+  mockLoad.mockResolvedValueOnce(poster);
+  const view = await render(<HistoryGridLayer {...props} />);
+  expect(hostNode(view, 'ExpoImage').props.source).toBe(poster);
+  await view.unmount();
+});
+
+test.each([16.7, 30])('Android 通过只读文件映射播放 %f MiB GIF，压缩文件只计一次', async (mib) => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    const { props } = gridLayer(1);
+    jest.spyOn(Image, 'getSize').mockImplementationOnce(async () => ({ width: 480, height: 662 }));
+    const poster = mockGifPoster('file:///0');
+    mockLoad.mockResolvedValueOnce(poster);
+    mockFileSize.mockReturnValueOnce(Math.ceil(mib * 1024 * 1024));
+    const view = await render(<HistoryGridLayer {...props} />);
+    const player = hostNodes(view, 'ExpoImage')[1];
+    expect(player.props.source).toMatchObject({ uri: poster.uri, gridGif: true });
+    await view.unmount();
+  } finally {
+    platform.restore();
+  }
+});
+
+test('GIF 数据不完整时保留首帧，刷新后重新探测帧元数据', async () => {
+  const { props } = gridLayer(1);
+  const poster = { ...mockGifPoster('file:///0'), gifMetadataBytes: -1 };
+  mockLoad.mockResolvedValueOnce(poster);
+  const view = await render(<HistoryGridLayer {...props} />);
+  expect(hostNode(view, 'ExpoImage').props.source).toBe(poster);
+  mockLoad.mockResolvedValueOnce(mockGifPoster(poster.uri));
+  await view.rerender(<HistoryGridLayer {...props} data={[...props.data]} />);
+  expect(mockLoad.mock.lastCall?.[1]).not.toHaveProperty('reuseGifMetadata');
+  expect(hostNodes(view, 'ExpoImage')[1].props.autoplay).toBe(true);
+  await view.unmount();
+});
+
+test('GIF 原始尺寸读取失败时显示首帧，刷新后重试再播放', async () => {
+  const { props } = gridLayer(1);
+  jest.spyOn(Image, 'getSize').mockImplementationOnce(async () => {
+    throw new Error('no dimensions');
+  });
+  const poster = mockGifPoster('file:///0');
+  mockLoad.mockResolvedValueOnce(poster);
+  const view = await render(<HistoryGridLayer {...props} />);
+  expect(hostNode(view, 'ExpoImage').props.source).toBe(poster);
+  mockLoad.mockResolvedValueOnce(mockGifPoster(poster.uri));
+  await view.rerender(<HistoryGridLayer {...props} data={[...props.data]} />);
+  expect(hostNodes(view, 'ExpoImage')[1].props.autoplay).toBe(true);
+  await view.unmount();
+});
+
+test('Android 从预载进入可见区域时，首帧边长相同也要更新 GIF 采样', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    const pool = new GridThumbnails();
+    const uri = 'file:///square.gif';
+    jest
+      .spyOn(Image, 'getSize')
+      .mockImplementationOnce(async () => ({ width: 1500, height: 1500 }));
+    const loadGif = async (limit?: number) => {
+      mockLoad.mockResolvedValueOnce(mockGifPoster(uri));
+      pool.ensure(uri, 1024, false, limit);
+      await act(async () => {});
+      const ref = pool.get(uri);
+      if (!ref || 'animation' in ref) {
+        throw new Error('expected poster');
+      }
+      return pool.gifs.get(ref)?.source.width;
+    };
+    expect(await loadGif(1024 ** 2)).toBe(750);
+    expect(await loadGif()).toBe(1500);
+  } finally {
+    platform.restore();
+  }
+});
+
+test('Android 换列后重用同一采样级别的 GIF 播放请求', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    const pool = new GridThumbnails();
+    const uri = 'file:///large.gif';
+    jest
+      .spyOn(Image, 'getSize')
+      .mockImplementationOnce(async () => ({ width: 4096, height: 4096 }));
+    const loadGif = async (pixels: number) => {
+      mockLoad.mockResolvedValueOnce(mockGifPoster(uri));
+      pool.ensure(uri, pixels);
+      await act(async () => {});
+      const ref = pool.get(uri);
+      if (!ref || 'animation' in ref) {
+        throw new Error('expected poster');
+      }
+      return pool.gifs.get(ref);
+    };
+    const first = await loadGif(360);
+    expect(first?.source.width).toBe(512);
+    expect(await loadGif(390)).toBe(first);
+    expect(mockLoad).toHaveBeenLastCalledWith(
+      uri,
+      expect.objectContaining({ reuseGifMetadata: true })
+    );
+  } finally {
+    platform.restore();
+  }
+});
+
+test('换列解码期间旧 GIF 播放失败时保留新首帧，刷新后重新申请播放', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    const pool = new GridThumbnails();
+    const uri = 'file:///failure.gif';
+    mockLoad.mockResolvedValueOnce(mockGifPoster(uri));
+    pool.ensure(uri, 360);
+    await act(async () => {});
+    const first = pool.get(uri);
+    const gif = first && !('animation' in first) && pool.gifs.get(first);
+    if (!gif) {
+      throw new Error('expected player');
+    }
+    mockLoad.mockImplementationOnce(async () => {
+      pool.markGifFailed(gif);
+      return mockGifPoster(uri);
+    });
+    pool.ensure(uri, 390);
+    await act(async () => {});
+    expect(pool.get(uri)).not.toBe(first);
+    expect(pool.canHold(uri)).toBe(false);
+    pool.forgetFailures();
+    mockLoad.mockResolvedValueOnce(mockGifPoster(uri));
+    pool.ensure(uri, 390);
+    await act(async () => {});
+    const next = pool.get(uri);
+    const player = next && !('animation' in next) && pool.gifs.get(next);
+    expect(player).toBeTruthy();
+    expect(player).not.toBe(gif);
+  } finally {
+    platform.restore();
+  }
+});
+
+test('GIF 播放失败保留底图，数据刷新后重试相同文件', async () => {
+  const { props } = gridLayer(1);
+  const poster = mockGifPoster('file:///0');
+  mockLoad.mockResolvedValueOnce(poster);
+  const view = await render(<HistoryGridLayer {...props} />);
+  await act(() => hostNodes(view, 'ExpoImage')[1].props.onError());
+  expect(hostNode(view, 'ExpoImage').props.source).toBe(poster);
+  await view.rerender(<HistoryGridLayer {...props} playAnimations={false} />);
+  await view.rerender(<HistoryGridLayer {...props} />);
+  expect(hostNode(view, 'ExpoImage').props.source).toBe(poster);
+  mockLoad.mockResolvedValueOnce(mockGifPoster(poster.uri));
+  await view.rerender(<HistoryGridLayer {...props} data={[...props.data]} />);
+  expect(hostNodes(view, 'ExpoImage')[1].props.autoplay).toBe(true);
+  await view.unmount();
+});
+
+test('网格共享 200 MiB GIF 预算，离屏或播放失败后让出额度，后台仅保留首帧', async () => {
+  const { props, viewport, window } = gridLayer(9);
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    for (const item of props.data) {
+      mockLoad.mockResolvedValueOnce(mockGifPoster(item.fileUri!));
+      mockFileSize.mockReturnValueOnce(30 * 1024 * 1024);
+    }
+    const view = await render(<HistoryGridLayer {...props} />);
+    const players = () => hostNodes(view, 'ExpoImage').filter((node) => node.props.autoplay);
+    expect(players()).toHaveLength(5);
+    const first = players()[0];
+    await act(() => first.props.onError());
+    expect(players()).toHaveLength(5);
+    expect(players()).not.toContain(first);
+    const [read, apply] = jest.mocked(useAnimatedReaction).mock.lastCall!;
+    window.offset = viewport.offset = 100;
+    await act(() => apply(read(), null));
+    expect(players()).toHaveLength(5);
+    for (const player of players()) {
+      expect(Number(player.props.source.uri.slice(8))).toBeGreaterThanOrEqual(3);
+    }
+    await view.rerender(<HistoryGridLayer {...props} playAnimations={false} />);
+    expect(players()).toHaveLength(0);
+    await view.rerender(<HistoryGridLayer {...props} />);
+    expect(players()).toHaveLength(5);
+    await view.unmount();
+  } finally {
+    platform.restore();
+  }
+});
+
+test.each([
+  { platform: 'Android', mediaType: undefined, preload: 800, visible: 3200 },
+  { platform: 'iOS', mediaType: 'image/gif', preload: 1448, visible: 2048 },
+])(
+  '$platform 动图播放器进屏后才从预载预算升级到可见预算',
+  async ({ mediaType, preload, visible }) => {
+    const pool = new GridThumbnails();
+    const uri = 'file:///large.gif';
+    jest
+      .spyOn(Image, 'getSize')
+      .mockImplementationOnce(async () => ({ width: 3200, height: 3200 }));
+    const animated = { ...mockReference(uri), mediaType, isAnimated: true };
+    mockLoad.mockResolvedValueOnce(animated);
+    pool.preload(uri, 2048, true);
+    await act(async () => {});
+    expect(pool.get(uri)).toMatchObject({ animation: { width: preload, height: preload } });
+    pool.ensure(uri, 2048);
+    expect(pool.get(uri)).toMatchObject({ animation: { width: visible, height: visible } });
+    pool.preload(uri, 2048);
+    expect(pool.get(uri)).toMatchObject({ animation: { width: preload, height: preload } });
+    expect(mockLoad).toHaveBeenCalledTimes(1);
+  }
+);
 
 test('动图首次加载和放大都按二次幂采样限制单帧大小', async () => {
   const pool = new GridThumbnails();
   const uri = 'file:///large.gif';
   const animated = { ...mockReference(uri), isAnimated: true };
-  jest.spyOn(Image, 'getSize').mockImplementationOnce(async () => ({ width: 3200, height: 3200 }));
+  jest.spyOn(Image, 'getSize').mockImplementationOnce(async () => ({ width: 4096, height: 4096 }));
   mockLoad.mockResolvedValueOnce(animated);
-  pool.ensure(uri, 2048);
+  pool.ensure(uri, 4096);
   await act(async () => {});
-  expect(pool.get(uri)).toMatchObject({ animation: { width: 800, height: 800 } });
+  expect(pool.get(uri)).toMatchObject({ animation: { width: 2048, height: 2048 } });
   pool.ensure(uri, 360);
   const current = pool.get(uri);
-  expect(current).toMatchObject({ animation: { width: 400, height: 400 } });
+  expect(current).toMatchObject({ animation: { width: 512, height: 512 } });
   pool.ensure(uri, 390);
   expect(pool.get(uri)).toBe(current);
-  pool.ensure(uri, 2048);
-  expect(pool.get(uri)).toMatchObject({ animation: { width: 800, height: 800 } });
+  pool.ensure(uri, 4096);
+  expect(pool.get(uri)).toMatchObject({ animation: { width: 2048, height: 2048 } });
 });
 
 test('尺寸探测失败时，播放器不会放大超过原生探测得到的首帧', async () => {
