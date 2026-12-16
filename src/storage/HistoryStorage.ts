@@ -3,6 +3,11 @@
  * 历史记录存储服务 - 管理剪贴板历史记录
  */
 
+import {
+  type HistoryCapabilities,
+  normalizeHistoryMetadata,
+  sameTags,
+} from '../services/history/historyMetadata';
 import { nativeSleep } from 'native-timer';
 import { getExistingFile } from '@/utils/fileActions';
 import { withAttachmentWrite } from './historyAttachmentWrite';
@@ -33,7 +38,11 @@ export type HistoryChangeAction = 'add' | 'update' | 'delete' | 'clear';
 /**
  * 历史记录存储服务
  */
-export type HistoryChangeCallback = (items: HistoryItem[], action: HistoryChangeAction) => void;
+export type HistoryChangeCallback = (
+  items: HistoryItem[],
+  action: HistoryChangeAction,
+  source?: 'pull'
+) => void;
 
 type RemoteFlags = 'starred' | 'pinned' | 'isDeleted';
 type RemoteHistoryItem = Omit<HistoryItem, RemoteFlags> & Partial<Pick<HistoryItem, RemoteFlags>>;
@@ -58,6 +67,8 @@ function matchesSyncSnapshot(current: HistoryItem, sent: HistoryItem): boolean {
     Object.is(current.timestamp, sent.timestamp) &&
     Object.is(current.version, sent.version) &&
     Object.is(current.lastModified, sent.lastModified) &&
+    current.title === sent.title &&
+    sameTags(current.tags, sent.tags) &&
     current.syncStatus === sent.syncStatus
   );
 }
@@ -301,12 +312,20 @@ export class HistoryStorage {
   /**
    * 立即批量通知变更
    */
-  private notifyChangeBatch(items: HistoryItem[], action: HistoryChangeAction): void {
+  private notifyChangeBatch(
+    items: HistoryItem[],
+    action: HistoryChangeAction,
+    source?: 'pull'
+  ): void {
     if (!this.onChangeCallback) return;
     // 浅拷贝，避免 store 中的旧引用和新通知指向同一对象导致比较失效
     const copied = items.map((item) => ({ ...item }));
     try {
-      this.onChangeCallback(copied, action);
+      if (source) {
+        this.onChangeCallback(copied, action, source);
+      } else {
+        this.onChangeCallback(copied, action);
+      }
     } catch (error) {
       console.error('[HistoryStorage] Error in change callback:', error);
     }
@@ -404,21 +423,32 @@ export class HistoryStorage {
   }
 
   /** 读取与历史数据一起持久化的同步游标。 */
-  public async getLastSyncTime(signal?: AbortSignal): Promise<number | null> {
-    return this.withHistoryLock(() => this.database.getLastSyncTime(), signal);
+  public async getLastSyncTime(
+    signal?: AbortSignal,
+    capabilities?: HistoryCapabilities
+  ): Promise<number | null> {
+    return this.withHistoryLock(() => this.database.getLastSyncTime(capabilities), signal);
   }
 
   /** 将当前历史和同步游标原子提交；null 表示下次重新全量拉取。 */
-  public async setLastSyncTime(time: number | null, signal?: AbortSignal): Promise<void> {
-    return this.withHistoryLock(() => this.saveHistory(time, signal), signal);
+  public async setLastSyncTime(
+    time: number | null,
+    signal?: AbortSignal,
+    capabilities?: HistoryCapabilities
+  ): Promise<void> {
+    return this.withHistoryLock(() => this.saveHistory(time, signal, capabilities), signal);
   }
 
   /**
    * 保存历史记录
    */
-  private async saveHistory(lastSyncTime?: number | null, signal?: AbortSignal): Promise<void> {
+  private async saveHistory(
+    lastSyncTime?: number | null,
+    signal?: AbortSignal,
+    capabilities?: HistoryCapabilities
+  ): Promise<void> {
     try {
-      await this.database.save(this.history, lastSyncTime, signal);
+      await this.database.save(this.history, lastSyncTime, signal, capabilities);
       this.hasPendingEdits = false;
     } catch (error) {
       const cancelled = error instanceof Error && error.name === 'AbortError';
@@ -662,7 +692,7 @@ export class HistoryStorage {
   ): Promise<HistoryItem | null> {
     return this.withHistoryLock(() => {
       const item = this.history[this.findHistoryIndex(profileHash, signal)];
-      return item ? { ...item } : null;
+      return item ? { ...item, tags: item.tags?.slice() } : null;
     }, signal);
   }
 
@@ -941,6 +971,7 @@ export class HistoryStorage {
         const localWins = compareHistoryVersions(current, remote.version, remote.lastModified) > 0;
         let next: HistoryItem;
         if (localWins) {
+          // 即使本地字段未知，也不采纳迟到的旧值。PATCH 省略未知字段，由回执补齐。
           next = { ...current, syncStatus: HistorySyncStatus.NeedSync };
         } else {
           const firstDeletion = remote.isDeleted && !current.isDeleted;
@@ -950,6 +981,8 @@ export class HistoryStorage {
             version: remote.version,
             lastModified: undatedDeletion ? 0 : remote.lastModified || current.lastModified,
             lastAccessed: undatedDeletion ? Date.now() : current.lastAccessed,
+            title: remote.title ?? current.title,
+            tags: remote.tags ?? current.tags,
             starred: remote.starred ?? current.starred,
             pinned: remote.pinned ?? current.pinned,
             isDeleted: remote.isDeleted ?? current.isDeleted,
@@ -1268,6 +1301,43 @@ export class HistoryStorage {
         await this.saveHistory();
         this.notifyChange(this.history[index], 'update');
       }
+    }, signal);
+  }
+
+  /** 在存储锁内一次提交标题和标签，未指定的字段保持原值。 */
+  public async updateMetadata(
+    profileHash: string,
+    changes: Pick<HistoryItem, 'title' | 'tags'>,
+    signal?: AbortSignal
+  ): Promise<boolean> {
+    const metadata = normalizeHistoryMetadata(changes);
+    return this.withHistoryLock(async () => {
+      const index = this.findHistoryIndex(profileHash, signal);
+      const current = this.history[index];
+      if (!current || current.isDeleted) {
+        return false;
+      }
+      const titleChanged = metadata.title !== undefined && metadata.title !== (current.title ?? '');
+      const tagsChanged = metadata.tags !== undefined && !sameTags(current.tags, metadata.tags);
+      if (!titleChanged && !tagsChanged) {
+        return false;
+      }
+      const updated = {
+        ...current,
+        title: titleChanged ? metadata.title : current.title,
+        tags: metadata.tags ?? current.tags,
+        version: current.version + 1,
+        lastModified: Date.now(),
+        syncStatus:
+          current.syncStatus === HistorySyncStatus.LocalOnly
+            ? HistorySyncStatus.LocalOnly
+            : HistorySyncStatus.NeedSync,
+      };
+      this.hasPendingEdits = true;
+      this.history[index] = updated;
+      await this.saveHistory(undefined, signal);
+      this.notifyChange(updated, 'update');
+      return true;
     }, signal);
   }
 

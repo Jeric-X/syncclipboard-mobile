@@ -728,3 +728,61 @@ test('附件移动失败后重启只保留原有历史', async () => {
   expect(await restored.getItem('attachment')).toBeNull();
   expect(await restored.getItem('old')).toMatchObject({ text: 'old' });
 });
+
+test('标题和标签在一次事务中规范化并递增版本，重启后区分未知与清空', async () => {
+  const storage = restart();
+  const original = await storage.addItem(item('note'));
+  await expect(storage.updateMetadata('note', { title: ' ' })).resolves.toBe(false);
+  expect((await restart().getItem('note'))?.title).toBeUndefined();
+  const tags = [' 工作 ', 'Work', 'work', 'e\u0301', 'é', '工作'];
+  await storage.updateMetadata('note', { title: ' Cafe\u0301 ', tags });
+  tags[0] = 'later';
+  const expected = {
+    title: 'Café',
+    tags: ['Work', 'work', 'é', '工作'],
+    text: original.text,
+    lastAccessed: original.lastAccessed,
+    version: 1,
+    syncStatus: HistorySyncStatus.NeedSync,
+  };
+  expect(await restart().getItem('note')).toMatchObject(expected);
+  await expect(storage.updateMetadata('note', expected)).resolves.toBe(false);
+  await storage.updateMetadata('note', { title: '', tags: [] });
+  expect(await restart().getItem('note')).toMatchObject({ title: '', tags: [], version: 2 });
+});
+
+test('本地未上传的记录保留 LocalOnly，非法编辑不会部分写入，软删除记录不可编辑', async () => {
+  const storage = restart();
+  await storage.addItem({ ...item('local'), syncStatus: HistorySyncStatus.LocalOnly });
+  const title = '😀'.repeat(256);
+  await storage.updateMetadata('local', { title, tags: ['😀'.repeat(64)] });
+  const before = await storage.getItem('local');
+  expect(before).toMatchObject({ version: 1, syncStatus: HistorySyncStatus.LocalOnly });
+  for (const changes of [
+    { title: title + 'x' },
+    { title: 'bad\nname' },
+    { title: '\ud800' },
+    { title: 'other', tags: ['bad\u0000name'] },
+    { tags: [' '] },
+    { tags: ['x'.repeat(65)] },
+    { tags: Array.from({ length: 33 }, (_, i) => String(i)) },
+  ]) {
+    await expect(storage.updateMetadata('local', changes)).rejects.toThrow();
+  }
+  expect(await restart().getItem('local')).toEqual(before);
+  await storage.softDeleteItem('local');
+  await expect(storage.updateMetadata('local', { title: 'changed' })).resolves.toBe(false);
+});
+
+test('服务器新支持的字段需重新拉取，游标和字段支持状态一起提交', async () => {
+  const tagsOnly = { historyTags: true, historyTitle: false };
+  const both = { historyTags: true, historyTitle: true };
+  const storage = restart();
+  await storage.setLastSyncTime(100);
+  expect(await storage.getLastSyncTime(undefined, tagsOnly)).toBeNull();
+  await storage.setLastSyncTime(200, undefined, tagsOnly);
+  expect(await restart().getLastSyncTime(undefined, tagsOnly)).toBe(200);
+  expect(await storage.getLastSyncTime(undefined, both)).toBeNull();
+  await storage.setLastSyncTime(300, undefined, both);
+  expect(await restart().getLastSyncTime(undefined, both)).toBe(300);
+});
