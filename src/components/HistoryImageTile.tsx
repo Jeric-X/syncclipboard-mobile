@@ -13,6 +13,7 @@ import { Image as ExpoImage } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
+import type { GridGif } from './historyGridGifPlayback';
 import type { GridThumbnails, GridThumbnailSource } from './historyGridThumbnails';
 import type { HistoryItem } from '@/types/clipboard';
 
@@ -152,6 +153,46 @@ function GridThumbnail({
   );
 }
 
+// 等播放器首帧就绪再盖住底图。离屏或加载失败即卸载播放器并归还预算。
+function GridGifPlayer({ pool, gif }: { pool: GridThumbnails; gif: GridGif }) {
+  const {
+    theme: { colors },
+  } = useTheme();
+  const [playing, setPlaying] = useState<GridGif>();
+  const [shown, setShown] = useState<GridGif>();
+  const [failed, setFailed] = useState<GridGif>();
+  useLayoutEffect(() => {
+    if (failed !== gif) {
+      return pool.gifs.request(gif, () => setPlaying(gif));
+    }
+  }, [pool, gif, failed]);
+  if (playing !== gif || failed === gif) {
+    return null;
+  }
+  return (
+    <ExpoImage
+      accessible={false}
+      style={[
+        StyleSheet.absoluteFill,
+        { backgroundColor: colors.imagePlaceholder },
+        shown !== gif && styles.measuring,
+      ]}
+      source={gif.source}
+      contentFit="cover"
+      cachePolicy="none"
+      enforceEarlyResizing
+      allowDownscaling={!gif.fitLongEdge}
+      autoplay
+      transition={0}
+      onDisplay={() => setShown(gif)}
+      onError={() => {
+        pool.markGifFailed(gif);
+        setFailed(gif);
+      }}
+    />
+  );
+}
+
 function GridPicture({
   source,
   play,
@@ -189,6 +230,7 @@ function GridPicture({
   const image = useRef<ExpoImage>(null);
   const animation = 'animation' in source ? source.animation : undefined;
   const thumbnails = useContext(GridThumbnailDisplay)?.thumbnails;
+  const gif = play && !('animation' in source) ? thumbnails?.gifs.get(source) : undefined;
   const shown = useRef<GridThumbnailSource | undefined>(undefined);
   const keepDisplayedFrame = () => {
     const last = shown.current;
@@ -257,6 +299,7 @@ function GridPicture({
           }
         }}
       />
+      {gif && thumbnails && <GridGifPlayer pool={thumbnails} gif={gif} />}
     </Animated.View>
   );
 }

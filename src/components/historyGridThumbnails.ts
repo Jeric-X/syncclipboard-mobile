@@ -1,5 +1,6 @@
-import { Image } from 'react-native';
+import { Image, Platform } from 'react-native';
 import { Image as ExpoImage, type ImageRef } from 'expo-image';
+import { GIF_FILE_LIMIT, GridGifPlayback, type GridGif } from './historyGridGifPlayback';
 import type { HistoryItem } from '@/types/clipboard';
 
 const MAX_THUMBNAIL_EDGE = 4096;
@@ -89,6 +90,9 @@ interface Thumbnail {
 
 /** 按文件持有解码结果，格子换行换列时只交换引用，加载不依赖格子位置。 */
 export class GridThumbnails {
+  readonly gifs = new GridGifPlayback();
+  // 超出播放预算的 GIF 没有播放器，也需要记住已经评估过的采样尺寸。
+  private readonly gifEdges = new WeakMap<ImageRef, number>();
   private entries = new Map<string, Thumbnail>();
   private visible = new Set<HistoryItem['fileUri']>();
   private frozen = false;
@@ -148,6 +152,22 @@ export class GridThumbnails {
     }
   }
 
+  markGifFailed(gif: GridGif) {
+    const entry = this.entries.get(gif.source.uri);
+    const poster = entry?.image;
+    if (!poster || 'animation' in poster) {
+      return;
+    }
+    if (this.gifs.get(poster) === gif) {
+      this.gifs.disable(poster);
+      const pending = entry.replacement?.source;
+      if (pending && !('animation' in pending)) {
+        this.gifs.disable(pending);
+      }
+      entry.failed = true;
+    }
+  }
+
   clear() {
     this.entries.clear();
     this.queue.clear();
@@ -167,6 +187,10 @@ export class GridThumbnails {
       }
       if (entry.image) {
         // 升级清晰度失败时保留旧图，让下一次请求重新尝试目标尺寸。
+        if (!('animation' in entry.image)) {
+          entry.size = undefined;
+          entry.decodedEdge = undefined;
+        }
         entry.pixels = 0;
         entry.failed = false;
       } else {
@@ -293,22 +317,53 @@ export class GridThumbnails {
       return;
     }
     const edge = thumbnailEdge(size, entry.pixels, entry.limit);
+    const reusable = entry.decodedEdge && entry.image;
+    const previous = reusable && !('animation' in reusable) ? reusable : undefined;
+    const fitLongEdge = Platform.OS === 'ios';
+    // 加载首帧期间可能从预载转为可见，按最新预算确定播放采样。
+    const playbackEdge = () =>
+      fitLongEdge ? edge : animationSampleEdge(entry.pixels, size, entry.limit, true);
     if (entry.image && edge === entry.decodedEdge) {
-      entry.loading = false;
-      this.publishReplacements();
-      return;
+      // 首帧尺寸相同时，Glide 的播放采样级别仍可能改变。
+      const previousEdge = previous && this.gifEdges.get(previous);
+      if (previousEdge === undefined || previousEdge === playbackEdge()) {
+        entry.loading = false;
+        this.publishReplacements();
+        return;
+      }
     }
     entry.request = { size, edge };
-    const image = await ExpoImage.loadAsync(uri, { maxWidth: edge, maxHeight: edge }).catch(
-      () => null
-    );
+    const options = {
+      maxWidth: edge,
+      maxHeight: edge,
+      gifPlaybackFileLimit: GIF_FILE_LIMIT,
+      ...(previous?.mediaType === 'image/gif' && { reuseGifMetadata: true }),
+    };
+    const image = await ExpoImage.loadAsync(uri, options).catch(() => null);
     if (this.entries.get(uri) !== entry) {
       image?.release();
       return;
     }
+    // GIF 首帧作为普通位图参与预载和换列。只有可见视图取得播放预算后才绑定动图 URI。
+    const poster = image?.mediaType === 'image/gif' && image.isAnimated === false;
+    // 旧播放器可能在等待首帧时失败。保留新首帧，刷新后再申请播放。
+    let probeFailed = poster && (!size || !!entry.failed);
+    if (poster && size && !probeFailed) {
+      const target = playbackEdge();
+      probeFailed = !this.gifs.prepare(
+        image,
+        { uri, width: target, height: target, scale: 1, gridGif: true },
+        size,
+        fitLongEdge,
+        previous && this.gifs.get(previous)
+      );
+      if (!probeFailed) {
+        this.gifEdges.set(image, target);
+      }
+    }
     // 复用动图 Drawable 时首帧可能已被播放器释放，Glide 再次绑定会在 prepareToDraw 失败。
     // iOS 通过帧数识别 APNG 和动态 WebP，不在预载池持有完整动画文件。
-    const animated = image && (image.mediaType === 'image/gif' || image.isAnimated);
+    const animated = image && !poster && (image.mediaType === 'image/gif' || image.isAnimated);
     // 系统无法读取尺寸时，已受限的原生首帧仍提供一组安全的播放尺寸。
     const source = animated
       ? animationSource(
@@ -324,7 +379,7 @@ export class GridThumbnails {
     }
     entry.loading = false;
     entry.request = undefined;
-    entry.failed = !image;
+    entry.failed = !image || probeFailed;
     if (entry.image && (this.frozen || this.visible.has(uri) || !source)) {
       entry.replacement = source ? { source, edge } : undefined;
       this.publishReplacements();
