@@ -30,7 +30,7 @@ diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/re
 diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/ImageLoadTask.kt b/node_modules/expo-image/android/src/main/java/expo/modules/image/ImageLoadTask.kt
 --- a/node_modules/expo-image/android/src/main/java/expo/modules/image/ImageLoadTask.kt
 +++ b/node_modules/expo-image/android/src/main/java/expo/modules/image/ImageLoadTask.kt
-@@ -16,6 +16,38 @@
+@@ -16,6 +16,42 @@
    private val source: SourceMap,
    private val options: ImageLoadOptions
  ) {
@@ -55,6 +55,10 @@ diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/Im
 +    bytes.order(java.nio.ByteOrder.LITTLE_ENDIAN)
 +    val width = bytes.getShort(6).toInt() and 0xffff
 +    val height = bytes.getShort(8).toInt() and 0xffff
++    // Glide also allocates a byte per original canvas pixel, before frame sampling.
++    if (width.toLong() * height > 16L * 1024 * 1024) {
++      return 0
++    }
 +    var sample = 1
 +    while (maxOf(width, height) > edge * sample) {
 +      sample *= 2
@@ -69,7 +73,7 @@ diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/Im
    suspend fun load(): Image {
      val context =
        this@ImageLoadTask.appContext.reactContext ?: throw Exceptions.ReactContextLost()
-@@ -25,11 +57,21 @@
+@@ -25,11 +61,21 @@
 
      try {
        val drawable = withContext(Dispatchers.IO) {
@@ -91,7 +95,7 @@ diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/Im
            // loadAsync has no configurable decode format; ARGB_8888 is the widest, so its size cap is a safe upper bound.
            .customize(`when` = options.maxWidth <= 0 && options.maxHeight <= 0) {
              downsample(SafeDownsampleStrategy(DecodeFormat.ARGB_8888))
-@@ -37,7 +79,7 @@
+@@ -37,7 +83,7 @@
            .customize(options.tintColor) {
              apply(RequestOptions().set(CustomOptions.tintColor, it))
            }

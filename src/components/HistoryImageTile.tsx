@@ -271,6 +271,7 @@ export function HistoryImage({
   onError?: (item: HistoryItem) => void;
 }) {
   const [failedItem, setFailedItem] = useState<HistoryItem>();
+  const [failedAnimation, setFailedAnimation] = useState<GridThumbnailSource>();
   const {
     theme: { colors },
   } = useTheme();
@@ -285,11 +286,18 @@ export function HistoryImage({
   const thumbnail = useSyncExternalStore(subscribe, () =>
     fileUri && pool ? pool.get(fileUri) : undefined
   );
-  const failed = item === failedItem || thumbnail === null;
+  const playbackFailed = !!thumbnail && thumbnail === failedAnimation;
+  const failed = item === failedItem || thumbnail === null || playbackFailed;
   const label = item.dataName || item.text || t('common.typeImage');
   if (fileUri && !failed) {
     const handleError = () => {
-      setFailedItem(item);
+      if (thumbnail && 'animation' in thumbnail) {
+        // 首帧失败只标记本次请求。数据刷新会生成新的播放参数，即使记录对象未变也可重试。
+        pool?.markAnimationFailed(thumbnail);
+        setFailedAnimation(thumbnail);
+      } else {
+        setFailedItem(item);
+      }
       onError?.(item);
     };
     if (display && !fullSize) {

@@ -872,6 +872,22 @@ test('复用动图时按文件独立播放，松手后不重新绑定已播放�
   expect(handle.stopAnimating).toHaveBeenCalledTimes(1);
 });
 
+test('动图首次播放失败后刷新，沿用原记录也能重试', async () => {
+  const { props } = gridLayer(1);
+  const uri = props.data[0].fileUri!;
+  const animated = { ...mockReference(uri), isAnimated: true };
+  mockLoad.mockResolvedValueOnce(animated);
+  const view = await render(<HistoryGridLayer {...props} />);
+  await act(() => hostNode(view, 'ExpoImage').props.onError());
+  expect(hostNodes(view, 'Icon')).toHaveLength(1);
+  await view.rerender(<HistoryGridLayer {...props} data={[...props.data]} />);
+  expect(hostNode(view, 'ExpoImage').props.source).toMatchObject({
+    uri,
+    cacheKey: expect.any(String),
+  });
+  await view.unmount();
+});
+
 test('动图换清晰度失败时保留已显示的帧，数据刷新再重试', async () => {
   const { props, viewport } = gridLayer(1);
   const animated = { ...mockReference(props.data[0].fileUri!), isAnimated: true };
