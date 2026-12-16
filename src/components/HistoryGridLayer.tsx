@@ -7,6 +7,7 @@ import Animated, {
   type DerivedValue,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
+import { MAX_GRID_COLUMNS } from '@/hooks/useHistoryDisplaySettings';
 import type { HistoryItem } from '@/types/clipboard';
 import {
   scrollThumbnailWindow,
@@ -44,7 +45,6 @@ interface GridViewWindow {
   width: number;
   pinching: boolean;
   frozen: boolean;
-  correction: number;
   offset: number;
   height: number;
   lead: number;
@@ -197,6 +197,7 @@ interface GridSlot {
   position: number;
   visible: boolean;
   hidden?: boolean;
+  staticOnly?: boolean;
 }
 
 interface GridRequest extends GridWindow {
@@ -221,23 +222,36 @@ function gridRequest(
     ? previous.rowOffset + Math.floor(rowPivot / previous.columns) - Math.floor(rowPivot / columns)
     : 0;
   const stride = trailing ? columns + 1 : columns;
-  const delta = Math.floor(pivot / stride) - Math.floor(pivot / columns);
+  // 刚起手时，给下一列的缓存图提前绑定原生视图。仍按原列数定位，不请求额外解码。
+  const prepareEdge =
+    next.pinching &&
+    !previous?.pinching &&
+    previous?.columns === columns &&
+    columns < MAX_GRID_COLUMNS;
+  const edgeColumns = columns + 1;
+  const delta = Math.floor(pivot / edgeColumns) - Math.floor(pivot / columns);
   const slots: GridSlot[] = [];
   for (let index = next.start; index < next.end; index++) {
     const row = Math.floor(index / columns);
     const col = index % columns;
     const visible = index >= visibleStart && index < visibleEnd;
     const rowKey = row + rowOffset + ':';
-    slots.push({ key: rowKey + col, index, position: row * stride + col, visible });
+    const staticOnly = index < visibleStart - columns || index >= visibleEnd + columns;
+    slots.push({ key: rowKey + col, index, position: row * stride + col, visible, staticOnly });
     const lastInRow = col === columns - 1 || index === count - 1;
-    if (trailing && lastInRow) {
-      const edge = (row + delta) * stride + columns;
-      if (edge >= 0 && edge < count) {
+    if (lastInRow && (trailing || prepareEdge)) {
+      const edge = (row + delta) * edgeColumns + columns;
+      // 动图池只保留播放参数，隐藏残列不提前创建第二个播放器。
+      const uri = data[edge]?.fileUri;
+      const cached = uri ? thumbnails.get(uri) : undefined;
+      const prepared = cached && !('animation' in cached);
+      if (edge >= 0 && edge < count && (trailing || prepared)) {
         slots.push({
           key: rowKey + columns,
           index: edge,
           position: row * stride + columns,
-          visible,
+          visible: trailing && visible,
+          hidden: !trailing,
         });
       }
     }
@@ -294,9 +308,11 @@ export function HistoryGridLayer({
       visibleStart,
       Math.min(count, Math.ceil((top + height) / size) * columns)
     );
-    const start = Math.max(0, visibleStart - columns);
-    const end = Math.min(count, visibleEnd + columns);
     const preload = scrollThumbnailWindow(top, height, size, columns, count, lead);
+    // 滚动时上下各提前挂载一屏完整行。捏合只补相邻行，原有格子由 gridRequest 保留。
+    const rows = pinching ? 1 : Math.max(1, Math.floor(height / size));
+    const start = Math.max(0, visibleStart - rows * columns);
+    const end = Math.min(count, visibleEnd + rows * columns);
     return {
       count,
       start,
@@ -332,6 +348,8 @@ export function HistoryGridLayer({
           next.preload.end !== previous?.preload.end);
       if (
         next.count !== previous?.count ||
+        next.start !== previous?.start ||
+        next.end !== previous?.end ||
         next.visibleStart !== previous?.visibleStart ||
         next.visibleEnd !== previous?.visibleEnd ||
         next.columns !== previous?.columns ||
@@ -385,8 +403,10 @@ export function HistoryGridLayer({
     }
 
     let frame: number;
-    const enqueue = (first: number, last: number, adjacent = false) => {
+    const enqueue = (first: number, last: number) => {
       for (let i = first; i < last; i++) {
+        // 只有紧邻屏幕的一行暂时保留高清引用，其余已挂载的格子仍用屏外预算。
+        const adjacent = i >= visibleStart - columns && i < visibleEnd + columns;
         thumbnails.preload(data[i]?.fileUri, pixels, adjacent);
       }
     };
@@ -408,8 +428,8 @@ export function HistoryGridLayer({
       thumbnails.ensure(uri, pixels);
     }
     thumbnails.setWindow(visible, false);
-    enqueue(start, visibleStart, true);
-    enqueue(visibleEnd, end, true);
+    enqueue(start, visibleStart);
+    enqueue(visibleEnd, end);
     if (first > preload.start || last < preload.end) {
       frame = requestAnimationFrame(prepare);
       return () => cancelAnimationFrame(frame);
@@ -435,16 +455,7 @@ export function HistoryGridLayer({
     [thumbnails, crossfade, cellLayout]
   );
   const playing = useMemo(() => ({ ...paused, play: true }), [paused]);
-  const bounds = useDerivedValue(() => {
-    const { offset, height } = viewWindow.value;
-    const step = Math.max(1, height / 4);
-    const top = Math.floor(offset / step) * step - step;
-    return { top, height: height + 3 * step };
-  });
-  const windowStyle = useAnimatedStyle(() => ({
-    height: bounds.value.height,
-    transform: [{ translateY: bounds.value.top + viewWindow.value.correction }],
-  }));
+  const preloaded = useMemo(() => ({ ...paused, staticOnly: true }), [paused]);
   // React 提交新格子之前，绘制沿用当前格子的残列行差。
   const edgePivot = requested.trailing ? requested.pivot : null;
   const planeStyle = useAnimatedStyle(() => ({
@@ -454,33 +465,32 @@ export function HistoryGridLayer({
       {
         translateY:
           gridLayerLayout(viewport.value, columns, cellLayout.value.size, edgePivot).shiftY -
-          bounds.value.top,
+          viewWindow.value.offset,
       },
     ],
   }));
   return (
-    <Animated.View style={[styles.clip, windowStyle]} pointerEvents="none">
-      <Animated.View style={planeStyle}>
-        {slots.map(({ key, index, heldItem, position, visible, hidden }) => {
-          if (index >= count) {
-            return null;
-          }
-          const play = playAnimations && visible;
-          return (
-            <GridThumbnailDisplay.Provider key={key} value={play ? playing : paused}>
-              <GridCell
-                layout={cellLayout}
-                index={position}
-                stride={stride}
-                hidden={hidden}
-                item={heldItem ?? data[index]}
-                renderItem={renderItem}
-                visual
-              />
-            </GridThumbnailDisplay.Provider>
-          );
-        })}
-      </Animated.View>
+    <Animated.View style={planeStyle} pointerEvents="none">
+      {slots.map(({ key, index, heldItem, position, visible, hidden, staticOnly }) => {
+        if (index >= count) {
+          return null;
+        }
+        const inactive = staticOnly ? preloaded : paused;
+        const display = playAnimations && visible ? playing : inactive;
+        return (
+          <GridThumbnailDisplay.Provider key={key} value={display}>
+            <GridCell
+              layout={cellLayout}
+              index={position}
+              stride={stride}
+              hidden={hidden}
+              item={heldItem ?? data[index]}
+              renderItem={renderItem}
+              visual
+            />
+          </GridThumbnailDisplay.Provider>
+        );
+      })}
     </Animated.View>
   );
 }
@@ -495,7 +505,6 @@ const styles = StyleSheet.create({
     height: IMAGE_FRAME,
     transformOrigin: 'top left',
   },
-  clip: { position: 'absolute', top: 0, left: 0, right: 0, overflow: 'hidden' },
   cell: { position: 'absolute' },
   hidden: { opacity: 0 },
 });

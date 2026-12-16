@@ -144,7 +144,7 @@ export function HistoryImageGrid({
   const handoff = useSharedValue<{ target: number; from: number } | null>(null);
   const scrollY = useSharedValue(0);
   const alignedOffset = useSharedValue(0);
-  // 松手时与图片层的位置在同一次属性更新中提交。
+  // 原生位置负责滚动、读屏和预览测量。图片独立使用逻辑视口，避免跨帧交接闪白。
   const offsetProps = useAnimatedProps(() => ({ contentOffset: { x: 0, y: alignedOffset.value } }));
   const preloadLead = useSharedValue(height);
   const scroll = useAnimatedRef<ScrollViewInstance>();
@@ -176,10 +176,6 @@ export function HistoryImageGrid({
       count,
       handoff.value
     )
-  );
-  // 双指及吸附期间，焦点的位移只作用于图层与点击区域。
-  const scrollCorrection = useDerivedValue(() =>
-    anchor.value || handoff.value ? scrollY.value - viewportOffset.value : 0
   );
   const displayed = useSharedValue({
     columns: initialColumns,
@@ -223,7 +219,8 @@ export function HistoryImageGrid({
         return null;
       }
       const hit = gridLayerLayout(layerViewport.value);
-      return { ...hit, shiftY: hit.shiftY + scrollCorrection.value };
+      const pendingOffset = handoff.value ? scrollY.value - viewportOffset.value : 0;
+      return { ...hit, shiftY: hit.shiftY + pendingOffset };
     },
     (next, previous) => {
       if (!next) {
@@ -285,8 +282,7 @@ export function HistoryImageGrid({
       settleAndScroll(0);
     },
   });
-  // 不在派生样式计算到一半时改写滚动位置。内容增高后，在同一次 UI 事件里
-  // 提交原生偏移并撤销图片位置补偿，避免两者相差一帧时露出整屏空白。
+  // 内容增高后补交原生偏移。等待期间单指滚动的位移也要计入。
   const contentMeasured = (measured: number) => {
     'worklet';
     measuredHeight.value = measured;
@@ -511,7 +507,6 @@ export function HistoryImageGrid({
     offset: viewportOffset.value,
     height: frame.value.height,
     lead: preloadLead.value,
-    correction: scrollCorrection.value,
     pinching: anchor.value !== null,
     frozen: frozen.value || nativeSize.value !== viewport.value.width / snapColumns.value,
   }));
@@ -584,22 +579,6 @@ export function HistoryImageGrid({
       ) : (
         <Animated.View style={[styles.grid, contentStyle]}>
           <View
-            pointerEvents="none"
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
-            style={StyleSheet.absoluteFill}
-          >
-            <HistoryGridLayer
-              thumbnails={thumbnails}
-              refreshing={refreshing}
-              playAnimations={appActive && playAnimations}
-              data={data}
-              renderItem={renderItem}
-              viewport={layerViewport}
-              viewWindow={viewWindow}
-            />
-          </View>
-          <View
             style={StyleSheet.absoluteFill}
             pointerEvents={categorySwipe?.nativePaging ? 'box-none' : 'none'}
           >
@@ -639,6 +618,25 @@ export function HistoryImageGrid({
             }
           }}
         />
+      )}
+      {/* 保留一份图片视图。原生滚动位置和变换可能分帧生效，绘制不随原生内容一起跳转。 */}
+      {count > 0 && (
+        <View
+          pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={[StyleSheet.absoluteFill, styles.grid]}
+        >
+          <HistoryGridLayer
+            thumbnails={thumbnails}
+            refreshing={refreshing}
+            playAnimations={appActive && playAnimations}
+            data={data}
+            renderItem={renderItem}
+            viewport={layerViewport}
+            viewWindow={viewWindow}
+          />
+        </View>
       )}
       <InterceptingGestureDetector gesture={native}>
         {Platform.OS === 'android' && refreshControl ? (

@@ -258,7 +258,6 @@ function gridLayer(count = 40) {
       offset: 0,
       height: 200,
       lead: 200,
-      correction: 0,
       pinching: false,
       frozen: false,
     },
@@ -392,8 +391,8 @@ test('跨列复用预载引用和同位置原生视图，完全松手后才适�
     await act(() => initial.forEach((image) => image.props.onDisplay()));
     const fourth = initial[3].props.source;
     const fifth = initial[4].props.source;
-    // 3 列，每屏 2 行，当前屏加下方 5 屏。
-    expect(mockLoad).toHaveBeenCalledTimes(36);
+    // 3 列，每屏 2 行，当前屏加下方 2 屏。
+    expect(mockLoad).toHaveBeenCalledTimes(18);
     mockLoad.mockClear();
     window.pinching = window.frozen = true;
     viewport.columns = 4;
@@ -421,7 +420,7 @@ test('跨列复用预载引用和同位置原生视图，完全松手后才适�
     viewport.size = 75;
     window.pinching = false;
     await update();
-    expect(mockLoad).not.toHaveBeenCalled();
+    expect(mockLoad.mock.calls.map(([uri]) => uri)).toEqual(['file:///18', 'file:///19']);
     window.frozen = false;
     viewport.nativeSize = 75;
     await update();
@@ -438,14 +437,14 @@ test('跨列复用预载引用和同位置原生视图，完全松手后才适�
 });
 
 test('三列缩到五列时新格子直接显示，松手等前景完全覆盖旧图后再换清晰度', async () => {
-  const { props, viewport, window } = gridLayer(20);
+  const { props, viewport, window } = gridLayer(18);
   // 确保所有图片都按起手尺寸预载，否则新格子可能已经使用目标清晰度。
   jest.useFakeTimers();
   let view: RenderResult;
   try {
     view = await render(<HistoryGridLayer {...props} />);
     await act(() => jest.runAllTimersAsync());
-    expect(mockLoad).toHaveBeenCalledTimes(20);
+    expect(mockLoad).toHaveBeenCalledTimes(18);
   } finally {
     jest.useRealTimers();
   }
@@ -458,7 +457,7 @@ test('三列缩到五列时新格子直接显示，松手等前景完全覆盖�
   await act(() => apply(read(), null));
   const pictures = gridPictures(view);
   const added = pictures.filter(([image]) => !initial.includes(image));
-  expect(added).toHaveLength(11);
+  expect(added).toHaveLength(6);
   for (const group of added) {
     expect(group).toHaveLength(1);
     expect(group[0].props.transition).toBe(0);
@@ -483,7 +482,7 @@ test('三列缩到五列时新格子直接显示，松手等前景完全覆盖�
     reset: jest.fn(),
   }));
   await act(() => images.forEach((image) => image.props.onDisplay()));
-  expect(complete).toHaveLength(6);
+  expect(complete).toHaveLength(9);
   expect(timing).toHaveBeenCalledWith(
     expect.anything(),
     expect.objectContaining({ toValue: 1, duration: 300, useNativeDriver: true })
@@ -494,7 +493,7 @@ test('三列缩到五列时新格子直接显示，松手等前景完全覆盖�
   // 高清图已经就绪，立即再次起手也不能重启尚未结束的动画。
   window.frozen = window.pinching = true;
   await act(() => apply(read(), null));
-  expect(complete).toHaveLength(6);
+  expect(complete).toHaveLength(9);
   expect(props.thumbnails.canPress(props.data[5].fileUri)).toBe(false);
   const held = gridPictures(view)[5];
   expect(held[0]).toBe(initial[3]);
@@ -507,7 +506,7 @@ test('三列缩到五列时新格子直接显示，松手等前景完全覆盖�
   timing.mockRestore();
   const settled = hostNodes(view, 'ExpoImage');
   expect(props.thumbnails.canPress(props.data[5].fileUri)).toBe(true);
-  expect(settled).toHaveLength(20);
+  expect(settled).toHaveLength(18);
   settled.forEach((image, i) => {
     expect(image).toBe(images[i]);
     expect(image.props.transition).toBe(0);
@@ -581,12 +580,12 @@ test('从一列缩到五列时只为未覆盖的格子补小图，反向缩放�
     viewport.size = 60;
     await act(() => apply(read(), null));
     const edge = PixelRatio.getPixelSizeForLayoutSize(56);
-    expect(mockLoad).toHaveBeenCalledTimes(16);
-    expect(mockLoad).toHaveBeenCalledWith('file:///4', { maxWidth: edge, maxHeight: edge });
+    expect(mockLoad).toHaveBeenCalledTimes(18);
+    expect(mockLoad).toHaveBeenCalledWith('file:///2', { maxWidth: edge, maxHeight: edge });
     viewport.columns = 4;
     viewport.size = 75;
     await act(() => apply(read(), null));
-    expect(mockLoad).toHaveBeenCalledTimes(16);
+    expect(mockLoad).toHaveBeenCalledTimes(18);
   } finally {
     await view.unmount();
     jest.useRealTimers();
@@ -1157,6 +1156,109 @@ test('静态缩略图不发送播放命令', async () => {
   expect(handle.stopAnimating).not.toHaveBeenCalled();
 });
 
+test('列表中段从一列缩到两列，起手先复用缓存准备焦点行右边的图片', async () => {
+  const { props, viewport, window } = gridLayer(40);
+  viewport.columns = 1;
+  viewport.size = viewport.nativeSize = 300;
+  window.offset = viewport.offset = 3000;
+  window.height = window.lead = 600;
+  viewport.pivot = 10;
+  viewport.pivotY = 3000;
+  jest.useFakeTimers();
+  const view = await render(<HistoryGridLayer {...props} />);
+  try {
+    const [read, apply] = jest.mocked(useAnimatedReaction).mock.lastCall!;
+    await act(() => jest.runAllTimersAsync());
+    mockLoad.mockClear();
+    window.pinching = window.frozen = true;
+    await act(() => apply(read(), null));
+    const prepared = gridPictures(view)[3][0];
+    expect(prepared.props.source.uri).toBe('file:///11');
+    expect(mockLoad).not.toHaveBeenCalled();
+    viewport.columns = 2;
+    viewport.size = 150;
+    viewport.pivotY = window.offset = viewport.offset = 750;
+    viewport.deferSwap = true;
+    await act(() => apply(read(), null));
+    expect(gridPictures(view)[3][0]).toBe(prepared);
+  } finally {
+    await view.unmount();
+    jest.useRealTimers();
+  }
+});
+
+test('双指刚按下时不为尚未露出的右侧格子重复创建动图播放器', async () => {
+  const { props, viewport, window } = gridLayer(2);
+  viewport.columns = 1;
+  viewport.size = viewport.nativeSize = 300;
+  window.height = 600;
+  mockLoad.mockImplementationOnce(async (uri) => mockReference(uri));
+  const animated = { ...mockReference('file:///1'), isAnimated: true };
+  mockLoad.mockResolvedValueOnce(animated);
+  const view = await render(<HistoryGridLayer {...props} />);
+  const [read, apply] = jest.mocked(useAnimatedReaction).mock.lastCall!;
+  const initial = hostNodes(view, 'ExpoImage');
+  expect(initial).toHaveLength(2);
+  window.pinching = window.frozen = true;
+  await act(() => apply(read(), null));
+  expect(hostNodes(view, 'ExpoImage')).toHaveLength(2);
+  expect(hostNodes(view, 'ExpoImage')[1]).toBe(initial[1]);
+  viewport.trailing = true;
+  await act(() => apply(read(), null));
+  expect(hostNodes(view, 'ExpoImage')[1].props.source.uri).toBe('file:///1');
+  expect(hostNodes(view, 'ExpoImage')).toHaveLength(3);
+  await view.unmount();
+});
+
+test('动图密集时只给可见行和上下相邻行创建播放器，远行仍预载缩略图', async () => {
+  const { props, viewport, window } = gridLayer(18);
+  for (const record of props.data) {
+    const animated = { ...mockReference(record.fileUri!), isAnimated: true };
+    mockLoad.mockResolvedValueOnce(animated);
+  }
+  const view = await render(<HistoryGridLayer {...props} />);
+  const [read, apply] = jest.mocked(useAnimatedReaction).mock.lastCall!;
+  expect(hostNodes(view, 'ExpoImage')).toHaveLength(9);
+  expect(props.thumbnails.get('file:///11')).toHaveProperty('animation');
+  window.offset = viewport.offset = 200;
+  await act(() => apply(read(), null));
+  const images = hostNodes(view, 'ExpoImage');
+  expect(images).toHaveLength(12);
+  expect(images[0].props.source.uri).toBe('file:///3');
+  expect(images[11].props.source.uri).toBe('file:///14');
+  await view.unmount();
+});
+
+test('前方两屏复用解码缓存，最近一屏已经挂好图片，滚过一整屏不重建', async () => {
+  const { props, viewport, window } = gridLayer(60);
+  jest.useFakeTimers();
+  const view = await render(<HistoryGridLayer {...props} />);
+  try {
+    const [read, apply] = jest.mocked(useAnimatedReaction).mock.lastCall!;
+    await act(() => jest.runAllTimersAsync());
+    const before = hostNodes(view, 'ExpoImage');
+    expect(before).toHaveLength(12);
+    expect(mockLoad).toHaveBeenCalledTimes(18);
+    const prepared = before.slice(6);
+    const cached = props.thumbnails.get('file:///14');
+    expect(cached).toBeTruthy();
+    mockLoad.mockClear();
+    window.offset = viewport.offset = 200;
+    await act(() => apply(read(), null));
+    const after = hostNodes(view, 'ExpoImage');
+    expect(after).toHaveLength(18);
+    prepared.forEach((image, index) => expect(after[index + 6]).toBe(image));
+    expect(after[14].props.source).toBe(cached);
+    expect(mockLoad.mock.calls.every(([uri]) => Number(uri.slice(8)) >= 18)).toBe(true);
+    window.offset = viewport.offset = 0;
+    await act(() => apply(read(), null));
+    expect(hostNodes(view, 'ExpoImage')[0]).toBe(before[0]);
+  } finally {
+    await view.unmount();
+    jest.useRealTimers();
+  }
+});
+
 test('屏外预载不播放，同一个格子切换引用后按可见性暂停与恢复', async () => {
   const { props, window, viewport } = gridLayer(9);
   const view = await render(<HistoryGridLayer {...props} />);
@@ -1430,7 +1532,7 @@ test('图片分类把长按和点按绑定到同一视口，长按选中图片�
   await view.unmount();
 });
 
-test('视觉图层与点击区域同属原生滚动内容', async () => {
+test('原生滚动偏移跨帧生效时只移动命中区域，不会带走整个图片层', async () => {
   const activeListRef = React.createRef<HistoryGridScrollRef>();
   const view = await render(
     <HistoryImageGrid
@@ -1449,9 +1551,8 @@ test('视觉图层与点击区域同属原生滚动内容', async () => {
     />
   );
   const content = hostNode(view, 'NativeGridScroll');
-  expect(within(content).getAllByTestId('thumbnail', { includeHiddenElements: true })).toHaveLength(
-    1
-  );
+  expect(view.getAllByTestId('thumbnail', { includeHiddenElements: true })).toHaveLength(1);
+  expect(within(content).queryByTestId('thumbnail', { includeHiddenElements: true })).toBeNull();
   expect(within(content).getByTestId('hit-target')).toBeOnTheScreen();
   activeListRef.current!.scrollToOffset({ offset: 120, animated: true });
   expect(mockScrollTo).toHaveBeenCalledWith({ y: 120, animated: true });
@@ -1745,7 +1846,7 @@ test('连续缩放只更新变换和圆角补偿，松手替换解码尺寸时�
       correction: 0,
     },
   };
-  const viewWindow = { value: { width: 300, offset: 0, height: 300, lead: 0, correction: 0 } };
+  const viewWindow = { value: { width: 300, offset: 0, height: 300, lead: 0 } };
   const props = {
     thumbnails: new GridThumbnails(),
     refreshing: false,
@@ -1756,8 +1857,8 @@ test('连续缩放只更新变换和圆角补偿，松手替换解码尺寸时�
     width: 300,
   } as unknown as React.ComponentProps<typeof HistoryGridLayer>;
   const view = await render(<HistoryGridLayer {...props} />);
-  const plane = hostNodes(view, 'AnimatedThumbnail')[1];
-  const cell = hostNodes(view, 'AnimatedThumbnail')[2];
+  const plane = hostNodes(view, 'AnimatedThumbnail')[0];
+  const cell = hostNodes(view, 'AnimatedThumbnail')[1];
   viewWindow.value.offset = 300;
   viewport.value.size = 90;
   await view.rerender(<HistoryGridLayer {...props} />);
@@ -1765,24 +1866,21 @@ test('连续缩放只更新变换和圆角补偿，松手替换解码尺寸时�
   expect(fixed.transform[2].scale * fixed.width).toBeCloseTo(96);
   viewWindow.value.width = 270;
   await view.rerender(<HistoryGridLayer {...props} />);
-  expect(hostNodes(view, 'AnimatedThumbnail')[2]).toBe(cell);
+  expect(hostNodes(view, 'AnimatedThumbnail')[1]).toBe(cell);
   const resized = StyleSheet.flatten(cell.props.style);
   expect(resized).toMatchObject({ width: fixed.width, height: fixed.height, left: 0, top: 0 });
   expect(resized.transform[2].scale * fixed.width).toBeCloseTo(86);
   expect(resized.borderRadius * resized.transform[2].scale).toBeCloseTo(4);
-  const clip = hostNodes(view, 'AnimatedThumbnail')[0];
-  expect(StyleSheet.flatten(clip.props.style).transform).toEqual([{ translateY: 225 }]);
-  expect(StyleSheet.flatten(plane.props.style).transform).toEqual([{ translateY: -225 }]);
+  expect(StyleSheet.flatten(plane.props.style).transform).toEqual([{ translateY: -300 }]);
   const before = StyleSheet.flatten(cell.props.style);
   const [read, apply] = jest.mocked(useAnimatedReaction).mock.lastCall!;
   viewport.value.nativeSize = 90;
   await act(() => apply(read(), null));
   expect(StyleSheet.flatten(cell.props.style)).toEqual(before);
-  expect(StyleSheet.flatten(plane.props.style).transform).toEqual([{ translateY: -225 }]);
-  viewWindow.value.correction = -160;
+  expect(StyleSheet.flatten(plane.props.style).transform).toEqual([{ translateY: -300 }]);
+  viewWindow.value.offset = 460;
   await view.rerender(<HistoryGridLayer {...props} />);
-  expect(StyleSheet.flatten(clip.props.style).transform).toEqual([{ translateY: 65 }]);
-  expect(StyleSheet.flatten(plane.props.style).transform[0]).toEqual({ translateY: -225 });
+  expect(StyleSheet.flatten(plane.props.style).transform[0]).toEqual({ translateY: -460 });
   await view.unmount();
 });
 

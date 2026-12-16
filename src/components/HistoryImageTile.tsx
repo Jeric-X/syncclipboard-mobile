@@ -31,6 +31,7 @@ export const GridHitThumbnails = createContext<GridThumbnails | null>(null);
 
 export const GridThumbnailDisplay = createContext<{
   play: boolean;
+  staticOnly?: boolean;
   crossfade: boolean;
   IconFrame: React.ComponentType<GridIconFrameProps>;
   cellLayout: GridIconFrameProps['cellLayout'];
@@ -286,6 +287,10 @@ export function HistoryImage({
   const thumbnail = useSyncExternalStore(subscribe, () =>
     fileUri && pool ? pool.get(fileUri) : undefined
   );
+  // 屏外远行只绑定预解码好的静态图。动图 URI 交给原生视图就会加载，即使已暂停。
+  if (display?.staticOnly && thumbnail && 'animation' in thumbnail) {
+    return null;
+  }
   const playbackFailed = !!thumbnail && thumbnail === failedAnimation;
   const failed = item === failedItem || thumbnail === null || playbackFailed;
   const label = item.dataName || item.text || t('common.typeImage');

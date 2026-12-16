@@ -179,13 +179,13 @@ test('原生列表等待增高时接着拖动，图片和点按目标跟随新�
   expect(gridTapIndex(layout, 60, offset + 40, 1000)).toBe(3 * Math.floor(35100 / grid.size));
 });
 
-test('沿滚动方向预载五屏，反向保留一屏，按完整行更新', () => {
+test('沿滚动方向预载两屏，反向保留一屏，按完整行更新', () => {
   const first = scrollThumbnailWindow(3100, 600, 100, 4, 400, 600);
   const next = scrollThumbnailWindow(3300, 600, 100, 4, 400, 600);
   // 每屏六行，每批两行，预载边界向外取整。
-  expect(first).toEqual({ start: 4 * 24, end: 4 * 68 });
+  expect(first).toEqual({ start: 4 * 24, end: 4 * 50 });
   const backward = scrollThumbnailWindow(3100, 600, 100, 4, 400, -600);
-  expect(backward).toEqual({ start: 0, end: 4 * 44 });
+  expect(backward).toEqual({ start: 4 * 18, end: 4 * 44 });
   expect(scrollThumbnailWindow(3099, 600, 100, 4, 400, 599)).toEqual(first);
   expect(next.end - first.end).toBe(8);
   expect(scrollThumbnailWindow(0, 600, 100, 4, 7, 600)).toEqual({ start: 0, end: 7 });
