@@ -2,14 +2,15 @@ import { Image } from 'react-native';
 import { Image as ExpoImage, type ImageRef } from 'expo-image';
 import type { HistoryItem } from '@/types/clipboard';
 
-// 同时限制超长截图的纹理边长和单张位图的像素预算（RGBA 约 8 MiB）。
 const MAX_THUMBNAIL_EDGE = 4096;
-const MAX_THUMBNAIL_PIXELS = 2 * 1024 * 1024;
+// 按格子等比缩放、居中裁切前，每张缩略图按 RGBA 每像素 4 字节预算 50 MiB。
+const MAX_THUMBNAIL_PIXELS = (50 * 1024 * 1024) / 4;
 // 在单图上限内，长宽比不超过 10:1 时按铺满格子所需的短边解码。
 const FULL_DETAIL_ASPECT_RATIO = 10;
 
 // 静态预载窗口平分约 64 MiB 的 RGBA 预算，可见项仍按格子清晰度独立计算。
 const PRELOAD_PIXELS = 16 * 1024 * 1024;
+const MIN_PRELOAD_GROUP = 8;
 const MAX_CONCURRENT_LOADS = 6;
 
 type ImageSize = { width: number; height: number } | null;
@@ -92,7 +93,7 @@ export class GridThumbnails {
   private frozen = false;
   private queue = new Set<string>();
   private active = 0;
-  private preloadLimit = MAX_THUMBNAIL_PIXELS;
+  private preloadLimit = PRELOAD_PIXELS / MIN_PRELOAD_GROUP;
   private listeners = new Map<string, Set<() => void>>();
 
   // 残列和主列可能同时显示同一文件，等两个格子都完成换图再允许点按。
@@ -176,7 +177,7 @@ export class GridThumbnails {
   trim(data: readonly HistoryItem[], start: number, end: number) {
     const keep = new Set(data.slice(start, end).map((item) => item.fileUri));
     // 按整组分配，滚动一行时不因窗口长度微调而重算全部图片。
-    const group = Math.max(8, 2 ** Math.ceil(Math.log2(keep.size)));
+    const group = Math.max(MIN_PRELOAD_GROUP, 2 ** Math.ceil(Math.log2(keep.size)));
     this.preloadLimit = Math.floor(PRELOAD_PIXELS / group);
     for (const uri of this.entries.keys()) {
       if (!keep.has(uri)) {

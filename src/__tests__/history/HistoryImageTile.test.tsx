@@ -910,15 +910,32 @@ test('屏外长图分摊预载预算，进屏先用原引用再提升清晰度�
   expect(mockLoad).toHaveBeenCalledTimes(3);
 });
 
-test('超长截图限制纹理边长，单列大图限制解码像素总量', async () => {
-  const thumbnails = new GridThumbnails();
-  jest.spyOn(Image, 'getSize').mockImplementationOnce(async () => ({ width: 1080, height: 30000 }));
-  thumbnails.ensure('file:///long', 1080);
-  thumbnails.ensure('file:///square', 2048);
+test('预载窗口尚未确定时仍按 8 MiB 预载，进屏后才使用更大的单图预算', async () => {
+  const pool = new GridThumbnails();
+  const uri = 'file:///square';
+  pool.preload(uri, 2048);
   await act(async () => {});
-  expect(mockLoad).toHaveBeenCalledWith('file:///long', { maxWidth: 4096, maxHeight: 4096 });
-  expect(mockLoad).toHaveBeenCalledWith('file:///square', { maxWidth: 1448, maxHeight: 1448 });
+  expect(mockLoad).toHaveBeenLastCalledWith(uri, { maxWidth: 1448, maxHeight: 1448 });
+  pool.ensure(uri, 2048);
+  await act(async () => {});
+  expect(mockLoad).toHaveBeenLastCalledWith(uri, { maxWidth: 2048, maxHeight: 2048 });
 });
+
+test.each([
+  [1080, 2400, 1080, 2400],
+  [1080, 30000, 1080, 4096],
+  [4096, 4096, 2048, 2048],
+  [4096, 4096, 4096, 3620],
+])(
+  '单列 %i × %i 图片按 %i 像素格宽解码，长边受 4096 像素和 50 MiB 位图预算限制',
+  async (width, height, pixels, edge) => {
+    const thumbnails = new GridThumbnails();
+    jest.spyOn(Image, 'getSize').mockImplementationOnce(async () => ({ width, height }));
+    thumbnails.ensure('file:///image', pixels);
+    await act(async () => {});
+    expect(mockLoad).toHaveBeenCalledWith('file:///image', { maxWidth: edge, maxHeight: edge });
+  }
+);
 
 test('长图按短边取解码尺寸，替换分辨率时保留旧图并丢弃过期请求', async () => {
   const data = gridData(1);
@@ -1094,18 +1111,18 @@ test('动图首次加载和放大都按二次幂采样限制单帧大小', async
   const pool = new GridThumbnails();
   const uri = 'file:///large.gif';
   const animated = { ...mockReference(uri), isAnimated: true };
-  jest.spyOn(Image, 'getSize').mockImplementationOnce(async () => ({ width: 3200, height: 3200 }));
+  jest.spyOn(Image, 'getSize').mockImplementationOnce(async () => ({ width: 4096, height: 4096 }));
   mockLoad.mockResolvedValueOnce(animated);
-  pool.ensure(uri, 2048);
+  pool.ensure(uri, 4096);
   await act(async () => {});
-  expect(pool.get(uri)).toMatchObject({ animation: { width: 800, height: 800 } });
+  expect(pool.get(uri)).toMatchObject({ animation: { width: 2048, height: 2048 } });
   pool.ensure(uri, 360);
   const current = pool.get(uri);
-  expect(current).toMatchObject({ animation: { width: 400, height: 400 } });
+  expect(current).toMatchObject({ animation: { width: 512, height: 512 } });
   pool.ensure(uri, 390);
   expect(pool.get(uri)).toBe(current);
-  pool.ensure(uri, 2048);
-  expect(pool.get(uri)).toMatchObject({ animation: { width: 800, height: 800 } });
+  pool.ensure(uri, 4096);
+  expect(pool.get(uri)).toMatchObject({ animation: { width: 2048, height: 2048 } });
 });
 
 test('尺寸探测失败时，播放器不会放大超过原生探测得到的首帧', async () => {
