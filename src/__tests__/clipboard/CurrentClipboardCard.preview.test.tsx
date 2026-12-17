@@ -61,6 +61,7 @@ it.each([
     expect(button).toHaveStyle({
       backgroundColor: lightColors.remoteActionFill,
       height: 43,
+      borderRadius: 22,
       overflow: 'hidden',
     });
     const widths = hostNodes(screen, 'View').map(
@@ -130,8 +131,14 @@ it.each([lightColors, darkColors])(
     };
     const screen = await render(<CurrentClipboardCard {...props} />);
     const button = (name: string) => screen.getByRole('button', { name });
-    const local = { backgroundColor: colors.primary };
-    const remote = { backgroundColor: colors.surface, borderColor: colors.primary, borderWidth: 1 };
+    const capsule = { height: 43, borderRadius: 22 };
+    const local = { ...capsule, backgroundColor: colors.primary };
+    const remote = {
+      ...capsule,
+      backgroundColor: colors.surface,
+      borderColor: colors.primary,
+      borderWidth: 1,
+    };
     try {
       expect(screen.getByText('设计资料')).toBeOnTheScreen();
       expect(screen.getByText('设计')).toBeOnTheScreen();

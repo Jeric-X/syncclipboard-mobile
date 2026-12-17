@@ -661,7 +661,7 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 43,
     paddingHorizontal: 7,
-    borderRadius: Platform.OS === 'android' ? 10 : 22,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
