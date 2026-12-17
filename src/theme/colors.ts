@@ -3,7 +3,7 @@
  * 包含亮色和暗色两种模式的颜色配置
  */
 
-export const lightColors = {
+const deepBlueLight = {
   // 主色调
   primary: '#007AFF',
   controlAccent: '#007AFF',
@@ -93,7 +93,7 @@ export const lightColors = {
   errorText: '#333',
 };
 
-export const darkColors = {
+const deepBlueDark = {
   // 主色调
   primary: '#0A84FF',
   controlAccent: '#0A84FF',
@@ -183,4 +183,39 @@ export const darkColors = {
   errorText: '#333',
 };
 
-export type ColorScheme = typeof lightColors;
+export type ColorScheme = typeof deepBlueLight;
+
+/** 暗蓝沿用新版首页的深色主按钮、浅色次按钮和多色类型图标。 */
+export const deepBlue = { light: deepBlueLight, dark: deepBlueDark };
+
+/** 默认蓝色沿用 ios-dev 原有的系统色，首页同步操作使用卡片底色和主色描边。 */
+function classicBlue(base: ColorScheme): ColorScheme {
+  const { primary } = base;
+  return {
+    ...base,
+    localActionFill: primary,
+    remoteActionFill: base.surface,
+    remoteActionText: primary,
+    recordInk: base.text,
+    recordLine: base.divider,
+    recordAction: primary,
+    recordFavorite: primary,
+    recordCategoryText: primary,
+    recordText: primary,
+    recordLink: primary,
+    recordImage: primary,
+    recordFile: primary,
+  };
+}
+
+export const lightColors = classicBlue(deepBlue.light);
+export const darkColors = classicBlue(deepBlue.dark);
+
+/** 次要按钮与卡片同色时使用文字色描边，预览与实际按钮共用。 */
+export function secondaryButtonStyle(colors: ColorScheme) {
+  const backgroundColor = colors.remoteActionFill;
+  if (backgroundColor.toUpperCase() === colors.surface.toUpperCase()) {
+    return { backgroundColor, borderWidth: 1, borderColor: colors.remoteActionText };
+  }
+  return { backgroundColor };
+}

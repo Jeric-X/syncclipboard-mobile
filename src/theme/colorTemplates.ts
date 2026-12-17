@@ -17,9 +17,9 @@ export type ColorTemplate = {
   base: Accent;
   overrides: AccentOverrides;
 };
-export type TemplateLibrary = { selected: string; custom: ColorTemplate[] };
+export type TemplateLibrary = { version: 2; selected: string; custom: ColorTemplate[] };
 export const builtins: ColorTemplate[] = accents.map((base) => ({ id: base, base, overrides: {} }));
-export const defaultLibrary: TemplateLibrary = { selected: 'blue', custom: [] };
+export const defaultLibrary: TemplateLibrary = { version: 2, selected: 'blue', custom: [] };
 
 export function findTemplate(library: TemplateLibrary, id: string) {
   return library.custom.find((item) => item.id === id) ?? builtins.find((item) => item.id === id);
@@ -47,15 +47,17 @@ export function readLibrary(saved: string | null, legacy: string | null): Templa
           }
           seen.add(item.id);
           const name = typeof item.name === 'string' ? item.name.trim() : undefined;
+          // 旧版蓝色副本沿用暗蓝底板，保留用户另行设置的单项颜色。
+          const oldBlueCopy = data.version == null && item.base === 'blue';
           custom.push({
             id: item.id,
-            base: item.base,
+            base: oldBlueCopy ? 'deepBlue' : item.base,
             name,
             overrides: readOverrides(item.overrides),
           });
         }
         const selected = seen.has(data.selected) ? data.selected : defaultLibrary.selected;
-        return { selected, custom };
+        return { ...defaultLibrary, selected, custom };
       }
     } catch {
       // 回退到旧版偏好，保留仍可恢复的配色。
@@ -71,7 +73,7 @@ export function readLibrary(saved: string | null, legacy: string | null): Templa
       overrides,
     });
   }
-  return { selected: isCustomAccent(accent) ? 'migrated' : accent, custom };
+  return { ...defaultLibrary, selected: isCustomAccent(accent) ? 'migrated' : accent, custom };
 }
 
 export type TemplateAction =
@@ -97,6 +99,7 @@ export function updateLibrary(state: TemplateLibrary, action: TemplateAction): T
     return state;
   }
   return {
+    ...state,
     selected: state.selected === action.id ? defaultLibrary.selected : state.selected,
     custom: state.custom.filter((other) => other.id !== action.id),
   };

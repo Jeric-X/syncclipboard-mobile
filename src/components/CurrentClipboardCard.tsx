@@ -17,6 +17,7 @@ import {
   Linking,
 } from 'react-native';
 import { useTheme } from '@/hooks/useTheme';
+import { secondaryButtonStyle } from '@/theme/colors';
 import { useTranslation } from 'react-i18next';
 import { TransferIndicator } from './TransferIndicator';
 import { ClipboardBadge } from './ClipboardBadge';
@@ -63,14 +64,16 @@ function CardAction({
   const {
     theme: { colors },
   } = useTheme();
-  const backgroundColor = remote ? colors.remoteActionFill : colors.localActionFill;
+  const background = remote
+    ? secondaryButtonStyle(colors)
+    : { backgroundColor: colors.localActionFill };
   const color = remote ? colors.remoteActionText : colors.localActionText;
   return (
     <TouchableOpacity
       accessibilityRole="button"
       accessibilityLabel={cancelLabel}
       accessibilityValue={cancelLabel ? { text: label } : undefined}
-      style={[styles.actionButton, { backgroundColor }, disabled && styles.actionButtonDisabled]}
+      style={[styles.actionButton, background, disabled && styles.actionButtonDisabled]}
       onPress={onPress}
       disabled={disabled}
     >

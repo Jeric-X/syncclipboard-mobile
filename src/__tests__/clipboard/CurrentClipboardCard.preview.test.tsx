@@ -1,6 +1,6 @@
 import { act, render, userEvent, fireEvent } from '@testing-library/react-native';
 import { hostNodes } from '../helpers/renderer';
-import { lightColors, darkColors } from '@/theme/colors';
+import { lightColors, darkColors, deepBlue } from '@/theme/colors';
 import { createHistoryItem } from '@/types/clipboard';
 import { StyleSheet } from 'react-native';
 import { saveContentDataToDirectory } from '@/utils/clipboard/clipboardContentUtils';
@@ -108,7 +108,7 @@ it('文件组解压总量未知时不绘制负宽度，进度可计算后显示�
 });
 
 it.each([lightColors, darkColors])(
-  '首页两张卡片按操作区分深浅色，保留元数据并隐藏编辑按钮 %#',
+  '内置蓝色在首页沿用实心主按钮和描边同步按钮，保留元数据并隐藏编辑按钮 %#',
   async (colors) => {
     mockColors = colors;
     const text = 'https://example.com';
@@ -130,8 +130,8 @@ it.each([lightColors, darkColors])(
     };
     const screen = await render(<CurrentClipboardCard {...props} />);
     const button = (name: string) => screen.getByRole('button', { name });
-    const local = { backgroundColor: colors.localActionFill };
-    const remote = { backgroundColor: colors.remoteActionFill };
+    const local = { backgroundColor: colors.primary };
+    const remote = { backgroundColor: colors.surface, borderColor: colors.primary, borderWidth: 1 };
     try {
       expect(screen.getByText('设计资料')).toBeOnTheScreen();
       expect(screen.getByText('设计')).toBeOnTheScreen();
@@ -139,6 +139,8 @@ it.each([lightColors, darkColors])(
       expect(button('clipboard.openLink')).toHaveStyle(local);
       expect(button('clipboard.wordPick')).toHaveStyle(local);
       expect(button('clipboard.upload')).toHaveStyle(remote);
+      expect(screen.getByText('clipboard.upload')).toHaveStyle({ color: colors.primary });
+      expect(screen.getByText('clipboard.openLink')).toHaveStyle({ color: colors.white });
       await screen.rerender(<CurrentClipboardCard {...props} isRemote />);
       expect(button('common.copy')).toHaveStyle(local);
       expect(button('clipboard.wordPick')).toHaveStyle(local);
@@ -153,6 +155,27 @@ it.each([lightColors, darkColors])(
     } finally {
       mockColors = lightColors;
       await screen.unmount();
+    }
+  }
+);
+
+it.each([deepBlue.light, deepBlue.dark])(
+  '暗蓝同步按钮保留填充色，不显示蓝色描边 %#',
+  async (colors) => {
+    mockColors = colors;
+    try {
+      const screen = await render(
+        <CurrentClipboardCard
+          clipboard={{ type: 'Text', text: 'sample', hasData: true }}
+          onPreviewImage={jest.fn()}
+          onAction={jest.fn()}
+        />
+      );
+      const upload = screen.getByRole('button', { name: 'clipboard.upload' });
+      expect(upload).toHaveStyle({ backgroundColor: colors.remoteActionFill });
+      expect(StyleSheet.flatten(upload.props.style).borderWidth).toBeUndefined();
+    } finally {
+      mockColors = lightColors;
     }
   }
 );

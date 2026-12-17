@@ -6,6 +6,7 @@ import { ClipboardTypeBadge } from '@/components/ClipboardBadge';
 import { StarIcon } from '@/components/StarIcon';
 import { useTheme } from '@/hooks/useTheme';
 import { createTheme } from '@/theme';
+import { secondaryButtonStyle } from '@/theme/colors';
 import type { Accent, AccentRole, AccentMode, AccentOverrides } from '@/theme/accent';
 
 export type AccentTarget = { mode: AccentMode; role: AccentRole; label: string; value: string };
@@ -54,6 +55,8 @@ export function AccentPreview({
     </Pressable>
   );
   const pair = (label: string, fill: AccentRole, ink: AccentRole, compact = false) => {
+    const buttonStyle =
+      fill === 'remoteActionFill' ? secondaryButtonStyle(c) : { backgroundColor: c[fill] };
     const background = t('settings.accentPreview.background');
     const text = t('settings.accentPreview.label');
     const part = (role: AccentRole, name: string) => {
@@ -77,7 +80,7 @@ export function AccentPreview({
           onPress={() => open(fill, label + ' · ' + background)}
           style={styles.example}
         >
-          <View style={[styles.button, compact && styles.tag, { backgroundColor: c[fill] }]}>
+          <View style={[styles.button, compact && styles.tag, buttonStyle]}>
             <Text style={[styles.sampleLabel, { color: c[ink] }]}>{label}</Text>
           </View>
         </Pressable>

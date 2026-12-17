@@ -10,6 +10,22 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   setItem: jest.fn(),
 }));
 
+it.each(['light', 'dark'] as const)(
+  '从 ios-dev 升级且只有明暗设置时继续使用 %s 模式和原版蓝色',
+  async (mode) => {
+    jest
+      .mocked(AsyncStorage.getItem)
+      .mockImplementation(async (key) => (key === '@syncclipboard:theme_mode' ? mode : null));
+    const view = await renderHook(useTheme, { wrapper: ThemeProvider });
+    expect(view.result.current.themeMode).toBe(mode);
+    expect(view.result.current.selectedTemplate.id).toBe('blue');
+    expect(view.result.current.theme.colors.localActionFill).toBe(
+      mode === 'light' ? '#007AFF' : '#0A84FF'
+    );
+    await view.unmount();
+  }
+);
+
 it('迁移旧版配色，保存多个模板，重新挂载后可以切换、编辑和删除', async () => {
   const saved = new Map([
     [
@@ -83,6 +99,16 @@ it('过滤损坏的模板、重复标识和内置标识，不可覆盖或删除�
   expect(old.custom[0].base).toBe('#007AFF');
   expect(old.custom[0].overrides).toEqual({});
   expect(old.selected).toBe(old.custom[0].id);
+});
+
+it('旧版蓝色副本升级后保留暗蓝底板和手动设置，内置蓝色仍选中经典配色', () => {
+  const overrides = { light: { recordText: '#123456' } };
+  const old = { selected: 'blue', custom: [{ id: 'copy', name: '副本', base: 'blue', overrides }] };
+  const library = readLibrary(JSON.stringify(old), null);
+  expect(library.selected).toBe('blue');
+  expect(library.custom[0]).toEqual({ ...old.custom[0], base: 'deepBlue' });
+  const selected = updateLibrary(library, { type: 'select', id: 'deepBlue' });
+  expect(readLibrary(JSON.stringify(selected), null)).toEqual(selected);
 });
 
 it.each(builtins)('从内置模板 $id 派生的副本重新加载后两种模式保持一致', (source) => {

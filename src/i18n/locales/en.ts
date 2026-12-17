@@ -464,6 +464,7 @@ const en: DeepString<typeof zh> = {
     },
     accentColors: {
       blue: 'Blue',
+      deepBlue: 'Deep blue',
       teal: 'Teal',
       green: 'Green',
       violet: 'Violet',

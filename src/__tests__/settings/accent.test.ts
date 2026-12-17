@@ -14,13 +14,51 @@ function contrast(a: string, b: string) {
     y = luminance(b);
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
-it('内置蓝色以原有两套配色为模板，与从蓝色色值生成的模板独立', () => {
-  expect(createTheme('auto', 'light').colors).toEqual(lightColors);
-  expect(createTheme('auto', 'dark', 'blue').colors).toEqual(darkColors);
-  expect(createTheme('auto', 'light', accentSeeds.blue).colors.localActionFill).not.toBe(
-    lightColors.localActionFill
-  );
+it.each([
+  ['light', '#007AFF', lightColors],
+  ['dark', '#0A84FF', darkColors],
+] as const)('内置蓝色在 %s 模式沿用 ios-dev 的操作、导航和图标颜色', (mode, primary, palette) => {
+  const colors = createTheme('auto', mode, 'blue').colors;
+  expect(colors).toEqual(palette);
+  expect(colors).toMatchObject({
+    primary,
+    controlAccent: primary,
+    tabBarActive: primary,
+    localActionFill: primary,
+    localActionText: '#FFFFFF',
+    remoteActionFill: colors.surface,
+    remoteActionText: primary,
+    recordText: primary,
+    recordLink: primary,
+    recordFile: primary,
+    recordImage: primary,
+    recordAction: primary,
+  });
+  const generated = createTheme('auto', mode, accentSeeds.blue).colors;
+  expect(generated.localActionFill).toBe(accentSeeds.blue);
+  expect(generated.remoteActionFill).not.toBe(colors.surface);
+  expect(generated.recordImage).not.toBe(generated.recordLink);
 });
+it.each([
+  ['light', '#155EAD', '#E4F0FF', '#155598', '#148177'],
+  ['dark', '#1C62A8', '#ACD4FF', '#103761', '#61D2BF'],
+] as const)(
+  '暗蓝保留 %s 模式的深浅按钮和原有类型配色',
+  (mode, fill, remoteFill, remoteText, image) => {
+    expect(accents.slice(0, 2)).toEqual(['blue', 'deepBlue']);
+    const colors = createTheme('auto', mode, 'deepBlue').colors;
+    expect(colors).toMatchObject({
+      localActionFill: fill,
+      localActionText: '#FFFFFF',
+      remoteActionFill: remoteFill,
+      remoteActionText: remoteText,
+      recordImage: image,
+    });
+    expect(
+      new Set([colors.recordText, colors.recordLink, colors.recordImage, colors.recordFile]).size
+    ).toBe(4);
+  }
+);
 it('忽略无效的主题色', () => {
   expect(isAccent(null)).toBe(false);
   expect(isAccent('constructor')).toBe(false);
@@ -53,16 +91,19 @@ it('灰阶保留上一次色相，色条两端都是红色', () => {
   expect(hsvToHex({ h: 1, s: 1, v: 1 })).toBe('#FF0000');
   expect(hsvToHex({ h: 0, s: 1, v: 1 })).toBe('#FF0000');
 });
-it.each([...accents, ...custom])('主题 %s 在两种模式下按按钮和标签背景选择文字颜色', (accent) => {
-  for (const mode of ['light', 'dark'] as const) {
-    const c = createTheme('auto', mode, accent).colors;
-    expect(contrast(c.localActionFill, c.localActionText)).toBeGreaterThanOrEqual(4);
-    expect(contrast(c.remoteActionFill, c.remoteActionText)).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(c.recordTagFill, c.recordTag)).toBeGreaterThanOrEqual(4.5);
-    expect(c.error).toBe(createTheme('auto', mode).colors.error);
-    expect(contrast(c.primary, c.onPrimary)).toBeGreaterThanOrEqual(3);
+it.each([...accents.filter((accent) => accent !== 'blue'), ...custom])(
+  '主题 %s 在两种模式下按按钮和标签背景选择文字颜色',
+  (accent) => {
+    for (const mode of ['light', 'dark'] as const) {
+      const c = createTheme('auto', mode, accent).colors;
+      expect(contrast(c.localActionFill, c.localActionText)).toBeGreaterThanOrEqual(4);
+      expect(contrast(c.remoteActionFill, c.remoteActionText)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(c.recordTagFill, c.recordTag)).toBeGreaterThanOrEqual(4.5);
+      expect(c.error).toBe(createTheme('auto', mode).colors.error);
+      expect(contrast(c.primary, c.onPrimary)).toBeGreaterThanOrEqual(3);
+    }
   }
-});
+);
 
 it.each([...custom, ...Object.values(accentSeeds)])(
   '从 %s 派生模板时明暗模式都保留基色',

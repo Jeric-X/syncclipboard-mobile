@@ -448,6 +448,7 @@ const zh = {
     },
     accentColors: {
       blue: '蓝色',
+      deepBlue: '暗蓝',
       teal: '青绿',
       green: '草绿',
       violet: '紫罗兰',
