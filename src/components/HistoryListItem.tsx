@@ -373,7 +373,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
         </Pressable>
       );
     }
-    const showTimeInHeader = !!item.title || tags.length > 0;
+    const showTimeInHeader = !!item.title;
     const detail = () => {
       if (isLink(item)) {
         return value.trim().split(/[/?#]/, 3)[2]?.split('@').pop() || t('history.tabLink');
@@ -473,8 +473,8 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
           {image && imageAvailable && !large ? picture : <ClipboardBadge item={item} />}
         </Pressable>
         <View style={styles.line}>
-          <View style={[styles.entry, { borderColor: c.recordLine }, image && styles.photoEntry]}>
-            <Pressable onPress={open} onLongPress={hold}>
+          <View style={[styles.entry, { borderColor: c.recordLine }]}>
+            <Pressable onPress={open} onLongPress={hold} style={image && styles.photoContent}>
               {large && picture}
               <View style={styles.headline}>
                 <View style={[styles.content, item.starred && styles.starred]}>
@@ -492,12 +492,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                 </View>
                 {showTimeInHeader && (
                   <Text
-                    style={[
-                      styles.small,
-                      styles.time,
-                      !plain && styles.strong,
-                      { color: c.recordSecondary },
-                    ]}
+                    style={[styles.small, styles.time, styles.strong, { color: c.recordSecondary }]}
                   >
                     {stamp}
                   </Text>
@@ -522,46 +517,44 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                     .join(' · ')}
                 </Text>
               )}
-            </Pressable>
-            <View style={[styles.footer, !!tags.length && styles.taggedFooter]}>
-              {!!tags.length && (
-                <View style={styles.tags}>
-                  {sorted.slice(0, 2).map((tag) => (
-                    <Pressable
-                      key={tag}
-                      onLongPress={hold}
-                      onPress={guard(() => (isMultiSelectMode ? onPress?.(item) : onTag?.(tag)))}
-                      hitSlop={{ top: 5, bottom: 6 }}
-                      style={[
-                        styles.tag,
-                        {
-                          backgroundColor: c.recordTagFill,
-                          borderColor: filter?.tags.includes(tag) ? c.recordTag : c.transparent,
-                        },
-                      ]}
-                    >
-                      <Text numberOfLines={1} style={[styles.small, { color: c.recordTag }]}>
-                        {match(tag, 'tags')}
-                      </Text>
-                    </Pressable>
-                  ))}
-                  {tags.length > 2 && (
-                    <Text
-                      style={[
-                        styles.small,
-                        styles.more,
-                        { color: c.recordSecondary, backgroundColor: c.background },
-                      ]}
-                    >
-                      +{tags.length - 2}
-                    </Text>
-                  )}
-                </View>
-              )}
               <Text numberOfLines={1} style={[styles.info, { color: c.recordSecondary }]}>
                 {showTimeInHeader ? detail() : stamp + ' · ' + detail()}
               </Text>
-            </View>
+            </Pressable>
+            {!!tags.length && (
+              <View style={styles.tags}>
+                {sorted.slice(0, 2).map((tag) => (
+                  <Pressable
+                    key={tag}
+                    onLongPress={hold}
+                    onPress={guard(() => (isMultiSelectMode ? onPress?.(item) : onTag?.(tag)))}
+                    hitSlop={{ top: 5, bottom: 6 }}
+                    style={[
+                      styles.tag,
+                      {
+                        backgroundColor: c.recordTagFill,
+                        borderColor: filter?.tags.includes(tag) ? c.recordTag : c.transparent,
+                      },
+                    ]}
+                  >
+                    <Text numberOfLines={1} style={[styles.small, { color: c.recordTag }]}>
+                      {match(tag, 'tags')}
+                    </Text>
+                  </Pressable>
+                ))}
+                {tags.length > 2 && (
+                  <Text
+                    style={[
+                      styles.small,
+                      styles.more,
+                      { color: c.recordSecondary, backgroundColor: c.background },
+                    ]}
+                  >
+                    +{tags.length - 2}
+                  </Text>
+                )}
+              </View>
+            )}
           </View>
           <View style={[styles.action, styles.trailing]}>{quick()}</View>
         </View>
@@ -580,16 +573,13 @@ const styles = StyleSheet.create({
   },
   leading: { marginTop: 14 },
   menuPoint: { position: 'absolute', width: 1, height: 1 },
-  footer: {
+  info: {
     marginTop: 5,
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 6,
+    fontSize: 12,
+    lineHeight: 17,
+    maxWidth: '100%',
+    fontVariant: ['tabular-nums'],
   },
-  taggedFooter: { marginTop: 8 },
-  info: { fontSize: 12, lineHeight: 17, maxWidth: '100%', fontVariant: ['tabular-nums'] },
   headline: { flexDirection: 'row', alignItems: 'flex-start', gap: 5 },
   time: { lineHeight: 21 },
   starred: { paddingEnd: 19 },
@@ -631,8 +621,8 @@ const styles = StyleSheet.create({
     minHeight: 56,
     justifyContent: 'center',
   },
-  photoEntry: { minHeight: 78 },
-  tags: { flexDirection: 'row', alignItems: 'center', maxWidth: '100%', gap: 6 },
+  photoContent: { minHeight: 54, justifyContent: 'center' },
+  tags: { marginTop: 8, flexDirection: 'row', alignItems: 'center', maxWidth: '100%', gap: 6 },
   more: { borderRadius: 7, overflow: 'hidden', paddingVertical: 3, paddingHorizontal: 6 },
   tag: {
     maxWidth: 96,

@@ -233,11 +233,12 @@ it.each([
   );
   const screen = await render(row());
   expect(screen.getByText('13:08 · ' + detail)).toBeOnTheScreen();
-  for (const entry of [
-    row(undefined, ['工作']),
-    row('标题'),
-    row('标题', ['工作', '旅行', '周报']),
-  ]) {
+  await screen.rerender(row(undefined, ['工作']));
+  expect(screen.getByText(text)).toBeOnTheScreen();
+  expect(screen.getByText('13:08 · ' + detail)).toBeOnTheScreen();
+  expect(screen.getByText('工作')).toBeOnTheScreen();
+  expect(screen.queryByText('13:08')).toBeNull();
+  for (const entry of [row('标题'), row('标题', ['工作', '旅行', '周报'])]) {
     await screen.rerender(entry);
     expect(screen.getByText(text)).toBeOnTheScreen();
     expect(screen.getByText('13:08')).toBeOnTheScreen();
@@ -245,6 +246,9 @@ it.each([
   }
   expect(screen.getByText('工作')).toBeOnTheScreen();
   expect(screen.getByText('+1')).toBeOnTheScreen();
+  await screen.rerender(row());
+  expect(screen.queryByText('工作')).toBeNull();
+  expect(screen.getByText('13:08 · ' + detail)).toBeOnTheScreen();
 });
 
 it.each([
