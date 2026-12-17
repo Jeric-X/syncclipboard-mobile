@@ -158,7 +158,7 @@ it('左侧小图为正方形，内联图裁切填满，方形网格只为读屏�
     width: '100%',
     aspectRatio: 1.6,
   });
-  await screen.rerender(<HistoryListItem {...props} thumbnail />);
+  await screen.rerender(<HistoryListItem {...props} imageLayout="grid" />);
   expect(hostNodes(screen, 'MenuView')[0].props.actions.map((a: { id: string }) => a.id)).toEqual([
     'share',
     'save',
@@ -202,7 +202,7 @@ it.each(['light', 'dark'] as const)(
       await screen.rerender(<HistoryListItem {...props} item={photo} />);
       expect(hostNode(screen, 'QuickIcon').props.stroke).toBe(neutral);
       expect(hostNode(screen, 'Favorite').props.fill).toBe(mockTheme.colors.recordAction);
-      await screen.rerender(<HistoryListItem {...props} item={photo} thumbnail />);
+      await screen.rerender(<HistoryListItem {...props} item={photo} imageLayout="grid" />);
       expect(hostNode(screen, 'Favorite').props.fill).toBe(mockTheme.colors.white);
     } finally {
       mockTheme = createTheme('light', 'light');
@@ -313,7 +313,9 @@ it.each(['Text', 'File', 'Group', 'Image'] as const)(
     await screen.rerender(<HistoryListItem {...props} isMultiSelectMode />);
     expect(screen.getByText(status)).toBeOnTheScreen();
     if (type === 'Image') {
-      await screen.rerender(<HistoryListItem {...props} thumbnail enableHistorySync={false} />);
+      await screen.rerender(
+        <HistoryListItem {...props} imageLayout="grid" enableHistorySync={false} />
+      );
       expect(screen.getByLabelText('example · history.syncStatusNotDownloaded')).toBeOnTheScreen();
       expect(screen.queryByText('example')).toBeNull();
     }
@@ -351,4 +353,44 @@ it('同步状态和附件状态分别判断，未下载与时间、大小使用�
   );
   expect(screen.getByText('history.syncStatusPending')).toBeOnTheScreen();
   expect(screen.queryByText(/history.syncStatusNotDownloaded/)).toBeNull();
+});
+
+it('双列图片将信息和标签放在图下，保留预览、长按和多选，不渲染分类和快捷按钮', async () => {
+  const item = createHistoryItem({
+    type: 'Image',
+    profileHash: 'album',
+    text: 'lake.jpg',
+    title: '海子山',
+    tags: ['旅行', '拍摄'],
+    timestamp: new Date(2026, 11, 17, 8, 9).getTime(),
+    hasData: true,
+    fileUri: 'file:///lake.jpg',
+    size: 2048,
+  });
+  const props = {
+    item,
+    onPress: jest.fn(),
+    onPreviewImage: jest.fn(),
+    onTag: jest.fn(),
+    onCopy: jest.fn(),
+    onShare: jest.fn(),
+    menuItems: [{ id: 'share', label: 'Share', onPress: jest.fn() }],
+  };
+  const screen = await render(<HistoryListItem {...props} imageLayout="list" />);
+  expect(screen.getByText('海子山')).toBeOnTheScreen();
+  expect(screen.getByText('lake.jpg')).toBeOnTheScreen();
+  expect(screen.getByText('08:09 · JPG · 2.0 KB')).toBeOnTheScreen();
+  expect(screen.getByText('history.syncStatusLocalOnly')).toBeOnTheScreen();
+  expect(hostNodes(screen, 'QuickIcon')).toHaveLength(0);
+  expect(hostNodes(screen, 'FileTypeIcon')).toHaveLength(0);
+  expect(hostNode(screen, 'MenuView').props.actions).toMatchObject([{ id: 'share' }]);
+  await fireEvent.press(screen.getByText('旅行'));
+  expect(props.onTag).toHaveBeenCalledWith('旅行');
+  expect(props.onPreviewImage).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByText('海子山'));
+  expect(props.onPreviewImage).toHaveBeenCalledWith(item);
+  await screen.rerender(<HistoryListItem {...props} imageLayout="list" isMultiSelectMode />);
+  await fireEvent.press(screen.getByText('海子山'));
+  expect(props.onPress).toHaveBeenCalledWith(item);
+  expect(props.onPreviewImage).toHaveBeenCalledTimes(1);
 });

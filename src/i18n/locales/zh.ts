@@ -128,6 +128,7 @@ const zh = {
     today: '今天',
     yesterday: '昨天',
     date: '跳转到日期',
+    filterByTime: '按时间筛选',
     days: '近 {{count}} 天',
     range: '创建时间',
     grid: '图片网格',

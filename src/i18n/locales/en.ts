@@ -135,6 +135,7 @@ const en: DeepString<typeof zh> = {
     today: 'Today',
     yesterday: 'Yesterday',
     date: 'Jump to date',
+    filterByTime: 'Filter by time',
     days: 'Last {{count}} days',
     range: 'Created',
     grid: 'Image grid',

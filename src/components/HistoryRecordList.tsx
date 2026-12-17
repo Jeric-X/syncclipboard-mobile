@@ -23,6 +23,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flash-list';
 import type { PreviewOffset } from './historyImagePreviewSource';
+import type { HistoryImageLayout } from '@/hooks/useHistoryDisplaySettings';
 import type { HistoryItem } from '@/types/clipboard';
 
 import { useTheme } from '@/hooks/useTheme';
@@ -35,7 +36,6 @@ export interface HistoryListRef {
 }
 
 type DayRow = { day: number; count: number; key: string };
-const columns = 3;
 const dayPadding = 17;
 const indicatorWidth = 8;
 type ImageRow = { photos: HistoryItem[]; profileHash: string };
@@ -50,7 +50,7 @@ type HistoryRecordListProps = Pick<
   | 'onRefresh'
 > & {
   data: HistoryItem[];
-  gallery: boolean;
+  imageLayout?: HistoryImageLayout;
   syncing?: boolean;
   bottomSpace: number;
   onDate: () => void;
@@ -142,7 +142,7 @@ export function HistoryRecordList({
   renderItem,
   ref,
   onDate,
-  gallery,
+  imageLayout,
   syncing = false,
   bottomSpace,
   sortField,
@@ -236,6 +236,7 @@ export function HistoryRecordList({
     () => new Intl.DateTimeFormat(language, { year: 'numeric', month: 'short', day: 'numeric' }),
     [language]
   );
+  const columns = imageLayout === 'list' ? 2 : 3;
   const { rows, headers, indices } = useMemo(() => {
     const rows: HistoryListRow[] = [];
     const headers: number[] = [];
@@ -250,7 +251,7 @@ export function HistoryRecordList({
         rows.push(group);
       }
       group.count++;
-      if (gallery) {
+      if (imageLayout) {
         const previous = rows[rows.length - 1];
         if ('photos' in previous && previous.photos.length < columns) {
           previous.photos.push(record);
@@ -263,7 +264,7 @@ export function HistoryRecordList({
       indices.push(index);
     });
     return { rows, headers, indices };
-  }, [displayed, sortField, gallery]);
+  }, [displayed, sortField, imageLayout, columns]);
   React.useImperativeHandle(
     jumpRef,
     () => (day) => {
@@ -305,7 +306,7 @@ export function HistoryRecordList({
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           keyExtractor={(item) => ('day' in item ? item.key : item.profileHash)}
-          getItemType={(item) => ('day' in item ? 'day' : 'photos' in item ? 'grid' : 'record')}
+          getItemType={(item) => ('day' in item ? 'day' : 'photos' in item ? 'photos' : 'record')}
           maintainVisibleContentPosition={{ autoscrollToTopThreshold: 0 }}
           contentContainerStyle={{ paddingBottom: bottomSpace + 10 }}
           renderItem={({ item, index, target }) =>
@@ -330,7 +331,7 @@ export function HistoryRecordList({
                 <Text style={[styles.count, { color: c.recordSecondary }]}>· {item.count}</Text>
               </Pressable>
             ) : 'photos' in item ? (
-              <View style={styles.grid}>
+              <View style={imageLayout === 'list' ? styles.imageList : styles.grid}>
                 {item.photos.map((photo) => (
                   <View key={photo.profileHash} style={styles.photo}>
                     {renderItem({ item: photo })}
@@ -351,6 +352,7 @@ export function HistoryRecordList({
 }
 
 const styles = StyleSheet.create({
+  imageList: { flexDirection: 'row', gap: 12, paddingHorizontal: 15, paddingBottom: 16 },
   grid: { flexDirection: 'row', gap: 5, paddingHorizontal: 12, paddingBottom: 5 },
   photo: { flex: 1, minWidth: 0 },
   day: {

@@ -26,6 +26,7 @@ import { hasImageAttachment } from './HistoryImageTile';
 import { StarIcon } from './StarIcon';
 import { ClipboardBadge, clipboardBadgeFrame } from './ClipboardBadge';
 import { useTheme } from '@/hooks/useTheme';
+import type { HistoryImageLayout } from '@/hooks/useHistoryDisplaySettings';
 import { HistoryItem, isLocalFileReady } from '@/types/clipboard';
 import { useTransferQueueStore } from '@/stores/transferQueueStore';
 import NetInfo from '@react-native-community/netinfo';
@@ -51,7 +52,7 @@ interface HistoryListItemProps {
   onWordPick?: (text: string) => void;
   previewRef?: React.Ref<ViewInstance>;
   onPreviewImage?: (item: HistoryItem) => void;
-  thumbnail?: boolean;
+  imageLayout?: HistoryImageLayout;
   playAnimations?: boolean;
   filter?: BrowseFilter;
   showFullImage?: boolean;
@@ -82,7 +83,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
       onDownload,
       previewRef,
       onPreviewImage,
-      thumbnail = false,
+      imageLayout,
       playAnimations = false,
       filter,
       showFullImage = false,
@@ -311,18 +312,98 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
     };
     const field = item.type === 'Text' ? 'body' : 'filename';
     const named = match(title, item.title ? 'title' : field);
-    const separateProgress = !!activeTask && !isMultiSelectMode && !thumbnail;
+    const separateProgress = !!activeTask && (!isMultiSelectMode || !!imageLayout);
     const status = recordStatusLabel(
       t,
       enableHistorySync ? item.syncStatus : undefined,
       missing && !separateProgress,
       activeTask
     );
-    if (thumbnail) {
-      return withMenu(
+    const showTimeInHeader = !!item.title;
+    const detail = () => {
+      if (isLink(item)) {
+        return value.trim().split(/[/?#]/, 3)[2]?.split('@').pop() || t('history.tabLink');
+      }
+      if (item.type === 'Text') {
+        // 按 Unicode 码点计数，避免把代理对拆成两个字符。
+        let count = value.length;
+        for (let i = 0; i < value.length; i++) {
+          if ((value.codePointAt(i) ?? 0) > 0xffff) {
+            count--;
+            i++;
+          }
+        }
+        return t('history.characters', { count });
+      }
+      const ext = /\.([a-z0-9]{1,8})$/i.exec(value)?.[1].toUpperCase();
+      const type =
+        item.type === 'Group'
+          ? t('common.typeFileGroup')
+          : image
+            ? t('common.typeImage')
+            : t('common.typeFile');
+      const size = item.size != null && item.size >= 0 ? formatFileSize(item.size) : '';
+      return [ext || type, size].filter(Boolean).join(' · ');
+    };
+    const renderTags = () => {
+      if (!tags.length) {
+        return null;
+      }
+      const priority = (tag: string) => {
+        const selected = filter?.tags.includes(tag) ? 1 : 0;
+        const searchTags = scope === 'tags' || scope === 'any';
+        const found = searchTags && words.some((word) => tag.toLowerCase().includes(word));
+        return selected + (found ? 2 : 0);
+      };
+      const sorted =
+        words.length || filter?.tags.length
+          ? [...tags].sort((a, b) => priority(b) - priority(a))
+          : tags;
+
+      return (
+        <View style={styles.tags}>
+          {sorted.slice(0, 2).map((tag) => (
+            <Pressable
+              key={tag}
+              onLongPress={hold}
+              onPress={guard(() => (isMultiSelectMode ? onPress?.(item) : onTag?.(tag)))}
+              hitSlop={{ top: 5, bottom: 6 }}
+              style={[
+                styles.tag,
+                {
+                  backgroundColor: c.recordTagFill,
+                  borderColor: filter?.tags.includes(tag) ? c.recordTag : c.transparent,
+                },
+              ]}
+            >
+              <Text numberOfLines={1} style={[styles.small, { color: c.recordTag }]}>
+                {match(tag, 'tags')}
+              </Text>
+            </Pressable>
+          ))}
+          {tags.length > 2 && (
+            <Text
+              style={[
+                styles.small,
+                styles.more,
+                { color: c.recordSecondary, backgroundColor: c.background },
+              ]}
+            >
+              +{tags.length - 2}
+            </Text>
+          )}
+        </View>
+      );
+    };
+    if (imageLayout) {
+      const captioned = imageLayout === 'list';
+      const info = captioned ? stamp + ' · ' + detail() : '';
+      const photo = (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={status ? title + ' · ' + status : title}
+          accessibilityLabel={[title, captioned && item.title && value, info, status]
+            .filter(Boolean)
+            .join(' · ')}
           accessibilityState={{ selected: isSelected }}
           onPress={open}
           onLongPress={hold}
@@ -331,7 +412,11 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
           <View
             ref={previewRef}
             collapsable={false}
-            style={[styles.square, { backgroundColor: c.background }]}
+            style={[
+              styles.square,
+              captioned && styles.landscape,
+              { backgroundColor: c.background },
+            ]}
           >
             {imageAvailable ? (
               <ExpoImage
@@ -373,45 +458,35 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
               </View>
             )}
           </View>
+          {captioned && (
+            <View style={styles.caption}>
+              <Text numberOfLines={1} style={[styles.photoTitle, { color: c.recordInk }]}>
+                {named}
+              </Text>
+              {!!item.title && item.title !== value && (
+                <Text numberOfLines={1} style={[styles.info, { color: c.recordSecondary }]}>
+                  {match(value, field)}
+                </Text>
+              )}
+              <Text style={[styles.info, { color: c.recordSecondary }]}>{info}</Text>
+              {!!status && (
+                <Text style={[styles.info, { color: c.recordSecondary }]}>{status}</Text>
+              )}
+            </View>
+          )}
         </Pressable>
       );
+      return withMenu(
+        captioned ? (
+          <View>
+            {photo}
+            {renderTags()}
+          </View>
+        ) : (
+          photo
+        )
+      );
     }
-    const showTimeInHeader = !!item.title;
-    const detail = () => {
-      if (isLink(item)) {
-        return value.trim().split(/[/?#]/, 3)[2]?.split('@').pop() || t('history.tabLink');
-      }
-      if (item.type === 'Text') {
-        // 按 Unicode 码点计数，避免把代理对拆成两个字符。
-        let count = value.length;
-        for (let i = 0; i < value.length; i++) {
-          if ((value.codePointAt(i) ?? 0) > 0xffff) {
-            count--;
-            i++;
-          }
-        }
-        return t('history.characters', { count });
-      }
-      const ext = /\.([a-z0-9]{1,8})$/i.exec(value)?.[1].toUpperCase();
-      const type =
-        item.type === 'Group'
-          ? t('common.typeFileGroup')
-          : image
-            ? t('common.typeImage')
-            : t('common.typeFile');
-      const size = item.size != null && item.size >= 0 ? formatFileSize(item.size) : '';
-      return [ext || type, size].filter(Boolean).join(' · ');
-    };
-    const priority = (tag: string) => {
-      const selected = filter?.tags.includes(tag) ? 1 : 0;
-      const searchTags = scope === 'tags' || scope === 'any';
-      const found = searchTags && words.some((word) => tag.toLowerCase().includes(word));
-      return selected + (found ? 2 : 0);
-    };
-    const sorted =
-      words.length || filter?.tags.length
-        ? [...tags].sort((a, b) => priority(b) - priority(a))
-        : tags;
     const large = image && imageAvailable && showFullImage;
     const picture = (
       <View
@@ -533,40 +608,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                 )}
               </View>
             </Pressable>
-            {!!tags.length && (
-              <View style={styles.tags}>
-                {sorted.slice(0, 2).map((tag) => (
-                  <Pressable
-                    key={tag}
-                    onLongPress={hold}
-                    onPress={guard(() => (isMultiSelectMode ? onPress?.(item) : onTag?.(tag)))}
-                    hitSlop={{ top: 5, bottom: 6 }}
-                    style={[
-                      styles.tag,
-                      {
-                        backgroundColor: c.recordTagFill,
-                        borderColor: filter?.tags.includes(tag) ? c.recordTag : c.transparent,
-                      },
-                    ]}
-                  >
-                    <Text numberOfLines={1} style={[styles.small, { color: c.recordTag }]}>
-                      {match(tag, 'tags')}
-                    </Text>
-                  </Pressable>
-                ))}
-                {tags.length > 2 && (
-                  <Text
-                    style={[
-                      styles.small,
-                      styles.more,
-                      { color: c.recordSecondary, backgroundColor: c.background },
-                    ]}
-                  >
-                    +{tags.length - 2}
-                  </Text>
-                )}
-              </View>
-            )}
+            {renderTags()}
           </View>
           <View style={[styles.action, styles.trailing]}>{quick()}</View>
         </View>
@@ -610,6 +652,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  landscape: { aspectRatio: 4 / 3 },
+  caption: { marginTop: 7, gap: 2, paddingHorizontal: 1 },
+  photoTitle: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
   check: { position: 'absolute', top: 7, right: 7, borderRadius: 12 },
   progress: { position: 'absolute', bottom: 6, right: 6, borderRadius: 9 },
   starBadge: { position: 'absolute', left: 6, top: 6, borderRadius: 12, padding: 4 },

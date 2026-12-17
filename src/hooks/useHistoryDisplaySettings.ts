@@ -16,7 +16,10 @@ function normalizedColumns(columns: number) {
   return valid ? columns : 3;
 }
 
+export type HistoryImageLayout = 'grid' | 'list';
+
 interface HistoryDisplaySettings {
+  imageLayout: HistoryImageLayout;
   showFullImage: boolean;
   showHistoryDebugInfo: boolean;
   imageGridColumns: number;
@@ -69,12 +72,19 @@ export function useHistoryDisplaySettings() {
     (showHistoryDebugInfo: boolean) => updateSettings({ showHistoryDebugInfo }),
     [updateSettings]
   );
+  const setImageLayout = useCallback(
+    (imageLayout: HistoryImageLayout) => updateSettings({ imageLayout }),
+    [updateSettings]
+  );
   const setImageGridColumns = useCallback(
     (imageGridColumns: number) =>
       updateSettings({ imageGridColumns: normalizedColumns(imageGridColumns) }),
     [updateSettings]
   );
+  const imageLayout: HistoryImageLayout = settings.imageLayout === 'list' ? 'list' : 'grid';
   return {
+    imageLayout,
+    setImageLayout,
     showFullImage: settings.showFullImage ?? false,
     setShowFullImage,
     showHistoryDebugInfo: settings.showHistoryDebugInfo ?? false,

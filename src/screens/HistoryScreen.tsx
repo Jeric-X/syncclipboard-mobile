@@ -179,6 +179,8 @@ export function HistoryScreen() {
   const { config } = useSettingsStore();
 
   const {
+    imageLayout,
+    setImageLayout,
     showFullImage,
     setShowFullImage,
     showHistoryDebugInfo,
@@ -190,7 +192,6 @@ export function HistoryScreen() {
   const [filter, setFilter] = useState(blankFilter);
   const [searchOpen, setSearchOpen] = useState(false);
   const [keyboard, setKeyboard] = useState(false);
-  const [grid, setGrid] = useState(true);
   const [popup, setPopup] = useState(false);
   const [panel, setPanel] = useState<
     'tags' | 'dates' | 'more' | { edit: HistoryItem[]; batch?: boolean }
@@ -1046,12 +1047,12 @@ export function HistoryScreen() {
       return measurePreviewSource(
         previewNodes.current.get(category + ':' + hashKey(hash)),
         sceneViewport.current,
-        category === 'Image' && grid ? 10 : listRadius,
+        category === 'Image' ? 10 : listRadius,
         'cover',
         offset
       );
     },
-    [grid, showFullImage]
+    [showFullImage]
   );
   const gallerySession = useRef(0);
   const [gallery, setGallery] = useState<{
@@ -1191,7 +1192,7 @@ export function HistoryScreen() {
         <HistoryListItem
           filter={filter}
           playAnimations={active && gridVisible}
-          thumbnail={category === 'Image' && grid}
+          imageLayout={category === 'Image' ? imageLayout : undefined}
           allowPress={allowPress}
           onTag={onTag}
           time={item[sortField] || item.timestamp}
@@ -1248,7 +1249,7 @@ export function HistoryScreen() {
       openGallery,
       gridVisible,
       filter,
-      grid,
+      imageLayout,
       sortField,
       onTag,
       allowPress,
@@ -1377,7 +1378,7 @@ export function HistoryScreen() {
           style={styles.container}
         >
           <HistoryRecordList
-            gallery={route.key === 'Image' && grid}
+            imageLayout={route.key === 'Image' ? imageLayout : undefined}
             bottomSpace={bottomSpace}
             jumpRef={active ? jumpRef : undefined}
             sortField={sortField}
@@ -1402,7 +1403,7 @@ export function HistoryScreen() {
     [
       bottomSpace,
       allowPress,
-      grid,
+      imageLayout,
       sortField,
       loadingDisplaySettings,
       filteredItemsByTab,
@@ -1414,6 +1415,22 @@ export function HistoryScreen() {
       historySyncEnabled,
       handleIncrementalSync,
     ]
+  );
+
+  const timeFilters = useMemo(
+    () =>
+      [0, 1, 7, 30].map((days) => ({
+        id: 'days-' + days,
+        label:
+          days === 0
+            ? t('history.tabAll')
+            : days === 1
+              ? t('history.today')
+              : t('history.days', { count: days }),
+        checked: filter.days === days,
+        onPress: () => patch({ days }),
+      })),
+    [filter.days, patch, t]
   );
 
   // 菜单项配置
@@ -1435,25 +1452,15 @@ export function HistoryScreen() {
         onPress: () => setShowTransferQueue(true),
       },
       {
-        id: 'dates',
-        label: t('history.date'),
-        onPress: () => setPanel('dates'),
-      },
-      {
-        id: 'grid',
-        label: t(activeCategory === 'Image' && grid ? 'history.list' : 'history.grid'),
-        onPress: () => {
-          setGrid(activeCategory !== 'Image' || !grid);
-          if (activeCategory !== 'Image') {
-            selectPage.current?.(tabRoutes.findIndex((route) => route.key === 'Image'));
-          }
-        },
-      },
-      {
         id: 'showFullImage',
         label: t('history.showFullImage'),
         onPress: handleToggleFullImage,
         checked: showFullImage,
+      },
+      {
+        id: 'timeFilter',
+        label: t('history.filterByTime'),
+        submenu: timeFilters,
       },
       {
         id: 'sortBy',
@@ -1513,9 +1520,7 @@ export function HistoryScreen() {
     enterSelection,
     isMultiSelectMode,
     t,
-    grid,
-    activeCategory,
-    tabRoutes,
+    timeFilters,
     showFullImage,
     sortField,
     isDebugMode,
@@ -1568,13 +1573,8 @@ export function HistoryScreen() {
         <HistorySheet key={panel} title={t('history.date')} close={closeSheet}>
           <Text style={{ color: theme.colors.textSecondary }}>{t('history.range')}</Text>
           <View style={styles.choices}>
-            {[0, 1, 7, 30].map((days) => (
-              <TagButton
-                key={days}
-                name={days ? t('history.days', { count: days }) : t('history.tabAll')}
-                active={filter.days === days}
-                press={() => patch({ days })}
-              />
+            {timeFilters.map(({ id, label, checked, onPress }) => (
+              <TagButton key={id} name={label} active={checked} press={onPress} />
             ))}
           </View>
           {dayList.map((day) =>
@@ -1699,11 +1699,10 @@ export function HistoryScreen() {
               target={glassSource}
               routes={tabRoutes}
               index={tabIndex}
-              imageLayout={
-                activeCategory === 'Image'
-                  ? { grid, toggle: () => setGrid((current) => !current) }
-                  : undefined
-              }
+              imageLayout={{
+                grid: imageLayout === 'grid',
+                toggle: () => void setImageLayout(imageLayout === 'grid' ? 'list' : 'grid'),
+              }}
               counts={tabRoutes.map((route) => filteredItemsByTab[route.key].length)}
               select={(index) => selectPage.current?.(index)}
               filter={filter}

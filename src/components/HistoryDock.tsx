@@ -9,6 +9,12 @@ import {
   StyleSheet,
   type ViewInstance,
 } from 'react-native';
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { MenuView } from '@react-native-menu/menu';
 import { GlassPanel, type GlassTarget } from './GlassChrome';
 import {
@@ -44,7 +50,7 @@ interface Props {
   popup: (open: boolean) => void;
   tags: () => void;
   more: () => void;
-  imageLayout?: { grid: boolean; toggle: () => void };
+  imageLayout: { grid: boolean; toggle: () => void };
   batch?: {
     count: number;
     hidden: number;
@@ -58,6 +64,31 @@ interface Props {
     exit: () => void;
   };
 }
+/** 保留退出中的图标，由同一个进度同时控制图标和周围按钮的间距。 */
+function LayoutToolSlot({ visible, children }: React.PropsWithChildren<{ visible: boolean }>) {
+  const reducedMotion = useReducedMotion();
+  const progress = useSharedValue(visible ? 1 : 0);
+  React.useEffect(() => {
+    const next = visible ? 1 : 0;
+    progress.value = reducedMotion ? next : withTiming(next, { duration: 220 });
+  }, [visible, progress, reducedMotion]);
+  const motion = useAnimatedStyle(() => ({
+    flexGrow: progress.value,
+    opacity: progress.value,
+    transform: [{ scale: 0.6 + 0.4 * progress.value }],
+  }));
+  return (
+    <Animated.View
+      pointerEvents={visible ? 'auto' : 'none'}
+      accessibilityElementsHidden={!visible}
+      importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
+      style={[styles.layoutSlot, motion]}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
 export function HistoryDock({
   target,
   routes,
@@ -140,7 +171,7 @@ export function HistoryDock({
   if (filter.days) {
     summary.push({
       key: 'days',
-      label: t('history.days', { count: filter.days }),
+      label: filter.days === 1 ? t('history.today') : t('history.days', { count: filter.days }),
       remove: () => patch({ days: 0 }),
     });
   }
@@ -258,12 +289,13 @@ export function HistoryDock({
           },
           search
         )}
-        {imageLayout &&
-          tool(
+        <LayoutToolSlot visible={routes[index].key === 'Image'}>
+          {tool(
             t(imageLayout.grid ? 'history.list' : 'history.grid'),
             imageLayout.grid ? List : Grid,
             imageLayout.toggle
           )}
+        </LayoutToolSlot>
         <View style={[styles.divider, { backgroundColor: c.border }]} />
         <View ref={menuRef} collapsable={false} style={styles.tool}>
           <TopRightMenu items={menu} horizontalHitSlop={0} onVisibilityChange={popup} />
@@ -330,6 +362,7 @@ const styles = StyleSheet.create({
     maxWidth: 660,
     alignSelf: 'center',
   },
+  layoutSlot: { flexBasis: 0, height: 48, overflow: 'hidden', flexDirection: 'row' },
   tool: { flex: 1, height: 48, alignItems: 'center', justifyContent: 'center' },
   category: {
     flexDirection: 'row',

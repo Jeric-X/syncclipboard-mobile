@@ -94,7 +94,15 @@ function mockFocusEffect(callback: () => void) {
 }
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: mockTranslate }) }));
 jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } }) }));
-jest.mock('@/hooks/useHistoryDisplaySettings', () => ({ useHistoryDisplaySettings: () => ({}) }));
+jest.mock('@/hooks/useHistoryDisplaySettings', () => {
+  const { useState } = jest.requireActual<typeof React>('react');
+  return {
+    useHistoryDisplaySettings: () => {
+      const [imageLayout, setImageLayout] = useState('grid');
+      return { imageLayout, setImageLayout };
+    },
+  };
+});
 jest.mock('@/stores/historyStore', () => ({
   useHistoryStore: Object.assign(() => mockHistory, { getState: () => mockHistory }),
 }));
@@ -911,7 +919,7 @@ it('仅当前历史图片分类播放动图，离开页面、被遮挡或打开�
   const grid = (active = true) => {
     const pager = hostNode(screen, 'CategoryPager').props;
     const list = pager.renderScene({ route: { key: 'Image' }, active }).props.children.props;
-    expect(list.gallery).toBe(true);
+    expect(list.imageLayout).toBe('grid');
     return list.renderItem({ item: image }).props;
   };
   try {
@@ -1067,6 +1075,9 @@ it('底栏菜单可在没有任务时打开传输队列，筛选与切换分类�
     const queueMenu = hostNodes(screen, 'MenuView').find((node) =>
       node.props.actions.some((a: { id: string }) => a.id === 'queue')
     )!;
+    const menuIds = queueMenu.props.actions.map((action: { id: string }) => action.id);
+    expect(menuIds).not.toContain('dates');
+    expect(menuIds).not.toContain('grid');
     expect(hostNode(screen, 'TransferSheet').props.visible).toBe(false);
     await act(async () => {
       queueMenu.props.onOpenMenu();
@@ -1119,7 +1130,7 @@ it('大图中翻页后编辑当前图片，只提交改动字段并保留预览'
   }
 });
 
-it('图片分类固定三列，日期切换时不把下一天的照片补到上一行', async () => {
+it('图片分类网格三列、列表两列，各自按日期分组', async () => {
   const images = ['a', 'b', 'c', 'd', 'e'].map((profileHash, index) =>
     createHistoryItem({
       type: 'Image',
@@ -1151,9 +1162,16 @@ it('图片分类固定三列，日期切换时不把下一天的照片补到上�
     expect(sticky.marginEnd).toBeGreaterThan(0);
     expect(sticky.marginEnd + sticky.paddingEnd).toBe(day.paddingEnd);
     await list.rerender(
-      React.cloneElement(scene.props.children, { bottomSpace: 221, gallery: false })
+      React.cloneElement(scene.props.children, { bottomSpace: 221, imageLayout: 'list' })
     );
     const updated = hostNode(list, 'NativeHistoryList').props;
+    expect(updated.data).toMatchObject([
+      { count: 4 },
+      { photos: images.slice(0, 2) },
+      { photos: images.slice(2, 4) },
+      { count: 1 },
+      { photos: [images[4]] },
+    ]);
     expect(updated.contentContainerStyle.paddingBottom).toBe(231);
     expect(updated.scrollIndicatorInsets.bottom).toBe(221);
     expect(native.data).toMatchObject([
@@ -1306,6 +1324,7 @@ it('额外筛选栏的标签和日期各自清除，分隔点不清除，右侧�
   const patch = jest.fn();
   const screen = await render(
     <HistoryDock
+      imageLayout={{ grid: true, toggle: jest.fn() }}
       routes={[{ key: 'all', title: 'all' }]}
       index={0}
       counts={[1]}
@@ -1493,21 +1512,79 @@ it('图片分类在底栏双向切换列表和网格，其他分类不显示切�
   const screen = await render(page());
   try {
     const pager = () => hostNode(screen, 'CategoryPager').props;
-    const gallery = () =>
-      pager().renderScene({ route: { key: 'Image' }, active: true }).props.children.props.gallery;
+    const layout = () =>
+      pager().renderScene({ route: { key: 'Image' }, active: true }).props.children.props
+        .imageLayout;
     expect(screen.queryByLabelText('history.list')).toBeNull();
     const index = pager().navigationState.routes.findIndex(
       (route: { key: string }) => route.key === 'Image'
     );
+    mockTiming.mockClear();
     await act(async () => pager().onIndexChange(index));
-    expect(gallery()).toBe(true);
+    expect(mockTiming).toHaveBeenCalledWith(1, { duration: 220 });
+    expect(layout()).toBe('grid');
     await fireEvent.press(screen.getByLabelText('history.list'));
-    expect(gallery()).toBe(false);
+    expect(layout()).toBe('list');
+    const scene = pager().renderScene({ route: { key: 'Image' }, active: true });
+    expect(
+      scene.props.children.props.renderItem({ item: mockHistory.items[0] }).props.imageLayout
+    ).toBe('list');
     await fireEvent.press(screen.getByLabelText('history.grid'));
-    expect(gallery()).toBe(true);
+    expect(layout()).toBe('grid');
+    mockTiming.mockClear();
     await act(async () => pager().onIndexChange(0));
+    expect(mockTiming).toHaveBeenCalledWith(0, { duration: 220 });
     expect(screen.queryByLabelText('history.list')).toBeNull();
     expect(screen.queryByLabelText('history.grid')).toBeNull();
+  } finally {
+    await screen.unmount();
+    mockHistory.items = [];
+  }
+});
+
+it('时间子菜单按创建时间筛选，单击筛选条恢复，日期栏仍能打开跳转面板', async () => {
+  mockSettings.config.needsHistoryReorganize = false;
+  const now = Date.now();
+  const records = [now, now - 14 * 86400000].map((timestamp, i) =>
+    createHistoryItem({
+      type: 'Text',
+      text: String(i),
+      profileHash: String(i),
+      timestamp,
+      hasData: false,
+    })
+  );
+  mockHistory.items = records;
+  const screen = await render(page());
+  try {
+    const menu = () =>
+      hostNodes(screen, 'MenuView').find((node) =>
+        node.props.actions.some((a: { id: string }) => a.id === 'timeFilter')
+      )!.props;
+    const ranges = () =>
+      menu().actions.find((a: { id: string }) => a.id === 'timeFilter').subactions;
+    const list = () =>
+      hostNode(screen, 'CategoryPager').props.renderScene({ route: { key: 'all' }, active: true })
+        .props.children.props;
+    expect(ranges().map((a: { id: string }) => a.id)).toEqual([
+      'days-0',
+      'days-1',
+      'days-7',
+      'days-30',
+    ]);
+    const native = menu();
+    await act(async () => {
+      native.onOpenMenu();
+      native.onPressAction({ nativeEvent: { event: 'days-7' } });
+      native.onCloseMenu();
+    });
+    expect(list().data).toEqual([records[0]]);
+    expect(ranges()[2].state).toBe('on');
+    await fireEvent.press(screen.getByText('history.days'));
+    expect(list().data).toEqual(records);
+    expect(ranges()[0].state).toBe('on');
+    await act(async () => list().onDate());
+    expect(screen.getByText('history.date')).toBeOnTheScreen();
   } finally {
     await screen.unmount();
     mockHistory.items = [];
