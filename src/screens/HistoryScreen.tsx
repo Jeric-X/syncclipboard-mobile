@@ -62,7 +62,12 @@ import { configService } from '@/services/ConfigService';
 import { historyStorage } from '@/storage';
 import { useTransferQueueStore } from '@/stores/transferQueueStore';
 import { useHistoryDisplaySettings } from '@/hooks/useHistoryDisplaySettings';
-import { HistoryItem, ClipboardContent, createHistoryItem } from '@/types/clipboard';
+import {
+  HistoryItem,
+  HistorySyncStatus,
+  ClipboardContent,
+  createHistoryItem,
+} from '@/types/clipboard';
 import { HistoryCategoryPager } from '@/components/HistoryCategoryPager';
 import { HistoryImageViewer } from '@/components/HistoryImageViewer';
 import { measurePreviewSource, type PreviewSource } from '@/components/historyImagePreviewSource';
@@ -1166,15 +1171,19 @@ export function HistoryScreen() {
         });
       }
       if (historySyncEnabled) {
-        actions.push(
-          ready
-            ? { id: 'upload', label: t('clipboard.upload'), onPress: () => void handleUpload(item) }
-            : {
-                id: 'download',
-                label: t('clipboard.download'),
-                onPress: () => void handleDownload(item),
-              }
-        );
+        if (!ready) {
+          actions.push({
+            id: 'download',
+            label: t('clipboard.download'),
+            onPress: () => void handleDownload(item),
+          });
+        } else if (item.syncStatus !== HistorySyncStatus.Synced) {
+          actions.push({
+            id: 'upload',
+            label: t('clipboard.upload'),
+            onPress: () => void handleUpload(item),
+          });
+        }
       }
       return actions;
     },
