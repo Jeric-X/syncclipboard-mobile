@@ -19,6 +19,7 @@ import { historyService } from '@/services/history/HistoryService';
 import {
   editTags,
   normalizeHistoryMetadata,
+  normalizeTitleEdit,
   sameTags,
   InvalidHistoryMetadataError,
 } from '@/services/history/historyMetadata';
@@ -504,14 +505,10 @@ export function MetadataEditor({
         return;
       }
 
-      // 纯空白忽略，明确清空输入框才删除原标题。
-      const input = title.current;
-      const trimmed = input.trim();
-      const titleChanged = (input === '' || trimmed !== '') && trimmed !== (first.title ?? '');
-      const change = normalizeHistoryMetadata({
-        title: titleChanged ? trimmed : undefined,
+      const change = {
+        title: normalizeTitleEdit(title.current, first.title),
         tags: !sameTags(first.tags ?? [], values) ? values : undefined,
-      });
+      };
       if (change.title === undefined && change.tags === undefined) {
         setSaved(true);
         return;

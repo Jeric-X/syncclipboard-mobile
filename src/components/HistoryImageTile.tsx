@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { Image, PixelRatio, StyleSheet, View } from 'react-native';
+import type { SharedValue } from 'react-native-reanimated';
 import { File } from 'expo-file-system';
 import { Image as ExpoImage } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -18,7 +19,11 @@ import type { GridGif } from './historyGridGifPlayback';
 import { GridThumbnails, type GridThumbnailSource } from './historyGridThumbnails';
 import type { HistoryItem } from '@/types/clipboard';
 
-export const AlbumDisplay = createContext({ thumbnails: new GridThumbnails(), visible: true });
+export const AlbumDisplay = createContext<{
+  thumbnails: GridThumbnails;
+  visible: boolean;
+  imageHeight?: SharedValue<number>;
+}>({ thumbnails: new GridThumbnails(), visible: true });
 
 /** 两种图片布局共用首帧池。只为进入视口的图片申请动图播放预算。 */
 export function AlbumThumbnail({
@@ -30,7 +35,7 @@ export function AlbumThumbnail({
   play: boolean;
   onError: () => void;
 }) {
-  const { thumbnails, visible } = useContext(AlbumDisplay);
+  const { thumbnails, visible, imageHeight } = useContext(AlbumDisplay);
   const [pixels, setPixels] = useState(0);
   const subscribe = useCallback(
     (notify: () => void) => thumbnails.subscribe(uri, notify),
@@ -55,6 +60,9 @@ export function AlbumThumbnail({
     <View
       style={StyleSheet.absoluteFill}
       onLayout={({ nativeEvent: { layout } }) => {
+        if (imageHeight) {
+          imageHeight.value = layout.height;
+        }
         const width = PixelRatio.getPixelSizeForLayoutSize(layout.width);
         setPixels(Math.ceil(width / 4) * 4);
       }}

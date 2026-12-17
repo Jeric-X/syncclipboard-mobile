@@ -13,6 +13,8 @@ import {
 } from 'react-native';
 import Animated, {
   useAnimatedStyle,
+  useAnimatedReaction,
+  type SharedValue,
   useAnimatedProps,
   useReducedMotion,
   useAnimatedRef,
@@ -22,6 +24,7 @@ import Animated, {
   withTiming,
   withDelay,
 } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flash-list';
 import type { PreviewOffset } from './historyImagePreviewSource';
 import type { HistoryImageLayout } from '@/hooks/useHistoryDisplaySettings';
@@ -71,6 +74,61 @@ const fade = { duration: 100, reduceMotion: ReduceMotion.Never };
 type Presentation = { data: HistoryItem[]; added: number; until: number };
 const RowIndex = React.createContext<number[]>([]);
 const Motion = React.createContext<Presentation>({ data: [], added: 0, until: 0 });
+
+const BlockTop = React.createContext<SharedValue<number> | null>(null);
+type AlbumViewport = {
+  offset: SharedValue<number>;
+  height: SharedValue<number>;
+  header: SharedValue<number>;
+};
+
+/** 保留六张一组的回收结构。用行位置和图片实际高度判断可见性，只在跨越边界时通知 JS。 */
+function AlbumPhoto({
+  children,
+  thumbnails,
+  viewport,
+  active,
+  style,
+}: {
+  children: React.ReactNode;
+  thumbnails: GridThumbnails;
+  viewport: AlbumViewport;
+  active: boolean;
+  style: ViewStyle;
+}) {
+  const block = React.useContext(BlockTop);
+  const row = useSharedValue(0);
+  const imageHeight = useSharedValue(0);
+  const [visible, setVisible] = useState(false);
+  useAnimatedReaction(
+    () => {
+      if (!active || !block || !imageHeight.value || !viewport.height.value) {
+        return false;
+      }
+      const top = block.value + row.value - viewport.offset.value;
+      return top < viewport.height.value && top + imageHeight.value > viewport.header.value;
+    },
+    (next, previous) => {
+      if (next !== previous) {
+        scheduleOnRN(setVisible, next);
+      }
+    }
+  );
+  const display = useMemo(
+    () => ({ thumbnails, visible: active && visible, imageHeight }),
+    [thumbnails, active, visible, imageHeight]
+  );
+  return (
+    <View
+      style={style}
+      onLayout={(event) => {
+        row.value = event.nativeEvent.layout.y;
+      }}
+    >
+      <AlbumDisplay.Provider value={display}>{children}</AlbumDisplay.Provider>
+    </View>
+  );
+}
 
 /** FlashList 分多次测量可变高度。让内容从上次可见的位置移动到每次测量的新位置。 */
 function HistoryCell({
@@ -127,7 +185,7 @@ function HistoryCell({
       animatedProps={touch}
       collapsable={false}
     >
-      {children}
+      <BlockTop.Provider value={position}>{children}</BlockTop.Provider>
     </Animated.View>
   );
 }
@@ -255,26 +313,20 @@ export function HistoryRecordList({
     return () => subscription.remove();
   }, [groupPhotos]);
   const [thumbnails] = useState(() => new GridThumbnails());
-  const [visibleBlocks, setVisibleBlocks] = useState<ReadonlySet<number>>(new Set());
-  const onVisibleBlocks = React.useCallback<
-    NonNullable<FlashListProps<HistoryListRow>['onViewableItemsChanged']>
-  >(({ viewableItems }) => {
-    const visible = new Set<number>();
-    for (const token of viewableItems) {
-      if (token.index !== null) {
-        visible.add(token.index);
-      }
-    }
-    setVisibleBlocks(visible);
-  }, []);
+  const height = useSharedValue(0);
+  const header = useSharedValue(styles.day.minHeight);
+  const viewport = useMemo(
+    () => ({ offset: previewOffset, height, header }),
+    [previewOffset, height, header]
+  );
   React.useEffect(() => {
     if (groupPhotos) {
       thumbnails.retryFailures();
     }
   }, [thumbnails, groupPhotos, displayed]);
   const extraData = useMemo(
-    () => ({ syncing, imageLayout, visibleBlocks, foreground }),
-    [syncing, imageLayout, visibleBlocks, foreground]
+    () => ({ syncing, imageLayout, foreground }),
+    [syncing, imageLayout, foreground]
   );
   const { rows, headers, indices } = useMemo(() => {
     const rows: HistoryListRow[] = [];
@@ -340,7 +392,13 @@ export function HistoryRecordList({
           scrollIndicatorInsets={{ bottom: bottomSpace }}
           data={rows}
           extraData={extraData}
-          onViewableItemsChanged={groupPhotos ? onVisibleBlocks : undefined}
+          onLayout={
+            groupPhotos
+              ? (event) => {
+                  height.value = event.nativeEvent.layout.height;
+                }
+              : undefined
+          }
           CellRendererComponent={HistoryCell}
           stickyHeaderIndices={headers}
           keyboardDismissMode="on-drag"
@@ -353,6 +411,13 @@ export function HistoryRecordList({
             'day' in item ? (
               <Pressable
                 onPress={onDate}
+                onLayout={
+                  groupPhotos && target === 'StickyHeader'
+                    ? (event) => {
+                        header.value = event.nativeEvent.layout.height;
+                      }
+                    : undefined
+                }
                 style={[
                   styles.day,
                   target === 'StickyHeader' && styles.stickyDay,
@@ -371,23 +436,19 @@ export function HistoryRecordList({
                 <Text style={[styles.count, { color: c.recordSecondary }]}>· {item.count}</Text>
               </Pressable>
             ) : 'photos' in item ? (
-              <AlbumDisplay.Provider
-                value={{
-                  thumbnails,
-                  visible: foreground && target === 'Cell' && visibleBlocks.has(index),
-                }}
-              >
-                <View style={[styles.photos, captioned ? styles.imageList : styles.grid]}>
-                  {item.photos.map((photo) => (
-                    <View
-                      key={photo.profileHash}
-                      style={captioned ? styles.listPhoto : styles.gridPhoto}
-                    >
-                      {renderItem({ item: photo })}
-                    </View>
-                  ))}
-                </View>
-              </AlbumDisplay.Provider>
+              <View style={[styles.photos, captioned ? styles.imageList : styles.grid]}>
+                {item.photos.map((photo) => (
+                  <AlbumPhoto
+                    key={photo.profileHash}
+                    thumbnails={thumbnails}
+                    viewport={viewport}
+                    active={foreground && target === 'Cell'}
+                    style={captioned ? styles.listPhoto : styles.gridPhoto}
+                  >
+                    {renderItem({ item: photo })}
+                  </AlbumPhoto>
+                ))}
+              </View>
             ) : (
               renderItem({ item })
             )

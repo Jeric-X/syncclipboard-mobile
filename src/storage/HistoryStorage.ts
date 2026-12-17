@@ -8,6 +8,7 @@ import {
   editTags,
   needsMetadataBackfill,
   normalizeHistoryMetadata,
+  normalizeTitleEdit,
   sameTags,
 } from '../services/history/historyMetadata';
 import { nativeSleep } from 'native-timer';
@@ -1324,22 +1325,23 @@ export class HistoryStorage {
     changes: Pick<HistoryItem, 'title' | 'tags'>,
     signal?: AbortSignal
   ): Promise<boolean> {
-    const metadata = normalizeHistoryMetadata(changes);
+    const { tags } = normalizeHistoryMetadata({ tags: changes.tags });
     return this.withHistoryLock(async () => {
       const index = this.findHistoryIndex(profileHash, signal);
       const current = this.history[index];
       if (!current || current.isDeleted) {
         return false;
       }
-      const titleChanged = metadata.title !== undefined && metadata.title !== (current.title ?? '');
-      const tagsChanged = metadata.tags !== undefined && !sameTags(current.tags, metadata.tags);
+      const title = normalizeTitleEdit(changes.title, current.title);
+      const titleChanged = title !== undefined;
+      const tagsChanged = tags !== undefined && !sameTags(current.tags, tags);
       if (!titleChanged && !tagsChanged) {
         return false;
       }
       const updated = {
         ...current,
-        title: titleChanged ? metadata.title : current.title,
-        tags: metadata.tags ?? current.tags,
+        title: title ?? current.title,
+        tags: tags ?? current.tags,
         version: current.version + 1,
         lastModified: Date.now(),
         syncStatus:

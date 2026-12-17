@@ -35,6 +35,21 @@ function normalizeName(value: string, limit: number): string {
   return name;
 }
 
+/** 只处理本地输入。保留未触碰的旧标题，只有明确清空输入框才提交空字符串。 */
+export function normalizeTitleEdit(input: string | undefined, original?: string) {
+  if (input === undefined || input === (original ?? '')) {
+    return undefined;
+  }
+  if (input === '') {
+    return '';
+  }
+  const title = normalizeName(
+    input.replace(/^[\p{White_Space}\uFEFF]+|[\p{White_Space}\uFEFF]+$/gu, ''),
+    256
+  );
+  return title && title !== original ? title : undefined;
+}
+
 /** 旧服务器的 null 和缺失字段都不代表清空。 */
 export function normalizeHistoryMetadata(input: {
   title?: string | null;

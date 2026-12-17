@@ -13,6 +13,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { pickClipboardImage } from '@/screens/pickClipboardImage';
 import { useMessageStore } from '@/stores/messageStore';
 import { scrolledPreviewSource } from '@/components/historyImagePreviewSource';
+import { AlbumDisplay } from '@/components/HistoryImageTile';
 import { HistoryDock } from '@/components/HistoryDock';
 import { blankFilter } from '@/components/historyBrowse';
 import { MetadataEditor } from '@/components/MetadataEditor';
@@ -169,7 +170,13 @@ const mockDelay = jest.fn((_ms: number, value: number) => value);
 function mockSharedValue(value: number) {
   return React.useRef({ value }).current;
 }
+const mockVisibility = jest.fn();
+jest.mock('react-native-worklets', () => ({
+  scheduleOnRN: (callback: (visible: boolean) => void, visible: boolean) => callback(visible),
+}));
 jest.mock('react-native-reanimated', () => ({
+  useAnimatedReaction: (read: () => boolean, apply: (visible: boolean, prev: boolean) => void) =>
+    mockVisibility(read, apply),
   __esModule: true,
   default: { View: 'AnimatedHistoryCell' },
   FadeIn: { duration: () => ({}) },
@@ -1114,7 +1121,10 @@ it('大图中翻页后编辑当前图片，只提交改动字段并保留预览'
     const preview = hostNode(screen, 'ImagePreview').props;
     await act(async () => preview.onEdit(next));
     expect(screen.getByDisplayValue('Before')).toBeOnTheScreen();
-    await fireEvent.changeText(screen.getByPlaceholderText('history.title'), '  After　');
+    await fireEvent.changeText(
+      screen.getByPlaceholderText('history.title'),
+      ' \uFEFF\u0085After　\uFEFF'
+    );
     await fireEvent.press(screen.getByTestId('closeSheet'));
     expect(save).toHaveBeenCalledWith('next', { title: 'After' });
     expect(hostNode(screen, 'ImagePreview').props.initialHash).toBe('first');
@@ -1125,6 +1135,14 @@ it('大图中翻页后编辑当前图片，只提交改动字段并保留预览'
     mockHistory.items = [];
   }
 });
+
+function MeasurePhoto() {
+  const { imageHeight } = React.useContext(AlbumDisplay);
+  React.useLayoutEffect(() => {
+    imageHeight!.value = 100;
+  }, [imageHeight]);
+  return null;
+}
 
 it('图片分类网格三列、列表两列，各自按日期分组', async () => {
   const images = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((profileHash, index) =>
@@ -1164,12 +1182,33 @@ it('图片分类网格三列、列表两列，各自按日期分组', async () =
     expect(updated.data).toBe(native.data);
     const photoWidth = (props: typeof native) => {
       const block = props.renderItem({ item: props.data[1], index: 1, target: 'Cell' });
-      return block.props.children.props.children[0].props.style.width;
+      return block.props.children[0].props.style.width;
     };
-    await act(() => updated.onViewableItemsChanged({ viewableItems: [{ index: 1 }] }));
-    const visible = hostNode(list, 'NativeHistoryList').props;
-    const block = visible.renderItem({ item: visible.data[1], index: 1, target: 'Cell' });
-    expect(block.props.value.visible).toBe(true);
+    const block = updated.renderItem({ item: updated.data[1], index: 1, target: 'Cell' });
+    const first = block.props.children[0];
+    const last = block.props.children[4];
+    const { viewport } = first.props;
+    updated.onLayout({ nativeEvent: { layout: { height: 500 } } });
+    const cellStyle = { top: 80 };
+    const cell = await render(
+      <updated.CellRendererComponent index={1} style={cellStyle}>
+        {React.cloneElement(first, {}, <MeasurePhoto />)}
+        {React.cloneElement(last, {}, <MeasurePhoto />)}
+      </updated.CellRendererComponent>
+    );
+    try {
+      const frames = hostNodes(cell, 'View').filter((node) => node.props.onLayout);
+      const [readFirst, readLast] = mockVisibility.mock.calls.slice(-2).map(([read]) => read);
+      frames[0].props.onLayout({ nativeEvent: { layout: { y: 0 } } });
+      frames[1].props.onLayout({ nativeEvent: { layout: { y: 300 } } });
+      expect([readFirst(), readLast()]).toEqual([true, true]);
+      viewport.offset.value = 160;
+      expect([readFirst(), readLast()]).toEqual([false, true]);
+      viewport.offset.value = 470;
+      expect([readFirst(), readLast()]).toEqual([false, false]);
+    } finally {
+      await cell.unmount();
+    }
     expect(parseFloat(photoWidth(native))).toBeCloseTo(100 / 3);
     expect(photoWidth(updated)).toBe('50%');
     expect(updated.contentContainerStyle.paddingBottom).toBe(231);
@@ -1504,10 +1543,17 @@ it('详情未修改时直接收起，写入失败时保留草稿并允许重试'
         close={close}
       />
     );
-    await fireEvent.changeText(screen.getByPlaceholderText('history.title'), '  　');
+    await fireEvent.changeText(screen.getByPlaceholderText('history.title'), ' \uFEFF\u0085　');
     await fireEvent.press(screen.getByTestId('closeSheet'));
     expect(close).toHaveBeenCalledTimes(2);
     expect(get).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    close.mockClear();
+    const legacy = { ...item, title: '\uFEFFprior' };
+    await screen.rerender(
+      <MetadataEditor key="untouched" records={[legacy]} tags={[]} close={close} />
+    );
+    await fireEvent.press(screen.getByTestId('closeSheet'));
     expect(save).not.toHaveBeenCalled();
     close.mockClear();
     await screen.rerender(<MetadataEditor key="second" records={[item]} tags={[]} close={close} />);

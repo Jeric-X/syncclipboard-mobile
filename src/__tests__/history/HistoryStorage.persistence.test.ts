@@ -808,6 +808,8 @@ test('标题和标签在一次事务中规范化并递增版本，重启后区�
   };
   expect(await restart().getItem('note')).toMatchObject(expected);
   await expect(storage.updateMetadata('note', expected)).resolves.toBe(false);
+  await expect(storage.updateMetadata('note', { title: '\u0085\uFEFF　' })).resolves.toBe(false);
+  expect(await storage.getItem('note')).toMatchObject(expected);
   await storage.updateMetadata('note', { title: '', tags: [] });
   expect(await restart().getItem('note')).toMatchObject({ title: '', tags: [], version: 2 });
 });
