@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Platform,
   Keyboard,
   UIManager,
@@ -447,6 +448,22 @@ export function MetadataEditor({
     return () => clearTimeout(timer);
   }, [pending]);
 
+  const mode = adding ? t('history.append') : t('history.remove');
+  const confirmTagChanges = (values: readonly string[]) => {
+    const message = adding ? 'history.confirmAppendTags' : 'history.confirmRemoveTags';
+    return new Promise<boolean>((resolve) => {
+      Alert.alert(
+        mode,
+        t(message, { count: records.length, tags: values.join(' · ') }),
+        [
+          { text: t('common.cancel'), style: 'cancel', onPress: () => resolve(false) },
+          { text: mode, onPress: () => resolve(true) },
+        ],
+        { onDismiss: () => resolve(false) }
+      );
+    });
+  };
+
   const submit = async () => {
     if (locked.current) {
       return;
@@ -474,6 +491,12 @@ export function MetadataEditor({
       if (batch && adding) {
         for (const record of records) {
           editTags(record.tags, values, []);
+        }
+      }
+      if (batch && records.length > 1) {
+        const confirmed = await confirmTagChanges(values);
+        if (!confirmed) {
+          return;
         }
       }
       for (const record of records) {
@@ -519,7 +542,6 @@ export function MetadataEditor({
       setBusy(false);
     }
   };
-  const mode = adding ? t('history.append') : t('history.remove');
   return (
     <HistorySheet
       title={batch ? t('history.editTags') + ' · ' + records.length : t('history.details')}

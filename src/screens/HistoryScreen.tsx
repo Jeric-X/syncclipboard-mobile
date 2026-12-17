@@ -1033,6 +1033,17 @@ export function HistoryScreen() {
       ]);
       return;
     }
+    if (chosen.length > 1) {
+      const message = allStarred ? 'history.confirmUnstarAll' : 'history.confirmStarAll';
+      Alert.alert(t('history.starAction'), t(message, { count: chosen.length }), [
+        { text: t('common.cancel'), style: 'cancel' },
+        {
+          text: t(allStarred ? 'history.unstarAll' : 'history.starAll'),
+          onPress: () => apply(!allStarred),
+        },
+      ]);
+      return;
+    }
     void apply(!allStarred);
   };
   const activeCategoryRef = useRef(activeCategory);

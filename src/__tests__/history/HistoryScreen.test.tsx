@@ -1229,6 +1229,111 @@ it.each([false, true])('标签输入即时分隔、确认、去重与移除，�
   }
 });
 
+function batchRecord(profileHash: string, starred = false) {
+  return createHistoryItem({
+    type: 'Text',
+    text: 'example',
+    profileHash,
+    hasData: false,
+    timestamp: 1,
+    starred,
+    tags: ['old'],
+  });
+}
+
+it.each([true, false])(
+  '多条记录提交标签前需要确认，取消后保留草稿，添加模式 %s',
+  async (adding) => {
+    const records = [batchRecord('a'), batchRecord('b')];
+    const get = jest
+      .spyOn(historyService, 'getItem')
+      .mockImplementation(async (hash) => records.find((r) => r.profileHash === hash) ?? null);
+    const save = jest.spyOn(historyService, 'updateMetadata').mockResolvedValue(true);
+    const close = jest.fn();
+    const action = adding ? 'history.append' : 'history.remove';
+    const alert = jest
+      .spyOn(Alert, 'alert')
+      .mockImplementationOnce((_title, _message, buttons) => {
+        buttons?.find((button) => button.style === 'cancel')?.onPress?.();
+      })
+      .mockImplementationOnce((_title, _message, buttons) => {
+        buttons?.find((button) => button.text === action)?.onPress?.();
+      });
+    const screen = await render(<MetadataEditor records={records} tags={[]} close={close} batch />);
+    try {
+      if (adding) {
+        await fireEvent.changeText(screen.getByLabelText('history.tags'), 'new');
+      } else {
+        await fireEvent.press(screen.getByText(action));
+        await fireEvent.press(screen.getByText('old'));
+      }
+      const submit = () => fireEvent.press(screen.getAllByText(action).at(-1)!);
+      await submit();
+      expect(alert.mock.lastCall?.[1]).toBe(
+        adding ? 'history.confirmAppendTags' : 'history.confirmRemoveTags'
+      );
+      expect(save).not.toHaveBeenCalled();
+      expect(close).not.toHaveBeenCalled();
+      await submit();
+      expect(alert).toHaveBeenCalledTimes(2);
+      expect(save).toHaveBeenCalledTimes(2);
+      for (const record of records) {
+        expect(save).toHaveBeenCalledWith(record.profileHash, {
+          tags: adding ? ['new', 'old'] : [],
+        });
+      }
+      expect(close).toHaveBeenCalledWith(true);
+    } finally {
+      await screen.unmount();
+      get.mockRestore();
+      save.mockRestore();
+      alert.mockRestore();
+    }
+  }
+);
+
+it.each([
+  { states: [false], action: 'history.starAll', changed: ['a'] },
+  { states: [false, false], action: 'history.starAll', changed: ['a', 'b'] },
+  { states: [true, true], action: 'history.unstarAll', changed: ['a', 'b'] },
+  { states: [false, true], action: 'history.starAll', changed: ['a'] },
+  { states: [false, true], action: 'history.unstarAll', changed: ['b'] },
+])('切换收藏 $states 时仅多条记录需要确认 $action', async ({ states, action, changed }) => {
+  const records = states.map((starred, i) => batchRecord(i === 0 ? 'a' : 'b', starred));
+  mockHistory.items = records;
+  mockSettings.config.needsHistoryReorganize = false;
+  const get = jest
+    .spyOn(historyService, 'getItem')
+    .mockImplementation(async (hash) => records.find((r) => r.profileHash === hash) ?? null);
+  const toggle = jest.spyOn(historyService, 'toggleStar').mockResolvedValue(true);
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const screen = await render(page());
+  try {
+    await fireEvent.press(screen.getByLabelText('history.select'));
+    records.forEach((record) => mockHistory.toggleSelection(record.profileHash));
+    await screen.rerender(page());
+    await fireEvent.press(screen.getByLabelText('history.starAction'));
+    if (states.length > 1) {
+      expect(toggle).not.toHaveBeenCalled();
+      expect(alert).toHaveBeenCalledTimes(1);
+      const buttons = alert.mock.lastCall?.[2];
+      expect(buttons).toContainEqual(expect.objectContaining({ style: 'cancel' }));
+      const confirm = buttons?.find((button) => button.text === action);
+      await act(async () => confirm?.onPress?.());
+    } else {
+      expect(alert).not.toHaveBeenCalled();
+    }
+    expect(toggle.mock.calls.map(([hash]) => hash).sort()).toEqual(changed);
+  } finally {
+    await screen.unmount();
+    mockHistory.clearSelection();
+    mockHistory.items = [];
+    toggle.mockRestore();
+    get.mockRestore();
+    alert.mockRestore();
+  }
+});
+
 async function selectFromDock(screen: RenderResult) {
   const menu = hostNodes(screen, 'MenuView').find((node) =>
     node.props.actions.some((choice: { id: string }) => choice.id === 'select')
