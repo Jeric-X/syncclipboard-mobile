@@ -13,10 +13,18 @@ import {
 import { useTranslation } from 'react-i18next';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { useNavigation } from '@react-navigation/native';
-import { AccentPreview } from './AccentPreview';
+import { BottomSheetOverlay } from '@/components/BottomSheetOverlay';
+import { AccentPreview, type AccentTarget } from './AccentPreview';
 import { useTheme } from '@/hooks/useTheme';
 import { createTheme } from '@/theme';
-import { accentSeeds, isCustomAccent } from '@/theme/accent';
+import {
+  accentSeeds,
+  isCustomAccent,
+  isRoleColor,
+  type AccentOverrides,
+  type CustomAccent,
+  type AccentRole,
+} from '@/theme/accent';
 import { hexToHsv, hsvToHex, type Hsv } from '@/theme/colorPicker';
 
 const hueStops = Array.from({ length: 7 }, (_, i) => hsvToHex({ h: i / 6, s: 1, v: 1 }));
@@ -27,7 +35,7 @@ type PlaneProps = {
   hueOnly?: boolean;
   color: Hsv;
   onPick: (value: Hsv) => void;
-  onDragging: (active: boolean) => void;
+  onDragging?: (active: boolean) => void;
 };
 
 function ColorPlane({ hueOnly, color, onPick, onDragging }: PlaneProps) {
@@ -70,14 +78,14 @@ function ColorPlane({ hueOnly, color, onPick, onDragging }: PlaneProps) {
       onStartShouldSetResponder={() => true}
       onResponderTerminationRequest={() => false}
       onResponderGrant={(event) => {
-        onDragging(true);
+        onDragging?.(true);
         const { pageX, pageY, locationX, locationY } = event.nativeEvent;
         origin.current = { x: pageX - locationX, y: pageY - locationY };
         pick(event);
       }}
       onResponderMove={pick}
-      onResponderRelease={() => onDragging(false)}
-      onResponderTerminate={() => onDragging(false)}
+      onResponderRelease={() => onDragging?.(false)}
+      onResponderTerminate={() => onDragging?.(false)}
     >
       <View pointerEvents="none" style={hueOnly ? styles.rainbow : styles.gradient}>
         <Svg width="100%" height="100%">
@@ -115,90 +123,215 @@ function ColorPlane({ hueOnly, color, onPick, onDragging }: PlaneProps) {
   );
 }
 
-/** 调色仅更新页面草稿，保存后再将原始色值应用到全局。 */
-export function AccentPickerScreen() {
-  const navigation = useNavigation();
-  const [dragging, setDragging] = useState(false);
-  const { t } = useTranslation();
-  const { theme, accent, setAccent, autoOptimizeAccent } = useTheme();
-  const c = theme.colors;
-  const initial = isCustomAccent(accent) ? accent : accentSeeds[accent];
+function useColorDraft(initial: string, role?: AccentRole) {
   const [digits, setDigits] = useState(initial.slice(1).toUpperCase());
-  const [color, setColor] = useState(() => hexToHsv(initial));
+  const [color, setColor] = useState(() => hexToHsv(initial.slice(0, 7) as CustomAccent));
+  const [alpha, setAlpha] = useState(initial.slice(7));
   const value = '#' + digits;
-  const valid = isCustomAccent(value);
-  const preview = createTheme(
-    theme.isDark ? 'dark' : 'light',
-    'light',
-    hsvToHex(color),
-    autoOptimizeAccent
-  ).colors;
+  const valid = role ? isRoleColor(role, value) : isCustomAccent(value);
   const updateText = (text: string) => {
     const next = text.trim().replace(/^#/, '').toUpperCase();
-    if (!/^[0-9A-F]{0,6}$/.test(next)) {
+    const max = role === 'recordLens' ? 8 : 6;
+    if (next.length > max || !/^[0-9A-F]*$/.test(next)) {
       return;
     }
     setDigits(next);
-    const hex = '#' + next;
+    const hex = '#' + next.slice(0, 6);
     if (isCustomAccent(hex)) {
       setColor(hexToHsv(hex, color.h));
+      if (next.length !== 7) {
+        setAlpha(next.slice(6));
+      }
     }
   };
   const pick = (next: Hsv) => {
     setColor(next);
-    setDigits(hsvToHex(next).slice(1));
+    setDigits(hsvToHex(next).slice(1) + alpha);
   };
-  const save = () => {
-    if (valid) {
-      void setAccent(value);
-      Keyboard.dismiss();
-      navigation.goBack();
+  return { color, digits, valid, value, pick, updateText, preview: hsvToHex(color) };
+}
+
+function ColorEditor({
+  draft,
+  onDragging,
+}: {
+  draft: ReturnType<typeof useColorDraft>;
+  onDragging?: (active: boolean) => void;
+}) {
+  const {
+    theme: { colors: c },
+  } = useTheme();
+  return (
+    <>
+      <ColorPlane color={draft.color} onPick={draft.pick} onDragging={onDragging} />
+      <ColorPlane hueOnly color={draft.color} onPick={draft.pick} onDragging={onDragging} />
+      <View
+        style={[
+          styles.field,
+          { backgroundColor: c.surface, borderColor: draft.valid ? c.border : c.error },
+        ]}
+      >
+        <View style={[styles.swatch, { backgroundColor: draft.preview, borderColor: c.border }]} />
+        <Text style={[styles.code, { color: c.textSecondary }]}>#</Text>
+        <TextInput
+          accessibilityLabel="HEX"
+          value={draft.digits}
+          autoCapitalize="characters"
+          autoCorrect={false}
+          spellCheck={false}
+          onChangeText={draft.updateText}
+          selectTextOnFocus
+          returnKeyType="done"
+          style={[styles.input, styles.code, { color: c.text }]}
+        />
+      </View>
+    </>
+  );
+}
+
+function RoleEditor({
+  target,
+  customized,
+  onChange,
+  onDismiss,
+}: {
+  target: AccentTarget;
+  customized: boolean;
+  onChange: (value?: CustomAccent) => void;
+  onDismiss: () => void;
+}) {
+  const { t } = useTranslation();
+  const {
+    theme: { colors: c },
+  } = useTheme();
+  const [visible, setVisible] = useState(true);
+  const draft = useColorDraft(target.value, target.role);
+  const close = () => {
+    Keyboard.dismiss();
+    setVisible(false);
+  };
+  const apply = () => {
+    if (isRoleColor(target.role, draft.value)) {
+      onChange(draft.value);
+      close();
     }
   };
   return (
-    <ScrollView
-      contentInsetAdjustmentBehavior="automatic"
-      automaticallyAdjustKeyboardInsets
-      keyboardShouldPersistTaps="handled"
-      keyboardDismissMode="on-drag"
-      scrollEnabled={!dragging}
-      contentContainerStyle={styles.body}
+    <BottomSheetOverlay
+      visible={visible}
+      onRequestClose={close}
+      onDismiss={onDismiss}
+      title={t(`settings.accentPreview.${target.mode}`) + ' · ' + target.label}
+      keyboardAware
+      dragFromHeaderOnly
     >
-      <ColorPlane color={color} onPick={pick} onDragging={setDragging} />
-      <ColorPlane hueOnly color={color} onPick={pick} onDragging={setDragging} />
-      <View style={styles.actions}>
-        <View
-          style={[
-            styles.field,
-            { backgroundColor: c.surface, borderColor: valid ? c.border : c.error },
-          ]}
-        >
-          <View
-            style={[styles.swatch, { backgroundColor: hsvToHex(color), borderColor: c.border }]}
-          />
-          <Text style={[styles.code, { color: c.textSecondary }]}>#</Text>
-          <TextInput
-            accessibilityLabel="HEX"
-            value={digits}
-            autoCapitalize="characters"
-            autoCorrect={false}
-            spellCheck={false}
-            onChangeText={updateText}
-            selectTextOnFocus
-            returnKeyType="done"
-            style={[styles.input, styles.code, { color: c.text }]}
-          />
+      <View style={styles.sheet}>
+        <ColorEditor draft={draft} />
+        {target.role === 'recordLens' && (
+          <Text style={[styles.hint, { color: c.recordSecondary }]}>
+            {t('settings.accentPreview.alpha')}
+          </Text>
+        )}
+        <View style={styles.actions}>
+          {customized && (
+            <Pressable
+              accessibilityRole="button"
+              style={[styles.save, { backgroundColor: c.background }]}
+              onPress={() => {
+                onChange();
+                close();
+              }}
+            >
+              <Text style={[styles.saveLabel, { color: c.text }]}>
+                {t('settings.accentPreview.follow')}
+              </Text>
+            </Pressable>
+          )}
+          <Pressable
+            accessibilityRole="button"
+            disabled={!draft.valid}
+            onPress={apply}
+            style={[styles.save, { backgroundColor: c.primary }, !draft.valid && styles.disabled]}
+          >
+            <Text style={[styles.saveLabel, { color: c.onPrimary }]}>
+              {t('settings.accentPreview.apply')}
+            </Text>
+          </Pressable>
         </View>
+      </View>
+    </BottomSheetOverlay>
+  );
+}
+
+/** 调色仅更新页面草稿，保存后再将原始色值应用到全局。 */
+export function AccentPickerScreen() {
+  const navigation = useNavigation();
+  const { t } = useTranslation();
+  const { theme, accent, setAccent, autoOptimizeAccent, accentOverrides } = useTheme();
+  const [dragging, setDragging] = useState(false);
+  const [target, setTarget] = useState<AccentTarget>();
+  const [overrides, setOverrides] = useState<AccentOverrides>(accentOverrides ?? {});
+  const initial = isCustomAccent(accent) ? accent : accentSeeds[accent];
+  const draft = useColorDraft(initial);
+  const preview = createTheme(
+    'auto',
+    theme.isDark ? 'dark' : 'light',
+    draft.preview,
+    autoOptimizeAccent
+  ).colors;
+  const save = () => {
+    if (!isCustomAccent(draft.value)) {
+      return;
+    }
+    const color = draft.value === initial.toUpperCase() ? accent : draft.value;
+    void setAccent(color, overrides);
+    Keyboard.dismiss();
+    navigation.goBack();
+  };
+  const changeRole = (value?: CustomAccent) => {
+    if (!target) {
+      return;
+    }
+    const { mode, role } = target;
+    const next = { ...overrides[mode] };
+    if (value) {
+      next[role] = value;
+    } else {
+      delete next[role];
+    }
+    setOverrides({ ...overrides, [mode]: next });
+  };
+  return (
+    <>
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        scrollEnabled={!dragging}
+        contentContainerStyle={styles.body}
+      >
+        <ColorEditor draft={draft} onDragging={setDragging} />
+        <AccentPreview
+          accent={draft.preview}
+          overrides={overrides}
+          onEdit={(next) => {
+            Keyboard.dismiss();
+            setTarget(next);
+          }}
+        />
+      </ScrollView>
+      <View style={styles.footer}>
         <Pressable
-          onPress={save}
           accessibilityRole="button"
-          disabled={!valid}
-          accessibilityState={{ disabled: !valid }}
+          disabled={!draft.valid}
+          accessibilityState={{ disabled: !draft.valid }}
+          onPress={save}
           style={({ pressed }) => [
             styles.save,
             {
               backgroundColor: preview.localActionFill,
-              opacity: !valid ? 0.4 : pressed ? 0.75 : 1,
+              opacity: !draft.valid ? 0.4 : pressed ? 0.75 : 1,
             },
           ]}
         >
@@ -207,8 +340,15 @@ export function AccentPickerScreen() {
           </Text>
         </Pressable>
       </View>
-      <AccentPreview accent={hsvToHex(color)} />
-    </ScrollView>
+      {target && (
+        <RoleEditor
+          target={target}
+          customized={!!overrides[target.mode]?.[target.role]}
+          onChange={changeRole}
+          onDismiss={() => setTarget(undefined)}
+        />
+      )}
+    </>
   );
 }
 
@@ -226,9 +366,18 @@ const styles = StyleSheet.create({
   track: { height: 50, justifyContent: 'center' },
   rainbow: { height: 18, borderRadius: 9, overflow: 'hidden' },
   marker: { position: 'absolute', borderRadius: 12, width: 24, height: 24, borderWidth: 3 },
-  actions: { flexDirection: 'row', gap: 12 },
+  footer: {
+    width: '100%',
+    maxWidth: 640,
+    alignSelf: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    flexDirection: 'row',
+  },
+  sheet: { paddingHorizontal: 16, paddingBottom: 10 },
+  hint: { fontSize: 13, marginTop: 8 },
+  actions: { marginTop: 14, flexDirection: 'row', gap: 12 },
   field: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 12,
@@ -246,11 +395,14 @@ const styles = StyleSheet.create({
   code: { fontSize: 17, letterSpacing: 1, fontVariant: ['tabular-nums'] },
   input: { height: 48, flex: 1, padding: 0 },
   save: {
+    flex: 1,
+    minHeight: 46,
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 24,
+    paddingHorizontal: 10,
     minWidth: 90,
   },
+  disabled: { opacity: 0.4 },
   saveLabel: { fontSize: 16, fontWeight: '600' },
 });

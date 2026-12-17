@@ -519,7 +519,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
         <View style={styles.tags}>
           {record.tags.map((tag) => (
             <View style={[styles.tag, { backgroundColor: theme.colors.recordTagFill }]} key={tag}>
-              <Text style={[styles.tagName, { color: theme.colors.recordAction }]}>{tag}</Text>
+              <Text style={[styles.tagName, { color: theme.colors.recordTag }]}>{tag}</Text>
             </View>
           ))}
         </View>

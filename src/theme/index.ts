@@ -3,7 +3,7 @@
  * 导出主题配置、类型和工具函数
  */
 
-import { accentPalette, type Accent } from './accent';
+import { accentPalette, type Accent, type AccentOverrides } from './accent';
 import { lightColors, darkColors, type ColorScheme } from './colors';
 
 export type ThemeMode = 'light' | 'dark' | 'auto';
@@ -21,13 +21,20 @@ export const createTheme = (
   mode: ThemeMode,
   systemColorScheme: 'light' | 'dark',
   accent: Accent = 'blue',
-  autoOptimizeAccent = true
+  autoOptimizeAccent = true,
+  overrides: AccentOverrides = {}
 ): Theme => {
   const isDark = mode === 'auto' ? systemColorScheme === 'dark' : mode === 'dark';
 
   return {
     mode,
-    colors: accentPalette(isDark ? darkColors : lightColors, accent, isDark, autoOptimizeAccent),
+    colors: accentPalette(
+      isDark ? darkColors : lightColors,
+      accent,
+      isDark,
+      autoOptimizeAccent,
+      overrides[isDark ? 'dark' : 'light']
+    ),
     isDark,
   };
 };

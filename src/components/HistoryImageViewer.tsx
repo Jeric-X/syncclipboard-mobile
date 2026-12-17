@@ -275,8 +275,8 @@ export function HistoryImageViewer({
       <Icon
         width={21}
         height={21}
-        stroke={selected ? colors.recordAction : colors.recordInk}
-        fill={selected ? colors.recordAction : 'none'}
+        stroke={selected ? colors.recordFavorite : colors.recordInk}
+        fill={selected ? colors.recordFavorite : 'none'}
       />
     </Pressable>
   );

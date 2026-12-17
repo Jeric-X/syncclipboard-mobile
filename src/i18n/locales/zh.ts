@@ -410,6 +410,9 @@ const zh = {
     autoOptimizeAccent: '自动调整主题色亮度和对比度',
     autoOptimizeAccentDesc: '根据明暗模式调整主题色。关闭后，导航选中项和主按钮使用原色。',
     accentPreview: {
+      follow: '跟随主题',
+      apply: '完成',
+      alpha: '可输入 6 位色值，或用末两位设置透明度（00 全透明，FF 不透明）。',
       preview: '配色预览',
       light: '浅色',
       dark: '深色',

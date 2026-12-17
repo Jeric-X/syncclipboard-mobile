@@ -18,12 +18,19 @@ it('主题色优化默认开启，关闭后重启保留开关和原始颜色', a
   const first = await mount();
   expect(first.result.current.autoOptimizeAccent).toBe(true);
   await act(async () => {
-    await first.result.current.setAccent('#6BB2FF');
+    await first.result.current.setAccent('#6BB2FF', {
+      light: { recordFavorite: '#A12342' },
+      dark: { recordImage: '#AA4455' },
+    });
     await first.result.current.setAutoOptimizeAccent(false);
   });
   expect(first.result.current.theme.colors.localActionFill).toBe('#6BB2FF');
   await first.unmount();
   const next = await mount();
+  expect(next.result.current.accentOverrides).toEqual({
+    light: { recordFavorite: '#A12342' },
+    dark: { recordImage: '#AA4455' },
+  });
   expect(next.result.current.autoOptimizeAccent).toBe(false);
   expect(next.result.current.theme.colors.tabBarActive).toBe('#6BB2FF');
   await act(async () => {

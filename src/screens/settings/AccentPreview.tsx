@@ -1,55 +1,98 @@
 import { useState, type ReactNode } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Clock } from 'react-native-feather';
+import { Clock, ChevronRight, Edit3 } from 'react-native-feather';
 import { useTranslation } from 'react-i18next';
 import { ClipboardTypeBadge } from '@/components/ClipboardBadge';
 import { StarIcon } from '@/components/StarIcon';
 import { useTheme } from '@/hooks/useTheme';
 import { createTheme } from '@/theme';
-import type { CustomAccent } from '@/theme/accent';
+import type { CustomAccent, AccentRole, AccentMode, AccentOverrides } from '@/theme/accent';
+
+export type AccentTarget = { mode: AccentMode; role: AccentRole; label: string; value: string };
 
 /** 明暗模式仅切换样例，色值由应用的主题生成函数提供。 */
-export function AccentPreview({ accent }: { accent: CustomAccent }) {
+export function AccentPreview({
+  accent,
+  overrides,
+  onEdit,
+}: {
+  accent: CustomAccent;
+  overrides: AccentOverrides;
+  onEdit: (target: AccentTarget) => void;
+}) {
   const { t } = useTranslation();
   const { theme, autoOptimizeAccent } = useTheme();
-  const [mode, setMode] = useState<'light' | 'dark'>(theme.isDark ? 'dark' : 'light');
-  const c = createTheme('auto', mode, accent, autoOptimizeAccent).colors;
+  const [mode, setMode] = useState<AccentMode>(theme.isDark ? 'dark' : 'light');
+  const c = createTheme('auto', mode, accent, autoOptimizeAccent, overrides).colors;
   const ui = theme.colors;
 
-  const code = (value: string, label?: string) => (
-    <View style={styles.value}>
-      {label && <Text style={[styles.caption, { color: c.recordSecondary }]}>{label}</Text>}
-      <View style={[styles.dot, { backgroundColor: value, borderColor: c.border }]} />
-      <Text selectable style={[styles.hex, { color: c.recordInk }]}>
-        {value.toUpperCase()}
-      </Text>
-    </View>
-  );
-  const row = (label: string, value: string, icon: ReactNode) => (
-    <View style={[styles.row, { borderBottomColor: c.divider }]}>
+  const open = (role: AccentRole, label: string) => onEdit({ mode, role, label, value: c[role] });
+  const code = (role: AccentRole, label?: string) => {
+    const customized = !!overrides[mode]?.[role];
+    const Trail = customized ? Edit3 : ChevronRight;
+    return (
+      <View style={styles.value}>
+        {label && <Text style={[styles.caption, { color: c.recordSecondary }]}>{label}</Text>}
+        <View style={[styles.dot, { backgroundColor: c[role], borderColor: c.border }]} />
+        <Text style={[styles.hex, { color: c.recordInk }]}>{c[role].toUpperCase()}</Text>
+        <Trail width={15} height={15} color={c.recordSecondary} />
+      </View>
+    );
+  };
+  const row = (label: string, role: AccentRole, icon: ReactNode) => (
+    <Pressable
+      key={role}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityValue={{ text: c[role] }}
+      onPress={() => open(role, label)}
+      style={[styles.row, { borderBottomColor: c.divider }]}
+    >
       <View style={styles.icon}>{icon}</View>
       <Text style={[styles.name, { color: c.recordInk }]}>{label}</Text>
-      {code(value)}
-    </View>
+      {code(role)}
+    </Pressable>
   );
-  const pair = (label: string, fill: string, ink: string, compact = false) => (
-    <View style={[styles.row, styles.pair, { borderBottomColor: c.divider }]}>
-      <View style={styles.example}>
-        <View style={[styles.button, compact && styles.tag, { backgroundColor: fill }]}>
-          <Text style={[styles.sampleLabel, { color: ink }]}>{label}</Text>
+  const pair = (label: string, fill: AccentRole, ink: AccentRole, compact = false) => {
+    const background = t('settings.accentPreview.background');
+    const text = t('settings.accentPreview.label');
+    const part = (role: AccentRole, name: string) => {
+      const title = label + ' · ' + name;
+      return (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={title}
+          accessibilityValue={{ text: c[role] }}
+          style={styles.part}
+          onPress={() => open(role, title)}
+        >
+          {code(role, name)}
+        </Pressable>
+      );
+    };
+    return (
+      <View style={[styles.row, styles.pair, { borderBottomColor: c.divider }]}>
+        <Pressable
+          accessible={false}
+          onPress={() => open(fill, label + ' · ' + background)}
+          style={styles.example}
+        >
+          <View style={[styles.button, compact && styles.tag, { backgroundColor: c[fill] }]}>
+            <Text style={[styles.sampleLabel, { color: c[ink] }]}>{label}</Text>
+          </View>
+        </Pressable>
+        <View>
+          {part(fill, background)}
+          {part(ink, text)}
         </View>
       </View>
-      <View style={styles.values}>
-        {code(fill, t('settings.accentPreview.background'))}
-        {code(ink, t('settings.accentPreview.label'))}
-      </View>
-    </View>
-  );
+    );
+  };
   const types = [
-    ['Text', t('common.typeText'), c.recordText],
-    ['Link', t('history.tabLink'), c.recordLink],
-    ['Image', t('common.typeImage'), c.recordImage],
-    ['File', t('common.typeFile'), c.recordFile],
+    ['Text', t('common.typeText'), 'recordText'],
+    ['Link', t('history.tabLink'), 'recordLink'],
+    ['Image', t('common.typeImage'), 'recordImage'],
+    ['File', t('common.typeFile'), 'recordFile'],
   ] as const;
   return (
     <>
@@ -81,37 +124,35 @@ export function AccentPreview({ accent }: { accent: CustomAccent }) {
         </View>
       </View>
       <View style={[styles.card, { backgroundColor: c.surface }]}>
-        {pair(t('settings.accentPreview.local'), c.localActionFill, c.localActionText)}
-        {pair(t('settings.accentPreview.remote'), c.remoteActionFill, c.remoteActionText)}
+        {pair(t('settings.accentPreview.local'), 'localActionFill', 'localActionText')}
+        {pair(t('settings.accentPreview.remote'), 'remoteActionFill', 'remoteActionText')}
         {row(
           t('settings.accentPreview.tab'),
-          c.tabBarActive,
+          'tabBarActive',
           <Clock width={21} height={21} color={c.tabBarActive} />
         )}
         {row(
           t('history.tabStarred'),
-          c.recordAction,
-          <StarIcon size={20} color={c.recordAction} />
+          'recordFavorite',
+          <StarIcon size={20} color={c.recordFavorite} />
         )}
         {row(
           t('settings.accentPreview.primary'),
-          c.primary,
-          <View style={[styles.switch, { backgroundColor: c.primary }]}>
+          'controlAccent',
+          <View style={[styles.switch, { backgroundColor: c.controlAccent }]}>
             <View style={[styles.thumb, { backgroundColor: c.surface }]} />
           </View>
         )}
-        {pair(t('history.tags'), c.recordTagFill, c.recordTag, true)}
-        {pair(t('settings.accentPreview.category'), c.recordLens, c.recordAction, true)}
+        {pair(t('history.tags'), 'recordTagFill', 'recordTag', true)}
+        {pair(t('settings.accentPreview.category'), 'recordLens', 'recordCategoryText', true)}
       </View>
       <Text style={[styles.subheading, { color: ui.textSecondary }]}>
         {t('settings.accentPreview.icons')}
       </Text>
       <View style={[styles.card, { backgroundColor: c.surface }]}>
-        {types.map(([type, label, tint]) => (
-          <View key={type}>
-            {row(label, tint, <ClipboardTypeBadge type={type} compact tint={tint} />)}
-          </View>
-        ))}
+        {types.map(([type, label, role]) =>
+          row(label, role, <ClipboardTypeBadge type={type} compact tint={c[role]} />)
+        )}
       </View>
     </>
   );
@@ -147,18 +188,18 @@ const styles = StyleSheet.create({
     gap: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  pair: { minHeight: 70 },
+  pair: { paddingVertical: 2 },
+  part: { minHeight: 40, alignItems: 'flex-end', justifyContent: 'center' },
   example: { flex: 1, alignItems: 'flex-start' },
   button: {
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 9,
-    paddingHorizontal: 15,
+    paddingHorizontal: 10,
     borderRadius: 10,
   },
   tag: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: 7 },
   sampleLabel: { fontSize: 14, fontWeight: '600' },
-  values: { gap: 5, alignItems: 'flex-end' },
   value: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   caption: { fontSize: 12 },
   dot: { width: 14, height: 14, borderRadius: 4, borderWidth: StyleSheet.hairlineWidth },

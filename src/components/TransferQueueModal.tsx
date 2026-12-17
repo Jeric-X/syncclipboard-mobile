@@ -181,14 +181,14 @@ export const TransferQueueModal: React.FC<TransferQueueModalProps> = ({
             <View
               style={[
                 styles.progressFill,
-                { backgroundColor: theme.colors.primary, width: `${task.progress}%` },
+                { backgroundColor: theme.colors.controlAccent, width: `${task.progress}%` },
               ]}
             />
           </View>
         )}
         {visible && task.status === 'running' && task.progress < 0 && (
           <IndeterminateTransferProgress
-            color={theme.colors.primary}
+            color={theme.colors.controlAccent}
             trackColor={theme.colors.border}
             label={t('transfer.unknownTotalSize')}
           />

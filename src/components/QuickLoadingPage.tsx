@@ -209,13 +209,13 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
 
   const progressFillDynamic = useMemo(
     () => ({
-      backgroundColor: theme.colors.primary,
+      backgroundColor: theme.colors.controlAccent,
       width:
         (progress?.totalBytes ?? 0) > 0
           ? (`${(progress?.progress ?? 0) * 100}%` as const)
           : ('100%' as const),
     }),
-    [theme.colors.primary, progress?.totalBytes, progress?.progress]
+    [theme.colors.controlAccent, progress?.totalBytes, progress?.progress]
   );
 
   const contentView = (

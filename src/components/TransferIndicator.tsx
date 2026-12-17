@@ -38,7 +38,7 @@ export function TransferIndicator({
   const status =
     task.status === 'waitForRetry' ? t('transfer.statusWaitForRetry') : t('transfer.statusPending');
   const label = waiting ? status : progress;
-  const color = waiting ? c.textSecondary : c.primary;
+  const color = waiting ? c.textSecondary : c.controlAccent;
   const icon = waiting
     ? 'M14 8v6l4 2'
     : upload

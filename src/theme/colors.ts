@@ -6,6 +6,7 @@
 export const lightColors = {
   // 主色调
   primary: '#007AFF',
+  controlAccent: '#007AFF',
   onPrimary: '#FFFFFF',
   primaryLight: '#4DA2FF',
   primaryDark: '#0051D5',
@@ -28,6 +29,9 @@ export const lightColors = {
   recordSecondary: '#626671',
   recordLine: '#E9EBEF',
   recordAction: '#0069C9',
+  recordFavorite: '#0069C9',
+  recordImageFavorite: '#FFFFFF',
+  recordCategoryText: '#0069C9',
   localActionFill: '#155EAD',
   localActionText: '#FFFFFF',
   remoteActionFill: '#E4F0FF',
@@ -92,6 +96,7 @@ export const lightColors = {
 export const darkColors = {
   // 主色调
   primary: '#0A84FF',
+  controlAccent: '#0A84FF',
   onPrimary: '#FFFFFF',
   primaryLight: '#409CFF',
   primaryDark: '#006CE0',
@@ -114,6 +119,9 @@ export const darkColors = {
   recordSecondary: '#AAAEB8',
   recordLine: '#35353B',
   recordAction: '#73BEFF',
+  recordFavorite: '#73BEFF',
+  recordImageFavorite: '#FFFFFF',
+  recordCategoryText: '#73BEFF',
   localActionFill: '#1C62A8',
   localActionText: '#FFFFFF',
   remoteActionFill: '#ACD4FF',

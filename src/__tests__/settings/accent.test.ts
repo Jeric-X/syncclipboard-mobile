@@ -1,6 +1,6 @@
 import { hexToHsv, hsvToHex } from '@/theme/colorPicker';
 import { createTheme } from '@/theme';
-import { accents, accentSeeds, isAccent } from '@/theme/accent';
+import { accents, accentSeeds, isAccent, readAccentSettings } from '@/theme/accent';
 
 function luminance(color: string) {
   const channels = [1, 3, 5].map((offset) => {
@@ -101,4 +101,56 @@ it.each([
     expect(c.localActionText).toBe(text);
     expect(c.onPrimary).toBe(text);
   }
+});
+
+it('单项颜色独立于主题和明暗模式，未指定文字色时按新的底色重新计算', () => {
+  const overrides = {
+    light: {
+      localActionFill: '#FFFFFF',
+      recordFavorite: '#AB0012',
+      controlAccent: '#AB1490',
+      recordLens: '#12345638',
+      recordText: '#5738AA',
+    },
+  } as const;
+  const base = createTheme('auto', 'light').colors;
+  const c = createTheme('auto', 'light', 'blue', true, overrides).colors;
+  expect(c.localActionText).toBe('#000000');
+  expect(c.recordFavorite).toBe('#AB0012');
+  expect(c.controlAccent).toBe('#AB1490');
+  expect(c.primary).toBe(base.primary);
+  expect(c.recordImageFavorite).toBe('#AB0012');
+  expect(c.recordCategoryText).toBe(base.recordCategoryText);
+  expect(c.recordLens).toBe('#12345638');
+  expect(c.recordText).toBe('#5738AA');
+  expect(c.recordFile).toBe(base.recordFile);
+  expect(createTheme('auto', 'dark', 'blue', true, overrides)).toEqual(
+    createTheme('auto', 'dark', 'blue', true)
+  );
+  const manual = createTheme('light', 'light', 'teal', false, {
+    light: { ...overrides.light, localActionText: '#080820' },
+  }).colors;
+  expect(manual.localActionText).toBe('#080820');
+  expect(manual.recordFavorite).toBe('#AB0012');
+});
+
+it('恢复旧版主题色并过滤无效的单项颜色设置', () => {
+  expect(readAccentSettings('violet')).toEqual({ accent: 'violet', overrides: {} });
+  expect(readAccentSettings('#A45522').accent).toBe('#A45522');
+  expect(readAccentSettings('{')).toEqual({ accent: 'blue', overrides: {} });
+  const saved = JSON.stringify({
+    accent: 'blue',
+    overrides: {
+      light: {
+        controlAccent: '#FFAA8812',
+        unknown: '#123456',
+        recordText: 'red',
+        recordLens: '#FFAA8812',
+        recordFile: '#AA1122',
+      },
+    },
+  });
+  expect(readAccentSettings(saved).overrides).toEqual({
+    light: { recordLens: '#FFAA8812', recordFile: '#AA1122' },
+  });
 });

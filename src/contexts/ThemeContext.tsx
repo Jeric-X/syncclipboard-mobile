@@ -7,7 +7,7 @@ import React, { createContext, useEffect, useState, useCallback, useMemo, useRef
 import { useColorScheme } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createTheme, type Theme, type ThemeMode } from '@/theme';
-import { isAccent, type Accent } from '@/theme/accent';
+import { readAccentSettings, type Accent, type AccentOverrides } from '@/theme/accent';
 
 const ACCENT_STORAGE_KEY = '@syncclipboard:theme_accent';
 const AUTO_OPTIMIZE_ACCENT_KEY = '@syncclipboard:auto_optimize_accent';
@@ -16,7 +16,8 @@ const THEME_STORAGE_KEY = '@syncclipboard:theme_mode';
 interface ThemeContextValue {
   theme: Theme;
   accent: Accent;
-  setAccent: (accent: Accent) => Promise<void>;
+  accentOverrides: AccentOverrides;
+  setAccent: (accent: Accent, overrides?: AccentOverrides) => Promise<void>;
   autoOptimizeAccent: boolean;
   setAutoOptimizeAccent: (enabled: boolean) => Promise<void>;
   themeMode: ThemeMode;
@@ -41,14 +42,16 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
   const rnColorScheme = (useColorScheme() ?? 'light') === 'dark' ? 'dark' : 'light';
   const systemColorScheme = systemColorSchemeOverride ?? rnColorScheme;
   const [themeMode, setThemeModeState] = useState<ThemeMode>(initialMode);
-  const [accent, setAccentState] = useState<Accent>('blue');
+  const [{ accent, overrides: accentOverrides }, setAccentState] = useState(() =>
+    readAccentSettings(null)
+  );
   const [autoOptimizeAccent, setAutoOptimizeAccentState] = useState(true);
   const optimizationChanged = useRef(false);
   const modeChanged = useRef(false);
   const accentChanged = useRef(false);
   const theme = useMemo(
-    () => createTheme(themeMode, systemColorScheme, accent, autoOptimizeAccent),
-    [themeMode, systemColorScheme, accent, autoOptimizeAccent]
+    () => createTheme(themeMode, systemColorScheme, accent, autoOptimizeAccent, accentOverrides),
+    [themeMode, systemColorScheme, accent, autoOptimizeAccent, accentOverrides]
   );
 
   // 首次读取期间的手动选择优先于存储中的旧值。
@@ -67,8 +70,8 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
         if (!modeChanged.current && validMode) {
           setThemeModeState(mode);
         }
-        if (!accentChanged.current && isAccent(color)) {
-          setAccentState(color);
+        if (!accentChanged.current) {
+          setAccentState(readAccentSettings(color));
         }
         if (!optimizationChanged.current && optimize === 'false') {
           setAutoOptimizeAccentState(false);
@@ -80,15 +83,19 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
     };
   }, []);
 
-  const setAccent = useCallback(async (color: Accent) => {
-    accentChanged.current = true;
-    setAccentState(color);
-    try {
-      await AsyncStorage.setItem(ACCENT_STORAGE_KEY, color);
-    } catch (error) {
-      console.error('Failed to save accent:', error);
-    }
-  }, []);
+  const setAccent = useCallback(
+    async (color: Accent, overrides = accentOverrides) => {
+      accentChanged.current = true;
+      const settings = { accent: color, overrides };
+      setAccentState(settings);
+      try {
+        await AsyncStorage.setItem(ACCENT_STORAGE_KEY, JSON.stringify(settings));
+      } catch (error) {
+        console.error('Failed to save accent:', error);
+      }
+    },
+    [accentOverrides]
+  );
 
   const setAutoOptimizeAccent = useCallback(async (enabled: boolean) => {
     optimizationChanged.current = true;
@@ -118,6 +125,7 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
   const value: ThemeContextValue = {
     theme,
     accent,
+    accentOverrides,
     setAccent,
     autoOptimizeAccent,
     setAutoOptimizeAccent,

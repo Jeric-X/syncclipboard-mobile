@@ -427,6 +427,9 @@ const en: DeepString<typeof zh> = {
     autoOptimizeAccentDesc:
       'Adjust the accent for light and dark modes. Turn off to use the original color for selected tabs and primary buttons.',
     accentPreview: {
+      follow: 'Use theme',
+      apply: 'Done',
+      alpha: 'Enter 6 hex digits or append opacity from 00 (transparent) to FF (opaque).',
       preview: 'Color preview',
       light: 'Light',
       dark: 'Dark',

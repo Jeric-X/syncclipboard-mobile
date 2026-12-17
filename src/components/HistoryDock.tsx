@@ -85,12 +85,13 @@ export function HistoryDock({
     disabled = false,
     hold?: () => void
   ) => {
+    const activeColor = Icon === Star ? c.recordFavorite : c.recordAction;
     const color = disabled
       ? c.textDisabled
       : Icon === Trash2
         ? c.error
         : active
-          ? c.recordAction
+          ? activeColor
           : c.recordInk;
     return (
       <Pressable
@@ -220,7 +221,7 @@ export function HistoryDock({
             <Text
               numberOfLines={1}
               adjustsFontSizeToFit
-              style={[styles.label, { color: c.recordAction }]}
+              style={[styles.label, { color: c.recordCategoryText }]}
             >
               {routes[index].title}
             </Text>

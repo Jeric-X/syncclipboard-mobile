@@ -6,7 +6,17 @@ import { hostNodes } from '../helpers/renderer';
 const mockBack = jest.fn();
 const mockSetAccent = jest.fn();
 jest.mock('@react-navigation/native', () => ({ useNavigation: () => ({ goBack: mockBack }) }));
-jest.mock('react-native-feather', () => ({ Clock: 'Clock', Star: 'Star' }));
+jest.mock('react-native-feather', () => ({
+  Clock: 'Clock',
+  Star: 'Star',
+  ChevronRight: 'ChevronRight',
+  Edit3: 'Edit3',
+}));
+jest.mock('@/components/BottomSheetOverlay', () => ({ BottomSheetOverlay: 'Overlay' }));
+beforeEach(() => {
+  mockSetAccent.mockClear();
+  mockBack.mockClear();
+});
 const mockTheme = createTheme('light', 'light');
 jest.mock('@/hooks/useTheme', () => ({
   useTheme: () => ({
@@ -82,6 +92,40 @@ it('主题色预览跟随输入和明暗切换，只有保存时应用原色并�
   expect(save).toBeDisabled();
   await fireEvent.changeText(hex, '6bb2ff');
   await fireEvent.press(save);
-  expect(mockSetAccent).toHaveBeenCalledWith('#6BB2FF');
+  expect(mockSetAccent).toHaveBeenCalledWith('#6BB2FF', {});
   expect(mockBack).toHaveBeenCalledTimes(1);
+});
+
+it('单击色值按用途编辑，能恢复主题值，最后统一保存', async () => {
+  const screen = await render(<AccentPickerScreen />);
+  const open = async (name: string) => fireEvent.press(screen.getByRole('button', { name }));
+  const dismiss = async () =>
+    act(async () => {
+      hostNodes(screen, 'Overlay')[0].props.onDismiss();
+    });
+  const apply = async (hex: string) => {
+    await fireEvent.changeText(screen.getAllByLabelText('HEX')[1], hex);
+    await open('settings.accentPreview.apply');
+    await dismiss();
+  };
+  await open('history.tabStarred');
+  await apply('C100FF');
+  expect(screen.getByText('#C100FF')).toBeOnTheScreen();
+  await open('history.tabStarred');
+  await open('settings.accentPreview.follow');
+  await dismiss();
+  expect(screen.queryByText('#C100FF')).toBeNull();
+  await open('settings.accentPreview.local · settings.accentPreview.label');
+  await apply('#F5F6F7');
+  await fireEvent.press(screen.getByText('settings.accentPreview.dark'));
+  await open('common.typeImage');
+  await apply('012345');
+  await open('settings.accentPreview.category · settings.accentPreview.background');
+  await apply('11AA3344');
+  expect(mockSetAccent).not.toHaveBeenCalled();
+  await open('common.save');
+  expect(mockSetAccent).toHaveBeenCalledWith('#FF0000', {
+    light: { localActionText: '#F5F6F7' },
+    dark: { recordImage: '#012345', recordLens: '#11AA3344' },
+  });
 });

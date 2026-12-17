@@ -22,8 +22,72 @@ export function isCustomAccent(value: string | null): value is CustomAccent {
 export function isAccent(value: string | null): value is Accent {
   return (
     isCustomAccent(value) ||
-    (value !== null && Object.prototype.hasOwnProperty.call(accentSeeds, value))
+    (typeof value === 'string' && Object.prototype.hasOwnProperty.call(accentSeeds, value))
   );
+}
+
+const editableColors = [
+  'localActionFill',
+  'localActionText',
+  'remoteActionFill',
+  'remoteActionText',
+  'tabBarActive',
+  'recordFavorite',
+  'controlAccent',
+  'recordTagFill',
+  'recordTag',
+  'recordLens',
+  'recordCategoryText',
+  'recordText',
+  'recordLink',
+  'recordImage',
+  'recordFile',
+] as const satisfies readonly (keyof ColorScheme)[];
+export type AccentRole = (typeof editableColors)[number];
+export type AccentMode = 'light' | 'dark';
+export type RoleColors = Partial<Record<AccentRole, CustomAccent>>;
+export type AccentOverrides = Partial<Record<AccentMode, RoleColors>>;
+
+/** 只有分类底色使用带透明度的 RRGGBBAA 格式。 */
+export function isRoleColor(role: AccentRole, value: unknown): value is CustomAccent {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  return isCustomAccent(value) || (role === 'recordLens' && /^#[0-9a-f]{8}$/i.test(value));
+}
+
+/** 兼容旧的纯色值存储，仅恢复已知用途和有效色值。 */
+export function readAccentSettings(saved: string | null): {
+  accent: Accent;
+  overrides: AccentOverrides;
+} {
+  const overrides: AccentOverrides = {};
+  if (isAccent(saved)) {
+    return { accent: saved, overrides };
+  }
+  if (saved) {
+    try {
+      const data = JSON.parse(saved);
+      for (const mode of ['light', 'dark'] as const) {
+        const colors: RoleColors = {};
+        for (const role of editableColors) {
+          const value = data?.overrides?.[mode]?.[role];
+          if (isRoleColor(role, value)) {
+            colors[role] = value;
+          }
+        }
+        if (Object.keys(colors).length) {
+          overrides[mode] = colors;
+        }
+      }
+      if (isAccent(data?.accent)) {
+        return { accent: data.accent, overrides };
+      }
+    } catch {
+      // 损坏的偏好设置回退到默认配色。
+    }
+  }
+  return { accent: 'blue', overrides: {} };
 }
 
 /** 按 RGB 通道混色，保留六位格式以便控件追加透明度。 */
@@ -79,7 +143,8 @@ export function accentPalette(
   base: ColorScheme,
   accent: Accent,
   dark: boolean,
-  optimize: boolean
+  optimize: boolean,
+  overrides: RoleColors = {}
 ): ColorScheme {
   const raw = isCustomAccent(accent) ? accent : accentSeeds[accent];
   const seed = optimize ? readableSeed(raw) : raw;
@@ -89,14 +154,15 @@ export function accentPalette(
   const primary = optimize && dark ? tint(0.29) : seed;
   // 保留原色时，实色按钮在白字对比度达到 4:1 后优先用白字。
   const buttonContrast = optimize ? 4.5 : 4;
-  const localActionFill = optimize ? shade(0.12) : seed;
-  const remoteActionFill = tint(dark ? 0.72 : 0.89);
-  const recordTagFill = mix(base.surface, seed, dark ? 0.3 : 0.09);
+  const localActionFill = overrides.localActionFill ?? (optimize ? shade(0.12) : seed);
+  const remoteActionFill = overrides.remoteActionFill ?? tint(dark ? 0.72 : 0.89);
+  const recordTagFill = overrides.recordTagFill ?? mix(base.surface, seed, dark ? 0.3 : 0.09);
   const secondary = dark ? tint(0.52) : tint(0.24);
   const related = (color: string) => mix(color, action, 0.28);
   return {
     ...base,
     primary,
+    controlAccent: primary,
     onPrimary: foregroundOn(primary, base.white, buttonContrast),
     primaryDark: shade(0.2),
     primaryLight: tint(0.52),
@@ -107,6 +173,9 @@ export function accentPalette(
     active: action,
     tabBarActive: action,
     recordAction: action,
+    recordFavorite: action,
+    recordImageFavorite: overrides.recordFavorite ?? base.white,
+    recordCategoryText: action,
     localActionFill,
     localActionText: foregroundOn(localActionFill, base.white, buttonContrast),
     remoteActionFill,
@@ -118,5 +187,6 @@ export function accentPalette(
     recordImage: related(base.recordImage),
     recordLink: related(base.recordLink),
     recordFile: related(base.recordFile),
+    ...overrides,
   };
 }

@@ -71,7 +71,7 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
   const { theme } = useTheme();
   const { t } = useTranslation();
   const [splitAll, setSplitAll] = useState(false);
-  const androidThumbColor = splitAll ? theme.colors.primary : theme.colors.surface;
+  const androidThumbColor = splitAll ? theme.colors.controlAccent : theme.colors.surface;
   const tokens = useMemo(
     () => (splitAll ? tokenizeByChar(text) : tokenize(text)),
     [text, splitAll]
@@ -164,7 +164,7 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
             onValueChange={setSplitAll}
             trackColor={{
               false: theme.colors.border,
-              true: theme.colors.primary + '80',
+              true: theme.colors.controlAccent + '80',
             }}
             thumbColor={Platform.OS === 'android' ? androidThumbColor : undefined}
             style={styles.switchStyle}

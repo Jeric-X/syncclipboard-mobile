@@ -352,7 +352,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                 pointerEvents="none"
                 style={[styles.starBadge, { backgroundColor: c.backdrop }]}
               >
-                <StarIcon size={14} color={c.white} />
+                <StarIcon size={14} color={c.recordImageFavorite} />
               </View>
             )}
             {isMultiSelectMode && (
@@ -486,7 +486,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                   </Text>
                   {item.starred && (
                     <View style={styles.favorite}>
-                      <StarIcon size={14} color={c.recordAction} />
+                      <StarIcon size={14} color={c.recordFavorite} />
                     </View>
                   )}
                 </View>
