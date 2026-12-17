@@ -1,11 +1,12 @@
 import { View, StyleSheet, Platform } from 'react-native';
 import Svg, { Path, Rect, Circle, G } from 'react-native-svg';
 import { useTheme } from '@/hooks/useTheme';
-import type { ClipboardContent } from '@/types/clipboard';
+import type { ClipboardContent, HistoryItem } from '@/types/clipboard';
+import { ClipboardTypeIcon } from './ClipboardTypeIcon';
 import { isLink } from './historyBrowse';
 
 interface Props {
-  item: Pick<ClipboardContent, 'type' | 'text'>;
+  item: Pick<ClipboardContent, 'type' | 'text' | 'fileName'> & Pick<HistoryItem, 'dataName'>;
   compact?: boolean;
 }
 
@@ -22,16 +23,21 @@ export function ClipboardBadge({ item, compact }: Props) {
     File: c.recordFile,
     Image: c.recordImage,
   };
-  return <ClipboardTypeBadge type={type} tint={tones[type]} compact={compact} />;
+  const fileName = type === 'File' ? item.fileName || item.text || item.dataName : undefined;
+  return (
+    <ClipboardTypeBadge type={type} fileName={fileName} tint={tones[type]} compact={compact} />
+  );
 }
 
 /** 历史列表和配色预览共用同一套类型图标。 */
 export function ClipboardTypeBadge({
   type,
+  fileName,
   tint,
   compact,
 }: {
   type: ClipboardContent['type'] | 'Link';
+  fileName?: string;
   tint: string;
   compact?: boolean;
 }) {
@@ -70,37 +76,26 @@ export function ClipboardTypeBadge({
             <Path d="m3 17 5-5 3 3 5-6 5 6v2q0 3-3 3H6q-3 0-3-3Z" fill={tint} fillOpacity={0.15} />
           </>
         );
-      case 'Group':
-        return (
-          <Path
-            d="M2 7V6q0-2 2-2h5l2.5 3H20q2 0 2 2v9q0 2-2 2H4q-2 0-2-2ZM3 10h18"
-            fill={tint}
-            fillOpacity={0.14}
-          />
-        );
-      case 'File':
-        return (
-          <>
-            <Path d="M5 5q0-2 2-2h7l5 5v11q0 2-2 2H7q-2 0-2-2Z" fill={tint} fillOpacity={0.08} />
-            <Path d="M13 3v4q0 2 2 2h4M9 13h6M9 16.5h4" />
-          </>
-        );
     }
   };
   return (
     <View style={[styles.tile, compact && styles.small, { backgroundColor: tint + '19' }]}>
-      <Svg
-        width={size}
-        height={size}
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke={tint}
-        strokeWidth={1.7}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        {glyph()}
-      </Svg>
+      {type === 'File' || type === 'Group' ? (
+        <ClipboardTypeIcon type={type} fileName={fileName} size={size} color={tint} />
+      ) : (
+        <Svg
+          width={size}
+          height={size}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke={tint}
+          strokeWidth={1.7}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          {glyph()}
+        </Svg>
+      )}
     </View>
   );
 }

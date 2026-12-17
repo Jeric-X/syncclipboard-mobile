@@ -25,7 +25,7 @@ jest.mock('react-native-feather', () => ({
   Share: 'QuickIcon',
   Star: 'Favorite',
 }));
-jest.mock('@/components/ClipboardTypeIcon', () => ({ ClipboardTypeIcon: 'Icon' }));
+jest.mock('@/components/ClipboardTypeIcon', () => ({ ClipboardTypeIcon: 'FileTypeIcon' }));
 
 test('重新开启同步会再尝试下载，旧请求的失败结果不会清掉新请求的标记', async () => {
   const image = createHistoryItem({
@@ -246,3 +246,31 @@ it.each([
   expect(screen.getByText('工作')).toBeOnTheScreen();
   expect(screen.getByText('+1')).toBeOnTheScreen();
 });
+
+it.each([
+  ['File', '财务报表.xlsx', 'sync.bin', '财务报表.xlsx'],
+  ['File', '', 'release.zip', 'release.zip'],
+  ['Group', '第一项.mp4', 'group.zip', undefined],
+] as const)(
+  '文件记录复用已有分类图标，标题和传输包不影响文件类型 %#',
+  async (type, text, dataName, fileName) => {
+    const item = createHistoryItem({
+      type,
+      text,
+      dataName,
+      title: '自定义标题.mp3',
+      profileHash: 'icon',
+      hasData: true,
+      timestamp: 1,
+    });
+    const screen = await render(
+      <HistoryListItem item={item} onCopy={jest.fn()} onShare={jest.fn()} menuItems={[]} />
+    );
+    expect(hostNode(screen, 'FileTypeIcon').props).toMatchObject({
+      type,
+      fileName,
+      size: 23,
+      color: mockTheme.colors.recordFile,
+    });
+  }
+);
