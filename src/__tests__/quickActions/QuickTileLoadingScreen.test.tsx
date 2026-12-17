@@ -279,7 +279,7 @@ it('独立入口普通卸载只中止自己的信号，不触发手动取消', a
   expect(cancelClipboardTransfer).not.toHaveBeenCalled();
 });
 
-it('图片复制完成后才返回；复制期间禁用其他操作、返回和重复点击', async () => {
+it('图片复制完成后才关闭；复制期间禁用其他操作、关闭和重复点击', async () => {
   let finish!: () => void;
   jest.mocked(localClipboard.setClipboardContent).mockImplementation(
     () =>
@@ -288,7 +288,7 @@ it('图片复制完成后才返回；复制期间禁用其他操作、返回和�
       })
   );
   await renderDownload(imageContent);
-  const copy = button('quickTile.copyAndReturn');
+  const copy = button('quickTile.copyAndClose');
   expect(copy).toBeDefined();
   let copying!: Promise<void>;
   await act(async () => {
@@ -299,7 +299,7 @@ it('图片复制完成后才返回；复制期间禁用其他操作、返回和�
   expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(imageContent, true);
   expect(complete).not.toHaveBeenCalled();
   expect(button('clipboard.save').props.disabled).toBe(true);
-  expect(button('common.back').props.disabled).toBe(true);
+  expect(button('common.close').props.disabled).toBe(true);
   expect(backPress()).toBe(true);
   expect(complete).not.toHaveBeenCalled();
   await act(async () => {
@@ -310,18 +310,18 @@ it('图片复制完成后才返回；复制期间禁用其他操作、返回和�
   expect(saveToGallery).not.toHaveBeenCalled();
 });
 
-it('复制失败保留预览并显示错误，允许重试成功后返回', async () => {
+it('复制失败保留预览并显示错误，允许重试成功后关闭', async () => {
   jest.spyOn(console, 'error').mockImplementation(() => {});
   jest
     .mocked(localClipboard.setClipboardContent)
     .mockRejectedValueOnce(new Error('copy unavailable'));
   await renderDownload(imageContent);
-  expect(findButton('quickTile.copyAndReturn')).toBeOnTheScreen();
-  await fireEvent.press(button('quickTile.copyAndReturn'));
+  expect(findButton('quickTile.copyAndClose')).toBeOnTheScreen();
+  await fireEvent.press(button('quickTile.copyAndClose'));
   expect(complete).not.toHaveBeenCalled();
   expect(root.getByText('clipboard.copyFailed')).toBeOnTheScreen();
-  expect(button('quickTile.copyAndReturn').props.disabled).toBe(false);
-  await fireEvent.press(button('quickTile.copyAndReturn'));
+  expect(button('quickTile.copyAndClose').props.disabled).toBe(false);
+  await fireEvent.press(button('quickTile.copyAndClose'));
   expect(complete).toHaveBeenCalledTimes(1);
 });
 
@@ -339,8 +339,8 @@ it('保存期间阻止复制和关闭，保存完成后恢复操作且保留预�
   await act(async () => {
     saving = button('clipboard.save').props.onPress();
   });
-  expect(button('quickTile.copyAndReturn').props.disabled).toBe(true);
-  expect(button('common.back').props.disabled).toBe(true);
+  expect(button('quickTile.copyAndClose').props.disabled).toBe(true);
+  expect(button('common.close').props.disabled).toBe(true);
   expect(buttonLayout(button('clipboard.save'))).toEqual(saveLayout);
   expect(backPress()).toBe(true);
   expect(complete).not.toHaveBeenCalled();
@@ -348,8 +348,8 @@ it('保存期间阻止复制和关闭，保存完成后恢复操作且保留预�
     finish();
     await saving;
   });
-  expect(button('quickTile.copyAndReturn').props.disabled).toBe(false);
-  expect(button('common.back').props.disabled).toBe(false);
+  expect(button('quickTile.copyAndClose').props.disabled).toBe(false);
+  expect(button('common.close').props.disabled).toBe(false);
   expect(complete).not.toHaveBeenCalled();
 });
 
@@ -427,11 +427,11 @@ it.each(['File', 'Group'] as const)('%s 选择目录后无需等待进度即可�
   expect(saveSignal.aborted).toBe(true);
   expect(root.queryByText(/^quickTile\.saveFailed/)).toBeNull();
   expect(button('clipboard.save').props.disabled).toBe(false);
-  expect(button('common.back').props.disabled).toBe(false);
+  expect(button('common.close').props.disabled).toBe(false);
   expect(complete).not.toHaveBeenCalled();
 });
 
-it('带链接文字通过完整内容复制接口再次复制并返回', async () => {
+it('带链接文字通过完整内容复制接口再次复制并关闭', async () => {
   jest.useFakeTimers();
   const content: ClipboardContent = {
     type: 'Text',
@@ -444,22 +444,22 @@ it('带链接文字通过完整内容复制接口再次复制并返回', async (
   await act(async () => jest.advanceTimersByTime(5000));
   expect(complete).not.toHaveBeenCalled();
   expect(findButton('clipboard.openLink')).toBeOnTheScreen();
-  expect(findButton('quickTile.copyAndReturn')).toBeOnTheScreen();
-  await fireEvent.press(button('quickTile.copyAndReturn'));
+  expect(findButton('quickTile.copyAndClose')).toBeOnTheScreen();
+  await fireEvent.press(button('quickTile.copyAndClose'));
   expect(localClipboard.setClipboardContent).toHaveBeenCalledWith(content, true);
   expect(complete).toHaveBeenCalledTimes(1);
 });
 
-it('普通文字复制成功后显示预览和自动返回提示，停留 1.2 秒再关闭', async () => {
+it('普通文字复制成功后显示预览和自动关闭提示，停留 1.2 秒再关闭', async () => {
   jest.useFakeTimers();
   await renderDownload({ type: 'Text', text: '普通文字', timestamp: 1, hasData: false });
   expect(setLocalClipboardFromRemote).toHaveBeenCalled();
   expect(root.getByText('普通文字')).toBeOnTheScreen();
   expect(root.getByText('quickTile.textCopied')).toBeOnTheScreen();
-  expect(root.getByText('common.autoReturning')).toBeOnTheScreen();
+  expect(root.getByText('common.autoClosing')).toBeOnTheScreen();
   expect(findButton('clipboard.open')).toBeNull();
   expect(findButton('clipboard.save')).toBeNull();
-  expect(findButton('common.back')).toBeNull();
+  expect(findButton('common.close')).toBeNull();
   expect(complete).not.toHaveBeenCalled();
   await act(async () => jest.advanceTimersByTime(1199));
   expect(complete).not.toHaveBeenCalled();
@@ -477,7 +477,7 @@ it('文字预览提前退出后清理自动关闭定时器', async () => {
 
 it.each(['File', 'Group'] as const)('%s 不显示图片复制操作，保留对应文件操作', async (type) => {
   await renderDownload({ ...imageContent, type });
-  expect(findButton('quickTile.copyAndReturn')).toBeNull();
+  expect(findButton('quickTile.copyAndClose')).toBeNull();
   expect(findButton('clipboard.save')).toBeOnTheScreen();
   expect(Boolean(findButton('clipboard.open'))).toBe(type === 'File');
   expect(Boolean(findButton('clipboard.share'))).toBe(type === 'File');
@@ -496,7 +496,7 @@ it.each(['ios', 'android'] as const)(
     const errorText = 'quickTile.saveFailed: photo access denied';
     expect(card).toContain(errorText);
     expect(card.indexOf(errorText)).toBeGreaterThan(card.indexOf('clipboard.save'));
-    expect(card.indexOf(errorText)).toBeLessThan(card.indexOf('common.back'));
+    expect(card.indexOf(errorText)).toBeLessThan(card.indexOf('common.close'));
     let finish!: () => void;
     let saving!: Promise<void>;
     jest.mocked(saveToGallery).mockImplementationOnce(

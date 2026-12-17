@@ -63,7 +63,7 @@ export interface QuickLoadingPageProps {
   progress?: ProgressInfo | null;
   previewText?: string;
   previewImage?: string;
-  /** 保存或复制期间，禁止通过返回按钮、系统返回键或背景关闭。 */
+  /** 保存或复制期间，禁止通过关闭按钮、系统返回键或背景关闭。 */
   disableDismiss?: boolean;
   /** 有其他卡片覆盖时，交出系统返回键。 */
   covered?: boolean;
@@ -287,8 +287,8 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
               </>
             )}
             {autoCloseDelayMs !== undefined ? (
-              <Text style={[styles.autoReturnText, { color: theme.colors.textSecondary }]}>
-                {t('common.autoReturning')}
+              <Text style={[styles.autoCloseText, { color: theme.colors.textSecondary }]}>
+                {t('common.autoClosing')}
               </Text>
             ) : (
               (successContent !== undefined || (successButtons && successButtons.length > 0)) && (
@@ -359,7 +359,7 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
                   )}
                   <TouchableOpacity
                     accessibilityRole="button"
-                    accessibilityLabel={t('common.back')}
+                    accessibilityLabel={t('common.close')}
                     accessibilityState={{ disabled: disableDismiss }}
                     disabled={disableDismiss}
                     style={[
@@ -370,7 +370,7 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
                     onPress={onComplete}
                   >
                     <Text style={[styles.buttonText, { color: theme.colors.textSecondary }]}>
-                      {t('common.back')}
+                      {t('common.close')}
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -427,7 +427,7 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
                 onPress={onComplete}
               >
                 <Text style={[styles.buttonText, { color: theme.colors.text }]}>
-                  {t('common.back')}
+                  {t('common.close')}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -554,7 +554,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     textAlign: 'center',
   },
-  autoReturnText: {
+  autoCloseText: {
     fontSize: 13,
     textAlign: 'center',
   },

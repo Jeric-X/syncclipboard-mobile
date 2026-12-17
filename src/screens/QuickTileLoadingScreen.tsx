@@ -253,7 +253,7 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
   }
 
   const copyButton: SuccessButtonConfig = {
-    label: t('quickTile.copyAndReturn'),
+    label: t('quickTile.copyAndClose'),
     primary: true,
     icon: Copy,
     busy: isCopying,
