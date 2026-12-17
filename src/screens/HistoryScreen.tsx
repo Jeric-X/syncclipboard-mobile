@@ -1641,6 +1641,7 @@ export function HistoryScreen() {
               target={glassSource}
               routes={tabRoutes}
               index={tabIndex}
+              enterSelection={() => enterSelection()}
               imageLayout={{
                 grid: imageLayout === 'grid',
                 toggle: () => void setImageLayout(imageLayout === 'grid' ? 'list' : 'grid'),

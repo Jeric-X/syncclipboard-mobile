@@ -91,10 +91,9 @@ export function GlassPanel({ children, target }: PanelProps) {
 }
 const styles = StyleSheet.create({
   shadow: { borderRadius: 40, alignSelf: 'stretch' },
-  ios: { borderRadius: 28 },
-  glass: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 40 },
+  ios: { minHeight: 52, borderRadius: 28 },
+  glass: { height: 48, borderWidth: StyleSheet.hairlineWidth, borderRadius: 40 },
   row: {
-    minHeight: 52,
     overflow: 'hidden',
     flexDirection: 'row',
     alignItems: 'center',

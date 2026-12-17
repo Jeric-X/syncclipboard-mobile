@@ -172,6 +172,7 @@ function mockSharedValue(value: number) {
 jest.mock('react-native-reanimated', () => ({
   __esModule: true,
   default: { View: 'AnimatedHistoryCell' },
+  FadeIn: { duration: () => ({}) },
   useReducedMotion: () => false,
   useAnimatedRef: () => mockAnimatedRef,
   useScrollOffset: () => mockSharedValue(0),
@@ -1325,6 +1326,7 @@ it('额外筛选栏的标签各自清除，分隔点不清除，右侧关闭按�
   const patch = jest.fn();
   const screen = await render(
     <HistoryDock
+      enterSelection={jest.fn()}
       imageLayout={{ grid: true, toggle: jest.fn() }}
       routes={[{ key: 'all', title: 'all' }]}
       index={0}
@@ -1538,7 +1540,7 @@ it('仅本地文字可从详情上传，禁用同步、已同步或待同步时�
   }
 });
 
-it('图片分类在底栏双向切换列表和网格，其他分类不显示切换按钮', async () => {
+it('控制栏在图片分类切换列表和网格，其他分类在相同位置切换多选模式', async () => {
   mockSettings.config.needsHistoryReorganize = false;
   mockHistory.items = [{ type: 'Image', profileHash: 'image' }];
   const screen = await render(page());
@@ -1551,9 +1553,13 @@ it('图片分类在底栏双向切换列表和网格，其他分类不显示切�
     const index = pager().navigationState.routes.findIndex(
       (route: { key: string }) => route.key === 'Image'
     );
-    mockTiming.mockClear();
+    const selection = () => screen.getByLabelText('history.select');
+    await fireEvent.press(selection());
+    expect(selection()).toBeSelected();
+    expect(screen.getByLabelText('common.selectAll')).toBeOnTheScreen();
+    expect(mockHistory.selectedIds.size).toBe(0);
     await act(async () => pager().onIndexChange(index));
-    expect(mockTiming).toHaveBeenCalledWith(1, { duration: 220 });
+    expect(screen.queryByLabelText('history.select')).toBeNull();
     expect(layout()).toBe('grid');
     await fireEvent.press(screen.getByLabelText('history.list'));
     expect(layout()).toBe('list');
@@ -1563,9 +1569,11 @@ it('图片分类在底栏双向切换列表和网格，其他分类不显示切�
     ).toBe('list');
     await fireEvent.press(screen.getByLabelText('history.grid'));
     expect(layout()).toBe('grid');
-    mockTiming.mockClear();
     await act(async () => pager().onIndexChange(0));
-    expect(mockTiming).toHaveBeenCalledWith(0, { duration: 220 });
+    expect(selection()).toBeSelected();
+    await fireEvent.press(selection());
+    expect(selection()).not.toBeSelected();
+    expect(screen.queryByLabelText('common.selectAll')).toBeNull();
     expect(screen.queryByLabelText('history.list')).toBeNull();
     expect(screen.queryByLabelText('history.grid')).toBeNull();
   } finally {

@@ -1,5 +1,6 @@
 import React, { useRef } from 'react';
 import {
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -9,12 +10,7 @@ import {
   StyleSheet,
   type ViewInstance,
 } from 'react-native';
-import Animated, {
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withTiming,
-} from 'react-native-reanimated';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import { MenuView } from '@react-native-menu/menu';
 import { GlassPanel, type GlassTarget } from './GlassChrome';
 import {
@@ -50,6 +46,7 @@ interface Props {
   popup: (open: boolean) => void;
   tags: () => void;
   more: () => void;
+  enterSelection: () => void;
   imageLayout: { grid: boolean; toggle: () => void };
   batch?: {
     count: number;
@@ -64,30 +61,7 @@ interface Props {
     exit: () => void;
   };
 }
-/** 保留退出中的图标，由同一个进度同时控制图标和周围按钮的间距。 */
-function LayoutToolSlot({ visible, children }: React.PropsWithChildren<{ visible: boolean }>) {
-  const reducedMotion = useReducedMotion();
-  const progress = useSharedValue(visible ? 1 : 0);
-  React.useEffect(() => {
-    const next = visible ? 1 : 0;
-    progress.value = reducedMotion ? next : withTiming(next, { duration: 220 });
-  }, [visible, progress, reducedMotion]);
-  const motion = useAnimatedStyle(() => ({
-    flexGrow: progress.value,
-    opacity: progress.value,
-    transform: [{ scale: 0.6 + 0.4 * progress.value }],
-  }));
-  return (
-    <Animated.View
-      pointerEvents={visible ? 'auto' : 'none'}
-      accessibilityElementsHidden={!visible}
-      importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
-      style={[styles.layoutSlot, motion]}
-    >
-      {children}
-    </Animated.View>
-  );
-}
+const toolFadeIn = FadeIn.duration(160);
 
 export function HistoryDock({
   target,
@@ -105,6 +79,7 @@ export function HistoryDock({
   popup,
   tags,
   more,
+  enterSelection,
   imageLayout,
   batch,
 }: Props) {
@@ -113,6 +88,7 @@ export function HistoryDock({
   } = useTheme();
   const { t } = useTranslation();
   const input = useRef<TextInputInstance>(null);
+  const isImage = routes[index].key === 'Image';
   const native = {
     themeVariant: isDark ? ('dark' as const) : ('light' as const),
     isAnchoredToRight: false,
@@ -282,13 +258,19 @@ export function HistoryDock({
           },
           search
         )}
-        <LayoutToolSlot visible={routes[index].key === 'Image'}>
-          {tool(
-            t(imageLayout.grid ? 'history.list' : 'history.grid'),
-            imageLayout.grid ? List : Grid,
-            imageLayout.toggle
-          )}
-        </LayoutToolSlot>
+        <Animated.View
+          key={isImage ? 'layout' : 'selection'}
+          entering={toolFadeIn}
+          style={styles.layoutSlot}
+        >
+          {isImage
+            ? tool(
+                t(imageLayout.grid ? 'history.list' : 'history.grid'),
+                imageLayout.grid ? List : Grid,
+                imageLayout.toggle
+              )
+            : tool(t('history.select'), CheckSquare, batch?.exit ?? enterSelection, !!batch)}
+        </Animated.View>
         <View style={[styles.divider, { backgroundColor: c.border }]} />
         <View ref={menuRef} collapsable={false} style={styles.tool}>
           <TopRightMenu items={menu} horizontalHitSlop={0} onVisibilityChange={popup} />
@@ -355,12 +337,12 @@ const styles = StyleSheet.create({
     maxWidth: 660,
     alignSelf: 'center',
   },
-  layoutSlot: { flexBasis: 0, height: 48, overflow: 'hidden', flexDirection: 'row' },
+  layoutSlot: { flex: 1, height: 48 },
   tool: { flex: 1, height: 48, alignItems: 'center', justifyContent: 'center' },
   category: {
     flexDirection: 'row',
     gap: 3,
-    height: 36,
+    height: Platform.OS === 'android' ? 32 : 36,
     borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
