@@ -23,7 +23,6 @@ import {
   BackHandler,
 } from 'react-native';
 
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { BlurTargetView } from 'expo-blur';
@@ -1621,39 +1620,6 @@ export function HistoryScreen() {
             onIndexChange={setTabIndex}
             initialWidth={layout.width}
           />
-          {(Platform.OS === 'android' || contentExtendsUnderTabBar()) && (
-            <View
-              pointerEvents="none"
-              style={[
-                styles.controls,
-                { height: bottomSpace + (Platform.OS === 'android' ? 25 : 18) },
-              ]}
-            >
-              <Svg width="100%" height="100%">
-                <Defs>
-                  <LinearGradient id="dockFade" x1="0%" y1="0%" x2="0%" y2="100%">
-                    <Stop offset="0" stopColor={theme.colors.surface} stopOpacity={0} />
-                    <Stop
-                      offset="0.26"
-                      stopColor={theme.colors.surface}
-                      stopOpacity={Platform.OS === 'android' ? 0.36 : 0.56}
-                    />
-                    <Stop
-                      offset="0.68"
-                      stopColor={theme.colors.surface}
-                      stopOpacity={Platform.OS === 'android' ? 0.71 : 0.83}
-                    />
-                    <Stop
-                      offset="1"
-                      stopColor={theme.colors.surface}
-                      stopOpacity={Platform.OS === 'android' ? 0.96 : 0.94}
-                    />
-                  </LinearGradient>
-                </Defs>
-                <Rect width="100%" height="100%" fill="url(#dockFade)" />
-              </Svg>
-            </View>
-          )}
         </BlurTargetView>
         {/* SafeAreaView 用外边距避让 iOS 导航栏，测量外层才能包含这段高度。 */}
         <View
