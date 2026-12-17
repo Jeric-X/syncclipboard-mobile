@@ -57,8 +57,8 @@ function animationSource(
   };
 }
 
-function thumbnailEdge(size: ImageSize, pixels: number, limit: number) {
-  // cover 按短边计算所需像素，长图不能按最长边缩到格宽。
+/** 按铺满格子需要的短边计算缩略图解码上限，兼顾极长图和位图内存预算。 */
+export function thumbnailEdge(size: ImageSize, pixels: number, limit = MAX_THUMBNAIL_PIXELS) {
   let edge = Math.min(pixels, Math.floor(Math.sqrt(limit)));
   if (size && size.width > 0 && size.height > 0) {
     const long = Math.max(size.width, size.height);

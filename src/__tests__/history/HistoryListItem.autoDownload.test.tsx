@@ -1,4 +1,4 @@
-import { Platform, StyleSheet } from 'react-native';
+import { Image, PixelRatio, Platform, StyleSheet } from 'react-native';
 import { hostNode, hostNodes } from '../helpers/renderer';
 import { act, render, fireEvent } from '@testing-library/react-native';
 import { HistoryListItem } from '@/components/HistoryListItem';
@@ -451,3 +451,62 @@ it('Android 图片在进出多选与切换双列、三列时复用原来的图�
     platform.restore();
   }
 });
+
+it.each([
+  [1080, 10800, 3600],
+  [10800, 1080, 3600],
+  [1080, 21600, 4096],
+] as const)(
+  'iOS 图片分类为 %i × %i 按网格和双列实际像素请求清晰缩略图',
+  async (width, height, edge) => {
+    const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+    const measure = jest
+      .spyOn(Image, 'getSize')
+      .mockImplementation(async () => ({ width, height }));
+    const density = jest
+      .spyOn(PixelRatio, 'getPixelSizeForLayoutSize')
+      .mockImplementation((points) => points * 3);
+    const item = createHistoryItem({
+      type: 'Image',
+      text: 'long.png',
+      fileUri: 'file:///long.png',
+      profileHash: 'long',
+      hasData: true,
+      timestamp: 1,
+    });
+    const row = (layout: 'grid' | 'list') => (
+      <HistoryListItem
+        item={item}
+        imageLayout={layout}
+        onCopy={jest.fn()}
+        onShare={jest.fn()}
+        menuItems={[]}
+      />
+    );
+    const screen = await render(row('grid'));
+    const resize = async (points: number) => {
+      const frame = hostNodes(screen, 'View').find((view) => view.props.onLayout);
+      await act(async () => frame!.props.onLayout({ nativeEvent: { layout: { width: points } } }));
+    };
+    try {
+      await resize(120);
+      const image = hostNode(screen, 'ExpoImage');
+      expect(image.props).toMatchObject({
+        source: { uri: item.fileUri, width: edge, height: edge },
+        contentFit: 'cover',
+        allowDownscaling: false,
+        enforceEarlyResizing: true,
+      });
+      await screen.rerender(row('list'));
+      await resize(180);
+      expect(hostNode(screen, 'ExpoImage')).toBe(image);
+      expect(image.props.source).toMatchObject({ width: 4096, height: 4096 });
+      expect(measure).toHaveBeenCalledTimes(1);
+    } finally {
+      await screen.unmount();
+      density.mockRestore();
+      measure.mockRestore();
+      platform.restore();
+    }
+  }
+);
