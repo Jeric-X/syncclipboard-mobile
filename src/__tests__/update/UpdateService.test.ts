@@ -54,7 +54,6 @@ function createDependencies(
     install: jest.fn(async () => {}),
     getToday: jest.fn(() => '2026-08-23'),
     platform: 'android',
-    builtinUpdateEnabled: true,
     ...overrides,
   };
 }
@@ -232,21 +231,6 @@ describe('IPA 文件下载', () => {
 });
 
 describe('UpdateService', () => {
-  it('App Store 版忽略已开启的自动检查并阻止手动检查和 IPA 下载', async () => {
-    const dependencies = createDependencies({ platform: 'ios', builtinUpdateEnabled: false });
-    const service = new UpdateService(dependencies);
-
-    await expect(service.checkAutomatically()).resolves.toBeNull();
-    await expect(service.checkForUpdates(true)).rejects.toThrow();
-    await expect(service.downloadUpdate('github', '2.0.0', [ipaAsset])).rejects.toThrow();
-
-    expect(dependencies.getConfig).not.toHaveBeenCalled();
-    expect(dependencies.setLastCheckDate).not.toHaveBeenCalled();
-    expect(dependencies.check).not.toHaveBeenCalled();
-    expect(dependencies.checkCache).not.toHaveBeenCalled();
-    expect(dependencies.download).not.toHaveBeenCalled();
-  });
-
   it('当天已经自动检查时不重复请求', async () => {
     const dependencies = createDependencies({
       getConfig: jest.fn(async () => ({

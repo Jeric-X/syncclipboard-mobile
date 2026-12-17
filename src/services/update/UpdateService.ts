@@ -5,7 +5,7 @@
 
 import { abortError } from '@/utils/async';
 import { openFile } from '@/utils/fileActions';
-import { APP_VERSION, ENABLE_BUILTIN_UPDATE } from '@/constants';
+import { APP_VERSION } from '@/constants';
 import { configService } from '@/services/ConfigService';
 import {
   checkUpdateCache,
@@ -41,7 +41,6 @@ export interface UpdateServiceDependencies {
   install: typeof openFile;
   getToday: () => string;
   platform: typeof Platform.OS;
-  builtinUpdateEnabled: boolean;
 }
 
 const initialState: UpdateServiceState = {
@@ -64,7 +63,6 @@ const defaultDependencies: UpdateServiceDependencies = {
   install: openFile,
   getToday: () => new Date().toISOString().slice(0, 10),
   platform: Platform.OS,
-  builtinUpdateEnabled: ENABLE_BUILTIN_UPDATE,
 };
 
 export class UpdateService {
@@ -90,20 +88,14 @@ export class UpdateService {
     this.listeners.forEach((listener) => listener(this.state));
   }
 
-  private get updatePlatform() {
-    const { platform, builtinUpdateEnabled } = this.dependencies;
-    if (!builtinUpdateEnabled) {
-      return null;
-    }
-    return platform === 'android' || platform === 'ios' ? platform : null;
-  }
-
   /** 首页调用；每个进程生命周期最多尝试一次，并遵循自动检查配置和每日限制。 */
   async checkAutomatically(): Promise<UpdateCheckResult | null> {
-    if (this.autoCheckStarted || !this.updatePlatform) {
+    if (this.autoCheckStarted) return null;
+    this.autoCheckStarted = true;
+    const { platform } = this.dependencies;
+    if (platform !== 'android' && platform !== 'ios') {
       return null;
     }
-    this.autoCheckStarted = true;
 
     const config = await this.dependencies.getConfig();
     if (!config.autoCheckUpdate) return null;
@@ -116,8 +108,8 @@ export class UpdateService {
 
   /** 执行一次更新检查，并将结果写入全局更新状态。 */
   async checkForUpdates(includeBeta?: boolean): Promise<UpdateCheckResult> {
-    const platform = this.updatePlatform;
-    if (!platform) {
+    const { platform } = this.dependencies;
+    if (platform !== 'android' && platform !== 'ios') {
       throw new Error(i18n.t('settings.updateNotSupportedMessage'));
     }
     this.cancelCheck();
@@ -165,7 +157,7 @@ export class UpdateService {
 
   /** 若目标版本已有有效缓存则直接安装，返回是否命中缓存。 */
   async installCachedUpdate(version: string, assets: ReleaseAssetInfo[]): Promise<boolean> {
-    if (this.updatePlatform !== 'android') {
+    if (this.dependencies.platform !== 'android') {
       return false;
     }
 
@@ -186,8 +178,8 @@ export class UpdateService {
     version: string,
     assets: ReleaseAssetInfo[]
   ): Promise<{ uri: string; name: string } | undefined> {
-    const platform = this.updatePlatform;
-    if (!platform) {
+    const { platform } = this.dependencies;
+    if (platform !== 'ios' && platform !== 'android') {
       throw new Error(i18n.t('settings.updateNotSupportedMessage'));
     }
     if (this.downloadAbortController) {

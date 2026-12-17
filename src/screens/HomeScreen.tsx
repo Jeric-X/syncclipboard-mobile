@@ -59,6 +59,7 @@ import {
 } from '@/services/sync/ClipboardSyncActions';
 import { getClipboardSyncService } from '@/services/sync/ClipboardSyncService';
 import type { ProgressInfo } from '@/types/progress';
+import { ENABLE_BUILTIN_UPDATE } from '@/constants';
 import { updateService } from '@/services/update';
 import { useUpdateDialog } from '@/hooks/useUpdateDialog';
 
@@ -212,7 +213,9 @@ export function HomeScreen() {
 
   // 首页首次挂载后自动检查更新（默认每天一次）。
   useEffect(() => {
-    if (!isLoaded) return;
+    if (!ENABLE_BUILTIN_UPDATE || !isLoaded) {
+      return;
+    }
     updateService
       .checkAutomatically()
       .then((result) => {
