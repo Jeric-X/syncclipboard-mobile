@@ -297,7 +297,7 @@ function RecordInfo({ item }: { item: HistoryItem }) {
   }, [enabled, profileId]);
   useEffect(() => {
     const update = (items: HistoryItem[]) => {
-      const latest = items.find((entry) => compareHash(entry.profileHash, item.profileHash));
+      const latest = items.findLast((entry) => compareHash(entry.profileHash, item.profileHash));
       if (latest) {
         setRecord(latest);
       }
@@ -473,9 +473,13 @@ export function MetadataEditor({
     Keyboard.dismiss();
     let count = 0;
     try {
-      const values = normalizeHistoryMetadata({
-        tags: [...selected, ...splitTags(pending, true).completed],
-      }).tags!;
+      // 移除项来自多条记录的标签并集，数量上限只适用于每条记录的最终标签。
+      const values =
+        batch && !adding
+          ? selected
+          : normalizeHistoryMetadata({
+              tags: [...selected, ...splitTags(pending, true).completed],
+            }).tags!;
       if (batch && !values.length) {
         return;
       }

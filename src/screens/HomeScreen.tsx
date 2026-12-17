@@ -99,7 +99,7 @@ function useClipboardRecord(content: ClipboardContent | null | undefined) {
     }
     let stale = false;
     const update: HistoryChangeCallback = (items, action) => {
-      const item = items.find(
+      const item = items.findLast(
         (entry) => compareHash(entry.profileHash, hash) && entry.type === type
       );
       if (action !== 'clear' && !item) {

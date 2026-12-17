@@ -1014,10 +1014,7 @@ export function HistoryScreen() {
       let count = 0;
       try {
         for (const item of chosen) {
-          const current = await historyService.getItem(item.profileHash);
-          if (current && !current.isDeleted && current.starred !== value) {
-            await historyService.toggleStar(item.profileHash);
-          }
+          await historyService.setStarred(item.profileHash, value);
           count++;
         }
         exitMultiSelectMode();

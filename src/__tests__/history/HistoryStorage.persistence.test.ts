@@ -729,6 +729,35 @@ test('附件移动失败后重启只保留原有历史', async () => {
   expect(await restored.getItem('old')).toMatchObject({ text: 'old' });
 });
 
+test('并发设置相同的收藏目标只写入一次，取消收藏也不会反转或重复递增版本', async () => {
+  const storage = restart();
+  await storage.addItem(item('target'));
+  await Promise.all([storage.setStarred('target', true), storage.setStarred('target', true)]);
+  expect(await restart().getItem('target')).toMatchObject({
+    starred: true,
+    version: 1,
+    syncStatus: HistorySyncStatus.NeedSync,
+  });
+  await storage.setStarred('target', false);
+  await storage.setStarred('target', false);
+  expect(await restart().getItem('target')).toMatchObject({ starred: false, version: 2 });
+});
+
+test('设置收藏保留仅本地状态，跳过已删除和不存在的记录', async () => {
+  const storage = restart();
+  await storage.addItem({ ...item('local'), syncStatus: HistorySyncStatus.LocalOnly });
+  await storage.setStarred('local', true);
+  expect(await storage.getItem('local')).toMatchObject({
+    starred: true,
+    syncStatus: HistorySyncStatus.LocalOnly,
+  });
+  await storage.softDeleteItem('local');
+  const deleted = await storage.getItem('local');
+  await storage.setStarred('local', false);
+  expect(await storage.getItem('local')).toEqual(deleted);
+  await expect(storage.setStarred('missing', true)).resolves.toBe(false);
+});
+
 test('标题和标签在一次事务中规范化并递增版本，重启后区分未知与清空', async () => {
   const storage = restart();
   const original = await storage.addItem(item('note'));

@@ -1299,20 +1299,50 @@ it.each([true, false])(
   }
 );
 
-it.each([
-  { states: [false], action: 'history.starAll', changed: ['a'] },
-  { states: [false, false], action: 'history.starAll', changed: ['a', 'b'] },
-  { states: [true, true], action: 'history.unstarAll', changed: ['a', 'b'] },
-  { states: [false, true], action: 'history.starAll', changed: ['a'] },
-  { states: [false, true], action: 'history.unstarAll', changed: ['b'] },
-])('切换收藏 $states 时仅多条记录需要确认 $action', async ({ states, action, changed }) => {
-  const records = states.map((starred, i) => batchRecord(i === 0 ? 'a' : 'b', starred));
-  mockHistory.items = records;
-  mockSettings.config.needsHistoryReorganize = false;
+it('批量移除可选超过 32 个标签，分别校验每条记录的结果', async () => {
+  const labels = Array.from({ length: 33 }, (_, index) => 'tag-' + index);
+  const records = [
+    { ...batchRecord('a'), tags: labels.slice(0, 17) },
+    { ...batchRecord('b'), tags: [...labels.slice(17), 'keep'] },
+  ];
   const get = jest
     .spyOn(historyService, 'getItem')
     .mockImplementation(async (hash) => records.find((r) => r.profileHash === hash) ?? null);
-  const toggle = jest.spyOn(historyService, 'toggleStar').mockResolvedValue(true);
+  const save = jest.spyOn(historyService, 'updateMetadata').mockResolvedValue(true);
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
+    buttons?.find((button) => button.text === 'history.remove')?.onPress?.();
+  });
+  const screen = await render(
+    <MetadataEditor records={records} tags={[]} close={jest.fn()} batch />
+  );
+  try {
+    await fireEvent.press(screen.getByText('history.remove'));
+    for (const label of labels) {
+      await fireEvent.press(screen.getByText(label));
+    }
+    await fireEvent.press(screen.getAllByText('history.remove').at(-1)!);
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith('a', { tags: [] });
+    expect(save).toHaveBeenCalledWith('b', { tags: ['keep'] });
+  } finally {
+    await screen.unmount();
+    get.mockRestore();
+    save.mockRestore();
+    alert.mockRestore();
+  }
+});
+
+it.each([
+  { states: [false], action: 'history.starAll' },
+  { states: [false, false], action: 'history.starAll' },
+  { states: [true, true], action: 'history.unstarAll' },
+  { states: [false, true], action: 'history.starAll' },
+  { states: [false, true], action: 'history.unstarAll' },
+])('切换收藏 $states 时仅多条记录需要确认 $action', async ({ states, action }) => {
+  const records = states.map((starred, i) => batchRecord(i === 0 ? 'a' : 'b', starred));
+  mockHistory.items = records;
+  mockSettings.config.needsHistoryReorganize = false;
+  const setStarred = jest.spyOn(historyService, 'setStarred').mockResolvedValue(true);
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   const screen = await render(page());
   try {
@@ -1321,7 +1351,7 @@ it.each([
     await screen.rerender(page());
     await fireEvent.press(screen.getByLabelText('history.starAction'));
     if (states.length > 1) {
-      expect(toggle).not.toHaveBeenCalled();
+      expect(setStarred).not.toHaveBeenCalled();
       expect(alert).toHaveBeenCalledTimes(1);
       const buttons = alert.mock.lastCall?.[2];
       expect(buttons).toContainEqual(expect.objectContaining({ style: 'cancel' }));
@@ -1330,13 +1360,14 @@ it.each([
     } else {
       expect(alert).not.toHaveBeenCalled();
     }
-    expect(toggle.mock.calls.map(([hash]) => hash).sort()).toEqual(changed);
+    expect(setStarred.mock.calls).toEqual(
+      records.map((record) => [record.profileHash, action === 'history.starAll'])
+    );
   } finally {
     await screen.unmount();
     mockHistory.clearSelection();
     mockHistory.items = [];
-    toggle.mockRestore();
-    get.mockRestore();
+    setStarred.mockRestore();
     alert.mockRestore();
   }
 });
@@ -1614,7 +1645,12 @@ it('附件详情核对本地文件，跟踪下载进度与完成事件，保留�
     await fireEvent.press(screen.getByLabelText('history.cancelDownload'));
     expect(mockQueue.cancelTask).toHaveBeenCalledWith('File-attachment', 'download');
     await act(async () => mockTaskChanged({ ...task, status: 'completed' }));
-    await act(async () => mockNotify([{ ...item, fileUri: 'file:///local' }], 'update'));
+    await act(async () =>
+      mockNotify(
+        [item, { ...item, fileUri: 'file:///local' }, { ...item, profileHash: 'other' }],
+        'update'
+      )
+    );
     expect(screen.getByText('history.syncStatusSynced')).toBeOnTheScreen();
     expect(screen.queryByText(/history.syncStatusNotDownloaded/)).toBeNull();
     expect(screen.getByPlaceholderText('history.title')).toBe(title);

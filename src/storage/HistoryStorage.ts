@@ -1382,27 +1382,45 @@ export class HistoryStorage {
     }, signal);
   }
 
-  /**
-   * 标记/取消标记历史记录
-   */
-  public async toggleStar(profileHash: string, signal?: AbortSignal): Promise<boolean> {
+  /** 设置指定的收藏状态，已满足目标时不写盘、不增加版本。 */
+  public setStarred(profileHash: string, starred: boolean, signal?: AbortSignal): Promise<boolean> {
+    return this.updateStarred(profileHash, starred, signal);
+  }
+
+  public toggleStar(profileHash: string, signal?: AbortSignal): Promise<boolean> {
+    return this.updateStarred(profileHash, undefined, signal);
+  }
+
+  /** 在同一次加锁中读取当前值和写入目标值，只有单条切换操作使用反转。 */
+  private updateStarred(
+    profileHash: string,
+    target: boolean | undefined,
+    signal?: AbortSignal
+  ): Promise<boolean> {
     return this.withHistoryLock(async () => {
       const index = this.findHistoryIndex(profileHash, signal);
-
-      if (index >= 0) {
-        const item = this.history[index];
-        item.starred = !item.starred;
-        item.lastModified = Date.now();
-        item.version = item.version + 1;
-        if (item.syncStatus !== HistorySyncStatus.LocalOnly) {
-          item.syncStatus = HistorySyncStatus.NeedSync;
-        }
-        await this.saveHistory();
-        this.notifyChange(item, 'update');
-        return item.starred;
+      const item = this.history[index];
+      if (!item || item.isDeleted) {
+        return false;
       }
-
-      return false;
+      const starred = target ?? !item.starred;
+      if (item.starred === starred) {
+        return starred;
+      }
+      const updated = {
+        ...item,
+        starred,
+        lastModified: Date.now(),
+        version: item.version + 1,
+        syncStatus:
+          item.syncStatus === HistorySyncStatus.LocalOnly
+            ? HistorySyncStatus.LocalOnly
+            : HistorySyncStatus.NeedSync,
+      };
+      this.history[index] = updated;
+      await this.saveHistory(undefined, signal);
+      this.notifyChange(updated, 'update');
+      return starred;
     }, signal);
   }
 

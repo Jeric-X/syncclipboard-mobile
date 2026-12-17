@@ -136,6 +136,10 @@ export class HistoryService {
     return historyStorage.updateMetadata(profileHash, changes);
   }
 
+  setStarred(profileHash: string, starred: boolean): Promise<boolean> {
+    return historyStorage.setStarred(profileHash, starred);
+  }
+
   toggleStar(profileHash: string): Promise<boolean> {
     return historyStorage.toggleStar(profileHash);
   }
