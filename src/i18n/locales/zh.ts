@@ -5,8 +5,7 @@ const zh = {
     confirm: '确定',
     save: '保存',
     close: '关闭',
-    back: '返回',
-    autoReturning: '即将自动返回…',
+    autoClosing: '即将自动关闭…',
     copy: '复制',
     delete: '删除',
     add: '添加',
@@ -660,7 +659,7 @@ const zh = {
   },
 
   quickTile: {
-    copyAndReturn: '复制并返回',
+    copyAndClose: '复制并关闭',
     imageDownloaded: '图片已下载',
     fileDownloaded: '文件已下载',
     textCopied: '文字已复制',

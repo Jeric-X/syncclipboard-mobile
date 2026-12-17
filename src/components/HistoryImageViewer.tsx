@@ -379,7 +379,7 @@ export function HistoryImageViewer({
                   },
                 ]}
               >
-                {button(t('common.back'), 'arrow-back', closePreview)}
+                {button(t('common.close'), 'arrow-back', closePreview)}
                 {item && (
                   <ScrollView
                     horizontal

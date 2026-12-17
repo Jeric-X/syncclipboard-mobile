@@ -12,8 +12,7 @@ const en: DeepString<typeof zh> = {
     confirm: 'OK',
     save: 'Save',
     close: 'Close',
-    back: 'Back',
-    autoReturning: 'Returning automatically…',
+    autoClosing: 'Closing automatically…',
     copy: 'Copy',
     delete: 'Delete',
     add: 'Add',
@@ -680,7 +679,7 @@ const en: DeepString<typeof zh> = {
   },
 
   quickTile: {
-    copyAndReturn: 'Copy and return',
+    copyAndClose: 'Copy and close',
     imageDownloaded: 'Image downloaded',
     fileDownloaded: 'File downloaded',
     textCopied: 'Text copied',
