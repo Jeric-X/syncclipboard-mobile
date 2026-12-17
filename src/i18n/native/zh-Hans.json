@@ -3,6 +3,7 @@
     "Upload": "快捷上传",
     "Download": "快捷下载",
     "NSLocationWhenInUseUsageDescription": "SyncClipboard 需要精确位置权限来读取当前 Wi-Fi 名称，以便在本机选择同步服务器。不会收集你的位置坐标。",
-    "NSLocalNetworkUsageDescription": "SyncClipboard需要使用网络以连接到同步服务器。"
+    "NSLocalNetworkUsageDescription": "SyncClipboard 需要连接你在局域网中配置的服务器，以同步剪贴板内容和历史记录。",
+    "NSPhotoLibraryAddUsageDescription": "SyncClipboard 需要将你从剪贴板或历史记录中选择的图片保存到相册。"
   }
 }
