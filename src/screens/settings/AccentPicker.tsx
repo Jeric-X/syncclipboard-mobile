@@ -11,7 +11,6 @@ import {
   type GestureResponderEvent,
   type ViewStyle,
 } from 'react-native';
-import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import {
@@ -31,6 +30,7 @@ import {
   type TemplateAction,
 } from '@/theme/colorTemplates';
 import { BottomSheetOverlay } from '@/components/BottomSheetOverlay';
+import { confirmUnsavedChanges } from './confirmUnsavedChanges';
 import { AccentPreview, type AccentTarget } from './AccentPreview';
 import { useTheme } from '@/hooks/useTheme';
 import {
@@ -206,18 +206,6 @@ function ColorEditor({
   );
 }
 
-function confirmLeave(t: TFunction, discard: () => void, save: () => void, singleColor = false) {
-  Alert.alert(
-    t('settings.templates.unsaved'),
-    t(singleColor ? 'settings.templates.colorWarning' : 'settings.templates.leaveWarning'),
-    [
-      { text: t('history.discardChanges'), style: 'destructive', onPress: discard },
-      { text: t('common.save'), onPress: save },
-      { text: t('common.cancel'), style: 'cancel' },
-    ]
-  );
-}
-
 function RoleEditor({
   target,
   customized,
@@ -261,7 +249,7 @@ function RoleEditor({
           return;
         }
         setRestoreKey({});
-        confirmLeave(t, close, apply, true);
+        confirmUnsavedChanges(t, t('settings.templates.colorWarning'), close, apply);
       }}
       onDismiss={onDismiss}
       title={t(`settings.accentPreview.${target.mode}`) + ' · ' + target.label}
@@ -410,8 +398,9 @@ export function AccentPickerScreen() {
     if (saving || target) {
       return;
     }
-    confirmLeave(
+    confirmUnsavedChanges(
       t,
+      t('settings.templates.leaveWarning'),
       () => navigation.dispatch(data.action),
       () => save(data.action)
     );

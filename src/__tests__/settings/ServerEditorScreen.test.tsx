@@ -94,15 +94,20 @@ afterEach(async () => {
 });
 
 it.each([false, true])(
-  '仅在草稿有修改时询问，继续编辑保留草稿，放弃重放返回动作（编辑：%s）',
+  '仅在草稿有修改时询问，取消保留草稿，放弃重放返回动作（编辑：%s）',
   async (editing) => {
     await mountEditor(editing);
+    expect(navigation.setOptions.mock.lastCall?.[0].headerLeft).toBeUndefined();
     const originalName = nameField().props.value;
     expect(attemptExit()).toBe(false);
     await fireEvent.changeText(nameField(), 'Draft');
     expect(attemptExit()).toBe(true);
     const buttons = jest.mocked(Alert.alert).mock.lastCall?.[2];
-    expect(buttons?.find((button) => button.style === 'cancel')).toBeDefined();
+    expect(buttons?.map((button) => button.text)).toEqual([
+      'history.discardChanges',
+      'common.save',
+      'common.cancel',
+    ]);
     buttons?.find((button) => button.style === 'cancel')?.onPress?.();
     expect(navigation.dispatch).not.toHaveBeenCalled();
     expect(nameField().props.value).toBe('Draft');
@@ -118,6 +123,36 @@ it.each([false, true])(
     expect(mockService.updateServer).not.toHaveBeenCalled();
   }
 );
+
+async function saveOnExit() {
+  expect(attemptExit()).toBe(true);
+  const buttons = jest.mocked(Alert.alert).mock.lastCall?.[2];
+  await act(async () => buttons?.find((button) => button.text === 'common.save')?.onPress?.());
+}
+
+it('返回时选择保存写入最新草稿，成功后提示已更新', async () => {
+  await mountEditor(true);
+  await fireEvent.changeText(nameField(), 'New name');
+  await saveOnExit();
+  expect(mockService.updateServer).toHaveBeenCalledWith(
+    0,
+    expect.objectContaining({ name: 'New name' })
+  );
+  expect(navigation.popTo).toHaveBeenCalledWith('SettingsMain', { serverSaved: 'updated' });
+  expect(navigation.dispatch).not.toHaveBeenCalled();
+  expect(attemptExit()).toBe(false);
+});
+
+it('新建服务器返回时选择保存也要校验，校验失败保留草稿', async () => {
+  await mountEditor(false);
+  await fireEvent.changeText(nameField(), 'Draft');
+  await saveOnExit();
+  expect(Alert.alert).toHaveBeenLastCalledWith('server.errorTitle', 'server.urlRequired');
+  expect(navigation.popTo).not.toHaveBeenCalled();
+  expect(navigation.dispatch).not.toHaveBeenCalled();
+  expect(nameField().props.value).toBe('Draft');
+  expect(attemptExit()).toBe(true);
+});
 
 it('保存失败继续保护草稿，成功后直接返回', async () => {
   await mountEditor(true);

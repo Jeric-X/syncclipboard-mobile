@@ -1,5 +1,6 @@
 const zh = {
   common: {
+    unsavedChanges: '有未保存的修改',
     moreOptions: '更多选项',
     cancel: '取消',
     confirm: '确定',
@@ -416,7 +417,6 @@ const zh = {
     accent: '颜色主题',
     customColorTheme: '自定义',
     templates: {
-      unsaved: '有未保存的修改',
       leaveWarning: '离开前要保存这个模板吗？',
       colorWarning: '关闭前要将这个颜色保存到模板草稿吗？',
       invalidColor: '请输入完整的颜色值',
@@ -681,7 +681,7 @@ const zh = {
   },
 
   server: {
-    keepEditing: '继续编辑',
+    leaveWarning: '离开前要保存服务器设置吗？',
     addTitle: '添加服务器',
     editTitle: '编辑服务器',
     typeSection: '服务器类型',

@@ -7,6 +7,7 @@ type DeepString<T> = {
 
 const en: DeepString<typeof zh> = {
   common: {
+    unsavedChanges: 'Unsaved changes',
     moreOptions: 'More options',
     cancel: 'Cancel',
     confirm: 'OK',
@@ -432,7 +433,6 @@ const en: DeepString<typeof zh> = {
     accent: 'Color theme',
     customColorTheme: 'Custom',
     templates: {
-      unsaved: 'Unsaved changes',
       leaveWarning: 'Save this template before leaving?',
       colorWarning: 'Save this color to the draft before closing?',
       invalidColor: 'Enter a complete color value.',
@@ -700,7 +700,7 @@ const en: DeepString<typeof zh> = {
   },
 
   server: {
-    keepEditing: 'Keep editing',
+    leaveWarning: 'Save the server settings before leaving?',
     addTitle: 'Add Server',
     editTitle: 'Edit Server',
     typeSection: 'Server Type',
