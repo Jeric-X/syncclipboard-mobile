@@ -18,7 +18,7 @@ import {
 import { MenuView, type MenuComponentRef } from '@react-native-menu/menu';
 import type { MenuItemConfig } from './TopRightMenu';
 import { Copy, Download, Share } from 'react-native-feather';
-import { TransferIndicator, currentTransfer } from './TransferIndicator';
+import { TransferIndicator, currentTransfer, attachmentStatus } from './TransferIndicator';
 import { Image as ExpoImage } from 'expo-image';
 import { displayContent, isLink, type BrowseFilter } from './historyBrowse';
 import { Ionicons } from '@expo/vector-icons';
@@ -158,6 +158,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
     const activeTask = currentTransfer(tasks, profileId);
     const isTransferring = !!activeTask;
     const canDownload = item.type === 'Image' ? !hasAttachment : !localFileReady;
+    const missing = canDownload && item.hasData;
     const showDownload = enableHistorySync && !isTransferring && canDownload;
     const isSavingItem = !!saveProgress;
     const showSavePercentage =
@@ -210,7 +211,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
     const value = displayContent(item) || t(image ? 'common.typeImage' : 'common.typeFile');
     const share = item.type === 'File' || (image && !showImageCopyButton);
     const group = item.type === 'Group';
-    const Icon = showDownload || group ? Download : share ? Share : Copy;
+    const Icon = group ? Download : share ? Share : Copy;
     const act = showDownload ? onDownload : group ? onSave : share ? onShare : onCopy;
     const quickId = showDownload ? 'download' : group ? 'save' : share ? 'share' : 'copy';
     const action = t(quickId === 'copy' ? 'common.copy' : `clipboard.${quickId}`);
@@ -319,7 +320,9 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
       return withMenu(
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={title}
+          accessibilityLabel={
+            missing ? title + ' · ' + attachmentStatus(t, false, activeTask) : title
+          }
           accessibilityState={{ selected: isSelected }}
           onPress={open}
           onLongPress={hold}
@@ -342,7 +345,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
               />
             ) : (
               <Ionicons
-                name={showDownload ? 'cloud-download-outline' : 'image-outline'}
+                name={missing ? 'cloud-download-outline' : 'image-outline'}
                 size={29}
                 color={c.recordImage}
               />
@@ -455,7 +458,11 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
           onPress={guard(() => act?.(item))}
           onLongPress={hold}
         >
-          <Icon width={18} height={18} stroke={c.recordSecondary} strokeWidth={1.8} />
+          {showDownload ? (
+            <Ionicons name="cloud-download-outline" size={21} color={c.recordSecondary} />
+          ) : (
+            <Icon width={18} height={18} stroke={c.recordSecondary} strokeWidth={1.8} />
+          )}
         </Pressable>
       );
     };
@@ -517,9 +524,16 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                     .join(' · ')}
                 </Text>
               )}
-              <Text numberOfLines={1} style={[styles.info, { color: c.recordSecondary }]}>
-                {showTimeInHeader ? detail() : stamp + ' · ' + detail()}
-              </Text>
+              <View style={styles.infoRow}>
+                <Text numberOfLines={1} style={[styles.info, { color: c.recordSecondary }]}>
+                  {showTimeInHeader ? detail() : stamp + ' · ' + detail()}
+                </Text>
+                {missing && (!activeTask || isMultiSelectMode) && (
+                  <Text style={[styles.info, styles.strong, { color: c.recordAction }]}>
+                    {attachmentStatus(t, false, activeTask)}
+                  </Text>
+                )}
+              </View>
             </Pressable>
             {!!tags.length && (
               <View style={styles.tags}>
@@ -573,8 +587,14 @@ const styles = StyleSheet.create({
   },
   leading: { marginTop: 14 },
   menuPoint: { position: 'absolute', width: 1, height: 1 },
-  info: {
+  infoRow: {
     marginTop: 5,
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    columnGap: 8,
+  },
+  info: {
     fontSize: 12,
     lineHeight: 17,
     maxWidth: '100%',

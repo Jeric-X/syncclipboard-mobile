@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next';
 import { Pressable, View, Text, StyleSheet } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { useTranslation } from 'react-i18next';
@@ -14,6 +15,29 @@ export function currentTransfer(tasks: TransferTask[], profileId?: string) {
   );
 }
 type Progress = Pick<TransferTask, 'type' | 'status' | 'progress' | 'bytesTransferred'>;
+function progressText(task: Progress) {
+  if (task.progress < 0) {
+    return formatFileSize(task.bytesTransferred);
+  }
+  return Math.round(Math.min(100, task.progress)) + '%';
+}
+
+/** 附件可用性独立于记录的同步状态，上传不改变本机可用性。 */
+export function attachmentStatus(t: TFunction, available: boolean, task?: Progress) {
+  if (available) {
+    return t('history.syncStatusDownloaded');
+  }
+  if (task?.type !== 'download') {
+    return t('history.syncStatusNotDownloaded');
+  }
+  if (task.status === 'running') {
+    return t('history.downloadingProgress', { progress: progressText(task) });
+  }
+  return task.status === 'waitForRetry'
+    ? t('transfer.statusWaitForRetry')
+    : t('transfer.statusPending');
+}
+
 /** 队列采用百分制；未知长度显示实际已接收的字节数。 */
 export function TransferIndicator({
   task,
@@ -34,10 +58,9 @@ export function TransferIndicator({
   const waiting = task.status !== 'running';
   const percent = Math.min(100, Math.max(0, task.progress));
   const known = !waiting && task.progress >= 0;
-  const progress = known ? Math.round(percent) + '%' : formatFileSize(task.bytesTransferred);
   const status =
     task.status === 'waitForRetry' ? t('transfer.statusWaitForRetry') : t('transfer.statusPending');
-  const label = waiting ? status : progress;
+  const label = waiting ? status : progressText(task);
   const color = waiting ? c.textSecondary : c.controlAccent;
   const icon = waiting
     ? 'M14 8v6l4 2'

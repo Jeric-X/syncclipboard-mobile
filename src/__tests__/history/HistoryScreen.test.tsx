@@ -34,6 +34,7 @@ jest.mock('@/services/NetworkAutoSwitchService', () => ({
   networkAutoSwitchService: { selectServerForCurrentNetworkOnce: () => mockEnsureCurrentServer() },
 }));
 const mockTranslate = (key: string) => key;
+const mockTransfers: unknown[] = [];
 const mockSubscribeQueue = jest.fn(() => () => {});
 const mockHistory = {
   items: [] as { type: string; profileHash: string }[],
@@ -92,7 +93,8 @@ jest.mock('@/stores', () => ({
   useSettingsStore: Object.assign(() => mockSettings, { getState: () => mockSettings }),
 }));
 jest.mock('@/stores/transferQueueStore', () => ({
-  useTransferQueueStore: () => ({ subscribe: mockSubscribeQueue }),
+  useTransferQueueStore: (select?: (state: { tasks: unknown[] }) => unknown) =>
+    select ? select({ tasks: mockTransfers }) : { subscribe: mockSubscribeQueue },
 }));
 jest.mock('@/storage', () => ({
   historyStorage: {
@@ -109,7 +111,10 @@ jest.mock('@/services/history/HistoryTransferQueue', () => ({}));
 jest.mock('@/utils/index', () => ({ formatFileSize: (bytes: number) => bytes + ' B' }));
 jest.mock('@/services/clipboard/LocalClipboard', () => ({}));
 jest.mock('@/components/ClipboardTypeIcon', () => ({ ClipboardTypeIcon: 'Icon' }));
-jest.mock('@/utils/fileActions', () => ({ pickSaveDirectory: jest.fn() }));
+jest.mock('@/utils/fileActions', () => ({
+  pickSaveDirectory: jest.fn(),
+  getExistingFile: (uri?: string) => (uri === 'file:///local' ? { uri } : undefined),
+}));
 jest.mock('@/utils/fileStorage', () => ({}));
 jest.mock('@/utils/clipboard/clipboardContentUtils', () => ({
   saveContentDataToDirectory: jest.fn(),
@@ -1381,5 +1386,49 @@ it('长按菜单的选择进入多选并只勾选长按的记录', async () => {
     await screen.unmount();
     mockHistory.clearSelection();
     mockHistory.items = [];
+  }
+});
+
+it('附件详情核对本地文件，跟踪下载进度与完成事件，保留正在编辑的标题', async () => {
+  const item = createHistoryItem({
+    type: 'File',
+    text: 'report.pdf',
+    hasData: true,
+    size: 2048,
+    profileHash: 'attachment',
+    fileUri: 'file:///missing',
+    timestamp: 1,
+  });
+  const page = (batch = false) => (
+    <MetadataEditor records={[item]} tags={[]} close={jest.fn()} batch={batch} />
+  );
+  const screen = await render(page());
+  try {
+    expect(screen.getByText('history.attachment · 2.0 KB')).toBeOnTheScreen();
+    expect(screen.getByText('history.syncStatusNotDownloaded')).toBeOnTheScreen();
+    const title = screen.getByPlaceholderText('history.title');
+    await fireEvent.changeText(title, 'draft');
+    const task = {
+      profileId: 'File-ATTACHMENT',
+      type: 'download',
+      status: 'pending',
+      progress: 42,
+      bytesTransferred: 860,
+    };
+    mockTransfers.push(task);
+    await screen.rerender(page());
+    expect(screen.getByText('transfer.statusPending')).toBeOnTheScreen();
+    task.status = 'running';
+    await screen.rerender(page());
+    expect(screen.getByText('history.downloadingProgress')).toBeOnTheScreen();
+    await act(async () => mockNotify([{ ...item, fileUri: 'file:///local' }], 'update'));
+    expect(screen.getByText('history.syncStatusDownloaded')).toBeOnTheScreen();
+    expect(screen.queryByText('history.syncStatusNotDownloaded')).toBeNull();
+    expect(screen.getByPlaceholderText('history.title')).toBe(title);
+    await screen.rerender(page(true));
+    expect(screen.queryByText('history.syncStatusDownloaded')).toBeNull();
+  } finally {
+    mockTransfers.length = 0;
+    await screen.unmount();
   }
 });

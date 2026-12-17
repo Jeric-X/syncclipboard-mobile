@@ -31,6 +31,7 @@ jest.mock('@/serviceState/ClipboardSyncState', () => ({
 }));
 jest.mock('@/components/CurrentClipboardCard', () => ({ CurrentClipboardCard: 'Card' }));
 jest.mock('@/components/HistoryImageViewer', () => ({}));
+jest.mock('@/components/MetadataEditor', () => ({ MetadataEditor: 'MetadataEditor' }));
 jest.mock('@/components/historyImagePreviewSource', () => ({}));
 jest.mock('@/components/MessageToast', () => ({ MessageToast: 'Toast' }));
 jest.mock('@/components/TopRightMenu', () => ({ TopRightMenu: 'Menu' }));

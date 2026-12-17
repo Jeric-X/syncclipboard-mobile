@@ -203,6 +203,8 @@ const zh = {
     syncStatusLocalOnly: '仅本地',
     syncStatusPending: '待同步',
     syncStatusNotSynced: '未同步',
+    attachment: '附件',
+    syncStatusDownloaded: '已下载',
     syncStatusNotDownloaded: '未下载',
     cancelUpload: '取消上传',
     cancelDownload: '取消下载',

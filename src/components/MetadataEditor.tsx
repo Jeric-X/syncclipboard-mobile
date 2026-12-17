@@ -20,6 +20,12 @@ import {
   InvalidHistoryMetadataError,
 } from '@/services/history/historyMetadata';
 import type { HistoryItem } from '@/types/clipboard';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { compareHash, getProfileId } from '@/utils/clipboard/profileId';
+import { getExistingFile } from '@/utils/fileActions';
+import { formatFileSize } from '@/utils/textUtils';
+import { useTransferQueueStore } from '@/stores/transferQueueStore';
+import { attachmentStatus, currentTransfer } from './TransferIndicator';
 import { displayContent, editTags } from './historyBrowse';
 
 // 退场结束后再打开详情、分词或队列，避免两个面板同时争用导航浮层。
@@ -245,6 +251,46 @@ function splitTags(text: string, confirm: boolean) {
   return { rest, completed: parts.filter(Boolean).map((tag) => tag.normalize('NFC')) };
 }
 
+/** 仅详情检查实际文件。独立接收附件变化，保留用户正在编辑的标题和标签。 */
+function AttachmentInfo({ item }: { item: HistoryItem }) {
+  const {
+    theme: { colors: c },
+  } = useTheme();
+  const { t } = useTranslation();
+  const [record, setRecord] = useState(item);
+  const profileId = getProfileId(item.type, item.profileHash);
+  const task = useTransferQueueStore((state) => currentTransfer(state.tasks, profileId));
+  useEffect(() => {
+    const update = (items: HistoryItem[]) => {
+      const latest = items.find((entry) => compareHash(entry.profileHash, item.profileHash));
+      if (latest) {
+        setRecord(latest);
+      }
+    };
+    historyService.addChangeCallback(update);
+    return () => historyService.removeChangeCallback(update);
+  }, [item.profileHash]);
+  const available = React.useMemo(() => !!getExistingFile(record.fileUri), [record]);
+  const size = record.size != null && record.size >= 0 ? ' · ' + formatFileSize(record.size) : '';
+  const color = available ? c.recordSecondary : c.recordAction;
+  return (
+    <View accessible style={styles.attachment}>
+      <Text style={{ color: c.textSecondary }}>
+        {t('history.attachment')}
+        {size}
+      </Text>
+      <View style={styles.attachmentStatus}>
+        <Ionicons
+          name={available ? 'checkmark-circle-outline' : 'cloud-download-outline'}
+          size={17}
+          color={color}
+        />
+        <Text style={[styles.status, { color }]}>{attachmentStatus(t, available, task)}</Text>
+      </View>
+    </View>
+  );
+}
+
 /** 预览与历史共用编辑器。旧服务器未提供的字段在没有编辑时不写回。 */
 export function MetadataEditor({
   records,
@@ -410,6 +456,7 @@ export function MetadataEditor({
         </View>
       ) : (
         <>
+          {first.hasData && <AttachmentInfo key={first.profileHash} item={first} />}
           <Text style={[styles.strong, { color: c.text }]}>{t('history.title')}</Text>
           <TextInput
             style={field}
@@ -495,6 +542,15 @@ const styles = StyleSheet.create({
   option: { minHeight: 45, justifyContent: 'center' },
   optionText: { fontSize: 16 },
   strong: { fontSize: 16, fontWeight: '600' },
+  attachment: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  attachmentStatus: { flexDirection: 'row', alignItems: 'center', gap: 5, maxWidth: '100%' },
+  status: { fontWeight: '500', flexShrink: 1 },
   previewScroll: { flexGrow: 0, maxHeight: 161, marginHorizontal: 20, marginTop: 12 },
   preview: { fontSize: 16, lineHeight: 23, paddingEnd: 6 },
   body: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 22, gap: 14 },

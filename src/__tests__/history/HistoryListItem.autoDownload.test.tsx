@@ -113,6 +113,7 @@ it('没有标题或标签时展示正文和独立的时间及域名', async () =
   );
   expect(screen.getByText(item.text)).toBeTruthy();
   expect(screen.getByText('13:08 · example.org')).toBeTruthy();
+  expect(screen.queryByText('history.syncStatusNotDownloaded')).toBeNull();
 });
 
 it('左侧小图为正方形，内联图裁切填满，方形网格只为读屏保留文件名', async () => {
@@ -276,5 +277,46 @@ it.each([
       size: 23,
       color: mockTheme.colors.recordFile,
     });
+  }
+);
+
+it.each(['Text', 'File', 'Group', 'Image'] as const)(
+  '%s 仅在附件缺失时标识未下载，状态独立于同步开关和选择模式',
+  async (type) => {
+    const item = createHistoryItem({
+      type,
+      text: 'example',
+      profileHash: 'attachment',
+      timestamp: 1,
+      hasData: true,
+    });
+    const props = {
+      item,
+      onCopy: jest.fn(),
+      onShare: jest.fn(),
+      menuItems: [],
+      onDownload: jest.fn(),
+      allowAutoDownload: false,
+    };
+    const screen = await render(<HistoryListItem {...props} />);
+    const status = 'history.syncStatusNotDownloaded';
+    expect(screen.getByText(status)).toBeOnTheScreen();
+    await fireEvent.press(screen.getByLabelText('clipboard.download'));
+    expect(props.onDownload).toHaveBeenCalledWith(item);
+    await screen.rerender(<HistoryListItem {...props} enableHistorySync={false} />);
+    expect(screen.getByText(status)).toBeOnTheScreen();
+    expect(screen.queryByLabelText('clipboard.download')).toBeNull();
+    await screen.rerender(<HistoryListItem {...props} isMultiSelectMode />);
+    expect(screen.getByText(status)).toBeOnTheScreen();
+    if (type === 'Image') {
+      await screen.rerender(<HistoryListItem {...props} thumbnail enableHistorySync={false} />);
+      expect(screen.getByLabelText('example · ' + status)).toBeOnTheScreen();
+      expect(screen.queryByText('example')).toBeNull();
+    }
+    await screen.rerender(
+      <HistoryListItem {...props} item={{ ...item, fileUri: 'file:///local' }} />
+    );
+    expect(screen.queryByText(status)).toBeNull();
+    expect(screen.queryByLabelText('clipboard.download')).toBeNull();
   }
 );

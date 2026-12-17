@@ -42,7 +42,7 @@ import { darkColors } from '@/theme/colors';
 import { useMessageStore } from '@/stores/messageStore';
 import { useTransferQueueStore } from '@/stores/transferQueueStore';
 import { getHistoryTransferQueue } from '@/services/history/HistoryTransferQueue';
-import { TransferIndicator, currentTransfer } from './TransferIndicator';
+import { TransferIndicator, currentTransfer, attachmentStatus } from './TransferIndicator';
 import { getProfileId } from '@/utils';
 import { HistorySyncStatus, type HistoryItem } from '@/types/clipboard';
 
@@ -397,6 +397,11 @@ export function HistoryImageViewer({
                   <Text style={[styles.name, { color: colors.recordInk }]} numberOfLines={1}>
                     {label}
                   </Text>
+                  {item?.hasData && !available && (
+                    <Text style={[styles.position, { color: colors.recordAction }]}>
+                      {attachmentStatus(t, false, transfer)}
+                    </Text>
+                  )}
                   {images.length > 1 && (
                     <Text style={[styles.position, { color: colors.recordSecondary }]}>
                       {activeIndex + 1} / {images.length}
