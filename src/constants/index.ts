@@ -3,9 +3,14 @@
  */
 
 import * as Application from 'expo-application';
+import { Platform } from 'react-native';
 
 export const APP_NAME = 'SyncClipboard';
 export const APP_VERSION = Application.nativeApplicationVersion ?? '1.0.0';
+
+// App Store 归档时设置 EXPO_PUBLIC_DISTRIBUTION=appstore，普通 IPA 和 Android 保留内置更新。
+const IS_APP_STORE = Platform.OS === 'ios' && process.env.EXPO_PUBLIC_DISTRIBUTION === 'appstore';
+export const ENABLE_BUILTIN_UPDATE = !IS_APP_STORE;
 
 // API Endpoints
 export const API_ENDPOINTS = {
