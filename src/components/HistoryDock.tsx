@@ -233,10 +233,6 @@ export function HistoryDock({
           filter.starred
         )}
         {tool(t('history.tags'), Tag, tags, filter.tags.length > 0 || filter.untagged, false, more)}
-        <View style={[styles.divider, { backgroundColor: c.border }]} />
-        <View ref={menuRef} collapsable={false} style={styles.tool}>
-          <TopRightMenu items={menu} horizontalHitSlop={0} onVisibilityChange={popup} />
-        </View>
         {tool(
           t('history.searchPlaceholder'),
           Search,
@@ -249,6 +245,10 @@ export function HistoryDock({
           },
           search
         )}
+        <View style={[styles.divider, { backgroundColor: c.border }]} />
+        <View ref={menuRef} collapsable={false} style={styles.tool}>
+          <TopRightMenu items={menu} horizontalHitSlop={0} onVisibilityChange={popup} />
+        </View>
       </GlassView>
       {search && (
         <GlassView
