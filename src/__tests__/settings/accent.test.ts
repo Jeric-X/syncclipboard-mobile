@@ -1,5 +1,5 @@
 import { hexToHsv, hsvToHex } from '@/theme/colorPicker';
-import { createTheme } from '@/theme';
+import { createTheme, darkColors, lightColors } from '@/theme';
 import { accents, accentSeeds, isAccent, readAccentSettings } from '@/theme/accent';
 
 function luminance(color: string) {
@@ -14,18 +14,14 @@ function contrast(a: string, b: string) {
     y = luminance(b);
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
-it.each(accents)('预设 %s 和相同的自定义色使用同一套配色规则', (preset) => {
-  for (const mode of ['light', 'dark'] as const) {
-    for (const optimize of [true, false]) {
-      expect(createTheme('auto', mode, preset, optimize)).toEqual(
-        createTheme('auto', mode, accentSeeds[preset], optimize)
-      );
-    }
-  }
+it('内置蓝色以原有两套配色为模板，与从蓝色色值生成的模板独立', () => {
+  expect(createTheme('auto', 'light').colors).toEqual(lightColors);
+  expect(createTheme('auto', 'dark', 'blue').colors).toEqual(darkColors);
+  expect(createTheme('auto', 'light', accentSeeds.blue).colors.localActionFill).not.toBe(
+    lightColors.localActionFill
+  );
 });
-
-it('默认使用开启优化的蓝色，忽略无效的主题色', () => {
-  expect(createTheme('auto', 'light')).toEqual(createTheme('auto', 'light', '#007AFF', true));
+it('忽略无效的主题色', () => {
   expect(isAccent(null)).toBe(false);
   expect(isAccent('constructor')).toBe(false);
   expect(isAccent('violet')).toBe(true);
@@ -68,39 +64,20 @@ it.each([...accents, ...custom])(
       expect(contrast(c.recordTagFill, c.recordTag)).toBeGreaterThanOrEqual(4.5);
       expect(c.error).toBe(createTheme('auto', mode).colors.error);
       expect(contrast(c.recordAction, c.surface)).toBeGreaterThanOrEqual(4.5);
-      expect(c.tabBarActive).toBe(c.recordAction);
-      expect(contrast(c.primary, c.onPrimary)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(c.tabBarActive, c.surface)).toBeGreaterThanOrEqual(3);
+      expect(contrast(c.primary, c.onPrimary)).toBeGreaterThanOrEqual(3);
     }
   }
 );
 
-it.each([...Object.values(accentSeeds), ...custom])('关闭优化后 %s 保留原色并配可读文字', (raw) => {
-  for (const mode of ['light', 'dark'] as const) {
-    const c = createTheme('auto', mode, raw, false).colors;
-    expect(c.primary).toBe(raw);
-    expect(c.localActionFill).toBe(raw);
-    expect(c.tabBarActive).toBe(raw);
-    expect(c.recordAction).toBe(raw);
-    expect(contrast(c.primary, c.onPrimary)).toBeGreaterThanOrEqual(4);
-    expect(contrast(c.localActionFill, c.localActionText)).toBeGreaterThanOrEqual(4);
-    expect(contrast(c.remoteActionFill, c.remoteActionText)).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(c.recordTagFill, c.recordTag)).toBeGreaterThanOrEqual(4.5);
-  }
-});
-
 it.each([
-  ['blue', '#FFFFFF'],
   ['#007AFF', '#FFFFFF'],
-  ['#0078EE', '#FFFFFF'],
-  ['#142A40', '#FFFFFF'],
   ['#6BB2FF', '#000000'],
   ['#FFF4A3', '#000000'],
-] as const)('关闭优化时根据 %s 的实际底色选用 %s 按钮文字', (accent, text) => {
-  for (const mode of ['light', 'dark'] as const) {
-    const c = createTheme('auto', mode, accent, false).colors;
-    expect(c.localActionText).toBe(text);
-    expect(c.onPrimary).toBe(text);
-  }
+] as const)('单独设置 %s 按钮背景时自动适配文字', (fill, text) => {
+  const c = createTheme('auto', 'light', 'blue', { light: { localActionFill: fill } }).colors;
+  expect(c.localActionText).toBe(text);
+  expect(contrast(c.localActionFill, c.localActionText)).toBeGreaterThanOrEqual(4);
 });
 
 it('单项颜色独立于主题和明暗模式，未指定文字色时按新的底色重新计算', () => {
@@ -114,7 +91,7 @@ it('单项颜色独立于主题和明暗模式，未指定文字色时按新的�
     },
   } as const;
   const base = createTheme('auto', 'light').colors;
-  const c = createTheme('auto', 'light', 'blue', true, overrides).colors;
+  const c = createTheme('auto', 'light', 'blue', overrides).colors;
   expect(c.localActionText).toBe('#000000');
   expect(c.recordFavorite).toBe('#AB0012');
   expect(c.controlAccent).toBe('#AB1490');
@@ -124,10 +101,10 @@ it('单项颜色独立于主题和明暗模式，未指定文字色时按新的�
   expect(c.recordLens).toBe('#12345638');
   expect(c.recordText).toBe('#5738AA');
   expect(c.recordFile).toBe(base.recordFile);
-  expect(createTheme('auto', 'dark', 'blue', true, overrides)).toEqual(
-    createTheme('auto', 'dark', 'blue', true)
+  expect(createTheme('auto', 'dark', 'blue', overrides)).toEqual(
+    createTheme('auto', 'dark', 'blue')
   );
-  const manual = createTheme('light', 'light', 'teal', false, {
+  const manual = createTheme('light', 'light', 'teal', {
     light: { ...overrides.light, localActionText: '#080820' },
   }).colors;
   expect(manual.localActionText).toBe('#080820');

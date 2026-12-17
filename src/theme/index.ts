@@ -21,20 +21,14 @@ export const createTheme = (
   mode: ThemeMode,
   systemColorScheme: 'light' | 'dark',
   accent: Accent = 'blue',
-  autoOptimizeAccent = true,
   overrides: AccentOverrides = {}
 ): Theme => {
   const isDark = mode === 'auto' ? systemColorScheme === 'dark' : mode === 'dark';
 
+  const appearance = isDark ? 'dark' : 'light';
   return {
     mode,
-    colors: accentPalette(
-      isDark ? darkColors : lightColors,
-      accent,
-      isDark,
-      autoOptimizeAccent,
-      overrides[isDark ? 'dark' : 'light']
-    ),
+    colors: accentPalette(accent, appearance, overrides[appearance]),
     isDark,
   };
 };

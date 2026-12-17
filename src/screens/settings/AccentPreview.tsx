@@ -6,7 +6,7 @@ import { ClipboardTypeBadge } from '@/components/ClipboardBadge';
 import { StarIcon } from '@/components/StarIcon';
 import { useTheme } from '@/hooks/useTheme';
 import { createTheme } from '@/theme';
-import type { CustomAccent, AccentRole, AccentMode, AccentOverrides } from '@/theme/accent';
+import type { Accent, AccentRole, AccentMode, AccentOverrides } from '@/theme/accent';
 
 export type AccentTarget = { mode: AccentMode; role: AccentRole; label: string; value: string };
 
@@ -16,14 +16,14 @@ export function AccentPreview({
   overrides,
   onEdit,
 }: {
-  accent: CustomAccent;
+  accent: Accent;
   overrides: AccentOverrides;
   onEdit: (target: AccentTarget) => void;
 }) {
   const { t } = useTranslation();
-  const { theme, autoOptimizeAccent } = useTheme();
+  const { theme } = useTheme();
   const [mode, setMode] = useState<AccentMode>(theme.isDark ? 'dark' : 'light');
-  const c = createTheme('auto', mode, accent, autoOptimizeAccent, overrides).colors;
+  const c = createTheme('auto', mode, accent, overrides).colors;
   const ui = theme.colors;
 
   const open = (role: AccentRole, label: string) => onEdit({ mode, role, label, value: c[role] });
@@ -124,8 +124,8 @@ export function AccentPreview({
         </View>
       </View>
       <View style={[styles.card, { backgroundColor: c.surface }]}>
-        {pair(t('settings.accentPreview.local'), 'localActionFill', 'localActionText')}
-        {pair(t('settings.accentPreview.remote'), 'remoteActionFill', 'remoteActionText')}
+        {pair(t('settings.accentPreview.primaryButton'), 'localActionFill', 'localActionText')}
+        {pair(t('settings.accentPreview.secondaryButton'), 'remoteActionFill', 'remoteActionText')}
         {row(
           t('settings.accentPreview.tab'),
           'tabBarActive',

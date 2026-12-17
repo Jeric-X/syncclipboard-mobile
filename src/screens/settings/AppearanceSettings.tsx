@@ -1,4 +1,9 @@
-import { SettingDropdown, SettingsSection, SettingSwitch } from '@/components/settings';
+import {
+  SettingDropdown,
+  SettingItem,
+  SettingsSection,
+  SettingSwitch,
+} from '@/components/settings';
 import { useI18n } from '@/hooks/useI18n';
 import { useTheme } from '@/hooks/useTheme';
 import type { Language } from '@/i18n';
@@ -7,26 +12,18 @@ import type { ThemeMode } from '@/theme';
 import { setExcludeFromRecents } from 'native-util';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { accentSeeds, accents, isCustomAccent } from '@/theme/accent';
-import { Check, ChevronRight, Sliders } from 'react-native-feather';
-import { Platform, StyleSheet, Text, View, Pressable } from 'react-native';
+import { templateName } from '@/theme/colorTemplates';
+import { ChevronRight } from 'react-native-feather';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import { WidgetStyleSetting } from './WidgetStyleSetting';
 import type { SettingsModuleProps } from './types';
 
 /** 语言、主题和最近任务显示设置。 */
 export const AppearanceSettings = ({
   showMessage,
-  onCustomAccent,
-}: SettingsModuleProps & { onCustomAccent: () => void }) => {
-  const {
-    theme,
-    themeMode,
-    setThemeMode,
-    accent,
-    setAccent,
-    autoOptimizeAccent,
-    setAutoOptimizeAccent,
-  } = useTheme();
+  onColorThemes,
+}: SettingsModuleProps & { onColorThemes: () => void }) => {
+  const { theme, themeMode, setThemeMode, selectedTemplate } = useTheme();
 
   const { t } = useTranslation();
 
@@ -42,7 +39,6 @@ export const AppearanceSettings = ({
     setLocalHideFromRecents(config?.hideFromRecents ?? false);
   }, [config?.hideFromRecents]);
 
-  const custom = isCustomAccent(accent);
   const themeOptions: { label: string; value: ThemeMode }[] = [
     { label: t('settings.themeAuto'), value: 'auto' },
     { label: t('settings.themeLight'), value: 'light' },
@@ -95,69 +91,18 @@ export const AppearanceSettings = ({
         onChange={(value) => setThemeMode(value)}
       />
 
-      <View style={[styles.palette, { borderBottomColor: theme.colors.divider }]}>
-        <View style={styles.heading}>
-          <Text style={[styles.title, { color: theme.colors.text }]}>{t('settings.accent')}</Text>
-          <Text style={{ color: custom ? theme.colors.textSecondary : theme.colors.recordAction }}>
-            {custom ? t('settings.customColorTheme') : t(`settings.accentColors.${accent}`)}
-          </Text>
-        </View>
-        <View style={styles.swatches} accessibilityRole="radiogroup">
-          {accents.map((color) => {
-            const checked = accent === color;
-            const seed = accentSeeds[color];
-            return (
-              <Pressable
-                key={color}
-                accessibilityRole="radio"
-                accessibilityState={{ checked }}
-                accessibilityLabel={t(`settings.accentColors.${color}`)}
-                onPress={() => setAccent(color)}
-                style={styles.target}
-              >
-                <View
-                  style={[
-                    styles.ring,
-                    { borderColor: checked ? theme.colors.recordAction : theme.colors.transparent },
-                  ]}
-                >
-                  <View style={[styles.dot, { backgroundColor: seed }]}>
-                    {checked && (
-                      <Check width={18} height={18} strokeWidth={3} color={theme.colors.white} />
-                    )}
-                  </View>
-                </View>
-              </Pressable>
-            );
-          })}
-        </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ selected: custom }}
-          onPress={onCustomAccent}
-          style={styles.custom}
-        >
-          {custom ? (
-            <View
-              style={[styles.sample, { backgroundColor: accent, borderColor: theme.colors.border }]}
-            />
-          ) : (
-            <Sliders width={20} height={20} color={theme.colors.recordAction} />
-          )}
-          <Text style={[styles.customLabel, { color: theme.colors.text }]}>
-            {t('settings.customAccent')}
-          </Text>
-          {custom && <Check width={18} height={18} strokeWidth={2.5} color={theme.colors.text} />}
-          <ChevronRight width={18} height={18} color={theme.colors.textSecondary} />
-        </Pressable>
-      </View>
-
-      <SettingSwitch
-        label={t('settings.autoOptimizeAccent')}
-        description={t('settings.autoOptimizeAccentDesc')}
-        value={autoOptimizeAccent}
-        onChange={setAutoOptimizeAccent}
-      />
+      <SettingItem label={t('settings.accent')} pressFeedback="highlight" onPress={onColorThemes}>
+        <View
+          style={[
+            styles.dot,
+            { backgroundColor: theme.colors.localActionFill, borderColor: theme.colors.border },
+          ]}
+        />
+        <Text numberOfLines={1} style={[styles.name, { color: theme.colors.textSecondary }]}>
+          {templateName(selectedTemplate, t)}
+        </Text>
+        <ChevronRight width={18} height={18} color={theme.colors.textSecondary} />
+      </SettingItem>
 
       {(Platform.OS === 'android' || Platform.OS === 'ios') && (
         <WidgetStyleSetting showMessage={showMessage} />
@@ -176,30 +121,6 @@ export const AppearanceSettings = ({
 };
 
 const styles = StyleSheet.create({
-  palette: {
-    paddingHorizontal: 16,
-    paddingTop: 14,
-    paddingBottom: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  custom: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 12 },
-  customLabel: { flex: 1, fontSize: 16 },
-  sample: { width: 20, height: 20, borderWidth: StyleSheet.hairlineWidth, borderRadius: 10 },
-  heading: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-  },
-  title: { fontSize: 16 },
-  swatches: {
-    marginTop: 6,
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    marginHorizontal: -5,
-  },
-  target: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  ring: { padding: 3, borderRadius: 20, borderWidth: 2 },
-  dot: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  dot: { width: 17, height: 17, borderRadius: 9, borderWidth: StyleSheet.hairlineWidth },
+  name: { fontSize: 15, marginLeft: 8, marginRight: 4, maxWidth: '45%' },
 });

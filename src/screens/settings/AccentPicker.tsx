@@ -1,5 +1,7 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  Alert,
+  type AlertButton,
   Keyboard,
   ScrollView,
   Pressable,
@@ -10,9 +12,25 @@ import {
   type GestureResponderEvent,
   type ViewStyle,
 } from 'react-native';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
-import { useNavigation } from '@react-navigation/native';
+import {
+  useNavigation,
+  usePreventRemove,
+  useRoute,
+  type RouteProp,
+  type NavigationAction,
+} from '@react-navigation/native';
+import { randomUUID } from 'expo-crypto';
+import type { SettingsStackParamList } from '@/navigation/types';
+import {
+  builtins,
+  findTemplate,
+  isBuiltin,
+  templateName,
+  type TemplateAction,
+} from '@/theme/colorTemplates';
 import { BottomSheetOverlay } from '@/components/BottomSheetOverlay';
 import { AccentPreview, type AccentTarget } from './AccentPreview';
 import { useTheme } from '@/hooks/useTheme';
@@ -21,6 +39,7 @@ import {
   accentSeeds,
   isCustomAccent,
   isRoleColor,
+  sameOverrides,
   type AccentOverrides,
   type CustomAccent,
   type AccentRole,
@@ -189,6 +208,24 @@ function ColorEditor({
   );
 }
 
+function confirmLeave(t: TFunction, discard: () => void, apply?: () => void, singleColor = false) {
+  const buttons: AlertButton[] = [
+    { text: t('settings.templates.continue'), style: 'cancel' },
+    { text: t('history.discardChanges'), style: 'destructive', onPress: discard },
+  ];
+  if (apply) {
+    buttons.push({
+      text: t(singleColor ? 'settings.accentPreview.apply' : 'settings.templates.save'),
+      onPress: apply,
+    });
+  }
+  Alert.alert(
+    t('settings.templates.unsaved'),
+    t(singleColor ? 'settings.templates.colorWarning' : 'settings.templates.leaveWarning'),
+    buttons
+  );
+}
+
 function RoleEditor({
   target,
   customized,
@@ -206,20 +243,32 @@ function RoleEditor({
   } = useTheme();
   const [visible, setVisible] = useState(true);
   const draft = useColorDraft(target.value, target.role);
+  const [restoreKey, setRestoreKey] = useState<object>();
+  const changed = draft.value !== target.value.toUpperCase();
   const close = () => {
     Keyboard.dismiss();
     setVisible(false);
   };
   const apply = () => {
     if (isRoleColor(target.role, draft.value)) {
-      onChange(draft.value);
+      if (changed) {
+        onChange(draft.value);
+      }
       close();
     }
   };
   return (
     <BottomSheetOverlay
       visible={visible}
-      onRequestClose={close}
+      restoreKey={restoreKey}
+      onRequestClose={() => {
+        if (!changed) {
+          close();
+          return;
+        }
+        setRestoreKey({});
+        confirmLeave(t, close, draft.valid ? apply : undefined, true);
+      }}
       onDismiss={onDismiss}
       title={t(`settings.accentPreview.${target.mode}`) + ' · ' + target.label}
       keyboardAware
@@ -267,26 +316,112 @@ function RoleEditor({
 export function AccentPickerScreen() {
   const navigation = useNavigation();
   const { t } = useTranslation();
-  const { theme, accent, customAccent, setAccent, autoOptimizeAccent, accentOverrides } =
-    useTheme();
+  const { params } = useRoute<RouteProp<SettingsStackParamList, 'CustomAccent'>>();
+  const { theme, library, changeTemplate } = useTheme();
+  const source = params.kind === 'new' ? undefined : findTemplate(library, params.id);
+  const editing = params.kind === 'edit' && source && !isBuiltin(source.id) ? source : undefined;
+  const names = [...builtins, ...library.custom]
+    .filter((item) => item.id !== editing?.id)
+    .map((item) => templateName(item, t).trim().toLowerCase());
+  const [name, setName] = useState(() => {
+    if (editing) {
+      return templateName(editing, t);
+    }
+    const baseName = source
+      ? t('settings.templates.copyName', { name: templateName(source, t) })
+      : t('settings.customColorTheme');
+    let candidate = baseName;
+    let suffix = 2;
+    while (names.includes(candidate.toLowerCase())) {
+      candidate = baseName + ' ' + suffix++;
+    }
+    return candidate;
+  });
+  const originalName = useRef(name);
   const [dragging, setDragging] = useState(false);
   const [target, setTarget] = useState<AccentTarget>();
-  const [overrides, setOverrides] = useState<AccentOverrides>(accentOverrides ?? {});
-  const initial = customAccent ?? (isCustomAccent(accent) ? accent : accentSeeds[accent]);
+  const [overrides, setOverrides] = useState<AccentOverrides>(() => ({
+    ...source?.overrides,
+  }));
+  const base = source?.base ?? accentSeeds.blue;
+  const initial = isCustomAccent(base) ? base : accentSeeds[base];
   const draft = useColorDraft(initial);
-  const preview = createTheme(
-    'auto',
-    theme.isDark ? 'dark' : 'light',
-    draft.preview,
-    autoOptimizeAccent
-  ).colors;
-  const save = () => {
-    if (!isCustomAccent(draft.value)) {
+  const accent = draft.preview === initial.toUpperCase() ? base : draft.preview;
+  const preview = createTheme('auto', theme.isDark ? 'dark' : 'light', accent).colors;
+  const nameError = !name.trim()
+    ? t('settings.templates.empty')
+    : names.includes(name.trim().toLowerCase())
+      ? t('settings.templates.taken')
+      : undefined;
+  const valid = draft.valid && !nameError;
+  const changed =
+    name.trim() !== originalName.current ||
+    draft.value !== initial.toUpperCase() ||
+    !sameOverrides(overrides, source?.overrides);
+  const [saving, setSaving] = useState(false);
+  const [exit, setExit] = useState<NavigationAction | 'back'>();
+  const persist = async (
+    action: TemplateAction,
+    destination: NavigationAction | 'back' = 'back'
+  ) => {
+    if (saving || exit) {
       return;
     }
-    void setAccent(draft.value, overrides);
+    setSaving(true);
+    const success = await changeTemplate(action);
+    if (!success) {
+      setSaving(false);
+      Alert.alert(t('settings.templates.failed'));
+      return;
+    }
     Keyboard.dismiss();
-    navigation.goBack();
+    setExit(destination);
+  };
+  const save = (destination?: NavigationAction) => {
+    if (!valid) {
+      return;
+    }
+    void persist(
+      {
+        type: 'save',
+        item: { id: editing?.id ?? randomUUID(), name: name.trim(), base: accent, overrides },
+      },
+      destination
+    );
+  };
+  usePreventRemove(!exit && (changed || saving || !!target), ({ data }) => {
+    if (saving || target) {
+      return;
+    }
+    confirmLeave(
+      t,
+      () => navigation.dispatch(data.action),
+      valid ? () => save(data.action) : undefined
+    );
+  });
+  useEffect(() => {
+    if (exit === 'back') {
+      navigation.goBack();
+    } else if (exit) {
+      navigation.dispatch(exit);
+    }
+  }, [exit, navigation]);
+  const remove = () => {
+    if (!editing) {
+      return;
+    }
+    const message = t('settings.templates.confirm', { name: templateName(editing, t) });
+    const fallback = library.selected === editing.id ? '\n' + t('settings.templates.fallback') : '';
+    Alert.alert(t('settings.templates.delete'), message + fallback, [
+      { text: t('common.cancel'), style: 'cancel' },
+      {
+        text: t('common.delete'),
+        style: 'destructive',
+        onPress: () => {
+          void persist({ type: 'delete', id: editing.id });
+        },
+      },
+    ]);
   };
   const changeRole = (value?: CustomAccent) => {
     if (!target) {
@@ -311,32 +446,59 @@ export function AccentPickerScreen() {
         scrollEnabled={!dragging}
         contentContainerStyle={styles.body}
       >
+        <View style={[styles.nameRow, { backgroundColor: theme.colors.surface }]}>
+          <Text style={[styles.nameLabel, { color: theme.colors.textSecondary }]}>
+            {t('settings.templates.name')}
+          </Text>
+          <TextInput
+            accessibilityLabel={t('settings.templates.name')}
+            value={name}
+            onChangeText={setName}
+            selectTextOnFocus
+            returnKeyType="done"
+            style={[styles.nameInput, { color: theme.colors.text }]}
+          />
+        </View>
+        {!!nameError && (
+          <Text style={[styles.nameError, { color: theme.colors.error }]}>{nameError}</Text>
+        )}
         <ColorEditor draft={draft} onDragging={setDragging} />
         <AccentPreview
-          accent={draft.preview}
+          accent={accent}
           overrides={overrides}
           onEdit={(next) => {
             Keyboard.dismiss();
             setTarget(next);
           }}
         />
+        {editing && (
+          <Pressable
+            accessibilityRole="button"
+            onPress={remove}
+            style={[styles.remove, { backgroundColor: theme.colors.surface }]}
+          >
+            <Text style={[styles.saveLabel, { color: theme.colors.error }]}>
+              {t('settings.templates.delete')}
+            </Text>
+          </Pressable>
+        )}
       </ScrollView>
       <View style={styles.footer}>
         <Pressable
           accessibilityRole="button"
-          disabled={!draft.valid}
-          accessibilityState={{ disabled: !draft.valid }}
-          onPress={save}
+          disabled={!valid || saving}
+          accessibilityState={{ disabled: !valid || saving }}
+          onPress={() => save()}
           style={({ pressed }) => [
             styles.save,
             {
               backgroundColor: preview.localActionFill,
-              opacity: !draft.valid ? 0.4 : pressed ? 0.75 : 1,
+              opacity: !valid ? 0.4 : pressed ? 0.75 : 1,
             },
           ]}
         >
           <Text style={[styles.saveLabel, { color: preview.localActionText }]}>
-            {t('common.save')}
+            {t('settings.templates.save')}
           </Text>
         </Pressable>
       </View>
@@ -353,6 +515,24 @@ export function AccentPickerScreen() {
 }
 
 const styles = StyleSheet.create({
+  nameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    marginBottom: 14,
+  },
+  nameLabel: { fontSize: 14 },
+  nameInput: { flex: 1, fontSize: 16, minHeight: 46, textAlign: 'right', padding: 0 },
+  nameError: { fontSize: 13, marginBottom: 10 },
+  remove: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 48,
+    marginTop: 20,
+    borderRadius: 14,
+  },
   body: {
     paddingHorizontal: 16,
     paddingTop: 16,

@@ -3,9 +3,24 @@ import { AccentPickerScreen } from '@/screens/settings/AccentPicker';
 import { createTheme } from '@/theme';
 import { hostNodes } from '../helpers/renderer';
 
+import { Alert } from 'react-native';
+
 const mockBack = jest.fn();
-const mockSetAccent = jest.fn();
-jest.mock('@react-navigation/native', () => ({ useNavigation: () => ({ goBack: mockBack }) }));
+const mockDispatch = jest.fn();
+const mockNavigation = { goBack: mockBack, dispatch: mockDispatch };
+const action = { type: 'GO_BACK' };
+type ExitCallback = (event: { data: { action: typeof action } }) => void;
+let mockPreventRemove: ExitCallback | undefined;
+
+const mockChangeTemplate = jest.fn();
+jest.mock('expo-crypto', () => ({ randomUUID: () => 'new-id' }));
+jest.mock('@react-navigation/native', () => ({
+  useRoute: () => ({ params: mockParams }),
+  useNavigation: () => mockNavigation,
+  usePreventRemove: (enabled: boolean, handler: ExitCallback) => {
+    mockPreventRemove = enabled ? handler : undefined;
+  },
+}));
 jest.mock('react-native-feather', () => ({
   Clock: 'Clock',
   Star: 'Star',
@@ -14,18 +29,25 @@ jest.mock('react-native-feather', () => ({
 }));
 jest.mock('@/components/BottomSheetOverlay', () => ({ BottomSheetOverlay: 'Overlay' }));
 beforeEach(() => {
-  mockSetAccent.mockClear();
+  mockChangeTemplate.mockClear().mockResolvedValue(true);
+  mockDispatch.mockClear();
+  mockPreventRemove = undefined;
   mockBack.mockClear();
-  mockAccent = '#FF0000';
+  mockParams = { kind: 'new' };
 });
-let mockAccent = '#FF0000';
+let mockParams: { kind: string; id?: string } = { kind: 'new' };
+const mockSource = {
+  id: 'source',
+  name: 'Lagoon',
+  base: '#226655',
+  overrides: { light: { localActionFill: '#EEDDAA' }, dark: { recordFile: '#DDEEAA' } },
+};
 const mockTheme = createTheme('light', 'light');
 jest.mock('@/hooks/useTheme', () => ({
   useTheme: () => ({
     theme: mockTheme,
-    accent: mockAccent,
-    setAccent: mockSetAccent,
-    autoOptimizeAccent: true,
+    changeTemplate: mockChangeTemplate,
+    library: { selected: 'blue', custom: [mockSource] },
   }),
 }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -49,6 +71,7 @@ it('调色盘和色相条拖出边界后沿边移动，重新进入时继续跟�
       view.props.onResponderMove({ nativeEvent: { pageX, pageY, locationX: 0, locationY: 100 } });
     });
   };
+  await fireEvent.changeText(screen.getByLabelText('HEX'), 'FF0000');
   await start(plane);
   await move(plane, 120, 380);
   expect(hex()).toBe('FF8080');
@@ -68,7 +91,7 @@ it('主题色预览跟随输入和明暗切换，只有保存时应用原色并�
   const hex = screen.getByLabelText('HEX');
   await fireEvent.changeText(hex, '#6bb2ff');
   const expected = (mode: 'dark' | 'light') => {
-    const c = createTheme('auto', mode, '#6BB2FF', true).colors;
+    const c = createTheme('auto', mode, '#6BB2FF').colors;
     for (const value of [
       c.localActionFill,
       c.localActionText,
@@ -87,19 +110,22 @@ it('主题色预览跟随输入和明暗切换，只有保存时应用原色并�
   expected('light');
   await fireEvent.press(screen.getByText('settings.accentPreview.dark'));
   expected('dark');
-  expect(mockSetAccent).not.toHaveBeenCalled();
+  expect(mockChangeTemplate).not.toHaveBeenCalled();
   expect(mockBack).not.toHaveBeenCalled();
-  const save = screen.getByRole('button', { name: 'common.save' });
+  const save = screen.getByRole('button', { name: 'settings.templates.save' });
   await fireEvent.changeText(hex, '#6bb');
   expect(save).toBeDisabled();
   await fireEvent.changeText(hex, '6bb2ff');
   await fireEvent.press(save);
-  expect(mockSetAccent).toHaveBeenCalledWith('#6BB2FF', {});
+  expect(mockChangeTemplate).toHaveBeenCalledWith({
+    type: 'save',
+    item: expect.objectContaining({ id: 'new-id', base: '#6BB2FF', overrides: {} }),
+  });
   expect(mockBack).toHaveBeenCalledTimes(1);
 });
 
 it('单击色值按用途编辑，能恢复主题值，最后统一保存', async () => {
-  mockAccent = 'blue';
+  mockParams = { kind: 'copy', id: 'blue' };
   const screen = await render(<AccentPickerScreen />);
   const open = async (name: string) => fireEvent.press(screen.getByRole('button', { name }));
   const dismiss = async () =>
@@ -118,17 +144,118 @@ it('单击色值按用途编辑，能恢复主题值，最后统一保存', asyn
   await open('settings.accentPreview.follow');
   await dismiss();
   expect(screen.queryByText('#C100FF')).toBeNull();
-  await open('settings.accentPreview.local · settings.accentPreview.label');
+  await open('settings.accentPreview.primaryButton · settings.accentPreview.label');
   await apply('#F5F6F7');
   await fireEvent.press(screen.getByText('settings.accentPreview.dark'));
   await open('common.typeImage');
   await apply('012345');
   await open('settings.accentPreview.category · settings.accentPreview.background');
   await apply('11AA3344');
-  expect(mockSetAccent).not.toHaveBeenCalled();
-  await open('common.save');
-  expect(mockSetAccent).toHaveBeenCalledWith('#007AFF', {
-    light: { localActionText: '#F5F6F7' },
-    dark: { recordImage: '#012345', recordLens: '#11AA3344' },
+  expect(mockChangeTemplate).not.toHaveBeenCalled();
+  expect(mockPreventRemove).toBeDefined();
+  await open('settings.templates.save');
+  expect(mockChangeTemplate).toHaveBeenCalledWith({
+    type: 'save',
+    item: expect.objectContaining({
+      id: 'new-id',
+      base: 'blue',
+      overrides: {
+        light: { localActionText: '#F5F6F7' },
+        dark: { recordImage: '#012345', recordLens: '#11AA3344' },
+      },
+    }),
   });
+});
+
+it('从用户模板复制会保留两套单项值，空名称和重复名称不能覆盖来源', async () => {
+  mockParams = { kind: 'copy', id: 'source' };
+  const screen = await render(<AccentPickerScreen />);
+  const name = screen.getByLabelText('settings.templates.name');
+  const save = screen.getByRole('button', { name: 'settings.templates.save' });
+  await fireEvent.changeText(name, '   ');
+  expect(save).toBeDisabled();
+  await fireEvent.changeText(name, ' lagoon ');
+  expect(save).toBeDisabled();
+  await fireEvent.changeText(name, 'Forest');
+  await fireEvent.changeText(screen.getByLabelText('HEX'), '#778833');
+  await fireEvent.press(save);
+  expect(mockChangeTemplate).toHaveBeenCalledWith({
+    type: 'save',
+    item: { id: 'new-id', name: 'Forest', base: '#778833', overrides: mockSource.overrides },
+  });
+  expect(mockSource.base).toBe('#226655');
+});
+it('编辑用户模板时沿用模板标识', async () => {
+  mockParams = { kind: 'edit', id: 'source' };
+  const screen = await render(<AccentPickerScreen />);
+  await fireEvent.changeText(screen.getByLabelText('settings.templates.name'), 'Lake');
+  await fireEvent.press(screen.getByRole('button', { name: 'settings.templates.save' }));
+  expect(mockChangeTemplate).toHaveBeenCalledWith({
+    type: 'save',
+    item: { ...mockSource, name: 'Lake' },
+  });
+});
+
+it('未改动、仅切换预览或改回原值不拦截，名称或基色修改后可放弃或保存再返回', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  try {
+    const screen = await render(<AccentPickerScreen />);
+    expect(mockPreventRemove).toBeUndefined();
+    await fireEvent.press(screen.getByText('settings.accentPreview.dark'));
+    expect(mockPreventRemove).toBeUndefined();
+    const name = screen.getByLabelText('settings.templates.name');
+    const original = name.props.value;
+    await fireEvent.changeText(name, 'Custom');
+    expect(mockPreventRemove).toBeDefined();
+    await fireEvent.changeText(name, original);
+    expect(mockPreventRemove).toBeUndefined();
+    await fireEvent.changeText(screen.getByLabelText('HEX'), '778899');
+    mockPreventRemove!({ data: { action } });
+    const buttons = alert.mock.calls[0][2]!;
+    expect(buttons.map((item) => item.text)).toEqual([
+      'settings.templates.continue',
+      'history.discardChanges',
+      'settings.templates.save',
+    ]);
+    expect(mockChangeTemplate).not.toHaveBeenCalled();
+    buttons[1].onPress?.();
+    expect(mockDispatch).toHaveBeenCalledWith(action);
+    mockDispatch.mockClear();
+    await act(async () => {
+      buttons[2].onPress?.();
+    });
+    expect(mockChangeTemplate).toHaveBeenCalledTimes(1);
+    expect(mockDispatch).toHaveBeenCalledWith(action);
+    expect(mockPreventRemove).toBeUndefined();
+  } finally {
+    alert.mockRestore();
+  }
+});
+
+it('单项颜色编辑中关闭面板会拦截，放弃后模板无修改，保存失败后继续拦截', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  try {
+    const screen = await render(<AccentPickerScreen />);
+    await fireEvent.press(screen.getByText('history.tabStarred'));
+    await fireEvent.changeText(screen.getAllByLabelText('HEX')[1], '44AA11');
+    await act(async () => hostNodes(screen, 'Overlay')[0].props.onRequestClose());
+    const buttons = alert.mock.calls[0][2]!;
+    expect(buttons[2].text).toBe('settings.accentPreview.apply');
+    await act(async () => {
+      buttons[1].onPress?.();
+    });
+    await act(async () => hostNodes(screen, 'Overlay')[0].props.onDismiss());
+    expect(mockPreventRemove).toBeUndefined();
+    await fireEvent.changeText(screen.getByLabelText('HEX'), 'AAB');
+    mockPreventRemove!({ data: { action } });
+    expect(alert.mock.calls[1][2]).toHaveLength(2);
+    await fireEvent.changeText(screen.getByLabelText('HEX'), 'AA3344');
+    mockChangeTemplate.mockResolvedValueOnce(false);
+    await fireEvent.press(screen.getByText('settings.templates.save'));
+    expect(alert).toHaveBeenLastCalledWith('settings.templates.failed');
+    expect(mockBack).not.toHaveBeenCalled();
+    expect(mockPreventRemove).toBeDefined();
+  } finally {
+    alert.mockRestore();
+  }
 });
