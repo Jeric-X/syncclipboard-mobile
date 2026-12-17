@@ -47,6 +47,7 @@ export function HistoryOption({
 
 export function HistorySheet({
   title,
+  preview,
   children,
   close,
   submit,
@@ -58,6 +59,7 @@ export function HistorySheet({
   saved = false,
 }: {
   title: string;
+  preview?: string;
   children: React.ReactNode;
   close: () => void;
   submit?: () => void;
@@ -96,6 +98,18 @@ export function HistorySheet({
       }}
     >
       <CloseContext.Provider value={dismiss}>
+        {!!preview && (
+          <BottomSheetScrollView
+            nestedScrollEnabled
+            alwaysBounceVertical={false}
+            keyboardShouldPersistTaps="handled"
+            style={styles.previewScroll}
+          >
+            <Text selectable style={[styles.preview, { color: c.textSecondary }]}>
+              {preview}
+            </Text>
+          </BottomSheetScrollView>
+        )}
         {scrollable ? (
           <BottomSheetScrollView
             nestedScrollEnabled
@@ -368,6 +382,7 @@ export function MetadataEditor({
   return (
     <HistorySheet
       title={batch ? t('history.editTags') + ' · ' + records.length : t('history.details')}
+      preview={batch ? undefined : displayContent(first)}
       busy={busy}
       saved={saved}
       close={() => close(saved)}
@@ -395,9 +410,6 @@ export function MetadataEditor({
         </View>
       ) : (
         <>
-          <Text selectable style={[styles.preview, { color: c.textSecondary }]}>
-            {displayContent(first)}
-          </Text>
           <Text style={[styles.strong, { color: c.text }]}>{t('history.title')}</Text>
           <TextInput
             style={field}
@@ -483,7 +495,8 @@ const styles = StyleSheet.create({
   option: { minHeight: 45, justifyContent: 'center' },
   optionText: { fontSize: 16 },
   strong: { fontSize: 16, fontWeight: '600' },
-  preview: { fontSize: 16, lineHeight: 23 },
+  previewScroll: { flexGrow: 0, maxHeight: 161, marginHorizontal: 20, marginTop: 12 },
+  preview: { fontSize: 16, lineHeight: 23, paddingEnd: 6 },
   body: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 22, gap: 14 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {

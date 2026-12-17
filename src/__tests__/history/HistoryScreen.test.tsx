@@ -854,7 +854,14 @@ it.each(['ios', 'android'] as const)(
     try {
       screen = await render(page());
       expect(bottomInsets()).toHaveLength(os === 'ios' ? 1 : 0);
+      const controls = hostNodes(screen, 'View').find(
+        (view) => view.props.onLayout && view.props.style?.bottom === 0
+      );
+      expect(controls).toBeDefined();
+      const height = os === 'ios' ? 149.5 : 66;
+      await act(async () => controls!.props.onLayout({ nativeEvent: { layout: { height } } }));
       for (const key of ['all', 'Image']) {
+        expect(list(key).bottomSpace).toBe(Math.ceil(height));
         expect(list(key).contentInsetAdjustmentBehavior).toBeUndefined();
       }
       const expected = os === 'ios' ? 1 : 0;
@@ -1118,6 +1125,22 @@ it('图片分类固定三列，日期切换时不把下一天的照片补到上�
     list = await render(scene.props.children);
     const native = hostNode(list, 'NativeHistoryList').props;
     expect(native.stickyHeaderIndices).toEqual([0, 3]);
+    expect(native.contentContainerStyle.paddingBottom).toBe(
+      scene.props.children.props.bottomSpace + 10
+    );
+    expect(native.automaticallyAdjustsScrollIndicatorInsets).toBe(false);
+    const header = (target: string) =>
+      native.renderItem({ item: native.data[0], index: 0, target });
+    const day = Object.assign({}, ...header('Cell').props.style);
+    const sticky = Object.assign({}, ...header('StickyHeader').props.style);
+    expect(sticky.marginEnd).toBeGreaterThan(0);
+    expect(sticky.marginEnd + sticky.paddingEnd).toBe(day.paddingEnd);
+    await list.rerender(
+      React.cloneElement(scene.props.children, { bottomSpace: 221, gallery: false })
+    );
+    const updated = hostNode(list, 'NativeHistoryList').props;
+    expect(updated.contentContainerStyle.paddingBottom).toBe(231);
+    expect(updated.scrollIndicatorInsets.bottom).toBe(221);
     expect(native.data).toMatchObject([
       { count: 4 },
       { photos: images.slice(0, 3) },
@@ -1233,7 +1256,7 @@ it('文字记录详情保留正文和编辑字段，不重复展示长按菜单�
   const item = createHistoryItem({
     type: 'Text',
     profileHash: 'note',
-    text: 'sample note',
+    text: 'sample note\n'.repeat(50).trim(),
     timestamp: 1,
     hasData: false,
   });
@@ -1248,7 +1271,12 @@ it('文字记录详情保留正文和编辑字段，不重复展示长按菜单�
     const row = scene.props.children.props.renderItem({ item }).props;
     await act(async () => row.onPress(item));
     expect(screen.getByText('history.details')).toBeOnTheScreen();
-    expect(screen.getByText('sample note')).toBeOnTheScreen();
+    const [preview, fields] = hostNodes(screen, 'SheetScroll');
+    expect(preview.props.style.maxHeight).toBeGreaterThan(0);
+    expect(preview.props.nestedScrollEnabled).toBe(true);
+    expect(preview.props.children.props.children).toBe(item.text);
+    expect(preview.props.children.props.selectable).toBe(true);
+    expect(fields).toBeDefined();
     expect(screen.getByPlaceholderText('history.title')).toBeOnTheScreen();
     expect(screen.getByPlaceholderText('history.newTag')).toBeOnTheScreen();
     expect(screen.queryByText('clipboard.wordPick')).toBeNull();

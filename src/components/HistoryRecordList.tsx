@@ -36,6 +36,8 @@ export interface HistoryListRef {
 
 type DayRow = { day: number; count: number; key: string };
 const columns = 3;
+const dayPadding = 17;
+const indicatorWidth = 8;
 type ImageRow = { photos: HistoryItem[]; profileHash: string };
 type HistoryListRow = HistoryItem | DayRow | ImageRow;
 type HistoryRecordListProps = Pick<
@@ -294,6 +296,7 @@ export function HistoryRecordList({
           {...props}
           ref={list}
           scrollEventThrottle={16}
+          automaticallyAdjustsScrollIndicatorInsets={false}
           scrollIndicatorInsets={{ bottom: bottomSpace }}
           data={rows}
           extraData={syncing}
@@ -307,7 +310,14 @@ export function HistoryRecordList({
           contentContainerStyle={{ paddingBottom: bottomSpace + 10 }}
           renderItem={({ item, index, target }) =>
             'day' in item ? (
-              <Pressable onPress={onDate} style={[styles.day, { backgroundColor: c.surface }]}>
+              <Pressable
+                onPress={onDate}
+                style={[
+                  styles.day,
+                  target === 'StickyHeader' && styles.stickyDay,
+                  { backgroundColor: c.surface },
+                ]}
+              >
                 <Text style={[styles.title, { color: c.recordInk }]}>{heading(item.day)}</Text>
                 {syncing && (target === 'StickyHeader' || index === 0) && (
                   <ActivityIndicator
@@ -348,7 +358,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     minHeight: 34,
-    paddingHorizontal: 17,
+    paddingStart: dayPadding,
+    paddingEnd: dayPadding,
+  },
+  // FlashList 将吸顶副本画在滚动视图上方，给原生滚动条留出边缘，保持条目数对齐。
+  stickyDay: {
+    marginEnd: indicatorWidth,
+    paddingEnd: dayPadding - indicatorWidth,
   },
   title: { flex: 1, fontWeight: '600', fontSize: 14 },
   spinner: { marginRight: 5, transform: [{ scale: 0.75 }] },

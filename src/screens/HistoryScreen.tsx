@@ -1679,58 +1679,64 @@ export function HistoryScreen() {
             </View>
           )}
         </BlurTargetView>
-        <SafeAreaView
+        {/* SafeAreaView 用外边距避让 iOS 导航栏，测量外层才能包含这段高度。 */}
+        <View
           style={styles.controls}
           pointerEvents="box-none"
-          edges={{
-            top: false,
-            left: false,
-            right: false,
-            bottom: insetForControls && contentExtendsUnderTabBar(),
-          }}
           onLayout={({ nativeEvent }) => setBottomSpace(Math.ceil(nativeEvent.layout.height))}
         >
-          <HistoryDock
-            target={glassSource}
-            routes={tabRoutes}
-            index={tabIndex}
-            counts={tabRoutes.map((route) => filteredItemsByTab[route.key].length)}
-            select={(index) => selectPage.current?.(index)}
-            filter={filter}
-            patch={patch}
-            search={searchOpen}
-            toggleSearch={setSearchOpen}
-            closeSearch={closeSearch}
-            menu={menuItems}
-            menuRef={menuButton}
-            popup={setPopup}
-            tags={() => setPanel('tags')}
-            more={() => setPanel('more')}
-            batch={
-              isMultiSelectMode
-                ? {
-                    count: chosen.length,
-                    hidden: chosen.length - visibleSelection.length,
-                    all: allSelected,
-                    starred: allStarred,
-                    selectAll: allSelected
-                      ? handleClearSelectionInCurrentTab
-                      : handleSelectAllInCurrentTab,
-                    unselectHidden: () =>
-                      useHistoryStore.setState({
-                        selectedIds: new Set(
-                          visibleSelection.map((item) => hashKey(item.profileHash))
-                        ),
-                      }),
-                    star: batchStar,
-                    tags: () => setPanel({ edit: chosen, batch: true }),
-                    remove: handleBatchDelete,
-                    exit: exitMultiSelectMode,
-                  }
-                : undefined
-            }
-          />
-        </SafeAreaView>
+          <SafeAreaView
+            style={styles.dockArea}
+            pointerEvents="box-none"
+            edges={{
+              top: false,
+              left: false,
+              right: false,
+              bottom: insetForControls && contentExtendsUnderTabBar(),
+            }}
+          >
+            <HistoryDock
+              target={glassSource}
+              routes={tabRoutes}
+              index={tabIndex}
+              counts={tabRoutes.map((route) => filteredItemsByTab[route.key].length)}
+              select={(index) => selectPage.current?.(index)}
+              filter={filter}
+              patch={patch}
+              search={searchOpen}
+              toggleSearch={setSearchOpen}
+              closeSearch={closeSearch}
+              menu={menuItems}
+              menuRef={menuButton}
+              popup={setPopup}
+              tags={() => setPanel('tags')}
+              more={() => setPanel('more')}
+              batch={
+                isMultiSelectMode
+                  ? {
+                      count: chosen.length,
+                      hidden: chosen.length - visibleSelection.length,
+                      all: allSelected,
+                      starred: allStarred,
+                      selectAll: allSelected
+                        ? handleClearSelectionInCurrentTab
+                        : handleSelectAllInCurrentTab,
+                      unselectHidden: () =>
+                        useHistoryStore.setState({
+                          selectedIds: new Set(
+                            visibleSelection.map((item) => hashKey(item.profileHash))
+                          ),
+                        }),
+                      star: batchStar,
+                      tags: () => setPanel({ edit: chosen, batch: true }),
+                      remove: handleBatchDelete,
+                      exit: exitMultiSelectMode,
+                    }
+                  : undefined
+              }
+            />
+          </SafeAreaView>
+        </View>
         {popup && (
           <View
             style={StyleSheet.absoluteFill}
@@ -1797,6 +1803,7 @@ const styles = StyleSheet.create({
     marginTop: 16,
     fontSize: 16,
   },
+  dockArea: { flex: 0 },
   controls: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   choices: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
   emptyContainer: {
