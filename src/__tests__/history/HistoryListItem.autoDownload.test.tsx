@@ -1,7 +1,8 @@
 import { StyleSheet } from 'react-native';
-import { hostNodes } from '../helpers/renderer';
+import { hostNode, hostNodes } from '../helpers/renderer';
 import { act, render, fireEvent } from '@testing-library/react-native';
 import { HistoryListItem } from '@/components/HistoryListItem';
+import { createTheme } from '@/theme';
 import { createHistoryItem } from '@/types/clipboard';
 
 jest.mock('@react-native-menu/menu', () => ({ MenuView: 'MenuView' }));
@@ -13,12 +14,17 @@ jest.mock('@/services/history/HistoryTransferQueue', () => ({}));
 jest.mock('@react-native-community/netinfo', () => ({ fetch: async () => ({ type: 'wifi' }) }));
 jest.mock('@/stores', () => ({ useSettingsStore: () => 'wifi' }));
 jest.mock('@/stores/transferQueueStore', () => ({ useTransferQueueStore: () => [] }));
-jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } }) }));
+let mockTheme = createTheme('light', 'light');
+jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: mockTheme }) }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('@/utils', () => ({ getProfileId: () => 'Image-abc' }));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Icon', MaterialCommunityIcons: 'Icon' }));
-jest.mock('react-native-feather', () => ({ Copy: 'Icon', Download: 'Icon', Share: 'Icon' }));
-jest.mock('@/components/StarIcon', () => ({ StarIcon: 'Icon' }));
+jest.mock('react-native-feather', () => ({
+  Copy: 'QuickIcon',
+  Download: 'QuickIcon',
+  Share: 'QuickIcon',
+  Star: 'Favorite',
+}));
 jest.mock('@/components/ClipboardTypeIcon', () => ({ ClipboardTypeIcon: 'Icon' }));
 
 test('重新开启同步会再尝试下载，旧请求的失败结果不会清掉新请求的标记', async () => {
@@ -163,3 +169,40 @@ it('左侧小图为正方形，内联图裁切填满，方形网格只为读屏�
   await fireEvent.press(tile);
   expect(props.onPreviewImage).toHaveBeenCalledWith(item);
 });
+
+it.each(['light', 'dark'] as const)(
+  '快捷操作仅跟随明暗模式，列表收藏使用主题色，图片上的收藏使用白色（%s）',
+  async (mode) => {
+    const record = createHistoryItem({
+      type: 'Text',
+      text: 'sample',
+      timestamp: 1,
+      hasData: false,
+      profileHash: 'favorite',
+      starred: true,
+    });
+    const props = { onCopy: jest.fn(), onShare: jest.fn(), menuItems: [] };
+    mockTheme = createTheme(mode, mode, 'blue');
+    const screen = await render(<HistoryListItem {...props} item={record} />);
+    try {
+      const neutral = mockTheme.colors.recordSecondary;
+      expect(hostNode(screen, 'QuickIcon').props.stroke).toBe(neutral);
+      expect(hostNode(screen, 'Favorite').props.fill).toBe(mockTheme.colors.recordAction);
+      mockTheme = createTheme(mode, mode, '#008878');
+      const photo = {
+        ...record,
+        type: 'Image' as const,
+        fileUri: 'file:///image.jpg',
+        hasData: true,
+      };
+      await screen.rerender(<HistoryListItem {...props} item={photo} />);
+      expect(hostNode(screen, 'QuickIcon').props.stroke).toBe(neutral);
+      expect(hostNode(screen, 'Favorite').props.fill).toBe(mockTheme.colors.recordAction);
+      await screen.rerender(<HistoryListItem {...props} item={photo} thumbnail />);
+      expect(hostNode(screen, 'Favorite').props.fill).toBe(mockTheme.colors.white);
+    } finally {
+      mockTheme = createTheme('light', 'light');
+      await screen.unmount();
+    }
+  }
+);

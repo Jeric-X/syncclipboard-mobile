@@ -330,7 +330,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                 pointerEvents="none"
                 style={[styles.starBadge, { backgroundColor: c.backdrop }]}
               >
-                <StarIcon size={14} color={c.warning} filled />
+                <StarIcon size={14} color={c.white} />
               </View>
             )}
             {isMultiSelectMode && (
@@ -432,7 +432,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
           onPress={guard(() => act?.(item))}
           onLongPress={hold}
         >
-          <Icon width={18} height={18} stroke={c.recordAction} />
+          <Icon width={18} height={18} stroke={c.recordSecondary} strokeWidth={1.8} />
         </Pressable>
       );
     };
@@ -467,7 +467,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                 </Text>
                 {item.starred && (
                   <View style={styles.favorite}>
-                    <StarIcon size={13} color={c.warning} filled />
+                    <StarIcon size={14} color={c.recordAction} />
                   </View>
                 )}
                 {!simple && (
@@ -562,7 +562,7 @@ const styles = StyleSheet.create({
   info: { fontSize: 12, lineHeight: 17, marginTop: 5, fontVariant: ['tabular-nums'] },
   headline: { flexDirection: 'row', alignItems: 'flex-start', gap: 5 },
   time: { lineHeight: 21 },
-  favorite: { paddingTop: 4 },
+  favorite: { height: 22, justifyContent: 'center' },
   pressed: { opacity: 0.65 },
   square: {
     aspectRatio: 1,
