@@ -469,6 +469,8 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
     if (imageLayout) {
       const captioned = imageLayout === 'list';
       const info = captioned ? [stamp, fileSize(), status].filter(Boolean).join(' · ') : status;
+      const downloadPhoto = missing && showDownload && !isMultiSelectMode ? onDownload : undefined;
+      const cloud = <Ionicons name="cloud-download-outline" size={19} color={c.recordSecondary} />;
       const photo = (
         <Pressable
           accessibilityRole="button"
@@ -533,18 +535,15 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                 />
               </View>
             )}
-            {(missing || activeTask) && (
+            {!downloadPhoto && (missing || activeTask) && (
               <View
-                pointerEvents="none"
                 style={[
                   styles.cornerStatus,
                   imageAvailable && styles.onPhoto,
                   imageAvailable && { backgroundColor: c.surface },
                 ]}
               >
-                {progressText ?? (
-                  <Ionicons name="cloud-download-outline" size={19} color={c.recordSecondary} />
-                )}
+                {progressText ?? cloud}
               </View>
             )}
           </View>
@@ -576,6 +575,23 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
       return withMenu(
         <View>
           {photo}
+          {/* 只覆盖图片区域，下载与预览是独立的触摸和读屏目标。 */}
+          {downloadPhoto && (
+            <View
+              pointerEvents="box-none"
+              style={[styles.square, styles.photoOverlay, captioned && styles.landscape]}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t('clipboard.download')}
+                onPress={guard(() => downloadPhoto(item))}
+                onLongPress={hold}
+                style={({ pressed }) => [styles.cloudButton, pressed && styles.pressed]}
+              >
+                {cloud}
+              </Pressable>
+            </View>
+          )}
           {captioned && renderTags()}
         </View>
       );
@@ -755,6 +771,18 @@ const styles = StyleSheet.create({
   caption: { marginTop: 7, gap: 2, paddingHorizontal: 1 },
   photoTitle: { fontSize: 15, lineHeight: 20 },
   check: { position: 'absolute', top: 7, right: 7, borderRadius: 12 },
+  photoOverlay: { position: 'absolute', top: 0, left: 0, right: 0 },
+  cloudButton: {
+    position: 'absolute',
+    bottom: 0,
+    right: 0,
+    width: 44,
+    height: 44,
+    alignItems: 'flex-end',
+    justifyContent: 'flex-end',
+    paddingRight: 9,
+    paddingBottom: 8,
+  },
   cornerStatus: {
     position: 'absolute',
     bottom: 8,

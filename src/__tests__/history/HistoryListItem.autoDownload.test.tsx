@@ -426,6 +426,59 @@ it('双列图片将信息和标签放在图下，保留预览、长按和多选�
 });
 
 it.each(['grid', 'list'] as const)(
+  '图片 %s 点云朵只下载，点图预览，多选时点云朵只选中',
+  async (imageLayout) => {
+    const item = createHistoryItem({
+      type: 'Image',
+      profileHash: 'abc',
+      text: 'lake.jpg',
+      timestamp: 1,
+      hasData: true,
+      syncStatus: HistorySyncStatus.Synced,
+    });
+    const download = jest.fn();
+    const preview = jest.fn();
+    const select = jest.fn();
+    const allowPress = jest.fn(() => true);
+    const page = (multi = false) => (
+      <HistoryListItem
+        item={item}
+        imageLayout={imageLayout}
+        onDownload={download}
+        onPreviewImage={preview}
+        onPress={select}
+        allowPress={allowPress}
+        onCopy={jest.fn()}
+        onShare={jest.fn()}
+        menuItems={[]}
+        allowAutoDownload={false}
+        isMultiSelectMode={multi}
+      />
+    );
+    const screen = await render(page());
+    const cloud = () =>
+      hostNodes(screen, 'Icon').find((icon) => icon.props.name === 'cloud-download-outline')!;
+    expect(screen.getByRole('button', { name: 'clipboard.download' })).toBeOnTheScreen();
+    allowPress.mockReturnValueOnce(false);
+    await fireEvent.press(cloud());
+    expect(download).not.toHaveBeenCalled();
+    await fireEvent.press(cloud());
+    expect(download).toHaveBeenCalledTimes(1);
+    expect(download).toHaveBeenCalledWith(item);
+    expect(preview).not.toHaveBeenCalled();
+    expect(select).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole('button', { name: /lake.jpg/ }));
+    expect(preview).toHaveBeenCalledWith(item);
+    await screen.rerender(page(true));
+    expect(screen.queryByLabelText('clipboard.download')).toBeNull();
+    await fireEvent.press(cloud());
+    expect(select).toHaveBeenCalledWith(item);
+    expect(preview).toHaveBeenCalledTimes(1);
+    expect(download).toHaveBeenCalledTimes(1);
+  }
+);
+
+it.each(['grid', 'list'] as const)(
   '图片 %s 占位图固定，右下角从云朵切换为文字进度',
   async (imageLayout) => {
     const item = createHistoryItem({
