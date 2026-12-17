@@ -57,6 +57,20 @@ it.each([
         onPreviewImage={jest.fn()}
       />
     );
+    const button = screen.getByRole('button', { name: 'common.cancel' });
+    expect(button).toHaveStyle({
+      backgroundColor: lightColors.remoteActionFill,
+      height: 43,
+      overflow: 'hidden',
+    });
+    const widths = hostNodes(screen, 'View').map(
+      (view) => StyleSheet.flatten(view.props.style)?.width
+    );
+    if (progress >= 0) {
+      expect(widths).toContain('50%');
+    } else {
+      expect(widths).not.toContain('-100%');
+    }
     await fireEvent.press(screen.getByText(label, { normalizer: (text) => text }));
     expect(onCancelAction).toHaveBeenCalledTimes(1);
   }

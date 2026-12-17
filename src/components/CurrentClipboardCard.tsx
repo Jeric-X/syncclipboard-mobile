@@ -50,10 +50,12 @@ function CardAction({
   onPress,
   remote = false,
   disabled = false,
+  cancelLabel,
   progress,
 }: {
   label: string;
-  onPress: () => void;
+  onPress?: () => void;
+  cancelLabel?: string;
   remote?: boolean;
   disabled?: boolean;
   progress?: number;
@@ -66,6 +68,8 @@ function CardAction({
   return (
     <TouchableOpacity
       accessibilityRole="button"
+      accessibilityLabel={cancelLabel}
+      accessibilityValue={cancelLabel ? { text: label } : undefined}
       style={[styles.actionButton, { backgroundColor }, disabled && styles.actionButtonDisabled]}
       onPress={onPress}
       disabled={disabled}
@@ -268,7 +272,8 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   };
 
   const needsDownload = needsFileDownload();
-  const showActionButton = !acting && (!isRemote || needsDownload);
+  const downloading = isRemote && acting;
+  const showActionButton = isRemote ? needsDownload || acting : !acting;
   const showActionProgress =
     acting &&
     actionProgress != null &&
@@ -519,12 +524,12 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
           ))}
         </View>
       )}
-      {acting && (
+      {acting && !isRemote && (
         <TransferIndicator
           inline
           labelOverride={getActionLabel()}
           task={{
-            type: isRemote ? 'download' : 'upload',
+            type: 'upload',
             status: 'running',
             progress: showActionProgress ? actionProgress.progress * 100 : -1,
             bytesTransferred: actionProgress?.bytesTransferred ?? 0,
@@ -564,7 +569,14 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
         )}
         {canShowShareButton && <CardAction label={t('clipboard.share')} onPress={handleShare} />}
         {showActionButton && onAction && (
-          <CardAction remote label={getActionLabel()} onPress={onAction} />
+          <CardAction
+            remote
+            label={getActionLabel()}
+            progress={downloading && showActionProgress ? actionProgress.progress : undefined}
+            onPress={downloading ? onCancelAction : onAction}
+            disabled={downloading && !onCancelAction}
+            cancelLabel={downloading && onCancelAction ? t('common.cancel') : undefined}
+          />
         )}
       </View>
 
