@@ -1077,9 +1077,16 @@ it('底栏菜单可在没有任务时打开传输队列，筛选与切换分类�
       node.props.actions.some((a: { id: string }) => a.id === 'queue')
     )!;
     const menuIds = queueMenu.props.actions.map((action: { id: string }) => action.id);
-    expect(menuIds).not.toContain('dates');
-    expect(menuIds).not.toContain('timeFilter');
-    expect(menuIds).not.toContain('grid');
+    expect(queueMenu.props.preferredMenuElementOrder).toBe('fixed');
+    expect(menuIds).toEqual([
+      'clearAll',
+      'sortBy',
+      'showFullImage',
+      'queue',
+      'addFile',
+      'addImage',
+      'select',
+    ]);
     expect(hostNode(screen, 'TransferSheet').props.visible).toBe(false);
     await act(async () => {
       queueMenu.props.onOpenMenu();

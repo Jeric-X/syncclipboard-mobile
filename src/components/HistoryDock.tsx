@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useMemo, useRef } from 'react';
 import {
   Platform,
   Pressable,
@@ -89,6 +89,7 @@ export function HistoryDock({
   const { t } = useTranslation();
   const input = useRef<TextInputInstance>(null);
   const isImage = routes[index].key === 'Image';
+  const dockMenu = useMemo(() => [...menu].reverse(), [menu]);
   const native = {
     themeVariant: isDark ? ('dark' as const) : ('light' as const),
     isAnchoredToRight: false,
@@ -271,9 +272,8 @@ export function HistoryDock({
               )
             : tool(t('history.select'), CheckSquare, batch?.exit ?? enterSelection, !!batch)}
         </Animated.View>
-        <View style={[styles.divider, { backgroundColor: c.border }]} />
         <View ref={menuRef} collapsable={false} style={styles.tool}>
-          <TopRightMenu items={menu} horizontalHitSlop={0} onVisibilityChange={popup} />
+          <TopRightMenu items={dockMenu} horizontalHitSlop={0} onVisibilityChange={popup} />
         </View>
       </GlassPanel>
       {search && (
