@@ -16,12 +16,14 @@ jest.mock('@/components/BottomSheetOverlay', () => ({ BottomSheetOverlay: 'Overl
 beforeEach(() => {
   mockSetAccent.mockClear();
   mockBack.mockClear();
+  mockAccent = '#FF0000';
 });
+let mockAccent = '#FF0000';
 const mockTheme = createTheme('light', 'light');
 jest.mock('@/hooks/useTheme', () => ({
   useTheme: () => ({
     theme: mockTheme,
-    accent: '#FF0000',
+    accent: mockAccent,
     setAccent: mockSetAccent,
     autoOptimizeAccent: true,
   }),
@@ -97,6 +99,7 @@ it('主题色预览跟随输入和明暗切换，只有保存时应用原色并�
 });
 
 it('单击色值按用途编辑，能恢复主题值，最后统一保存', async () => {
+  mockAccent = 'blue';
   const screen = await render(<AccentPickerScreen />);
   const open = async (name: string) => fireEvent.press(screen.getByRole('button', { name }));
   const dismiss = async () =>
@@ -124,7 +127,7 @@ it('单击色值按用途编辑，能恢复主题值，最后统一保存', asyn
   await apply('11AA3344');
   expect(mockSetAccent).not.toHaveBeenCalled();
   await open('common.save');
-  expect(mockSetAccent).toHaveBeenCalledWith('#FF0000', {
+  expect(mockSetAccent).toHaveBeenCalledWith('#007AFF', {
     light: { localActionText: '#F5F6F7' },
     dark: { recordImage: '#012345', recordLens: '#11AA3344' },
   });

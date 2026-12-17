@@ -421,11 +421,12 @@ const en: DeepString<typeof zh> = {
       clouds: 'Cloud Pals',
     },
     appearanceSection: 'Appearance',
-    theme: 'Theme',
-    accent: 'Accent color',
+    theme: 'Light and dark mode',
+    accent: 'Color theme',
+    customColorTheme: 'Custom',
     autoOptimizeAccent: 'Auto-adjust accent brightness and contrast',
     autoOptimizeAccentDesc:
-      'Adjust the accent for light and dark modes. Turn off to use the original color for selected tabs and primary buttons.',
+      'Adjust colors for light and dark modes. Turn off to use the original color for selected tabs and primary buttons.',
     accentPreview: {
       follow: 'Use theme',
       apply: 'Done',
@@ -442,7 +443,7 @@ const en: DeepString<typeof zh> = {
       primary: 'Switches and progress bars',
       icons: 'Record icons',
     },
-    customAccent: 'Custom accent',
+    customAccent: 'Custom color theme',
     accentColors: {
       blue: 'Blue',
       teal: 'Teal',

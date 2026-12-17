@@ -38,4 +38,18 @@ it('主题色优化默认开启，关闭后重启保留开关和原始颜色', a
   });
   expect(next.result.current.theme.colors.localActionFill).not.toBe('#6BB2FF');
   expect(next.result.current.accent).toBe('#6BB2FF');
+
+  await act(async () => {
+    await next.result.current.setAccent('teal');
+  });
+  await next.unmount();
+  const preset = await mount();
+  expect(preset.result.current.accent).toBe('teal');
+  expect(preset.result.current.theme.colors.recordFavorite).not.toBe('#A12342');
+  expect(preset.result.current.customAccent).toBe('#6BB2FF');
+  expect(preset.result.current.accentOverrides.light?.recordFavorite).toBe('#A12342');
+  await act(async () => {
+    await preset.result.current.setAccent(preset.result.current.customAccent!);
+  });
+  expect(preset.result.current.theme.colors.recordFavorite).toBe('#A12342');
 });

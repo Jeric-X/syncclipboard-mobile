@@ -98,8 +98,8 @@ export const AppearanceSettings = ({
       <View style={[styles.palette, { borderBottomColor: theme.colors.divider }]}>
         <View style={styles.heading}>
           <Text style={[styles.title, { color: theme.colors.text }]}>{t('settings.accent')}</Text>
-          <Text style={{ color: theme.colors.recordAction }}>
-            {custom ? accent : t(`settings.accentColors.${accent}`)}
+          <Text style={{ color: custom ? theme.colors.textSecondary : theme.colors.recordAction }}>
+            {custom ? t('settings.customColorTheme') : t(`settings.accentColors.${accent}`)}
           </Text>
         </View>
         <View style={styles.swatches} accessibilityRole="radiogroup">
@@ -131,7 +131,12 @@ export const AppearanceSettings = ({
             );
           })}
         </View>
-        <Pressable accessibilityRole="button" onPress={onCustomAccent} style={styles.custom}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ selected: custom }}
+          onPress={onCustomAccent}
+          style={styles.custom}
+        >
           {custom ? (
             <View
               style={[styles.sample, { backgroundColor: accent, borderColor: theme.colors.border }]}
@@ -142,6 +147,7 @@ export const AppearanceSettings = ({
           <Text style={[styles.customLabel, { color: theme.colors.text }]}>
             {t('settings.customAccent')}
           </Text>
+          {custom && <Check width={18} height={18} strokeWidth={2.5} color={theme.colors.text} />}
           <ChevronRight width={18} height={18} color={theme.colors.textSecondary} />
         </Pressable>
       </View>

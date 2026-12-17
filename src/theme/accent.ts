@@ -59,6 +59,7 @@ export function isRoleColor(role: AccentRole, value: unknown): value is CustomAc
 /** 兼容旧的纯色值存储，仅恢复已知用途和有效色值。 */
 export function readAccentSettings(saved: string | null): {
   accent: Accent;
+  savedCustom?: CustomAccent;
   overrides: AccentOverrides;
 } {
   const overrides: AccentOverrides = {};
@@ -80,8 +81,16 @@ export function readAccentSettings(saved: string | null): {
           overrides[mode] = colors;
         }
       }
-      if (isAccent(data?.accent)) {
-        return { accent: data.accent, overrides };
+      const accent = data?.accent;
+      if (isAccent(accent)) {
+        if (isCustomAccent(data.savedCustom)) {
+          return { accent, savedCustom: data.savedCustom, overrides };
+        }
+        // 旧版只改单项配色时仍存着预设名称，按同一基色恢复为自定义。
+        if (!isCustomAccent(accent) && Object.keys(overrides).length > 0) {
+          return { accent: accentSeeds[accent], overrides };
+        }
+        return { accent, overrides };
       }
     } catch {
       // 损坏的偏好设置回退到默认配色。

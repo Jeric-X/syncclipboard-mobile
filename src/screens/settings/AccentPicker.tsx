@@ -267,11 +267,12 @@ function RoleEditor({
 export function AccentPickerScreen() {
   const navigation = useNavigation();
   const { t } = useTranslation();
-  const { theme, accent, setAccent, autoOptimizeAccent, accentOverrides } = useTheme();
+  const { theme, accent, customAccent, setAccent, autoOptimizeAccent, accentOverrides } =
+    useTheme();
   const [dragging, setDragging] = useState(false);
   const [target, setTarget] = useState<AccentTarget>();
   const [overrides, setOverrides] = useState<AccentOverrides>(accentOverrides ?? {});
-  const initial = isCustomAccent(accent) ? accent : accentSeeds[accent];
+  const initial = customAccent ?? (isCustomAccent(accent) ? accent : accentSeeds[accent]);
   const draft = useColorDraft(initial);
   const preview = createTheme(
     'auto',
@@ -283,8 +284,7 @@ export function AccentPickerScreen() {
     if (!isCustomAccent(draft.value)) {
       return;
     }
-    const color = draft.value === initial.toUpperCase() ? accent : draft.value;
-    void setAccent(color, overrides);
+    void setAccent(draft.value, overrides);
     Keyboard.dismiss();
     navigation.goBack();
   };

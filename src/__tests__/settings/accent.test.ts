@@ -150,6 +150,7 @@ it('恢复旧版主题色并过滤无效的单项颜色设置', () => {
       },
     },
   });
+  expect(readAccentSettings(saved).accent).toBe('#007AFF');
   expect(readAccentSettings(saved).overrides).toEqual({
     light: { recordLens: '#FFAA8812', recordFile: '#AA1122' },
   });
