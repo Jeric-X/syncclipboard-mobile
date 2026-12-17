@@ -38,7 +38,7 @@ export interface HistoryItem {
   /** 数据文件名 */
   dataName?: string;
 
-  /** 文件大小（字节） */
+  /** 文本长度或文件大小（字节） */
   size?: number;
 
   /** 创建时间戳 */
@@ -144,7 +144,7 @@ export interface ClipboardContent {
   /** 文件名 */
   fileName?: string;
 
-  /** 文件大小 */
+  /** 文本长度或文件大小（字节） */
   fileSize?: number;
 
   /** Profile hash（用于服务器上传，遵循服务器规则） */

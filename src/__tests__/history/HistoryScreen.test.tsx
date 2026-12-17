@@ -7,10 +7,11 @@ import {
 } from '@testing-library/react-native';
 import { hostNode, hostNodes } from '../helpers/renderer';
 import React, { useEffect } from 'react';
-import { Alert, UIManager, AppState, BackHandler, Platform, Text } from 'react-native';
+import { Alert, UIManager, AppState, BackHandler, Platform, Share, Text } from 'react-native';
 import { NavigationOverlay, NavigationOverlayHost } from '@/components/NavigationOverlay';
 import * as DocumentPicker from 'expo-document-picker';
 import { pickClipboardImage } from '@/screens/pickClipboardImage';
+import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { useMessageStore } from '@/stores/messageStore';
 import { scrolledPreviewSource } from '@/components/historyImagePreviewSource';
 import { AlbumDisplay } from '@/components/HistoryImageTile';
@@ -128,7 +129,9 @@ jest.mock('@/services/history/HistoryTransferQueue', () => ({
   getHistoryTransferQueue: () => mockQueue,
 }));
 jest.mock('@/utils/index', () => ({ formatFileSize: (bytes: number) => bytes + ' B' }));
-jest.mock('@/services/clipboard/LocalClipboard', () => ({}));
+jest.mock('@/services/clipboard/LocalClipboard', () => ({
+  localClipboard: { readTextFromFileUri: jest.fn() },
+}));
 jest.mock('@/components/ClipboardTypeIcon', () => ({ ClipboardTypeIcon: 'Icon' }));
 jest.mock('@/utils/fileActions', () => ({
   pickSaveDirectory: jest.fn(),
@@ -865,6 +868,43 @@ it('新增记录由列表保持浏览位置，只有再次点击历史标签才�
   }
 });
 
+it('分享长文本时读取完整附件，附件不可读时提示分享失败', async () => {
+  const item = {
+    type: 'Text',
+    profileHash: 'long',
+    text: '预览',
+    hasData: true,
+    fileUri: 'file:///text.txt',
+  };
+  mockHistory.items = [item];
+  mockSettings.config.needsHistoryReorganize = false;
+  const share = jest
+    .spyOn(Share, 'share')
+    .mockResolvedValue({ action: Share.sharedAction, activityType: undefined });
+  const read = jest.mocked(localClipboard.readTextFromFileUri);
+  const screen = await render(page());
+  try {
+    const scene = hostNode(screen, 'CategoryPager').props.renderScene({
+      route: { key: 'all' },
+      active: true,
+    });
+    const row = scene.props.children.props.renderItem({ item });
+    read.mockResolvedValueOnce('预览和后续正文').mockRejectedValueOnce(new Error('missing'));
+    await act(async () => row.props.onShare(item));
+    expect(share).toHaveBeenCalledWith(expect.objectContaining({ message: '预览和后续正文' }));
+    await act(async () => row.props.onShare(item));
+    expect(useMessageStore.getState().message).toEqual({
+      text: 'history.shareFailed',
+      type: 'error',
+    });
+    expect(share).toHaveBeenCalledTimes(1);
+  } finally {
+    await screen.unmount();
+    share.mockRestore();
+    useMessageStore.getState().clearMessage();
+  }
+});
+
 it.each(['ios', 'android'] as const)(
   '%s 历史列表和图片网格可滚到底栏下，多选操作留在栏上方',
   async (os) => {
@@ -896,6 +936,11 @@ it.each(['ios', 'android'] as const)(
       }
       const expected = os === 'ios' ? 1 : 0;
       await act(async () => showMessage('测试提示'));
+      const toast = hostNodes(screen, 'View').find(
+        (view) =>
+          view.props.pointerEvents === 'none' && view.props.style?.[1]?.bottom === Math.ceil(height)
+      );
+      expect(toast).toBeDefined();
       expect(bottomInsets()).toHaveLength(expected);
       await act(async () => clearMessage());
       expect(bottomInsets()).toHaveLength(os === 'ios' ? 1 : 0);

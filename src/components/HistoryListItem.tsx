@@ -344,6 +344,9 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
         return value.trim().split(/[/?#]/, 3)[2]?.split('@').pop() || t('history.tabLink');
       }
       if (item.type === 'Text') {
+        if (item.hasData && item.size != null && item.size > 0) {
+          return t('history.characters', { count: item.size });
+        }
         // 按 Unicode 码点计数，避免把代理对拆成两个字符。
         let count = value.length;
         for (let i = 0; i < value.length; i++) {

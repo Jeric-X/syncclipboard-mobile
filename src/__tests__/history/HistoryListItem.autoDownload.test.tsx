@@ -45,8 +45,12 @@ let mockTheme = createTheme('light', 'light');
 jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: mockTheme }) }));
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, values?: { minutes?: number }) =>
-      key === 'common.timeMinutesAgo' ? values?.minutes + ' 分钟前' : key,
+    t: (key: string, values?: { minutes?: number; count?: number }) => {
+      if (key === 'history.characters') {
+        return values?.count + ' 个字符';
+      }
+      return key === 'common.timeMinutesAgo' ? values?.minutes + ' 分钟前' : key;
+    },
   }),
 }));
 jest.mock('@/utils', () => ({
@@ -287,7 +291,9 @@ it.each([
   ['File', 'empty.txt', 0, 'TXT · 0 B'],
   ['File', 'draft.xlsx', undefined, 'XLSX'],
   ['Text', 'https://example.org/read/7', undefined, 'example.org'],
-  ['Text', 'sample', undefined, 'history.characters'],
+  ['Text', 'sample', undefined, '6 个字符'],
+  ['Text', '长文本预览', 3000, '3000 个字符'],
+  ['Text', '预览😊', 0, '3 个字符'],
 ] as const)('记录 %s %s 添加标签或标题后保留原文、时间和详情', async (type, text, size, detail) => {
   const base = createHistoryItem({
     type,
@@ -295,7 +301,7 @@ it.each([
     size,
     profileHash: 'metadata',
     timestamp: new Date(2026, 11, 16, 13, 8).getTime(),
-    hasData: type !== 'Text',
+    hasData: type !== 'Text' || size !== undefined,
   });
   const row = (title?: string, tags?: string[]) => (
     <HistoryListItem

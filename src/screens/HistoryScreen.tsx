@@ -73,7 +73,6 @@ import { type MenuItemConfig } from '@/components/TopRightMenu';
 import { TransferQueueModal } from '@/components/TransferQueueModal';
 import { WordPickerScreen } from '@/screens/WordPickerScreen';
 import { openFile, shareFile, saveToGallery, pickSaveDirectory } from '@/utils/fileActions';
-import { isTextInvalid } from '@/utils/index';
 import {
   contentFromCopiedFile,
   saveContentDataToDirectory,
@@ -415,9 +414,21 @@ export function HistoryScreen() {
   const handleShare = useCallback(
     async (item: HistoryItem) => {
       try {
-        if (item.type === 'Text' && !isTextInvalid(item.text)) {
+        if (item.type === 'Text') {
+          let message = item.text;
+          if (item.hasData) {
+            if (!item.fileUri) {
+              showMessage(t('history.shareFailed'), 'error');
+              return;
+            }
+            message = await localClipboard.readTextFromFileUri(item.fileUri);
+          }
+          if (!message) {
+            showMessage(t('history.shareFailed'), 'error');
+            return;
+          }
           await Share.share({
-            message: item.text,
+            message,
             title: t('history.shareTextTitle'),
           });
         } else if (item.fileUri) {
@@ -1733,7 +1744,9 @@ export function HistoryScreen() {
             {sheet}
           </HistoryImageViewer>
         ) : (
-          <MessageToast message={message} onMessageShown={clearMessage} />
+          <View pointerEvents="none" style={[styles.controls, { bottom: bottomSpace }]}>
+            <MessageToast message={message} onMessageShown={clearMessage} />
+          </View>
         )}
 
         {pendingImport && <HistoryImportCard asset={pendingImport} onClose={closeImport} />}

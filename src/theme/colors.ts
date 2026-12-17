@@ -63,6 +63,7 @@ const lightBase = {
   disabled: '#E5E5EA',
 
   // 消息提示色（Material Design 风格）
+  messageInfo: '#007AFF',
   messageSuccess: '#4CAF50',
   messageError: '#F44336',
 
@@ -146,6 +147,7 @@ const darkBase = {
   disabled: '#3A3A3C',
 
   // 消息提示色（Material Design 风格）
+  messageInfo: '#007AFF',
   messageSuccess: '#4CAF50',
   messageError: '#F44336',
 

@@ -336,10 +336,8 @@ export class LocalClipboard {
     }
   }
 
-  /**
-   * 设置文本到剪贴板
-   */
-  private async readTextFromFileUri(fileUri: string): Promise<string> {
+  /** 读取完整的文本附件，读取失败时由调用方处理。 */
+  async readTextFromFileUri(fileUri: string): Promise<string> {
     try {
       const file = new FileSystem.File(fileUri);
       return await file.text();

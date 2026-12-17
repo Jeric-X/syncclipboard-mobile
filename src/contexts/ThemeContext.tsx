@@ -23,6 +23,7 @@ const THEME_STORAGE_KEY = '@syncclipboard:theme_mode';
 
 interface ThemeContextValue {
   theme: Theme;
+  appearanceLoaded: boolean;
   library: TemplateLibrary;
   selectedTemplate: ColorTemplate;
   changeTemplate: (action: TemplateAction) => Promise<boolean>;
@@ -48,6 +49,7 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
   const rnColorScheme = (useColorScheme() ?? 'light') === 'dark' ? 'dark' : 'light';
   const systemColorScheme = systemColorSchemeOverride ?? rnColorScheme;
   const [themeMode, setThemeModeState] = useState<ThemeMode>(initialMode);
+  const [appearanceLoaded, setAppearanceLoaded] = useState(false);
   const [library, setLibrary] = useState(defaultLibrary);
   const currentLibrary = useRef(defaultLibrary);
   const modeChanged = useRef(false);
@@ -79,7 +81,12 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
           setLibrary(currentLibrary.current);
         }
       })
-      .catch((error) => console.error('Failed to load appearance:', error));
+      .catch((error) => console.error('Failed to load appearance:', error))
+      .finally(() => {
+        if (!cancelled) {
+          setAppearanceLoaded(true);
+        }
+      });
     return () => {
       cancelled = true;
     };
@@ -121,6 +128,7 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
 
   const value: ThemeContextValue = {
     theme,
+    appearanceLoaded,
     library,
     selectedTemplate,
     changeTemplate,
