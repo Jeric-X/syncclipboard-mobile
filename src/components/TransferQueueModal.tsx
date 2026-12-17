@@ -16,7 +16,6 @@ interface TransferQueueModalProps {
 
 const statusColors: Record<string, string> = {
   pending: '#FFA726',
-  running: '#2196F3',
   completed: '#4CAF50',
   failed: '#F44336',
   cancelled: '#9E9E9E',
@@ -110,7 +109,10 @@ export const TransferQueueModal: React.FC<TransferQueueModalProps> = ({
 
   const renderTask = ({ item: task }: { item: TransferTask }) => {
     const displayText = task.displayName || task.profileId.slice(0, 8);
-    const statusColor = statusColors[task.status] || theme.colors.textSecondary;
+    const statusColor =
+      task.status === 'running'
+        ? theme.colors.recordAction
+        : statusColors[task.status] || theme.colors.textSecondary;
 
     return (
       <View

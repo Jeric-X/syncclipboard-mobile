@@ -3,15 +3,19 @@
  * 提供主题切换和访问功能
  */
 
-import React, { createContext, useEffect, useState, useCallback } from 'react';
+import React, { createContext, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useColorScheme } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createTheme, type Theme, type ThemeMode } from '@/theme';
+import { isAccent, type Accent } from '@/theme/accent';
 
+const ACCENT_STORAGE_KEY = '@syncclipboard:theme_accent';
 const THEME_STORAGE_KEY = '@syncclipboard:theme_mode';
 
 interface ThemeContextValue {
   theme: Theme;
+  accent: Accent;
+  setAccent: (accent: Accent) => Promise<void>;
   themeMode: ThemeMode;
   setThemeMode: (mode: ThemeMode) => Promise<void>;
   toggleTheme: () => Promise<void>;
@@ -34,31 +38,49 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
   const rnColorScheme = (useColorScheme() ?? 'light') === 'dark' ? 'dark' : 'light';
   const systemColorScheme = systemColorSchemeOverride ?? rnColorScheme;
   const [themeMode, setThemeModeState] = useState<ThemeMode>(initialMode);
-  const [theme, setTheme] = useState<Theme>(() => createTheme(initialMode, systemColorScheme));
+  const [accent, setAccentState] = useState<Accent>('blue');
+  const modeChanged = useRef(false);
+  const accentChanged = useRef(false);
+  const theme = useMemo(
+    () => createTheme(themeMode, systemColorScheme, accent),
+    [themeMode, systemColorScheme, accent]
+  );
 
-  // 从存储加载主题设置
+  // 首次读取期间的手动选择优先于存储中的旧值。
   useEffect(() => {
-    loadThemeMode();
+    let cancelled = false;
+    Promise.all([AsyncStorage.getItem(THEME_STORAGE_KEY), AsyncStorage.getItem(ACCENT_STORAGE_KEY)])
+      .then(([mode, color]) => {
+        if (cancelled) {
+          return;
+        }
+        const validMode = mode === 'light' || mode === 'dark' || mode === 'auto';
+        if (!modeChanged.current && validMode) {
+          setThemeModeState(mode);
+        }
+        if (!accentChanged.current && isAccent(color)) {
+          setAccentState(color);
+        }
+      })
+      .catch((error) => console.error('Failed to load appearance:', error));
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  // 监听系统主题变化
-  useEffect(() => {
-    setTheme(createTheme(themeMode, systemColorScheme));
-  }, [themeMode, systemColorScheme]);
-
-  const loadThemeMode = async () => {
+  const setAccent = useCallback(async (color: Accent) => {
+    accentChanged.current = true;
+    setAccentState(color);
     try {
-      const savedMode = await AsyncStorage.getItem(THEME_STORAGE_KEY);
-      if (savedMode && ['light', 'dark', 'auto'].includes(savedMode)) {
-        setThemeModeState(savedMode as ThemeMode);
-      }
+      await AsyncStorage.setItem(ACCENT_STORAGE_KEY, color);
     } catch (error) {
-      console.error('Failed to load theme mode:', error);
+      console.error('Failed to save accent:', error);
     }
-  };
+  }, []);
 
   const setThemeMode = useCallback(async (mode: ThemeMode) => {
     try {
+      modeChanged.current = true;
       setThemeModeState(mode);
       await AsyncStorage.setItem(THEME_STORAGE_KEY, mode);
     } catch (error) {
@@ -73,6 +95,8 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
 
   const value: ThemeContextValue = {
     theme,
+    accent,
+    setAccent,
     themeMode,
     setThemeMode,
     toggleTheme,
