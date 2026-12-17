@@ -66,10 +66,10 @@ function readableSeed(hex: CustomAccent) {
 }
 
 /** 优先沿用原前景色，对比不足时改用黑字或白字，保留选定的底色。 */
-function foregroundOn(fill: string, preferred = '#FFFFFF') {
+function foregroundOn(fill: string, preferred: string, minContrast = 4.5) {
   const bg = luminance(fill) + 0.05;
   const fg = luminance(preferred) + 0.05;
-  if (Math.max(bg, fg) / Math.min(bg, fg) >= 4.5) {
+  if (Math.max(bg, fg) / Math.min(bg, fg) >= minContrast) {
     return preferred;
   }
   return bg / 0.05 >= 4.5 ? '#000000' : '#FFFFFF';
@@ -87,6 +87,8 @@ export function accentPalette(
   const shade = (ratio: number) => mix(seed, '#000000', ratio);
   const action = optimize ? (dark ? tint(0.57) : shade(0.06)) : seed;
   const primary = optimize && dark ? tint(0.29) : seed;
+  // 保留原色时，实色按钮在白字对比度达到 4:1 后优先用白字。
+  const buttonContrast = optimize ? 4.5 : 4;
   const localActionFill = optimize ? shade(0.12) : seed;
   const remoteActionFill = tint(dark ? 0.72 : 0.89);
   const recordTagFill = mix(base.surface, seed, dark ? 0.3 : 0.09);
@@ -95,7 +97,7 @@ export function accentPalette(
   return {
     ...base,
     primary,
-    onPrimary: foregroundOn(primary),
+    onPrimary: foregroundOn(primary, base.white, buttonContrast),
     primaryDark: shade(0.2),
     primaryLight: tint(0.52),
     secondary,
@@ -106,7 +108,7 @@ export function accentPalette(
     tabBarActive: action,
     recordAction: action,
     localActionFill,
-    localActionText: foregroundOn(localActionFill),
+    localActionText: foregroundOn(localActionFill, base.white, buttonContrast),
     remoteActionFill,
     remoteActionText: foregroundOn(remoteActionFill, shade(dark ? 0.49 : 0.29)),
     recordTag: foregroundOn(recordTagFill, dark ? tint(0.66) : shade(0.15)),

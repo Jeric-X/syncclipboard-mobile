@@ -81,9 +81,24 @@ it.each([...Object.values(accentSeeds), ...custom])('关闭优化后 %s 保留�
     expect(c.localActionFill).toBe(raw);
     expect(c.tabBarActive).toBe(raw);
     expect(c.recordAction).toBe(raw);
-    expect(contrast(c.primary, c.onPrimary)).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(c.localActionFill, c.localActionText)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(c.primary, c.onPrimary)).toBeGreaterThanOrEqual(4);
+    expect(contrast(c.localActionFill, c.localActionText)).toBeGreaterThanOrEqual(4);
     expect(contrast(c.remoteActionFill, c.remoteActionText)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(c.recordTagFill, c.recordTag)).toBeGreaterThanOrEqual(4.5);
+  }
+});
+
+it.each([
+  ['blue', '#FFFFFF'],
+  ['#007AFF', '#FFFFFF'],
+  ['#0078EE', '#FFFFFF'],
+  ['#142A40', '#FFFFFF'],
+  ['#6BB2FF', '#000000'],
+  ['#FFF4A3', '#000000'],
+] as const)('关闭优化时根据 %s 的实际底色选用 %s 按钮文字', (accent, text) => {
+  for (const mode of ['light', 'dark'] as const) {
+    const c = createTheme('auto', mode, accent, false).colors;
+    expect(c.localActionText).toBe(text);
+    expect(c.onPrimary).toBe(text);
   }
 });
