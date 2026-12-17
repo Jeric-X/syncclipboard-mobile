@@ -137,8 +137,11 @@ it('左侧小图为正方形，内联图裁切填满，方形网格只为读屏�
   };
   const screen = await render(<HistoryListItem {...props} />);
   expect(hostNodes(screen, 'MenuView')[0].props.actions.map((a: { id: string }) => a.id)).toEqual([
+    'share',
     'save',
   ]);
+  await fireEvent.press(screen.getByLabelText('clipboard.share'));
+  expect(props.onShare).toHaveBeenCalledWith(item);
   const small = hostNodes(screen, 'View')
     .map((node) => StyleSheet.flatten(node.props.style))
     .find((style) => style?.width === 38);
@@ -304,13 +307,14 @@ it.each(['Text', 'File', 'Group', 'Image'] as const)(
     await fireEvent.press(screen.getByLabelText('clipboard.download'));
     expect(props.onDownload).toHaveBeenCalledWith(item);
     await screen.rerender(<HistoryListItem {...props} enableHistorySync={false} />);
-    expect(screen.getByText(status)).toBeOnTheScreen();
+    expect(screen.getByText('history.syncStatusNotDownloaded')).toBeOnTheScreen();
+    expect(screen.queryByText(/history.syncStatusLocalOnly/)).toBeNull();
     expect(screen.queryByLabelText('clipboard.download')).toBeNull();
     await screen.rerender(<HistoryListItem {...props} isMultiSelectMode />);
     expect(screen.getByText(status)).toBeOnTheScreen();
     if (type === 'Image') {
       await screen.rerender(<HistoryListItem {...props} thumbnail enableHistorySync={false} />);
-      expect(screen.getByLabelText('example · ' + status)).toBeOnTheScreen();
+      expect(screen.getByLabelText('example · history.syncStatusNotDownloaded')).toBeOnTheScreen();
       expect(screen.queryByText('example')).toBeNull();
     }
     await screen.rerender(

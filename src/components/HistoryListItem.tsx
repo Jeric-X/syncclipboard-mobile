@@ -219,12 +219,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
       if (isMultiSelectMode || !menuItems.length) {
         return content;
       }
-      const quickVisible =
-        !thumbnail && !activeTask && !isSavingItem && (!canDownload || showDownload);
       const choices = menuItems.filter(({ id }) => {
-        if (quickVisible && id === quickId) {
-          return false;
-        }
         if (activeTask && (id === 'download' || id === 'upload')) {
           return false;
         }
@@ -317,7 +312,12 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
     const field = item.type === 'Text' ? 'body' : 'filename';
     const named = match(title, item.title ? 'title' : field);
     const separateProgress = !!activeTask && !isMultiSelectMode && !thumbnail;
-    const status = recordStatusLabel(t, item, missing && !separateProgress, activeTask);
+    const status = recordStatusLabel(
+      t,
+      enableHistorySync ? item.syncStatus : undefined,
+      missing && !separateProgress,
+      activeTask
+    );
     if (thumbnail) {
       return withMenu(
         <Pressable

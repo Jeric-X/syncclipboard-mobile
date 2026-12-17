@@ -447,3 +447,60 @@ test('远端附件可用但标签非法时不改写本地记录，也不重传�
     await queue.stop();
   }
 });
+
+test.each(['created', 'conflict'])(
+  '手动上传无附件的纯文本允许服务器返回 hasData=false (%s)',
+  async (entry) => {
+    const text = createHistoryItem({
+      type: 'Text',
+      text: 'hello',
+      hasData: false,
+      profileHash: 'same',
+      title: 'greeting',
+      timestamp: 1,
+    });
+    mockStorage.getItem.mockResolvedValue(text);
+    const remote = {
+      type: 'Text',
+      text: 'hello',
+      hasData: false,
+      hash: 'same',
+      version: 2,
+    } as const;
+    const uploadRecord = jest.fn().mockResolvedValue(remote);
+    if (entry === 'conflict') {
+      uploadRecord.mockRejectedValueOnce(new SyncConflictError('conflict', remote));
+    }
+    const queue = new HistoryTransferQueue({ maxConsecutiveFailures: 1 });
+    queue.setHistoryAPI({
+      getHistoryCapabilities,
+      getRecord: jest.fn().mockRejectedValue(new RecordNotFoundError('same')),
+      uploadRecord,
+    } as unknown as IHistoryAPI);
+    try {
+      await queue.start();
+      await queue.enqueue('Text-same', 'upload', 'hello').task.awaiter;
+      expect(uploadRecord).toHaveBeenCalledWith(
+        expect.objectContaining({ text: 'hello', hasData: false, title: 'greeting' }),
+        undefined,
+        expect.anything(),
+        expect.any(Function)
+      );
+      expect(mockStorage.mergeRemoteHistory).toHaveBeenCalledWith(
+        [expect.objectContaining({ type: 'Text', version: 2 })],
+        expect.anything(),
+        { sent: text, capabilities }
+      );
+    } finally {
+      await queue.stop();
+    }
+  }
+);
+
+test('记录详情能恢复仍在排队的传输，取消后不再返回', () => {
+  const queue = new HistoryTransferQueue();
+  const { task } = queue.enqueue('File-test', 'download', 'sample');
+  expect(queue.getProfileTask('File-TEST')).toBe(task);
+  queue.cancelTask('File-test', 'download');
+  expect(queue.getProfileTask('File-test')).toBeUndefined();
+});

@@ -293,6 +293,13 @@ export function HistoryImageViewer({
   const glass = !android && isLiquidGlassAvailable();
   const material = { backgroundColor: colors.recordGlass };
   const panel = glass || android ? null : material;
+  const syncStatus = onUpload || onDownload ? item?.syncStatus : undefined;
+  const position = [
+    images.length > 1 ? activeIndex + 1 + ' / ' + images.length : '',
+    recordStatusLabel(t, syncStatus, !!item?.hasData && !available, transfer),
+  ]
+    .filter(Boolean)
+    .join(' · ');
   const label = item?.title || item?.text || item?.dataName || t('common.typeImage');
 
   return (
@@ -397,14 +404,11 @@ export function HistoryImageViewer({
                   <Text style={[styles.name, { color: colors.recordInk }]} numberOfLines={1}>
                     {label}
                   </Text>
-                  <Text style={[styles.position, { color: colors.recordSecondary }]}>
-                    {[
-                      images.length > 1 ? activeIndex + 1 + ' / ' + images.length : '',
-                      item ? recordStatusLabel(t, item, !available, transfer) : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </Text>
+                  {!!position && (
+                    <Text style={[styles.position, { color: colors.recordSecondary }]}>
+                      {position}
+                    </Text>
+                  )}
                 </Animated.View>
                 <Animated.View pointerEvents="box-none" style={[styles.bottomOverlay, fadeStyle]}>
                   <MessageToast message={message} onMessageShown={clearMessage} />

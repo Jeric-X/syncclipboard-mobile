@@ -34,7 +34,15 @@ jest.mock('@/services/NetworkAutoSwitchService', () => ({
   networkAutoSwitchService: { selectServerForCurrentNetworkOnce: () => mockEnsureCurrentServer() },
 }));
 const mockTranslate = (key: string) => key;
-const mockTransfers: unknown[] = [];
+let mockTaskChanged: (task: unknown) => void;
+const mockQueue = {
+  getProfileTask: jest.fn(),
+  onTaskStatusChanged: (changed: (task: unknown) => void) => {
+    mockTaskChanged = changed;
+  },
+  offTaskStatusChanged: jest.fn(),
+  cancelTask: jest.fn(),
+};
 const mockSubscribeQueue = jest.fn(() => () => {});
 const mockHistory = {
   items: [] as { type: string; profileHash: string }[],
@@ -63,6 +71,7 @@ jest.mock('@/services/ConfigService', () => ({
   },
 }));
 const mockSync = {
+  enqueueTransfer: jest.fn().mockResolvedValue(true),
   waitUntilReady: jest.fn(async () => true),
   syncIncremental: jest.fn(async () => {}),
   getReorganizeAbortController: () => mockController,
@@ -93,8 +102,7 @@ jest.mock('@/stores', () => ({
   useSettingsStore: Object.assign(() => mockSettings, { getState: () => mockSettings }),
 }));
 jest.mock('@/stores/transferQueueStore', () => ({
-  useTransferQueueStore: (select?: (state: { tasks: unknown[] }) => unknown) =>
-    select ? select({ tasks: mockTransfers }) : { subscribe: mockSubscribeQueue },
+  useTransferQueueStore: () => ({ subscribe: mockSubscribeQueue }),
 }));
 jest.mock('@/storage', () => ({
   historyStorage: {
@@ -107,7 +115,9 @@ jest.mock('@/storage', () => ({
 jest.mock('@/services/history/HistorySyncService', () => ({
   getHistorySyncService: () => mockSync,
 }));
-jest.mock('@/services/history/HistoryTransferQueue', () => ({}));
+jest.mock('@/services/history/HistoryTransferQueue', () => ({
+  getHistoryTransferQueue: () => mockQueue,
+}));
 jest.mock('@/utils/index', () => ({ formatFileSize: (bytes: number) => bytes + ' B' }));
 jest.mock('@/services/clipboard/LocalClipboard', () => ({}));
 jest.mock('@/components/ClipboardTypeIcon', () => ({ ClipboardTypeIcon: 'Icon' }));
@@ -1389,6 +1399,12 @@ it('长按菜单的选择进入多选并只勾选长按的记录', async () => {
   }
 });
 
+const transferConfig = {
+  servers: [{ type: 'syncclipboard' as const, id: 'a', url: 'https://a' }],
+  activeServerIndex: 0,
+  enableHistorySync: true,
+};
+
 it('附件详情核对本地文件，跟踪下载进度与完成事件，保留正在编辑的标题', async () => {
   const item = createHistoryItem({
     type: 'File',
@@ -1406,9 +1422,15 @@ it('附件详情核对本地文件，跟踪下载进度与完成事件，保留�
   const screen = await render(page());
   try {
     expect(screen.getByText('history.attachment · 2.0 KB')).toBeOnTheScreen();
+    expect(screen.getByText('history.syncStatusNotDownloaded')).toBeOnTheScreen();
+    expect(screen.queryByLabelText('clipboard.download')).toBeNull();
+    mockSettings.config = transferConfig;
+    await screen.rerender(page());
     expect(
       screen.getByText('history.syncStatusSynced · history.syncStatusNotDownloaded')
     ).toBeOnTheScreen();
+    await fireEvent.press(screen.getByLabelText('clipboard.download'));
+    expect(mockSync.enqueueTransfer).toHaveBeenCalledWith('download', item);
     const title = screen.getByPlaceholderText('history.title');
     await fireEvent.changeText(title, 'draft');
     const task = {
@@ -1418,14 +1440,15 @@ it('附件详情核对本地文件，跟踪下载进度与完成事件，保留�
       progress: 42,
       bytesTransferred: 860,
     };
-    mockTransfers.push(task);
-    await screen.rerender(page());
-    expect(screen.getByText('history.syncStatusSynced · transfer.statusPending')).toBeOnTheScreen();
+    await act(async () => mockTaskChanged(task));
+    expect(screen.getByText('transfer.statusPending')).toBeOnTheScreen();
     task.status = 'running';
-    await screen.rerender(page());
-    expect(
-      screen.getByText('history.syncStatusSynced · history.downloadingProgress')
-    ).toBeOnTheScreen();
+    await act(async () => mockTaskChanged(task));
+    expect(screen.getByText('42%')).toBeOnTheScreen();
+    expect(screen.queryByLabelText('clipboard.download')).toBeNull();
+    await fireEvent.press(screen.getByLabelText('history.cancelDownload'));
+    expect(mockQueue.cancelTask).toHaveBeenCalledWith('File-attachment', 'download');
+    await act(async () => mockTaskChanged({ ...task, status: 'completed' }));
     await act(async () => mockNotify([{ ...item, fileUri: 'file:///local' }], 'update'));
     expect(screen.getByText('history.syncStatusSynced')).toBeOnTheScreen();
     expect(screen.queryByText(/history.syncStatusNotDownloaded/)).toBeNull();
@@ -1433,7 +1456,60 @@ it('附件详情核对本地文件，跟踪下载进度与完成事件，保留�
     await screen.rerender(page(true));
     expect(screen.queryByText('history.syncStatusSynced')).toBeNull();
   } finally {
-    mockTransfers.length = 0;
     await screen.unmount();
+  }
+});
+
+it('仅本地文字可从详情上传，禁用同步、已同步或待同步时隐藏上传', async () => {
+  const item = createHistoryItem({
+    type: 'Text',
+    text: 'body',
+    profileHash: 'a',
+    timestamp: 1,
+    hasData: false,
+  });
+  const page = () => <MetadataEditor records={[item]} tags={[]} close={jest.fn()} />;
+  const screen = await render(page());
+  try {
+    expect(screen.queryByText('history.syncStatusLocalOnly')).toBeNull();
+    expect(screen.queryByLabelText('clipboard.upload')).toBeNull();
+    mockSettings.config = transferConfig;
+    await screen.rerender(page());
+    expect(screen.getByText('history.syncStatusLocalOnly')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByLabelText('clipboard.upload'));
+    expect(mockSync.enqueueTransfer).toHaveBeenCalledWith('upload', item);
+    for (const syncStatus of [HistorySyncStatus.Synced, HistorySyncStatus.NeedSync]) {
+      await act(async () => mockNotify([{ ...item, syncStatus }], 'update'));
+      expect(screen.queryByLabelText('clipboard.upload')).toBeNull();
+    }
+  } finally {
+    await screen.unmount();
+  }
+});
+
+it('图片分类在底栏双向切换列表和网格，其他分类不显示切换按钮', async () => {
+  mockSettings.config.needsHistoryReorganize = false;
+  mockHistory.items = [{ type: 'Image', profileHash: 'image' }];
+  const screen = await render(page());
+  try {
+    const pager = () => hostNode(screen, 'CategoryPager').props;
+    const gallery = () =>
+      pager().renderScene({ route: { key: 'Image' }, active: true }).props.children.props.gallery;
+    expect(screen.queryByLabelText('history.list')).toBeNull();
+    const index = pager().navigationState.routes.findIndex(
+      (route: { key: string }) => route.key === 'Image'
+    );
+    await act(async () => pager().onIndexChange(index));
+    expect(gallery()).toBe(true);
+    await fireEvent.press(screen.getByLabelText('history.list'));
+    expect(gallery()).toBe(false);
+    await fireEvent.press(screen.getByLabelText('history.grid'));
+    expect(gallery()).toBe(true);
+    await act(async () => pager().onIndexChange(0));
+    expect(screen.queryByLabelText('history.list')).toBeNull();
+    expect(screen.queryByLabelText('history.grid')).toBeNull();
+  } finally {
+    await screen.unmount();
+    mockHistory.items = [];
   }
 });

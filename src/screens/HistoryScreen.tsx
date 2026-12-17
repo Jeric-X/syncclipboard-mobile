@@ -1699,6 +1699,11 @@ export function HistoryScreen() {
               target={glassSource}
               routes={tabRoutes}
               index={tabIndex}
+              imageLayout={
+                activeCategory === 'Image'
+                  ? { grid, toggle: () => setGrid((current) => !current) }
+                  : undefined
+              }
               counts={tabRoutes.map((route) => filteredItemsByTab[route.key].length)}
               select={(index) => selectPage.current?.(index)}
               filter={filter}

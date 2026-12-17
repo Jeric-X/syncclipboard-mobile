@@ -11,7 +11,17 @@ import {
 } from 'react-native';
 import { MenuView } from '@react-native-menu/menu';
 import { GlassPanel, type GlassTarget } from './GlassChrome';
-import { Star, Search, Tag, Trash2, CheckSquare, X, Square } from 'react-native-feather';
+import {
+  Star,
+  Search,
+  Tag,
+  Trash2,
+  CheckSquare,
+  X,
+  Square,
+  List,
+  Grid,
+} from 'react-native-feather';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
 import type { Route } from 'react-native-tab-view';
@@ -34,6 +44,7 @@ interface Props {
   popup: (open: boolean) => void;
   tags: () => void;
   more: () => void;
+  imageLayout?: { grid: boolean; toggle: () => void };
   batch?: {
     count: number;
     hidden: number;
@@ -63,6 +74,7 @@ export function HistoryDock({
   popup,
   tags,
   more,
+  imageLayout,
   batch,
 }: Props) {
   const {
@@ -246,6 +258,12 @@ export function HistoryDock({
           },
           search
         )}
+        {imageLayout &&
+          tool(
+            t(imageLayout.grid ? 'history.list' : 'history.grid'),
+            imageLayout.grid ? List : Grid,
+            imageLayout.toggle
+          )}
         <View style={[styles.divider, { backgroundColor: c.border }]} />
         <View ref={menuRef} collapsable={false} style={styles.tool}>
           <TopRightMenu items={menu} horizontalHitSlop={0} onVisibilityChange={popup} />

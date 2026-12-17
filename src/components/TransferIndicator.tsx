@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
 import { formatFileSize } from '@/utils';
 import { compareHash } from '@/utils/clipboard/profileId';
-import { HistorySyncStatus, type HistoryItem } from '@/types/clipboard';
+import { HistorySyncStatus } from '@/types/clipboard';
 import type { TransferTask } from '@/services/history/HistoryTransferQueue';
 
 export function currentTransfer(tasks: TransferTask[], profileId?: string) {
@@ -38,12 +38,12 @@ function downloadStatus(t: TFunction, task?: Progress) {
 /** 记录同步和本机附件可用性相互独立。已下载的附件无需额外标记。 */
 export function recordStatusLabel(
   t: TFunction,
-  item: HistoryItem,
+  syncStatus: HistorySyncStatus | undefined,
   missing: boolean,
   task?: Progress
 ) {
   const labels = [];
-  switch (item.syncStatus) {
+  switch (syncStatus) {
     case HistorySyncStatus.Synced:
       labels.push(t('history.syncStatusSynced'));
       break;
@@ -54,7 +54,7 @@ export function recordStatusLabel(
       labels.push(t('history.syncStatusPending'));
       break;
   }
-  if (item.hasData && missing) {
+  if (missing) {
     labels.push(downloadStatus(t, task));
   }
   return labels.join(' · ');

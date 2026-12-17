@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
+  ActivityIndicator,
   Platform,
   Keyboard,
   UIManager,
@@ -19,12 +20,19 @@ import {
   sameTags,
   InvalidHistoryMetadataError,
 } from '@/services/history/historyMetadata';
-import type { HistoryItem } from '@/types/clipboard';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { HistorySyncStatus, type HistoryItem } from '@/types/clipboard';
 import { compareHash, getProfileId } from '@/utils/clipboard/profileId';
 import { getExistingFile } from '@/utils/fileActions';
 import { formatFileSize } from '@/utils/textUtils';
-import { useTransferQueueStore } from '@/stores/transferQueueStore';
-import { recordStatusLabel, currentTransfer } from './TransferIndicator';
+import { useSettingsStore } from '@/stores';
+import { isHistorySyncEnabled } from '@/utils/config';
+import { getHistorySyncService } from '@/services/history/HistorySyncService';
+import {
+  getHistoryTransferQueue,
+  type TransferTask,
+} from '@/services/history/HistoryTransferQueue';
+import { recordStatusLabel, currentTransfer, TransferIndicator } from './TransferIndicator';
 import { displayContent, editTags } from './historyBrowse';
 
 // 退场结束后再打开详情、分词或队列，避免两个面板同时争用导航浮层。
@@ -258,7 +266,34 @@ function RecordInfo({ item }: { item: HistoryItem }) {
   const { t } = useTranslation();
   const [record, setRecord] = useState(item);
   const profileId = getProfileId(item.type, item.profileHash);
-  const task = useTransferQueueStore((state) => currentTransfer(state.tasks, profileId));
+  const { config } = useSettingsStore();
+  const enabled = isHistorySyncEnabled(config);
+  const [task, setTask] = useState<TransferTask>();
+  const [starting, setStarting] = useState(false);
+  const [failure, setFailure] = useState<string>();
+  // 首页也可以直接打开详情，此时历史列表可能尚未订阅队列。
+  useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+    const queue = getHistoryTransferQueue();
+    const changed = (next: TransferTask) => {
+      if (!compareHash(next.profileId, profileId)) {
+        return;
+      }
+      setTask(currentTransfer([next], profileId) ? { ...next } : undefined);
+      setFailure(next.status === 'failed' ? next.errorMessage : undefined);
+    };
+    queue.onTaskStatusChanged(changed, () => setTask(undefined));
+    const initial = queue.getProfileTask(profileId);
+    if (initial) {
+      changed(initial);
+    } else {
+      setTask(undefined);
+      setFailure(undefined);
+    }
+    return () => queue.offTaskStatusChanged(changed);
+  }, [enabled, profileId]);
   useEffect(() => {
     const update = (items: HistoryItem[]) => {
       const latest = items.find((entry) => compareHash(entry.profileHash, item.profileHash));
@@ -270,17 +305,83 @@ function RecordInfo({ item }: { item: HistoryItem }) {
     return () => historyService.removeChangeCallback(update);
   }, [item.profileHash]);
   const missing = React.useMemo(() => record.hasData && !getExistingFile(record.fileUri), [record]);
-  const status = recordStatusLabel(t, record, missing, task);
+  const active = enabled ? task : undefined;
+  const status = recordStatusLabel(t, enabled ? record.syncStatus : undefined, missing && !active);
   const size = record.size != null && record.size >= 0 ? ' · ' + formatFileSize(record.size) : '';
+  const showAction = enabled && (missing || record.syncStatus === HistorySyncStatus.LocalOnly);
+  const start = async () => {
+    if (starting || active || !showAction) {
+      return;
+    }
+    setStarting(true);
+    setFailure(undefined);
+    try {
+      const accepted = await getHistorySyncService().enqueueTransfer(
+        missing ? 'download' : 'upload',
+        record
+      );
+      if (!accepted) {
+        setFailure(t('history.syncFailedTitle'));
+      }
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : t('history.syncFailedTitle'));
+    } finally {
+      setStarting(false);
+    }
+  };
+  if (!record.hasData && !status) {
+    return null;
+  }
   return (
-    <View accessible style={styles.recordInfo}>
-      {record.hasData && (
-        <Text style={{ color: c.recordSecondary }}>
-          {t('history.attachment')}
-          {size}
+    <View>
+      <View style={styles.recordInfo}>
+        {record.hasData && (
+          <Text style={{ color: c.recordSecondary }}>
+            {t('history.attachment')}
+            {size}
+          </Text>
+        )}
+        <View style={styles.transferStatus}>
+          {!!status && (
+            <Text style={[styles.statusText, { color: c.recordSecondary }]}>{status}</Text>
+          )}
+          {active ? (
+            <TransferIndicator
+              task={active}
+              onCancel={() => getHistoryTransferQueue().cancelTask(profileId, active.type)}
+            />
+          ) : (
+            showAction && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t(missing ? 'clipboard.download' : 'clipboard.upload')}
+                disabled={starting}
+                hitSlop={8}
+                style={({ pressed }) => [
+                  styles.transferButton,
+                  pressed && { backgroundColor: c.background },
+                ]}
+                onPress={start}
+              >
+                {starting ? (
+                  <ActivityIndicator size="small" color={c.recordSecondary} />
+                ) : (
+                  <Ionicons
+                    name={missing ? 'cloud-download-outline' : 'cloud-upload-outline'}
+                    size={21}
+                    color={c.recordSecondary}
+                  />
+                )}
+              </Pressable>
+            )
+          )}
+        </View>
+      </View>
+      {enabled && !!failure && (
+        <Text accessibilityRole="alert" style={{ color: c.error }}>
+          {failure}
         </Text>
       )}
-      <Text style={{ color: c.recordSecondary }}>{status}</Text>
     </View>
   );
 }
@@ -542,6 +643,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexWrap: 'wrap',
     gap: 6,
+  },
+  transferStatus: { flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: '100%' },
+  statusText: { flexShrink: 1 },
+  transferButton: {
+    width: 32,
+    height: 30,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   previewScroll: { flexGrow: 0, maxHeight: 161, marginHorizontal: 20, marginTop: 12 },
   preview: { fontSize: 16, lineHeight: 23, paddingEnd: 6 },

@@ -281,6 +281,15 @@ export class HistoryTransferQueue {
     return Array.from(this.activeTasks.values());
   }
 
+  /** 打开记录详情时也要恢复排队中和等待重试的任务。 */
+  getProfileTask(profileId: string): TransferTask | undefined {
+    return (
+      this.findTask(profileId, 'download') ??
+      this.findTask(profileId, 'upload') ??
+      Array.from(this.retryTimers.keys()).find((task) => compareHash(task.profileId, profileId))
+    );
+  }
+
   /**
    * 获取待处理任务数量
    */
@@ -581,12 +590,15 @@ export class HistoryTransferQueue {
       await mergeRecord(existing);
       return historyItemToContent(item);
     }
-    if (!item.fileUri) {
+    // 仅本地的短文本直接提交记录，带附件的内容仍须具备本地文件。
+    const textOnly = item.type === 'Text' && !item.hasData;
+    const fileUri = textOnly ? undefined : item.fileUri;
+    if (!textOnly && !fileUri) {
       throw new Error(`No file to upload: ${task.profileId}`);
     }
     let remote: HistoryRecordDto;
     try {
-      const uploaded = await api.uploadRecord(dto, item.fileUri, signal, (info) => {
+      const uploaded = await api.uploadRecord(dto, fileUri, signal, (info) => {
         if (signal.aborted) {
           return;
         }
@@ -613,7 +625,7 @@ export class HistoryTransferQueue {
         throw error;
       }
       remote = error.serverRecord;
-      if (remote.isDeleted || remote.hasData !== true) {
+      if (remote.isDeleted || (!textOnly && remote.hasData !== true)) {
         throw error;
       }
       // 同一文件组可以对应不同的 ZIP，不能将冲突一方的本地摘要发布为远端摘要。
@@ -626,7 +638,7 @@ export class HistoryTransferQueue {
     if (signal.aborted) {
       throw abortError();
     }
-    if (remote.isDeleted || remote.hasData === false) {
+    if (remote.isDeleted || (!textOnly && remote.hasData === false)) {
       throw new SyncConflictError('Uploaded attachment is unavailable', remote);
     }
     await mergeRecord(remote);
