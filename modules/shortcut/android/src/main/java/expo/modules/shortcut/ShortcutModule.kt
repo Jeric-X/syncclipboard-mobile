@@ -1,5 +1,6 @@
 package expo.modules.shortcut
 
+import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -11,9 +12,12 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.drawable.Icon
 import android.os.Build
+import android.view.View
 import androidx.core.content.res.ResourcesCompat
+import com.facebook.react.ReactRootView
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
@@ -40,6 +44,18 @@ class ShortcutModule : Module() {
 
     override fun definition() = ModuleDefinition {
         Name("ShortcutModule")
+
+        // 多个 Activity 共用 ReactHost，当前前台窗口可能已切回主应用。
+        AsyncFunction("finishQuickAction") { rootTag: Int ->
+            val root = appContext.findView<View>(rootTag) as? ReactRootView ?: return@AsyncFunction
+            if (root.getJSModuleName() != "quickAction") {
+                return@AsyncFunction
+            }
+            val activity = root.context as? Activity ?: return@AsyncFunction
+            if (!activity.isFinishing && !activity.isDestroyed) {
+                activity.finish()
+            }
+        }.runOnQueue(Queues.MAIN)
 
         AsyncFunction("requestPinDownloadShortcut") { promise: Promise ->
             val reactContext = appContext.reactContext ?: run {

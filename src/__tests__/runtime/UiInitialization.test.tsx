@@ -5,7 +5,8 @@ import { startHeadlessRuntime } from 'foreground-service';
 import * as QuickActions from 'expo-quick-actions';
 import { SyncDirection } from '@/types/sync';
 import { moveTaskToBack } from 'native-util';
-import { Linking, Platform } from 'react-native';
+import { BackHandler, Linking, Platform, RootTagContext, type RootTag } from 'react-native';
+import { finishQuickAction } from 'shortcut';
 import App from '../../../App';
 import { readIosShareData } from '@/utils/iosSharing';
 import QuickActionApp from '@/QuickActionApp';
@@ -38,7 +39,10 @@ jest.mock('expo-quick-actions', () => ({
   addListener: jest.fn(() => ({ remove: jest.fn() })),
 }));
 jest.mock('native-util', () => ({ moveTaskToBack: jest.fn() }));
-jest.mock('shortcut', () => ({ setDynamicShortcuts: jest.fn() }));
+jest.mock('shortcut', () => ({
+  setDynamicShortcuts: jest.fn(),
+  finishQuickAction: jest.fn(async () => {}),
+}));
 jest.mock('@/services/ServiceRuntime', () => ({
   useForegroundRecovery: (selector: (pending: Promise<void> | null) => boolean) =>
     mockRecovery(selector),
@@ -537,4 +541,32 @@ it('主页恢复期间独立快捷操作维持相同的界面和操作实例', a
   await act(async () => mockRecovery.setState(Promise.resolve(), true));
   expect(root.toJSON()).toEqual(quickView);
   expect(hostNode(root, 'DirectShare')).toBe(operation);
+});
+
+it.each([
+  [
+    '分享',
+    <QuickActionApp shareMode shareData={{ type: 'text', text: 'shared' }} />,
+    'DirectShare',
+  ],
+  ['选词', <QuickActionApp text="selected" />, 'DirectShare'],
+  ['快捷上传', <QuickActionApp direction="upload" />, 'QuickTile'],
+] as const)('主界面已挂载时，%s 只关闭自己的 Android 窗口', async (_, action, page) => {
+  const mainTag = Symbol('main') as RootTag;
+  const actionTag = Symbol('quickAction') as RootTag;
+  const exit = jest.spyOn(BackHandler, 'exitApp').mockImplementation(() => {});
+  root = await render(
+    <>
+      <RootTagContext.Provider value={mainTag}>
+        <App />
+      </RootTagContext.Provider>
+      <RootTagContext.Provider value={actionTag}>{action}</RootTagContext.Provider>
+    </>
+  );
+  const props = hostNode(root, page).props;
+  await act(async () => (props.onComplete ?? props.onLoadingComplete)());
+  expect(exit).not.toHaveBeenCalled();
+  expect(moveTaskToBack).not.toHaveBeenCalled();
+  expect(finishQuickAction).toHaveBeenCalledTimes(1);
+  expect(finishQuickAction).toHaveBeenCalledWith(actionTag);
 });
