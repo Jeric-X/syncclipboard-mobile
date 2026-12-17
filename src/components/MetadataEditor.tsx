@@ -20,12 +20,11 @@ import {
   InvalidHistoryMetadataError,
 } from '@/services/history/historyMetadata';
 import type { HistoryItem } from '@/types/clipboard';
-import Ionicons from '@expo/vector-icons/Ionicons';
 import { compareHash, getProfileId } from '@/utils/clipboard/profileId';
 import { getExistingFile } from '@/utils/fileActions';
 import { formatFileSize } from '@/utils/textUtils';
 import { useTransferQueueStore } from '@/stores/transferQueueStore';
-import { attachmentStatus, currentTransfer } from './TransferIndicator';
+import { recordStatusLabel, currentTransfer } from './TransferIndicator';
 import { displayContent, editTags } from './historyBrowse';
 
 // 退场结束后再打开详情、分词或队列，避免两个面板同时争用导航浮层。
@@ -252,7 +251,7 @@ function splitTags(text: string, confirm: boolean) {
 }
 
 /** 仅详情检查实际文件。独立接收附件变化，保留用户正在编辑的标题和标签。 */
-function AttachmentInfo({ item }: { item: HistoryItem }) {
+function RecordInfo({ item }: { item: HistoryItem }) {
   const {
     theme: { colors: c },
   } = useTheme();
@@ -270,23 +269,18 @@ function AttachmentInfo({ item }: { item: HistoryItem }) {
     historyService.addChangeCallback(update);
     return () => historyService.removeChangeCallback(update);
   }, [item.profileHash]);
-  const available = React.useMemo(() => !!getExistingFile(record.fileUri), [record]);
+  const missing = React.useMemo(() => record.hasData && !getExistingFile(record.fileUri), [record]);
+  const status = recordStatusLabel(t, record, missing, task);
   const size = record.size != null && record.size >= 0 ? ' · ' + formatFileSize(record.size) : '';
-  const color = available ? c.recordSecondary : c.recordAction;
   return (
-    <View accessible style={styles.attachment}>
-      <Text style={{ color: c.textSecondary }}>
-        {t('history.attachment')}
-        {size}
-      </Text>
-      <View style={styles.attachmentStatus}>
-        <Ionicons
-          name={available ? 'checkmark-circle-outline' : 'cloud-download-outline'}
-          size={17}
-          color={color}
-        />
-        <Text style={[styles.status, { color }]}>{attachmentStatus(t, available, task)}</Text>
-      </View>
+    <View accessible style={styles.recordInfo}>
+      {record.hasData && (
+        <Text style={{ color: c.recordSecondary }}>
+          {t('history.attachment')}
+          {size}
+        </Text>
+      )}
+      <Text style={{ color: c.recordSecondary }}>{status}</Text>
     </View>
   );
 }
@@ -456,7 +450,7 @@ export function MetadataEditor({
         </View>
       ) : (
         <>
-          {first.hasData && <AttachmentInfo key={first.profileHash} item={first} />}
+          <RecordInfo key={first.profileHash} item={first} />
           <Text style={[styles.strong, { color: c.text }]}>{t('history.title')}</Text>
           <TextInput
             style={field}
@@ -542,15 +536,13 @@ const styles = StyleSheet.create({
   option: { minHeight: 45, justifyContent: 'center' },
   optionText: { fontSize: 16 },
   strong: { fontSize: 16, fontWeight: '600' },
-  attachment: {
+  recordInfo: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     flexWrap: 'wrap',
     gap: 6,
   },
-  attachmentStatus: { flexDirection: 'row', alignItems: 'center', gap: 5, maxWidth: '100%' },
-  status: { fontWeight: '500', flexShrink: 1 },
   previewScroll: { flexGrow: 0, maxHeight: 161, marginHorizontal: 20, marginTop: 12 },
   preview: { fontSize: 16, lineHeight: 23, paddingEnd: 6 },
   body: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 22, gap: 14 },

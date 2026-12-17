@@ -23,7 +23,7 @@ import {
   contentFromCopiedFile,
   saveContentDataToDirectory,
 } from '@/utils/clipboard/clipboardContentUtils';
-import { createHistoryItem } from '@/types/clipboard';
+import { createHistoryItem, HistorySyncStatus } from '@/types/clipboard';
 import type { ProgressInfo } from '@/types/progress';
 import type { AppConfig } from '@/types/storage';
 import type { HistoryChangeCallback } from '@/storage/HistoryStorage';
@@ -1396,6 +1396,7 @@ it('附件详情核对本地文件，跟踪下载进度与完成事件，保留�
     hasData: true,
     size: 2048,
     profileHash: 'attachment',
+    syncStatus: HistorySyncStatus.Synced,
     fileUri: 'file:///missing',
     timestamp: 1,
   });
@@ -1405,7 +1406,9 @@ it('附件详情核对本地文件，跟踪下载进度与完成事件，保留�
   const screen = await render(page());
   try {
     expect(screen.getByText('history.attachment · 2.0 KB')).toBeOnTheScreen();
-    expect(screen.getByText('history.syncStatusNotDownloaded')).toBeOnTheScreen();
+    expect(
+      screen.getByText('history.syncStatusSynced · history.syncStatusNotDownloaded')
+    ).toBeOnTheScreen();
     const title = screen.getByPlaceholderText('history.title');
     await fireEvent.changeText(title, 'draft');
     const task = {
@@ -1417,16 +1420,18 @@ it('附件详情核对本地文件，跟踪下载进度与完成事件，保留�
     };
     mockTransfers.push(task);
     await screen.rerender(page());
-    expect(screen.getByText('transfer.statusPending')).toBeOnTheScreen();
+    expect(screen.getByText('history.syncStatusSynced · transfer.statusPending')).toBeOnTheScreen();
     task.status = 'running';
     await screen.rerender(page());
-    expect(screen.getByText('history.downloadingProgress')).toBeOnTheScreen();
+    expect(
+      screen.getByText('history.syncStatusSynced · history.downloadingProgress')
+    ).toBeOnTheScreen();
     await act(async () => mockNotify([{ ...item, fileUri: 'file:///local' }], 'update'));
-    expect(screen.getByText('history.syncStatusDownloaded')).toBeOnTheScreen();
-    expect(screen.queryByText('history.syncStatusNotDownloaded')).toBeNull();
+    expect(screen.getByText('history.syncStatusSynced')).toBeOnTheScreen();
+    expect(screen.queryByText(/history.syncStatusNotDownloaded/)).toBeNull();
     expect(screen.getByPlaceholderText('history.title')).toBe(title);
     await screen.rerender(page(true));
-    expect(screen.queryByText('history.syncStatusDownloaded')).toBeNull();
+    expect(screen.queryByText('history.syncStatusSynced')).toBeNull();
   } finally {
     mockTransfers.length = 0;
     await screen.unmount();

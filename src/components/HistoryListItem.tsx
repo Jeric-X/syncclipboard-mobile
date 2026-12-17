@@ -18,7 +18,7 @@ import {
 import { MenuView, type MenuComponentRef } from '@react-native-menu/menu';
 import type { MenuItemConfig } from './TopRightMenu';
 import { Copy, Download, Share } from 'react-native-feather';
-import { TransferIndicator, currentTransfer, attachmentStatus } from './TransferIndicator';
+import { TransferIndicator, currentTransfer, recordStatusLabel } from './TransferIndicator';
 import { Image as ExpoImage } from 'expo-image';
 import { displayContent, isLink, type BrowseFilter } from './historyBrowse';
 import { Ionicons } from '@expo/vector-icons';
@@ -316,13 +316,13 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
     };
     const field = item.type === 'Text' ? 'body' : 'filename';
     const named = match(title, item.title ? 'title' : field);
+    const separateProgress = !!activeTask && !isMultiSelectMode && !thumbnail;
+    const status = recordStatusLabel(t, item, missing && !separateProgress, activeTask);
     if (thumbnail) {
       return withMenu(
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={
-            missing ? title + ' · ' + attachmentStatus(t, false, activeTask) : title
-          }
+          accessibilityLabel={status ? title + ' · ' + status : title}
           accessibilityState={{ selected: isSelected }}
           onPress={open}
           onLongPress={hold}
@@ -347,7 +347,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
               <Ionicons
                 name={missing ? 'cloud-download-outline' : 'image-outline'}
                 size={29}
-                color={c.recordImage}
+                color={missing ? c.recordSecondary : c.recordImage}
               />
             )}
             {item.starred && !isMultiSelectMode && (
@@ -528,10 +528,8 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                 <Text numberOfLines={1} style={[styles.info, { color: c.recordSecondary }]}>
                   {showTimeInHeader ? detail() : stamp + ' · ' + detail()}
                 </Text>
-                {missing && (!activeTask || isMultiSelectMode) && (
-                  <Text style={[styles.info, styles.strong, { color: c.recordAction }]}>
-                    {attachmentStatus(t, false, activeTask)}
-                  </Text>
+                {!!status && (
+                  <Text style={[styles.info, { color: c.recordSecondary }]}>{status}</Text>
                 )}
               </View>
             </Pressable>

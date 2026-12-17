@@ -3,7 +3,7 @@ import { hostNode, hostNodes } from '../helpers/renderer';
 import { act, render, fireEvent } from '@testing-library/react-native';
 import { HistoryListItem } from '@/components/HistoryListItem';
 import { createTheme } from '@/theme';
-import { createHistoryItem } from '@/types/clipboard';
+import { createHistoryItem, HistorySyncStatus } from '@/types/clipboard';
 
 jest.mock('@react-native-menu/menu', () => ({ MenuView: 'MenuView' }));
 const mockEnqueue = jest.fn();
@@ -161,7 +161,7 @@ it('左侧小图为正方形，内联图裁切填满，方形网格只为读屏�
     'save',
   ]);
   expect(screen.queryByText('lake.jpg')).toBeNull();
-  const tile = screen.getByLabelText('lake.jpg');
+  const tile = screen.getByLabelText('lake.jpg · history.syncStatusLocalOnly');
   expect(
     hostNodes(screen, 'View').some(
       (node) => StyleSheet.flatten(node.props.style)?.aspectRatio === 1
@@ -299,7 +299,7 @@ it.each(['Text', 'File', 'Group', 'Image'] as const)(
       allowAutoDownload: false,
     };
     const screen = await render(<HistoryListItem {...props} />);
-    const status = 'history.syncStatusNotDownloaded';
+    const status = 'history.syncStatusLocalOnly · history.syncStatusNotDownloaded';
     expect(screen.getByText(status)).toBeOnTheScreen();
     await fireEvent.press(screen.getByLabelText('clipboard.download'));
     expect(props.onDownload).toHaveBeenCalledWith(item);
@@ -317,6 +317,34 @@ it.each(['Text', 'File', 'Group', 'Image'] as const)(
       <HistoryListItem {...props} item={{ ...item, fileUri: 'file:///local' }} />
     );
     expect(screen.queryByText(status)).toBeNull();
+    expect(screen.getByText('history.syncStatusLocalOnly')).toBeOnTheScreen();
     expect(screen.queryByLabelText('clipboard.download')).toBeNull();
   }
 );
+
+it('同步状态和附件状态分别判断，未下载与时间、大小使用相同样式', async () => {
+  const item = createHistoryItem({
+    type: 'File',
+    text: 'paper.pdf',
+    profileHash: 'paper',
+    size: 2048,
+    timestamp: 1,
+    hasData: true,
+    syncStatus: HistorySyncStatus.Synced,
+  });
+  const row = (record: typeof item) => (
+    <HistoryListItem item={record} onCopy={jest.fn()} onShare={jest.fn()} menuItems={[]} />
+  );
+  const screen = await render(row(item));
+  const status = screen.getByText('history.syncStatusSynced · history.syncStatusNotDownloaded');
+  expect(StyleSheet.flatten(status.props.style)).toEqual(
+    StyleSheet.flatten(screen.getByText(/PDF · 2.0 KB/).props.style)
+  );
+  await screen.rerender(row({ ...item, fileUri: 'file:///local' }));
+  expect(screen.getByText('history.syncStatusSynced')).toBeOnTheScreen();
+  await screen.rerender(
+    row({ ...item, type: 'Text', hasData: false, syncStatus: HistorySyncStatus.NeedSync })
+  );
+  expect(screen.getByText('history.syncStatusPending')).toBeOnTheScreen();
+  expect(screen.queryByText(/history.syncStatusNotDownloaded/)).toBeNull();
+});

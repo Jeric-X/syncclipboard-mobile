@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
 import { formatFileSize } from '@/utils';
 import { compareHash } from '@/utils/clipboard/profileId';
+import { HistorySyncStatus, type HistoryItem } from '@/types/clipboard';
 import type { TransferTask } from '@/services/history/HistoryTransferQueue';
 
 export function currentTransfer(tasks: TransferTask[], profileId?: string) {
@@ -22,11 +23,7 @@ function progressText(task: Progress) {
   return Math.round(Math.min(100, task.progress)) + '%';
 }
 
-/** 附件可用性独立于记录的同步状态，上传不改变本机可用性。 */
-export function attachmentStatus(t: TFunction, available: boolean, task?: Progress) {
-  if (available) {
-    return t('history.syncStatusDownloaded');
-  }
+function downloadStatus(t: TFunction, task?: Progress) {
   if (task?.type !== 'download') {
     return t('history.syncStatusNotDownloaded');
   }
@@ -36,6 +33,31 @@ export function attachmentStatus(t: TFunction, available: boolean, task?: Progre
   return task.status === 'waitForRetry'
     ? t('transfer.statusWaitForRetry')
     : t('transfer.statusPending');
+}
+
+/** 记录同步和本机附件可用性相互独立。已下载的附件无需额外标记。 */
+export function recordStatusLabel(
+  t: TFunction,
+  item: HistoryItem,
+  missing: boolean,
+  task?: Progress
+) {
+  const labels = [];
+  switch (item.syncStatus) {
+    case HistorySyncStatus.Synced:
+      labels.push(t('history.syncStatusSynced'));
+      break;
+    case HistorySyncStatus.LocalOnly:
+      labels.push(t('history.syncStatusLocalOnly'));
+      break;
+    case HistorySyncStatus.NeedSync:
+      labels.push(t('history.syncStatusPending'));
+      break;
+  }
+  if (item.hasData && missing) {
+    labels.push(downloadStatus(t, task));
+  }
+  return labels.join(' · ');
 }
 
 /** 队列采用百分制；未知长度显示实际已接收的字节数。 */

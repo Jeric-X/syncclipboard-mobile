@@ -212,7 +212,6 @@ const en: DeepString<typeof zh> = {
     syncStatusPending: 'Pending',
     syncStatusNotSynced: 'Not synced',
     attachment: 'Attachment',
-    syncStatusDownloaded: 'Downloaded',
     syncStatusNotDownloaded: 'Not downloaded',
     cancelUpload: 'Cancel upload',
     cancelDownload: 'Cancel download',
