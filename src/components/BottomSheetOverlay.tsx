@@ -8,6 +8,7 @@ import {
   type ScrollViewInstance,
   type ScrollViewProps,
   Keyboard,
+  KeyboardAvoidingView,
   Platform,
   Pressable,
   StyleSheet,
@@ -99,6 +100,8 @@ type BottomSheetOverlayProps = React.PropsWithChildren<
   SheetPresentation & {
     title: string;
     headerActions?: React.ReactNode;
+    keyboardAware?: boolean;
+    dismissDisabled?: boolean;
   }
 >;
 
@@ -139,11 +142,13 @@ export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
       return;
     }
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      setInlineOpen(false);
+      if (!props.dismissDisabled) {
+        setInlineOpen(false);
+      }
       return true;
     });
     return () => subscription.remove();
-  }, [inline, mounted]);
+  }, [inline, mounted, props.dismissDisabled]);
 
   const ready = sheetHeight > 0;
   useLayoutEffect(() => {
@@ -205,6 +210,9 @@ export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
   }, [mounted, visible, slide, backdrop, ready, scrolling, dragStart, motion]);
 
   const requestClose = () => {
+    if (props.dismissDisabled) {
+      return;
+    }
     if (inline) {
       setInlineOpen(false);
     } else if (visible) {
@@ -212,7 +220,7 @@ export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
     }
   };
   const pan = usePanGesture({
-    enabled: visible && ready,
+    enabled: visible && ready && !props.dismissDisabled,
     maxPointers: 1,
     activeOffsetY: 8,
     failOffsetY: -6,
@@ -293,6 +301,7 @@ export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
                   ? styles.closeTextButton
                   : [styles.closeButton, { backgroundColor: theme.colors.background }]
               }
+              disabled={props.dismissDisabled}
               onPress={requestClose}
             >
               {inline ? (
@@ -319,7 +328,13 @@ export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
       onRequestClose={requestClose}
       onRestoreAccessibilityFocus={props.onRestoreAccessibilityFocus}
     >
-      {content}
+      {props.keyboardAware ? (
+        <KeyboardAvoidingView style={styles.container} behavior="padding">
+          {content}
+        </KeyboardAvoidingView>
+      ) : (
+        content
+      )}
     </NavigationOverlay>
   );
 }

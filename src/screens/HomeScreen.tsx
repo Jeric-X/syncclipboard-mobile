@@ -600,6 +600,14 @@ export function HomeScreen() {
           </>
         ) : (
           <>
+            <View style={[styles.emptyState, { backgroundColor: theme.colors.surface }]}>
+              <Text style={[styles.emptyStateTitle, { color: theme.colors.text }]}>
+                {t('home.noServerTitle')}
+              </Text>
+              <Text style={[styles.emptyStateText, { color: theme.colors.textSecondary }]}>
+                {t('home.noServerDescription')}
+              </Text>
+            </View>
             <ClipboardHeading />
             <CurrentClipboardCard
               clipboard={currentContent}
@@ -610,35 +618,24 @@ export function HomeScreen() {
             />
           </>
         )}
-
-        {/* 空状态提示 */}
-        {!activeServer && (
-          <View style={[styles.emptyState, { backgroundColor: theme.colors.surface }]}>
-            <Text style={[styles.emptyStateTitle, { color: theme.colors.text }]}>
-              {t('home.noServerTitle')}
-            </Text>
-            <Text style={[styles.emptyStateText, { color: theme.colors.textSecondary }]}>
-              {t('home.noServerDescription')}
-            </Text>
-          </View>
-        )}
       </ScrollView>
 
       {/* 消息提示 */}
-      {editing && (
-        <MetadataEditor
-          records={[editing]}
-          tags={editing.tags ?? []}
-          close={() => setEditing(undefined)}
-        />
-      )}
       {imagePreview ? (
         <HistoryImageViewer
           key={imagePreview.session}
           {...imagePreview}
           onEdit={previewRecord ? () => setEditing(previewRecord) : undefined}
           onClose={() => setImagePreview((current) => (current === imagePreview ? null : current))}
-        />
+        >
+          {editing && (
+            <MetadataEditor
+              records={[editing]}
+              tags={editing.tags ?? []}
+              close={() => setEditing(undefined)}
+            />
+          )}
+        </HistoryImageViewer>
       ) : (
         <MessageToast message={message} onMessageShown={clearMessage} />
       )}
@@ -730,7 +727,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   emptyState: {
-    marginTop: 16,
+    marginBottom: 18,
     padding: 16,
     borderRadius: 22,
     alignItems: 'center',

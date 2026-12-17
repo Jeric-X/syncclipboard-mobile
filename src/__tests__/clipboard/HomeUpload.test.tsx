@@ -36,6 +36,10 @@ jest.mock('@/components/MessageToast', () => ({ MessageToast: 'Toast' }));
 jest.mock('@/components/TopRightMenu', () => ({ TopRightMenu: 'Menu' }));
 jest.mock('@/screens/WordPickerScreen', () => ({}));
 jest.mock('@/components/QuickLoadingPage', () => ({ QuickLoadingPage: 'LoadingPage' }));
+jest.mock('@/components/BottomSheetOverlay', () => ({
+  BottomSheetOverlay: 'Sheet',
+  BottomSheetScrollView: 'SheetScroll',
+}));
 jest.mock('@/components/NavigationOverlay', () => ({
   NavigationCoveredContext: jest.requireActual('react').createContext(false),
   NavigationOverlay: 'Overlay',
