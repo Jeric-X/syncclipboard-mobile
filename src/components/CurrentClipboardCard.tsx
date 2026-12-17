@@ -22,7 +22,7 @@ import { secondaryButtonStyle } from '@/theme/colors';
 import { useTranslation } from 'react-i18next';
 import { TransferIndicator } from './TransferIndicator';
 import { ClipboardBadge } from './ClipboardBadge';
-import { isLink } from './historyBrowse';
+import { extractLink, isLink } from './historyBrowse';
 import { ClipboardContent, type HistoryItem } from '@/types/clipboard';
 import { useSettingsStore } from '@/stores';
 import { useMessageStore } from '@/stores/messageStore';
@@ -149,9 +149,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   // 检测文本中的 URL
   const detectedUrl = useMemo(() => {
     if (!clipboard || clipboard.type !== 'Text' || !clipboard.text) return null;
-    const urlRegex = /https?:\/\/[^\s<>"'()\]\[{}]+/i;
-    const match = clipboard.text.match(urlRegex);
-    return match ? match[0] : null;
+    return extractLink(clipboard.text);
   }, [clipboard?.type, clipboard?.text]);
 
   // 分享内容

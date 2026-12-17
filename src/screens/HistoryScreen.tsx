@@ -38,6 +38,7 @@ import {
 import {
   blankFilter,
   browseHistory,
+  extractLink,
   type BrowseFilter,
   startOfDay,
 } from '@/components/historyBrowse';
@@ -1011,15 +1012,18 @@ export function HistoryScreen() {
   const allStarred = chosen.length > 0 && chosen.every((item) => item.starred);
   const batchStar = () => {
     const apply = async (value: boolean) => {
-      let count = 0;
       try {
-        for (const item of chosen) {
-          await historyService.setStarred(item.profileHash, value);
-          count++;
+        const updated = await historyService.setStarred(
+          chosen.map((item) => item.profileHash),
+          value
+        );
+        if (!updated) {
+          showMessage(t('history.changed'), 'error');
+          return;
         }
         exitMultiSelectMode();
       } catch {
-        showMessage(t('history.partial', { count }), 'error');
+        showMessage(t('common.operationFailed'), 'error');
       }
     };
     if (!allStarred && chosen.some((item) => item.starred)) {
@@ -1112,7 +1116,7 @@ export function HistoryScreen() {
           label: t('clipboard.wordPick'),
           onPress: () => setWordPickerText(item.text),
         });
-        const url = item.text.match(/https?:\/\/[^\s<>"']+/i)?.[0];
+        const url = extractLink(item.text);
         if (url) {
           actions.push({
             id: 'openLink',

@@ -136,8 +136,12 @@ export class HistoryService {
     return historyStorage.updateMetadata(profileHash, changes);
   }
 
-  setStarred(profileHash: string, starred: boolean): Promise<boolean> {
-    return historyStorage.setStarred(profileHash, starred);
+  setStarred(profileHashes: readonly string[], starred: boolean): Promise<boolean> {
+    return historyStorage.setStarred(profileHashes, starred);
+  }
+
+  editTags(profileHashes: readonly string[], add: readonly string[], remove: readonly string[]) {
+    return historyStorage.editTags(profileHashes, add, remove);
   }
 
   toggleStar(profileHash: string): Promise<boolean> {

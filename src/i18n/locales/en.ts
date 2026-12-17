@@ -144,7 +144,6 @@ const en: DeepString<typeof zh> = {
     grid: 'Image grid',
     list: 'List',
     changed: 'Record changed. Reopen it to edit.',
-    partial: '{{count}} updated. Remaining records unchanged.',
     discardChanges: 'Discard changes',
     removeFilter: 'Remove filter {{label}}',
     clearFilters: 'Clear filters',

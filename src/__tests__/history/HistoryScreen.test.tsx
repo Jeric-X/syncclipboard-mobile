@@ -205,6 +205,7 @@ function MockList(props: MockListProps) {
 }
 jest.mock('@shopify/flash-list', () => ({ FlashList: (props: MockListProps) => MockList(props) }));
 jest.mock('@expo/vector-icons/Ionicons', () => 'Ionicons');
+jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
 jest.mock('expo-document-picker', () => ({ getDocumentAsync: jest.fn() }));
 jest.mock('@/screens/pickClipboardImage', () => ({ pickClipboardImage: jest.fn() }));
 jest.mock('expo-image-picker', () => ({}));
@@ -1113,7 +1114,7 @@ it('大图中翻页后编辑当前图片，只提交改动字段并保留预览'
     const preview = hostNode(screen, 'ImagePreview').props;
     await act(async () => preview.onEdit(next));
     expect(screen.getByDisplayValue('Before')).toBeOnTheScreen();
-    await fireEvent.changeText(screen.getByPlaceholderText('history.title'), 'After');
+    await fireEvent.changeText(screen.getByPlaceholderText('history.title'), '  After　');
     await fireEvent.press(screen.getByTestId('closeSheet'));
     expect(save).toHaveBeenCalledWith('next', { title: 'After' });
     expect(hostNode(screen, 'ImagePreview').props.initialHash).toBe('first');
@@ -1163,8 +1164,12 @@ it('图片分类网格三列、列表两列，各自按日期分组', async () =
     expect(updated.data).toBe(native.data);
     const photoWidth = (props: typeof native) => {
       const block = props.renderItem({ item: props.data[1], index: 1, target: 'Cell' });
-      return block.props.children[0].props.style.width;
+      return block.props.children.props.children[0].props.style.width;
     };
+    await act(() => updated.onViewableItemsChanged({ viewableItems: [{ index: 1 }] }));
+    const visible = hostNode(list, 'NativeHistoryList').props;
+    const block = visible.renderItem({ item: visible.data[1], index: 1, target: 'Cell' });
+    expect(block.props.value.visible).toBe(true);
     expect(parseFloat(photoWidth(native))).toBeCloseTo(100 / 3);
     expect(photoWidth(updated)).toBe('50%');
     expect(updated.contentContainerStyle.paddingBottom).toBe(231);
@@ -1194,6 +1199,7 @@ it.each([false, true])('标签输入即时分隔、确认、去重与移除，�
   });
   const get = jest.spyOn(historyService, 'getItem').mockResolvedValue(item);
   const save = jest.spyOn(historyService, 'updateMetadata').mockResolvedValue(true);
+  const edit = jest.spyOn(historyService, 'editTags').mockResolvedValue(true);
   const screen = await render(
     <MetadataEditor records={[item]} tags={['old tag', 'other']} close={jest.fn()} batch={batch} />
   );
@@ -1212,10 +1218,15 @@ it.each([false, true])('标签输入即时分隔、确认、去重与移除，�
     } else {
       await fireEvent.press(screen.getByTestId('closeSheet'));
     }
-    expect(save).toHaveBeenCalledWith('tokens', {
-      tags: ['old tag', '工作', '旅行', 'y', '末尾'].sort(),
-    });
+    if (batch) {
+      expect(edit).toHaveBeenCalledWith(['tokens'], ['工作', '旅行', 'y', '末尾'].sort(), []);
+    } else {
+      expect(save).toHaveBeenCalledWith('tokens', {
+        tags: ['old tag', '工作', '旅行', 'y', '末尾'].sort(),
+      });
+    }
   } finally {
+    edit.mockRestore();
     await screen.unmount();
     get.mockRestore();
     save.mockRestore();
@@ -1238,10 +1249,7 @@ it.each([true, false])(
   '多条记录提交标签前需要确认，取消后保留草稿，添加模式 %s',
   async (adding) => {
     const records = [batchRecord('a'), batchRecord('b')];
-    const get = jest
-      .spyOn(historyService, 'getItem')
-      .mockImplementation(async (hash) => records.find((r) => r.profileHash === hash) ?? null);
-    const save = jest.spyOn(historyService, 'updateMetadata').mockResolvedValue(true);
+    const save = jest.spyOn(historyService, 'editTags').mockResolvedValue(true);
     const close = jest.fn();
     const action = adding ? 'history.append' : 'history.remove';
     const alert = jest
@@ -1269,16 +1277,11 @@ it.each([true, false])(
       expect(close).not.toHaveBeenCalled();
       await submit();
       expect(alert).toHaveBeenCalledTimes(2);
-      expect(save).toHaveBeenCalledTimes(2);
-      for (const record of records) {
-        expect(save).toHaveBeenCalledWith(record.profileHash, {
-          tags: adding ? ['new', 'old'] : [],
-        });
-      }
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(save).toHaveBeenCalledWith(['a', 'b'], adding ? ['new'] : [], adding ? [] : ['old']);
       expect(close).toHaveBeenCalledWith(true);
     } finally {
       await screen.unmount();
-      get.mockRestore();
       save.mockRestore();
       alert.mockRestore();
     }
@@ -1291,10 +1294,7 @@ it('批量移除可选超过 32 个标签，分别校验每条记录的结果', 
     { ...batchRecord('a'), tags: labels.slice(0, 17) },
     { ...batchRecord('b'), tags: [...labels.slice(17), 'keep'] },
   ];
-  const get = jest
-    .spyOn(historyService, 'getItem')
-    .mockImplementation(async (hash) => records.find((r) => r.profileHash === hash) ?? null);
-  const save = jest.spyOn(historyService, 'updateMetadata').mockResolvedValue(true);
+  const save = jest.spyOn(historyService, 'editTags').mockResolvedValue(true);
   const alert = jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
     buttons?.find((button) => button.text === 'history.remove')?.onPress?.();
   });
@@ -1308,11 +1308,9 @@ it('批量移除可选超过 32 个标签，分别校验每条记录的结果', 
     }
     await fireEvent.press(screen.getAllByText('history.remove').at(-1)!);
     expect(alert).toHaveBeenCalledTimes(1);
-    expect(save).toHaveBeenCalledWith('a', { tags: [] });
-    expect(save).toHaveBeenCalledWith('b', { tags: ['keep'] });
+    expect(save).toHaveBeenCalledWith(['a', 'b'], [], labels);
   } finally {
     await screen.unmount();
-    get.mockRestore();
     save.mockRestore();
     alert.mockRestore();
   }
@@ -1346,8 +1344,10 @@ it.each([
     } else {
       expect(alert).not.toHaveBeenCalled();
     }
-    expect(setStarred.mock.calls).toEqual(
-      records.map((record) => [record.profileHash, action === 'history.starAll'])
+    expect(setStarred).toHaveBeenCalledTimes(1);
+    expect(setStarred).toHaveBeenCalledWith(
+      records.map((record) => record.profileHash),
+      action === 'history.starAll'
     );
   } finally {
     await screen.unmount();
@@ -1496,6 +1496,17 @@ it('详情未修改时直接收起，写入失败时保留草稿并允许重试'
   try {
     await fireEvent.press(screen.getByTestId('closeSheet'));
     expect(close).toHaveBeenCalledTimes(1);
+    await screen.rerender(
+      <MetadataEditor
+        key="spaces"
+        records={[{ ...item, title: 'prior' }]}
+        tags={[]}
+        close={close}
+      />
+    );
+    await fireEvent.changeText(screen.getByPlaceholderText('history.title'), '  　');
+    await fireEvent.press(screen.getByTestId('closeSheet'));
+    expect(close).toHaveBeenCalledTimes(2);
     expect(get).not.toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();
     close.mockClear();

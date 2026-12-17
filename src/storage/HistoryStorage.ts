@@ -5,6 +5,7 @@
 
 import {
   type HistoryCapabilities,
+  editTags,
   needsMetadataBackfill,
   normalizeHistoryMetadata,
   sameTags,
@@ -999,34 +1000,6 @@ export class HistoryStorage {
             fileUri: remote.isDeleted ? undefined : current.fileUri,
           };
         }
-        // 上传期间的新编辑不属于发送快照。服务器抬高版本时，只重放本次实际改过的字段。
-        const pendingEdit =
-          sent &&
-          !localWins &&
-          !next.isDeleted &&
-          !current.isDeleted &&
-          current.syncStatus !== HistorySyncStatus.Synced &&
-          current.version > sent.version;
-        if (sent && pendingEdit) {
-          const titleEdited = current.title !== sent.title && current.title !== next.title;
-          const tagsEdited =
-            !sameTags(current.tags, sent.tags) && !sameTags(current.tags, next.tags);
-          // 附件传输可能长时间挂起，保留这期间的收藏和置顶变更。
-          const starEdited =
-            sent.hasData && current.starred !== sent.starred && current.starred !== next.starred;
-          const pinEdited =
-            sent.hasData && current.pinned !== sent.pinned && current.pinned !== next.pinned;
-          const hasEdits = titleEdited || tagsEdited || starEdited || pinEdited;
-          if (hasEdits) {
-            next.starred = starEdited ? current.starred : next.starred;
-            next.pinned = pinEdited ? current.pinned : next.pinned;
-            next.title = titleEdited ? current.title : next.title;
-            next.tags = tagsEdited ? current.tags : next.tags;
-            next.version = remote.version + 1;
-            next.lastModified = Math.max(current.lastModified, next.lastModified);
-            next.syncStatus = HistorySyncStatus.NeedSync;
-          }
-        }
         // 服务器升级后，只补传其声明支持但尚未知的非空字段，沿用当前版本。
         if (!next.isDeleted && needsMetadataBackfill(next, remote, capabilities)) {
           next.syncStatus = HistorySyncStatus.NeedSync;
@@ -1382,31 +1355,84 @@ export class HistoryStorage {
     }, signal);
   }
 
-  /** 设置指定的收藏状态，已满足目标时不写盘、不增加版本。 */
-  public setStarred(profileHash: string, starred: boolean, signal?: AbortSignal): Promise<boolean> {
-    return this.updateStarred(profileHash, starred, signal);
+  /** 在锁内基于最新记录计算整批修改，全部校验成功后再一次性保存、通知。 */
+  private updateBatch(
+    profileHashes: readonly string[],
+    edit: (item: HistoryItem) => Partial<Pick<HistoryItem, 'starred' | 'tags'>> | undefined,
+    signal?: AbortSignal
+  ): Promise<boolean> {
+    const pending = new Set(profileHashes.map(hashKey));
+    return this.withHistoryLock(async () => {
+      const changes = new Map<number, HistoryItem>();
+      const lastModified = Date.now();
+      await forEachInBatches(this.history, signal, (item, index) => {
+        if (item.isDeleted || !pending.delete(hashKey(item.profileHash))) {
+          return;
+        }
+        const fields = edit(item);
+        if (!fields) {
+          return;
+        }
+        changes.set(index, {
+          ...item,
+          ...fields,
+          lastModified,
+          version: item.version + 1,
+          syncStatus:
+            item.syncStatus === HistorySyncStatus.LocalOnly
+              ? HistorySyncStatus.LocalOnly
+              : HistorySyncStatus.NeedSync,
+        });
+      });
+      if (pending.size) {
+        return false;
+      }
+      if (changes.size) {
+        this.hasPendingEdits = true;
+        for (const [index, item] of changes) {
+          this.history[index] = item;
+        }
+        await this.saveHistory(undefined, signal);
+        this.flushPendingChanges();
+        this.notifyChangeBatch([...changes.values()], 'update');
+      }
+      return true;
+    }, signal);
+  }
+
+  /** 给整批记录指定收藏状态，已经满足目标的记录不增加版本。 */
+  public setStarred(profileHashes: readonly string[], starred: boolean, signal?: AbortSignal) {
+    return this.updateBatch(
+      profileHashes,
+      (item) => (item.starred === starred ? undefined : { starred }),
+      signal
+    );
+  }
+
+  public editTags(
+    profileHashes: readonly string[],
+    add: readonly string[],
+    remove: readonly string[],
+    signal?: AbortSignal
+  ) {
+    return this.updateBatch(
+      profileHashes,
+      (item) => {
+        const tags = editTags(item.tags, add, remove);
+        return sameTags(item.tags ?? [], tags) ? undefined : { tags };
+      },
+      signal
+    );
   }
 
   public toggleStar(profileHash: string, signal?: AbortSignal): Promise<boolean> {
-    return this.updateStarred(profileHash, undefined, signal);
-  }
-
-  /** 在同一次加锁中读取当前值和写入目标值，只有单条切换操作使用反转。 */
-  private updateStarred(
-    profileHash: string,
-    target: boolean | undefined,
-    signal?: AbortSignal
-  ): Promise<boolean> {
     return this.withHistoryLock(async () => {
       const index = this.findHistoryIndex(profileHash, signal);
       const item = this.history[index];
       if (!item || item.isDeleted) {
         return false;
       }
-      const starred = target ?? !item.starred;
-      if (item.starred === starred) {
-        return starred;
-      }
+      const starred = !item.starred;
       const updated = {
         ...item,
         starred,

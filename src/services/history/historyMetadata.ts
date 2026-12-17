@@ -58,6 +58,16 @@ export function normalizeHistoryMetadata(input: {
   return metadata;
 }
 
+/** 只写入用户改动的字段；批量操作始终保留各条记录原有的其他标签。 */
+export function editTags(
+  existing: readonly string[] | undefined,
+  add: readonly string[],
+  remove: readonly string[]
+) {
+  const retained = (existing ?? []).filter((tag) => !remove.includes(tag));
+  return normalizeHistoryMetadata({ tags: [...retained, ...add] }).tags!;
+}
+
 /** 已规范化的标签按序比较，保留未知与空集合的区别。 */
 export function sameTags(a: HistoryItem['tags'], b: HistoryItem['tags']): boolean {
   if (a === b) {

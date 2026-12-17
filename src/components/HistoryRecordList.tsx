@@ -5,6 +5,7 @@ import {
   Text,
   Pressable,
   AccessibilityInfo,
+  AppState,
   ActivityIndicator,
   StyleSheet,
   View,
@@ -28,6 +29,8 @@ import type { HistoryItem } from '@/types/clipboard';
 
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from 'react-i18next';
+import { AlbumDisplay } from './HistoryImageTile';
+import { GridThumbnails } from './historyGridThumbnails';
 import { startOfDay } from './historyBrowse';
 
 export interface HistoryListRef {
@@ -241,7 +244,38 @@ export function HistoryRecordList({
   );
   const groupPhotos = !!imageLayout;
   const captioned = imageLayout === 'list';
-  const extraData = useMemo(() => ({ syncing, imageLayout }), [syncing, imageLayout]);
+  const [foreground, setForeground] = useState(AppState.currentState !== 'background');
+  React.useEffect(() => {
+    if (!groupPhotos) {
+      return;
+    }
+    const subscription = AppState.addEventListener('change', (state) =>
+      setForeground(state === 'active')
+    );
+    return () => subscription.remove();
+  }, [groupPhotos]);
+  const [thumbnails] = useState(() => new GridThumbnails());
+  const [visibleBlocks, setVisibleBlocks] = useState<ReadonlySet<number>>(new Set());
+  const onVisibleBlocks = React.useCallback<
+    NonNullable<FlashListProps<HistoryListRow>['onViewableItemsChanged']>
+  >(({ viewableItems }) => {
+    const visible = new Set<number>();
+    for (const token of viewableItems) {
+      if (token.index !== null) {
+        visible.add(token.index);
+      }
+    }
+    setVisibleBlocks(visible);
+  }, []);
+  React.useEffect(() => {
+    if (groupPhotos) {
+      thumbnails.retryFailures();
+    }
+  }, [thumbnails, groupPhotos, displayed]);
+  const extraData = useMemo(
+    () => ({ syncing, imageLayout, visibleBlocks, foreground }),
+    [syncing, imageLayout, visibleBlocks, foreground]
+  );
   const { rows, headers, indices } = useMemo(() => {
     const rows: HistoryListRow[] = [];
     const headers: number[] = [];
@@ -306,6 +340,7 @@ export function HistoryRecordList({
           scrollIndicatorInsets={{ bottom: bottomSpace }}
           data={rows}
           extraData={extraData}
+          onViewableItemsChanged={groupPhotos ? onVisibleBlocks : undefined}
           CellRendererComponent={HistoryCell}
           stickyHeaderIndices={headers}
           keyboardDismissMode="on-drag"
@@ -336,16 +371,23 @@ export function HistoryRecordList({
                 <Text style={[styles.count, { color: c.recordSecondary }]}>· {item.count}</Text>
               </Pressable>
             ) : 'photos' in item ? (
-              <View style={[styles.photos, captioned ? styles.imageList : styles.grid]}>
-                {item.photos.map((photo) => (
-                  <View
-                    key={photo.profileHash}
-                    style={captioned ? styles.listPhoto : styles.gridPhoto}
-                  >
-                    {renderItem({ item: photo })}
-                  </View>
-                ))}
-              </View>
+              <AlbumDisplay.Provider
+                value={{
+                  thumbnails,
+                  visible: foreground && target === 'Cell' && visibleBlocks.has(index),
+                }}
+              >
+                <View style={[styles.photos, captioned ? styles.imageList : styles.grid]}>
+                  {item.photos.map((photo) => (
+                    <View
+                      key={photo.profileHash}
+                      style={captioned ? styles.listPhoto : styles.gridPhoto}
+                    >
+                      {renderItem({ item: photo })}
+                    </View>
+                  ))}
+                </View>
+              </AlbumDisplay.Provider>
             ) : (
               renderItem({ item })
             )

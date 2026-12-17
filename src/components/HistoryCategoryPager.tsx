@@ -1,13 +1,4 @@
-import React, {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   I18nManager,
   Platform,
@@ -23,10 +14,7 @@ import {
   GestureDetector,
   State,
   GestureStateManager,
-  useSimultaneousGestures,
   usePanGesture,
-  type ComposedGesture,
-  type PanGesture,
   type PanGestureConfig,
 } from 'react-native-gesture-handler';
 import Reanimated, {
@@ -46,57 +34,18 @@ import Reanimated, {
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 import type { Route } from 'react-native-tab-view';
 import { useTheme } from '@/hooks/useTheme';
-import { historyDragAxis } from './useHistoryGridTouch';
+
+function historyDragAxis(dx: number, dy: number): 'none' | 'vertical' | 'horizontal' {
+  'worklet';
+  const x = Math.abs(dx);
+  const y = Math.abs(dy);
+  if (x > 10 && x > y * 1.25) {
+    return 'horizontal';
+  }
+  return y > 10 ? 'vertical' : 'none';
+}
 
 const dismissKeyboard = () => Keyboard.dismiss();
-
-interface CategorySwipe {
-  nativePaging: boolean;
-  pan: PanGesture;
-  block: () => void;
-  canPressImage: () => boolean;
-}
-const SwipeContext = createContext<CategorySwipe | null>(null);
-export const useCategorySwipe = () => useContext(SwipeContext);
-
-type AttachGesture = (gesture: ComposedGesture) => () => void;
-const ImageGestureContext = createContext<AttachGesture | null>(null);
-
-/** 将图片手势绑定到固定的分页视口，让第二指落在露出的邻页时也能接管。 */
-export function useImagePageGesture(gesture: ComposedGesture) {
-  const attach = useContext(ImageGestureContext);
-  useLayoutEffect(() => attach?.(gesture), [attach, gesture]);
-}
-
-function PageViewport({
-  children,
-  pan,
-  imageActive,
-}: {
-  children: React.ReactNode;
-  pan: PanGesture;
-  imageActive: boolean;
-}) {
-  const [imageGesture, setImageGesture] = useState<ComposedGesture>();
-  // 分类手势始终在同一检测器上，切页或切换读屏时只更新参与组合的图片手势。
-  const gestures = useSimultaneousGestures(
-    pan,
-    ...(imageActive && imageGesture ? [imageGesture] : [])
-  );
-  const attach = useCallback<AttachGesture>((gesture) => {
-    setImageGesture(gesture);
-    return () => setImageGesture((current) => (current === gesture ? undefined : current));
-  }, []);
-  return (
-    <ImageGestureContext.Provider value={attach}>
-      <GestureDetector gesture={gestures}>
-        <View style={styles.pager} collapsable={false}>
-          {children}
-        </View>
-      </GestureDetector>
-    </ImageGestureContext.Provider>
-  );
-}
 
 interface Scene {
   active: boolean;
@@ -329,8 +278,7 @@ export function HistoryCategoryPager({
       }
     }
   );
-  const imagePage = physicalIndex(routes.findIndex((route) => route.key === 'Image'));
-  const { block, canPressImage, settle, panConfig } = useMemo(() => {
+  const { settle, panConfig } = useMemo(() => {
     const prepare = (id: number, logical: number) => {
       if (generation.value !== id) {
         return;
@@ -424,8 +372,7 @@ export function HistoryCategoryPager({
         );
         if (axis.value === 'horizontal' && event.state !== State.ACTIVE) {
           GestureStateManager.activate(event.handlerTag);
-        } else if (axis.value === 'vertical' && page.value !== imagePage) {
-          // 图片页仍需等待第二指，其他页可直接让原生列表接管。
+        } else if (axis.value === 'vertical') {
           GestureStateManager.fail(event.handlerTag);
         }
       },
@@ -483,11 +430,7 @@ export function HistoryCategoryPager({
         finger.value = null;
       },
     };
-    const canPressImage = () => {
-      'worklet';
-      return page.value === imagePage && animatedX.value < 0 && dragOrigin.value === null;
-    };
-    return { block, canPressImage, settle, panConfig };
+    return { settle, panConfig };
   }, [
     animatedX,
     axis,
@@ -495,7 +438,6 @@ export function HistoryCategoryPager({
     dragOrigin,
     finger,
     generation,
-    imagePage,
     last,
     native,
     nativePaging,
@@ -505,10 +447,6 @@ export function HistoryCategoryPager({
     width,
   ]);
   const pan = usePanGesture(panConfig);
-  const controls = useMemo(
-    () => ({ pan, block, canPressImage, nativePaging }),
-    [pan, block, canPressImage, nativePaging]
-  );
   // 读屏的原生滚动操作可能只产生位置更新，没有手指拖动或惯性结束事件。
   useAnimatedReaction(
     () => ({ x: nativePaging ? nativeOffset.value : -1, width }),
@@ -604,13 +542,8 @@ export function HistoryCategoryPager({
           </Reanimated.View>
         </View>
       )}
-      <SwipeContext.Provider value={controls}>
-        <PageViewport
-          pan={pan}
-          imageActive={
-            !nativePaging && routes[index]?.key === 'Image' && (!moving || movingTo === index)
-          }
-        >
+      <GestureDetector gesture={pan}>
+        <View style={styles.pager} collapsable={false}>
           <ScrollView
             ref={native}
             style={styles.pages}
@@ -680,8 +613,8 @@ export function HistoryCategoryPager({
               </Reanimated.View>
             </View>
           </ScrollView>
-        </PageViewport>
-      </SwipeContext.Provider>
+        </View>
+      </GestureDetector>
       {!!selectPageRef && (
         <CategoryIndicator routes={routes} position={position} moving={indicating} width={width} />
       )}

@@ -1,5 +1,4 @@
 import type { HistoryItem } from '@/types/clipboard';
-import { normalizeHistoryMetadata } from '@/services/history/historyMetadata';
 
 export const scopes = ['any', 'title', 'body', 'filename', 'tags'] as const;
 export type BrowseFilter = {
@@ -16,6 +15,11 @@ export const blankFilter: BrowseFilter = {
   untagged: false,
   starred: false,
 };
+
+/** 首页和历史记录共用链接提取规则，排除 Markdown 链接的外层括号。 */
+export function extractLink(text: string) {
+  return text.match(/https?:\/\/[^\s<>"'()\]\[{}]+/i)?.[0] ?? null;
+}
 
 export function isLink(item: Pick<HistoryItem, 'type' | 'text'>) {
   return item.type === 'Text' && /^https?:\/\/[^\s]+$/i.test(item.text?.trim());
@@ -70,16 +74,6 @@ export function browseHistory(items: HistoryItem[], f: BrowseFilter) {
     }
   }
   return pages;
-}
-
-/** 只写入用户改动的字段；批量操作始终保留各条记录原有的其他标签。 */
-export function editTags(
-  existing: readonly string[] | undefined,
-  add: readonly string[],
-  remove: readonly string[]
-) {
-  const retained = (existing ?? []).filter((tag) => !remove.includes(tag));
-  return normalizeHistoryMetadata({ tags: [...retained, ...add] }).tags!;
 }
 
 /** 固定顺序独立于当前筛选，暂时没有对应记录的标签只隐藏、不丢失顺序。 */

@@ -17,6 +17,7 @@ import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
 import { historyService } from '@/services/history/HistoryService';
 import {
+  editTags,
   normalizeHistoryMetadata,
   sameTags,
   InvalidHistoryMetadataError,
@@ -34,7 +35,7 @@ import {
   type TransferTask,
 } from '@/services/history/HistoryTransferQueue';
 import { recordStatusLabel, currentTransfer, TransferIndicator } from './TransferIndicator';
-import { displayContent, editTags } from './historyBrowse';
+import { displayContent } from './historyBrowse';
 
 // 退场结束后再打开详情、分词或队列，避免两个面板同时争用导航浮层。
 const CloseContext = React.createContext<((next?: () => void) => void) | null>(null);
@@ -471,7 +472,6 @@ export function MetadataEditor({
     locked.current = true;
     setBusy(true);
     Keyboard.dismiss();
-    let count = 0;
     try {
       // 移除项来自多条记录的标签并集，数量上限只适用于每条记录的最终标签。
       const values =
@@ -483,54 +483,56 @@ export function MetadataEditor({
       if (batch && !values.length) {
         return;
       }
-      const tagChanged = !sameTags(first.tags ?? [], values);
-      const change = normalizeHistoryMetadata({
-        title: !batch && title.current !== (first.title ?? '') ? title.current : undefined,
-        tags: !batch && tagChanged ? values : undefined,
-      });
-      if (!batch && change.title === undefined && change.tags === undefined) {
+      if (batch) {
+        if (adding) {
+          for (const record of records) {
+            editTags(record.tags, values, []);
+          }
+        }
+        if (records.length > 1 && !(await confirmTagChanges(values))) {
+          return;
+        }
+        const updated = await historyService.editTags(
+          records.map((record) => record.profileHash),
+          adding ? values : [],
+          adding ? [] : values
+        );
+        if (!updated) {
+          throw new Error(t('history.changed'));
+        }
         setSaved(true);
         return;
       }
-      if (batch && adding) {
-        for (const record of records) {
-          editTags(record.tags, values, []);
-        }
+
+      // 纯空白忽略，明确清空输入框才删除原标题。
+      const input = title.current;
+      const trimmed = input.trim();
+      const titleChanged = (input === '' || trimmed !== '') && trimmed !== (first.title ?? '');
+      const change = normalizeHistoryMetadata({
+        title: titleChanged ? trimmed : undefined,
+        tags: !sameTags(first.tags ?? [], values) ? values : undefined,
+      });
+      if (change.title === undefined && change.tags === undefined) {
+        setSaved(true);
+        return;
       }
-      if (batch && records.length > 1) {
-        const confirmed = await confirmTagChanges(values);
-        if (!confirmed) {
-          return;
-        }
+      const latest = await historyService.getItem(first.profileHash);
+      if (!latest || latest.isDeleted) {
+        throw new Error(t('history.changed'));
       }
-      for (const record of records) {
-        const latest = await historyService.getItem(record.profileHash);
-        if (!latest || latest.isDeleted) {
+      const conflictTitle = change.title !== undefined && first.title !== latest.title;
+      const conflictTags = change.tags !== undefined && !sameTags(first.tags, latest.tags);
+      if (conflictTitle || conflictTags) {
+        throw new Error(t('history.changed'));
+      }
+      const updated = await historyService.updateMetadata(first.profileHash, change);
+      if (!updated) {
+        const current = await historyService.getItem(first.profileHash);
+        const sameTitle = change.title === undefined || change.title === current?.title;
+        const sameLabels = change.tags === undefined || sameTags(change.tags, current?.tags);
+        if (!current || current.isDeleted || !sameTitle || !sameLabels) {
           throw new Error(t('history.changed'));
         }
-        if (!batch) {
-          const conflictTitle = change.title !== undefined && first.title !== latest.title;
-          const conflictTags = change.tags !== undefined && !sameTags(first.tags, latest.tags);
-          if (conflictTitle || conflictTags) {
-            throw new Error(t('history.changed'));
-          }
-        }
-        const edits = batch
-          ? { tags: editTags(latest.tags, adding ? values : [], adding ? [] : values) }
-          : change;
-        const changedTags = edits.tags !== undefined && !sameTags(latest.tags ?? [], edits.tags);
-        if (edits.title !== undefined || changedTags) {
-          const updated = await historyService.updateMetadata(record.profileHash, edits);
-          if (!updated) {
-            const current = await historyService.getItem(record.profileHash);
-            const sameTitle = edits.title === undefined || edits.title === current?.title;
-            const sameLabels = edits.tags === undefined || sameTags(edits.tags, current?.tags);
-            if (!current || current.isDeleted || !sameTitle || !sameLabels) {
-              throw new Error(t('history.changed'));
-            }
-          }
-        }
-        count++;
       }
       setSaved(true);
     } catch (e) {
@@ -540,7 +542,7 @@ export function MetadataEditor({
           : e instanceof Error
             ? e.message
             : t('common.operationFailed');
-      setError({ message: (count ? t('history.partial', { count }) + ' ' : '') + reason });
+      setError({ message: reason });
     } finally {
       locked.current = false;
       setBusy(false);

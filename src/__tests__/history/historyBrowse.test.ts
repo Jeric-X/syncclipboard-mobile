@@ -3,9 +3,10 @@ import {
   groupFilterTags,
   placePinnedTag,
   browseHistory,
-  editTags,
+  extractLink,
   startOfDay,
 } from '@/components/historyBrowse';
+import { editTags } from '@/services/history/historyMetadata';
 import { createHistoryItem } from '@/types/clipboard';
 const now = new Date(2026, 11, 17, 10).getTime();
 const text = createHistoryItem({
@@ -29,6 +30,9 @@ const photo = createHistoryItem({
 });
 const link = { ...text, profileHash: 'cc', text: 'https://example.com/demo', tags: undefined };
 const rows = [text, photo, link];
+it('从 Markdown 链接中取出可直接打开的地址', () => {
+  expect(extractLink('[demo](https://example.com/demo)')).toBe(link.text);
+});
 it('多词跨标题、正文、标签，限定范围后仅匹配指定字段', () => {
   expect(browseHistory(rows, { ...blankFilter, query: 'design REVIEW ui' }).all).toEqual([text]);
   expect(browseHistory(rows, { ...blankFilter, query: 'review', scope: 'title' }).all).toEqual([]);

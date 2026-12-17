@@ -85,7 +85,6 @@ interface Thumbnail {
   image?: GridThumbnailSource | null;
   loading: boolean;
   failed?: boolean;
-  replacement?: { source: GridThumbnailSource; edge: number };
 }
 
 /** 按文件持有解码结果，格子换行换列时只交换引用，加载不依赖格子位置。 */
@@ -94,32 +93,11 @@ export class GridThumbnails {
   // 超出播放预算的 GIF 没有播放器，也需要记住已经评估过的采样尺寸。
   private readonly gifEdges = new WeakMap<ImageRef, number>();
   private entries = new Map<string, Thumbnail>();
-  private visible = new Set<HistoryItem['fileUri']>();
-  private frozen = false;
   private queue = new Set<string>();
   private active = 0;
-  private preloadLimit = PRELOAD_PIXELS / MIN_PRELOAD_GROUP;
   private listeners = new Map<string, Set<() => void>>();
 
-  // 残列和主列可能同时显示同一文件，等两个格子都完成换图再允许点按。
-  private swapping = new Map<string, number>();
-
-  blockPress(uri: string) {
-    this.swapping.set(uri, (this.swapping.get(uri) ?? 0) + 1);
-    return () => {
-      const left = (this.swapping.get(uri) ?? 1) - 1;
-      if (left) {
-        this.swapping.set(uri, left);
-      } else {
-        this.swapping.delete(uri);
-      }
-    };
-  }
-
-  canPress(uri: HistoryItem['fileUri']) {
-    return !uri || !this.swapping.has(uri);
-  }
-
+  // FlashList 回收格子时移除排队任务和解码引用，迟到的加载结果由 load 释放。
   subscribe(uri: string, listener: () => void) {
     const listeners = this.listeners.get(uri) ?? new Set<() => void>();
     listeners.add(listener);
@@ -128,18 +106,14 @@ export class GridThumbnails {
       listeners.delete(listener);
       if (!listeners.size) {
         this.listeners.delete(uri);
+        this.queue.delete(uri);
+        this.entries.delete(uri);
       }
     };
   }
 
   get(uri: string) {
     return this.entries.get(uri)?.image;
-  }
-
-  // 防抖期间仅保留已加载的旧图，失败或仍在排队的格子直接跟随新目标。
-  canHold(uri: HistoryItem['fileUri']) {
-    const entry = uri ? this.entries.get(uri) : undefined;
-    return !!entry?.image && !entry.failed;
   }
 
   // 播放器在新尺寸解码完成前一直保留旧帧。忽略已经过期的失败通知。
@@ -160,31 +134,16 @@ export class GridThumbnails {
     }
     if (this.gifs.get(poster) === gif) {
       this.gifs.disable(poster);
-      const pending = entry.replacement?.source;
-      if (pending && !('animation' in pending)) {
-        this.gifs.disable(pending);
-      }
       entry.failed = true;
     }
   }
 
-  clear() {
-    this.entries.clear();
-    this.queue.clear();
-    this.visible.clear();
-  }
-
-  setWindow(visible: Set<HistoryItem['fileUri']>, frozen: boolean) {
-    this.visible = visible;
-    this.frozen = frozen;
-    this.publishReplacements();
-  }
-
-  forgetFailures() {
+  retryFailures() {
     for (const [uri, entry] of this.entries) {
       if (!entry.failed) {
         continue;
       }
+      const { pixels, limit } = entry;
       if (entry.image) {
         // 升级清晰度失败时保留旧图，让下一次请求重新尝试目标尺寸。
         if (!('animation' in entry.image)) {
@@ -196,46 +155,22 @@ export class GridThumbnails {
       } else {
         this.entries.delete(uri);
       }
+      this.ensure(uri, pixels, limit);
     }
   }
 
-  trim(data: readonly HistoryItem[], start: number, end: number) {
-    const keep = new Set(data.slice(start, end).map((item) => item.fileUri));
-    // 按整组分配，滚动一行时不因窗口长度微调而重算全部图片。
-    const group = Math.max(MIN_PRELOAD_GROUP, 2 ** Math.ceil(Math.log2(keep.size)));
-    this.preloadLimit = Math.floor(PRELOAD_PIXELS / group);
-    for (const uri of this.entries.keys()) {
-      if (!keep.has(uri)) {
-        this.queue.delete(uri);
-        this.entries.delete(uri);
-      }
-    }
+  preload(uri: HistoryItem['fileUri'], pixels: number) {
+    const group = Math.max(MIN_PRELOAD_GROUP, 2 ** Math.ceil(Math.log2(this.listeners.size)));
+    this.ensure(uri, pixels, Math.floor(PRELOAD_PIXELS / group));
   }
 
-  preload(uri: HistoryItem['fileUri'], pixels: number, adjacent = false) {
-    if (!uri || this.visible.has(uri)) {
-      return;
-    }
-    // 刚离开可见区域的一行仍挂载，保留已有清晰度以便立即反向滚动。
-    if (adjacent && this.entries.get(uri)?.pixels === pixels) {
-      return;
-    }
-    this.ensure(uri, pixels, false, this.preloadLimit);
-  }
-
-  ensure(
-    uri: HistoryItem['fileUri'],
-    pixels: number,
-    frozen = false,
-    // 捏合后剩下一指仍可连续滚动。补图沿用预载预算，全部抬指再升级可见项。
-    limit = frozen ? this.preloadLimit : MAX_THUMBNAIL_PIXELS
-  ) {
+  ensure(uri: HistoryItem['fileUri'], pixels: number, limit = MAX_THUMBNAIL_PIXELS) {
     if (!uri) {
       return;
     }
     const previous = this.entries.get(uri);
     const sameRequest = previous?.pixels === pixels && previous.limit === limit;
-    if (previous && (frozen || previous.failed || sameRequest)) {
+    if (previous && (previous.failed || sameRequest)) {
       return;
     }
     if (previous?.loading) {
@@ -284,13 +219,13 @@ export class GridThumbnails {
     this.drain();
   }
 
-  // 屏内优先。滚动时已经移出预载范围的排队项会在 trim 中直接移除。
+  // 屏内优先。回收时取消对应的排队项。
   private drain() {
     while (this.active < MAX_CONCURRENT_LOADS && this.queue.size) {
       let uri = this.queue.values().next().value;
-      for (const visible of this.visible) {
-        if (visible && this.queue.has(visible)) {
-          uri = visible;
+      for (const pending of this.queue) {
+        if (this.entries.get(pending)?.limit === MAX_THUMBNAIL_PIXELS) {
+          uri = pending;
           break;
         }
       }
@@ -328,7 +263,6 @@ export class GridThumbnails {
       const previousEdge = previous && this.gifEdges.get(previous);
       if (previousEdge === undefined || previousEdge === playbackEdge()) {
         entry.loading = false;
-        this.publishReplacements();
         return;
       }
     }
@@ -380,46 +314,13 @@ export class GridThumbnails {
     entry.loading = false;
     entry.request = undefined;
     entry.failed = !image || probeFailed;
-    if (entry.image && (this.frozen || this.visible.has(uri) || !source)) {
-      entry.replacement = source ? { source, edge } : undefined;
-      this.publishReplacements();
+    // 升级分辨率失败时保留旧图，双列和三列切换期间不显示空白帧。
+    if (entry.image && !source) {
       return;
     }
-    // 首次加载与屏外替换就绪即提交。
     entry.decodedEdge = edge;
     entry.image = source;
     this.notify(uri);
-  }
-
-  // 同一批屏内图片换清晰度时只提交一次。手势重入时继续使用起手的引用。
-  private publishReplacements() {
-    if (this.frozen) {
-      return;
-    }
-    let waiting = false;
-    for (const uri of this.visible) {
-      const entry = uri && this.entries.get(uri);
-      if (entry && entry.image && entry.loading) {
-        waiting = true;
-        break;
-      }
-    }
-    const changed = [];
-    for (const [uri, entry] of this.entries) {
-      // 屏外降级就绪就释放旧引用，不等待可见项加载完毕。
-      if (waiting && this.visible.has(uri)) {
-        continue;
-      }
-      if (entry.replacement) {
-        entry.image = entry.replacement.source;
-        entry.decodedEdge = entry.replacement.edge;
-        entry.replacement = undefined;
-        changed.push(uri);
-      }
-    }
-    for (const uri of changed) {
-      this.notify(uri);
-    }
   }
 
   private notify(uri: string) {

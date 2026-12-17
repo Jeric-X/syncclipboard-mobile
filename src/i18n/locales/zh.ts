@@ -137,7 +137,6 @@ const zh = {
     grid: '图片网格',
     list: '列表',
     changed: '记录已更新，请重新打开后编辑',
-    partial: '已完成 {{count}} 条，其余记录未修改',
     discardChanges: '放弃修改',
     removeFilter: '移除筛选条件 {{label}}',
     clearFilters: '清除筛选',

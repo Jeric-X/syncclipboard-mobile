@@ -967,58 +967,68 @@ test('服务器拒绝历史同步时，自动创建和 PATCH 均不写入', asyn
   expect(oldAPI.uploadRecord).not.toHaveBeenCalled();
 });
 
-test.each([11, 15])('上传期间另改标题，保留编辑并采用服务器标签和新版本 %i', async (version) => {
-  const item = await storage.addItem({
-    ...pendingItem(),
-    title: 'old',
-    syncStatus: HistorySyncStatus.LocalOnly,
-  });
-  oldAPI.uploadRecord.mockImplementationOnce(async () => {
-    await storage.updateMetadata(item.profileHash, { title: 'new' });
-    return { type: 'Text', hash: item.profileHash, version, title: 'old', tags: ['server'] };
-  });
-  await changeCallback()([item], 'add');
-  expect(await storage.getItem(item.profileHash)).toMatchObject({
-    title: 'new',
-    tags: ['server'],
-    version: version + 1,
-    syncStatus: HistorySyncStatus.NeedSync,
-  });
-});
-
-test('附件上传期间修改收藏和置顶，收到更高版本后保留编辑并接收远端标题', async () => {
-  const item = await storage.addItem({
-    ...pendingItem(),
-    type: 'File',
-    hasData: true,
-    pinned: false,
-    syncStatus: HistorySyncStatus.LocalOnly,
-  });
-  const signal = new AbortController().signal;
-  const sent = await storage.getSyncSnapshot(item.profileHash, signal);
-  if (!sent) {
-    throw new Error('Missing upload snapshot');
+test.each([11, 15])(
+  '上传期间另改标题，服务器版本 %i 不低于当前版本时采用服务器记录',
+  async (version) => {
+    const item = await storage.addItem({
+      ...pendingItem(),
+      title: 'old',
+      syncStatus: HistorySyncStatus.LocalOnly,
+    });
+    oldAPI.uploadRecord.mockImplementationOnce(async () => {
+      await storage.updateMetadata(item.profileHash, { title: 'new' });
+      return { type: 'Text', hash: item.profileHash, version, title: 'old', tags: ['server'] };
+    });
+    await changeCallback()([item], 'add');
+    expect(await storage.getItem(item.profileHash)).toMatchObject({
+      title: 'old',
+      tags: ['server'],
+      version,
+      syncStatus: HistorySyncStatus.Synced,
+    });
   }
-  await storage.toggleStar(item.profileHash);
-  await storage.togglePin(item.profileHash);
-  await storage.mergeRemoteHistory(
-    [
-      {
-        ...sent,
-        version: 15,
-        title: 'server',
-        lastModified: Date.now(),
-        syncStatus: HistorySyncStatus.Synced,
-      },
-    ],
-    signal,
-    { sent }
-  );
-  expect(await storage.getItem(item.profileHash)).toMatchObject({
-    title: 'server',
-    starred: false,
-    pinned: true,
-    version: 16,
-    syncStatus: HistorySyncStatus.NeedSync,
-  });
-});
+);
+
+test.each([10, 15])(
+  '附件上传期间修改收藏和置顶，按当前版本与服务器版本 %i 比较',
+  async (version) => {
+    const item = await storage.addItem({
+      ...pendingItem(),
+      type: 'File',
+      hasData: true,
+      pinned: false,
+      syncStatus: HistorySyncStatus.LocalOnly,
+    });
+    const signal = new AbortController().signal;
+    const sent = await storage.getSyncSnapshot(item.profileHash, signal);
+    if (!sent) {
+      throw new Error('Missing upload snapshot');
+    }
+    await storage.toggleStar(item.profileHash);
+    await storage.togglePin(item.profileHash);
+    await storage.mergeRemoteHistory(
+      [
+        {
+          ...sent,
+          version,
+          title: 'server',
+          lastModified: Date.now(),
+          syncStatus: HistorySyncStatus.Synced,
+        },
+      ],
+      signal,
+      { sent }
+    );
+    const expected =
+      version === 10
+        ? { starred: false, pinned: true, version: 12, syncStatus: HistorySyncStatus.NeedSync }
+        : {
+            title: 'server',
+            starred: true,
+            pinned: false,
+            version: 15,
+            syncStatus: HistorySyncStatus.Synced,
+          };
+    expect(await storage.getItem(item.profileHash)).toMatchObject(expected);
+  }
+);

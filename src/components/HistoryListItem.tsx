@@ -8,7 +8,6 @@ import {
   View,
   Keyboard,
   Platform,
-  PixelRatio,
   type ViewInstance,
   type GestureResponderEvent,
   Text,
@@ -20,11 +19,9 @@ import { MenuView, type MenuComponentRef } from '@react-native-menu/menu';
 import type { MenuItemConfig } from './TopRightMenu';
 import { Copy, Download, Share } from 'react-native-feather';
 import { currentTransfer, recordSummaryLabel, transferLabel } from './TransferIndicator';
-import { Image as ExpoImage } from 'expo-image';
 import { displayContent, isLink, type BrowseFilter } from './historyBrowse';
 import { Ionicons } from '@expo/vector-icons';
-import { thumbnailEdge } from './historyGridThumbnails';
-import { hasImageAttachment } from './HistoryImageTile';
+import { AlbumThumbnail, hasImageAttachment } from './HistoryImageTile';
 import { StarIcon } from './StarIcon';
 import { ClipboardBadge, ClipboardTypeGlyph, clipboardBadgeFrame } from './ClipboardBadge';
 import { useTheme } from '@/hooks/useTheme';
@@ -69,59 +66,6 @@ interface HistoryListItemProps {
   saveProgress?: ProgressInfo | null;
   /** 取消保存回调 */
   onCancelSave?: () => void;
-}
-
-// iOS 按外接框限制解码尺寸。给本地图片传入物理像素上限，避免先把长边缩到格宽再放大裁切。
-function IOSAlbumThumbnail({
-  uri,
-  play,
-  onError,
-}: {
-  uri: string;
-  play: boolean;
-  onError: () => void;
-}) {
-  const [pixels, setPixels] = useState(0);
-  const [size, setSize] = useState<{ width: number; height: number } | null>();
-  const measured = pixels > 0;
-  useEffect(() => {
-    if (!measured) {
-      return;
-    }
-    let current = true;
-    void Image.getSize(uri)
-      .catch(() => null)
-      .then((dimensions) => {
-        if (current) {
-          setSize(dimensions);
-        }
-      });
-    return () => {
-      current = false;
-    };
-  }, [uri, measured]);
-  const edge = size === undefined ? 0 : thumbnailEdge(size, pixels);
-  return (
-    <View
-      style={StyleSheet.absoluteFill}
-      onLayout={({ nativeEvent: { layout } }) => {
-        const width = PixelRatio.getPixelSizeForLayoutSize(layout.width);
-        setPixels(Math.ceil(width / 4) * 4);
-      }}
-    >
-      {edge > 0 && (
-        <ExpoImage
-          source={{ uri, width: edge, height: edge }}
-          style={StyleSheet.absoluteFill}
-          contentFit="cover"
-          autoplay={play}
-          enforceEarlyResizing
-          allowDownscaling={false}
-          onError={onError}
-        />
-      )}
-    </View>
-  );
 }
 
 export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
@@ -500,24 +444,12 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
             ]}
           >
             {imageAvailable && item.fileUri ? (
-              Platform.OS === 'ios' ? (
-                <IOSAlbumThumbnail
-                  key={item.fileUri}
-                  uri={item.fileUri}
-                  play={playAnimations}
-                  onError={handlePreviewError}
-                />
-              ) : (
-                <ExpoImage
-                  source={{ uri: item.fileUri }}
-                  recyclingKey={item.fileUri}
-                  contentFit="cover"
-                  style={StyleSheet.absoluteFill}
-                  autoplay={playAnimations}
-                  enforceEarlyResizing
-                  onError={handlePreviewError}
-                />
-              )
+              <AlbumThumbnail
+                key={item.fileUri}
+                uri={item.fileUri}
+                play={playAnimations}
+                onError={handlePreviewError}
+              />
             ) : (
               <ClipboardTypeGlyph type="Image" size={31} tint={c.recordImage} />
             )}

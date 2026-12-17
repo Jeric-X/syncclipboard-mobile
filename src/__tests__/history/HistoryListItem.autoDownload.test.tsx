@@ -1,4 +1,5 @@
-import { Image, PixelRatio, Platform, StyleSheet } from 'react-native';
+import React from 'react';
+import { type View, Image, PixelRatio, Platform, StyleSheet } from 'react-native';
 import { hostNode, hostNodes } from '../helpers/renderer';
 import { act, render, fireEvent } from '@testing-library/react-native';
 import { HistoryListItem } from '@/components/HistoryListItem';
@@ -6,6 +7,22 @@ import { createTheme } from '@/theme';
 import { createHistoryItem, HistorySyncStatus } from '@/types/clipboard';
 
 jest.mock('@react-native-menu/menu', () => ({ MenuView: 'MenuView' }));
+const mockThumbnail = jest.fn(
+  async (uri: string, options: { maxWidth: number; maxHeight: number }) => ({
+    uri,
+    width: options.maxWidth,
+    height: options.maxHeight,
+    isAnimated: false,
+  })
+);
+function MockThumbnail(props: React.ComponentProps<typeof View>) {
+  return React.createElement('ExpoImage', props);
+}
+jest.mock('expo-image', () => ({
+  Image: Object.assign(MockThumbnail, {
+    loadAsync: (...args: Parameters<typeof mockThumbnail>) => mockThumbnail(...args),
+  }),
+}));
 const mockEnqueue = jest.fn();
 jest.mock('@/services/history/HistorySyncService', () => ({
   getHistorySyncService: () => ({ enqueueTransfer: mockEnqueue }),
@@ -625,8 +642,13 @@ it('Android 图片在进出多选与切换双列、三列时复用原来的图�
       menuItems={selecting ? [] : [{ id: 'save', label: 'Save' }]}
     />
   );
+  const measure = jest
+    .spyOn(Image, 'getSize')
+    .mockImplementation(async () => ({ width: 600, height: 600 }));
   const screen = await render(row('grid'));
   try {
+    const frame = hostNodes(screen, 'View').find((view) => view.props.onLayout);
+    await act(async () => frame!.props.onLayout({ nativeEvent: { layout: { width: 100 } } }));
     const image = hostNode(screen, 'ExpoImage');
     for (const next of [
       row('grid', true),
@@ -641,6 +663,7 @@ it('Android 图片在进出多选与切换双列、三列时复用原来的图�
     }
   } finally {
     await screen.unmount();
+    measure.mockRestore();
     platform.restore();
   }
 });
@@ -688,7 +711,7 @@ it.each([
         source: { uri: item.fileUri, width: edge, height: edge },
         contentFit: 'cover',
         allowDownscaling: false,
-        enforceEarlyResizing: true,
+        enforceEarlyResizing: false,
       });
       await screen.rerender(row('list'));
       await resize(180);
