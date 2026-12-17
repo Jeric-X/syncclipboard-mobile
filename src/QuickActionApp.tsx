@@ -10,8 +10,9 @@
  * 3. Share mode (shareMode): receive shared content from other apps (Android only)
  */
 
-import { useCallback, useEffect, useState } from 'react';
-import { StyleSheet, StatusBar, Platform, BackHandler } from 'react-native';
+import { useCallback, useContext, useEffect, useState } from 'react';
+import { StyleSheet, StatusBar, Platform, RootTagContext } from 'react-native';
+import { finishQuickAction } from 'shortcut';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { I18nProvider } from './contexts/I18nContext';
@@ -49,6 +50,7 @@ export default function QuickActionApp({
   shareData,
   systemTheme,
 }: QuickActionAppProps) {
+  const rootTag = useContext(RootTagContext);
   const syncDirection = direction === 'upload' ? SyncDirection.Upload : SyncDirection.Download;
   const { loadConfig, isLoaded } = useSettingsStore();
   const [runtimeReady, setRuntimeReady] = useState(Platform.OS !== 'android');
@@ -97,8 +99,10 @@ export default function QuickActionApp({
   }, [isLoaded]);
 
   const handleComplete = useCallback(() => {
-    BackHandler.exitApp();
-  }, []);
+    void finishQuickAction(rootTag).catch((error) => {
+      console.error('[QuickActionApp] Failed to close quick action', error);
+    });
+  }, [rootTag]);
 
   if (!isReady) {
     return null;

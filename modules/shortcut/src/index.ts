@@ -1,7 +1,8 @@
-import { Platform } from 'react-native';
+import { Platform, type RootTag } from 'react-native';
 import { requireNativeModule } from 'expo-modules-core';
 
 export interface ShortcutModuleType {
+  finishQuickAction(rootTag: RootTag): Promise<void>;
   requestPinDownloadShortcut(): Promise<boolean>;
   requestPinUploadShortcut(): Promise<boolean>;
   setDynamicShortcuts(): boolean;
@@ -40,4 +41,11 @@ export function setDynamicShortcuts(): boolean {
     return false;
   }
   return getNativeModule().setDynamicShortcuts();
+}
+
+/** 仅关闭指定 React 根视图所属的 Android 快捷操作窗口。 */
+export async function finishQuickAction(rootTag: RootTag): Promise<void> {
+  if (Platform.OS === 'android') {
+    await getNativeModule().finishQuickAction(rootTag);
+  }
 }
