@@ -3,7 +3,7 @@
  * 包含亮色和暗色两种模式的颜色配置
  */
 
-const deepBlueLight = {
+const lightBase = {
   // 主色调
   primary: '#007AFF',
   controlAccent: '#007AFF',
@@ -28,18 +28,11 @@ const deepBlueLight = {
   recordInk: '#17191E',
   recordSecondary: '#626671',
   recordLine: '#E9EBEF',
-  recordAction: '#0069C9',
-  recordFavorite: '#0069C9',
   recordImageFavorite: '#FFFFFF',
-  recordCategoryText: '#0069C9',
-  localActionFill: '#155EAD',
   localActionText: '#FFFFFF',
-  remoteActionFill: '#E4F0FF',
-  remoteActionText: '#155598',
   recordTag: '#0768D6',
   recordTagFill: '#EAF3FF',
   recordHighlight: '#FFE6A4',
-  recordText: '#246ECB',
   recordLink: '#7550C8',
   recordImage: '#148177',
   recordFile: '#CC5935',
@@ -93,7 +86,7 @@ const deepBlueLight = {
   errorText: '#333',
 };
 
-const deepBlueDark = {
+const darkBase = {
   // 主色调
   primary: '#0A84FF',
   controlAccent: '#0A84FF',
@@ -118,18 +111,11 @@ const deepBlueDark = {
   recordInk: '#F5F5F7',
   recordSecondary: '#AAAEB8',
   recordLine: '#35353B',
-  recordAction: '#73BEFF',
-  recordFavorite: '#73BEFF',
   recordImageFavorite: '#FFFFFF',
-  recordCategoryText: '#73BEFF',
-  localActionFill: '#1C62A8',
   localActionText: '#FFFFFF',
-  remoteActionFill: '#ACD4FF',
-  remoteActionText: '#103761',
   recordTag: '#68B0FF',
   recordTagFill: '#172F4A',
   recordHighlight: '#725014',
-  recordText: '#7BB5FC',
   recordLink: '#B496FF',
   recordImage: '#61D2BF',
   recordFile: '#FF916E',
@@ -183,13 +169,11 @@ const deepBlueDark = {
   errorText: '#333',
 };
 
-export type ColorScheme = typeof deepBlueLight;
-
-/** 暗蓝沿用新版首页的深色主按钮、浅色次按钮和多色类型图标。 */
-export const deepBlue = { light: deepBlueLight, dark: deepBlueDark };
+/** 明暗模式共用的基础样式，主题单独设置操作按钮和记录强调色。 */
+export const baseColors = { light: lightBase, dark: darkBase };
 
 /** 默认蓝色沿用 ios-dev 原有的系统色，首页同步操作使用卡片底色和主色描边。 */
-function classicBlue(base: ColorScheme): ColorScheme {
+function classicBlue(base: typeof lightBase) {
   const { primary } = base;
   return {
     ...base,
@@ -208,8 +192,9 @@ function classicBlue(base: ColorScheme): ColorScheme {
   };
 }
 
-export const lightColors = classicBlue(deepBlue.light);
-export const darkColors = classicBlue(deepBlue.dark);
+export const lightColors = classicBlue(lightBase);
+export const darkColors = classicBlue(darkBase);
+export type ColorScheme = typeof lightColors;
 
 /** 次要按钮与卡片同色时使用文字色描边，预览与实际按钮共用。 */
 export function secondaryButtonStyle(colors: ColorScheme) {

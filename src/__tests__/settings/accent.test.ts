@@ -39,30 +39,13 @@ it.each([
   expect(generated.remoteActionFill).not.toBe(colors.surface);
   expect(generated.recordImage).not.toBe(generated.recordLink);
 });
-it.each([
-  ['light', '#155EAD', '#E4F0FF', '#155598', '#148177'],
-  ['dark', '#1C62A8', '#ACD4FF', '#103761', '#61D2BF'],
-] as const)(
-  '暗蓝保留 %s 模式的深浅按钮和原有类型配色',
-  (mode, fill, remoteFill, remoteText, image) => {
-    expect(accents.slice(0, 2)).toEqual(['blue', 'deepBlue']);
-    const colors = createTheme('auto', mode, 'deepBlue').colors;
-    expect(colors).toMatchObject({
-      localActionFill: fill,
-      localActionText: '#FFFFFF',
-      remoteActionFill: remoteFill,
-      remoteActionText: remoteText,
-      recordImage: image,
-    });
-    expect(
-      new Set([colors.recordText, colors.recordLink, colors.recordImage, colors.recordFile]).size
-    ).toBe(4);
-  }
-);
+it('仅提供蓝色、青绿和玫红三款内置主题', () => {
+  expect(accents).toEqual(['blue', 'teal', 'rose']);
+});
 it('忽略无效的主题色', () => {
   expect(isAccent(null)).toBe(false);
   expect(isAccent('constructor')).toBe(false);
-  expect(isAccent('violet')).toBe(true);
+  expect(isAccent('rose')).toBe(true);
 });
 const custom = [
   '#FFFFFF',
@@ -177,7 +160,7 @@ it('单项颜色独立于主题和明暗模式，未指定文字色时按新的�
 });
 
 it('恢复旧版主题色并过滤无效的单项颜色设置', () => {
-  expect(readAccentSettings('violet')).toEqual({ accent: 'violet', overrides: {} });
+  expect(readAccentSettings('rose')).toEqual({ accent: 'rose', overrides: {} });
   expect(readAccentSettings('#A45522').accent).toBe('#A45522');
   expect(readAccentSettings('{')).toEqual({ accent: 'blue', overrides: {} });
   const saved = JSON.stringify({

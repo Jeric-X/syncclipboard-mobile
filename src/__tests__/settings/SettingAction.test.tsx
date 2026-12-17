@@ -6,7 +6,7 @@ let mockTheme = createTheme('light', 'light');
 jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: mockTheme }) }));
 
 it.each(['light', 'dark'] as const)('设置中的清理按钮沿用主要按钮配色（%s）', async (mode) => {
-  mockTheme = createTheme(mode, mode, 'deepBlue');
+  mockTheme = createTheme(mode, mode, 'teal');
   const button = () => <SettingAction buttonText="清理" onPress={jest.fn()} />;
   const screen = await render(button());
   const verify = () => {
@@ -19,7 +19,7 @@ it.each(['light', 'dark'] as const)('设置中的清理按钮沿用主要按钮�
     expect(label).toHaveStyle({ color: localActionText });
   };
   verify();
-  mockTheme = createTheme(mode, mode, 'deepBlue', {
+  mockTheme = createTheme(mode, mode, 'teal', {
     [mode]: { localActionFill: '#FFECC0', localActionText: '#513E12' },
   });
   await screen.rerender(button());

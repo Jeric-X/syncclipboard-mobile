@@ -1,14 +1,10 @@
-import { lightColors, darkColors, deepBlue, type ColorScheme } from './colors';
+import { lightColors, darkColors, baseColors, type ColorScheme } from './colors';
 
 /** 内置模板的基色，用于编辑器初始化。 */
 export const accentSeeds = {
   blue: '#007AFF',
-  deepBlue: '#155EAD',
   teal: '#007870',
-  green: '#387332',
-  violet: '#7146C9',
   rose: '#B63364',
-  amber: '#A94E09',
 } as const;
 export type PresetAccent = keyof typeof accentSeeds;
 export type CustomAccent = `#${string}`;
@@ -155,7 +151,7 @@ function foregroundOn(fill: string, preferred: string, minContrast = 4.5) {
 
 /** 主色和强调色沿用所选色值，单独生成次要按钮、标签和类型图标等配色。 */
 function derivePalette(seed: CustomAccent, dark: boolean): ColorScheme {
-  const base = dark ? deepBlue.dark : deepBlue.light;
+  const base = dark ? baseColors.dark : baseColors.light;
   const tint = (ratio: number) => mix(seed, '#FFFFFF', ratio);
   const buttonText = foregroundOn(seed, base.white, 4);
   const remoteActionFill = tint(dark ? 0.72 : 0.89);
@@ -200,12 +196,8 @@ function fromColor(seed: CustomAccent) {
 /** 原版蓝色直接使用项目已有的两套完整配色。所有预设经相同的模板入口应用。 */
 const presetPalettes = {
   blue: { light: lightColors, dark: darkColors },
-  deepBlue,
   teal: fromColor(accentSeeds.teal),
-  green: fromColor(accentSeeds.green),
-  violet: fromColor(accentSeeds.violet),
   rose: fromColor(accentSeeds.rose),
-  amber: fromColor(accentSeeds.amber),
 } satisfies Record<PresetAccent, Record<AccentMode, ColorScheme>>;
 
 export function accentPalette(

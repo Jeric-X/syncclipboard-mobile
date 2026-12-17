@@ -449,12 +449,8 @@ const zh = {
     },
     accentColors: {
       blue: '蓝色',
-      deepBlue: '暗蓝',
       teal: '青绿',
-      green: '草绿',
-      violet: '紫罗兰',
       rose: '玫红',
-      amber: '琥珀橙',
     },
     themeAuto: '跟随系统',
     themeLight: '浅色模式',

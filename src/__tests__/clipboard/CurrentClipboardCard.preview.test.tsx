@@ -1,6 +1,7 @@
 import { act, render, userEvent, fireEvent } from '@testing-library/react-native';
 import { hostNodes } from '../helpers/renderer';
-import { lightColors, darkColors, deepBlue } from '@/theme/colors';
+import { createTheme } from '@/theme';
+import { lightColors, darkColors } from '@/theme/colors';
 import { createHistoryItem } from '@/types/clipboard';
 import { StyleSheet } from 'react-native';
 import { saveContentDataToDirectory } from '@/utils/clipboard/clipboardContentUtils';
@@ -166,9 +167,10 @@ it.each([lightColors, darkColors])(
   }
 );
 
-it.each([deepBlue.light, deepBlue.dark])(
-  '暗蓝同步按钮保留填充色，不显示蓝色描边 %#',
-  async (colors) => {
+it.each(['light', 'dark'] as const)(
+  '青绿主题同步按钮保留填充色，不显示额外描边（%s）',
+  async (mode) => {
+    const { colors } = createTheme(mode, mode, 'teal');
     mockColors = colors;
     try {
       const screen = await render(

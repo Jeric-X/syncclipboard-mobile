@@ -41,17 +41,15 @@ export function readLibrary(saved: string | null, legacy: string | null): Templa
             typeof item?.id !== 'string' ||
             !item.id ||
             seen.has(item.id) ||
-            !isAccent(item.base)
+            typeof item.base !== 'string'
           ) {
             continue;
           }
           seen.add(item.id);
           const name = typeof item.name === 'string' ? item.name.trim() : undefined;
-          // 旧版蓝色副本沿用暗蓝底板，保留用户另行设置的单项颜色。
-          const oldBlueCopy = data.version == null && item.base === 'blue';
           custom.push({
             id: item.id,
-            base: oldBlueCopy ? 'deepBlue' : item.base,
+            base: isAccent(item.base) ? item.base : 'blue',
             name,
             overrides: readOverrides(item.overrides),
           });
