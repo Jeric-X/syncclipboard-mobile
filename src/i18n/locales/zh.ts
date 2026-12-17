@@ -407,7 +407,7 @@ const zh = {
     appearanceSection: '外观',
     theme: '主题',
     accent: '主题色',
-    autoOptimizeAccent: '自动优化主题色',
+    autoOptimizeAccent: '自动调整主题色亮度和对比度',
     autoOptimizeAccentDesc: '根据明暗模式调整主题色。关闭后，导航选中项和主按钮使用原色。',
     customAccent: '自定义主题色',
     accentColors: {
