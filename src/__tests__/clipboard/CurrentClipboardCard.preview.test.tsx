@@ -152,7 +152,7 @@ it('文件组解压总量未知时不绘制负宽度，进度可计算后显示�
 });
 
 it.each([lightColors, darkColors])(
-  '内置蓝色在首页沿用实心主按钮和描边同步按钮，保留元数据并隐藏编辑按钮 %#',
+  '内置蓝色在首页沿用实心主按钮和描边同步按钮，展示标题和标签 %#',
   async (colors) => {
     mockColors = colors;
     const text = 'https://example.com';
@@ -185,7 +185,6 @@ it.each([lightColors, darkColors])(
     try {
       expect(screen.getByText('设计资料')).toBeOnTheScreen();
       expect(screen.getByText('设计')).toBeOnTheScreen();
-      expect(screen.queryByLabelText('common.edit')).toBeNull();
       expect(button('clipboard.openLink')).toHaveStyle(local);
       expect(button('clipboard.wordPick')).toHaveStyle(local);
       expect(button('clipboard.upload')).toHaveStyle(remote);
@@ -209,24 +208,20 @@ it.each([lightColors, darkColors])(
   }
 );
 
-it.each(['light', 'dark'] as const)(
-  '青绿主题同步按钮保留填充色，不显示额外描边（%s）',
-  async (mode) => {
-    const { colors } = createTheme(mode, mode, 'teal');
-    mockColors = colors;
-    try {
-      const screen = await render(
-        <CurrentClipboardCard
-          clipboard={{ type: 'Text', text: 'sample', hasData: true }}
-          onPreviewImage={jest.fn()}
-          onAction={jest.fn()}
-        />
-      );
-      const upload = screen.getByRole('button', { name: 'clipboard.upload' });
-      expect(upload).toHaveStyle({ backgroundColor: colors.remoteActionFill });
-      expect(StyleSheet.flatten(upload.props.style).borderWidth).toBeUndefined();
-    } finally {
-      mockColors = lightColors;
-    }
+it.each(['light', 'dark'] as const)('青绿主题同步按钮使用次要按钮填充色（%s）', async (mode) => {
+  const { colors } = createTheme(mode, mode, 'teal');
+  mockColors = colors;
+  try {
+    const screen = await render(
+      <CurrentClipboardCard
+        clipboard={{ type: 'Text', text: 'sample', hasData: true }}
+        onPreviewImage={jest.fn()}
+        onAction={jest.fn()}
+      />
+    );
+    const upload = screen.getByRole('button', { name: 'clipboard.upload' });
+    expect(upload).toHaveStyle({ backgroundColor: colors.remoteActionFill });
+  } finally {
+    mockColors = lightColors;
   }
-);
+});

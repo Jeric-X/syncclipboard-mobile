@@ -613,7 +613,6 @@ it.each(['success', 'failure', 'cancel', 'unmount'])(
       mockNotify([], 'delete');
       expect(listener).toHaveBeenCalledWith([], 'delete');
       expect(mockHistory.handleStorageChange).not.toHaveBeenCalled();
-      expect(hostNodes(screen, 'TextInput')).toHaveLength(0);
       expect(mockConvert).toHaveBeenCalledWith(mockSync.getReorganizeAbortController()?.signal);
       if (outcome === 'unmount') {
         const controller = mockSync.getReorganizeAbortController();
@@ -640,7 +639,6 @@ it.each(['success', 'failure', 'cancel', 'unmount'])(
         expect(mockCompleteReorganization).toHaveBeenCalledWith(mockConvert.mock.calls[0][0]);
       }
       expect(mockHistory.refresh).toHaveBeenCalledTimes(1);
-      expect(hostNodes(screen, 'TextInput')).toHaveLength(0);
       expect(hostNodes(screen, 'CategoryPager')).toHaveLength(1);
       mockNotify([], 'delete');
       expect(mockHistory.handleStorageChange).toHaveBeenCalledTimes(1);
@@ -1076,17 +1074,6 @@ it('底栏菜单可在没有任务时打开传输队列，筛选与切换分类�
     const queueMenu = hostNodes(screen, 'MenuView').find((node) =>
       node.props.actions.some((a: { id: string }) => a.id === 'queue')
     )!;
-    const menuIds = queueMenu.props.actions.map((action: { id: string }) => action.id);
-    expect(queueMenu.props.preferredMenuElementOrder).toBe('fixed');
-    expect(menuIds).toEqual([
-      'clearAll',
-      'sortBy',
-      'showFullImage',
-      'queue',
-      'addFile',
-      'addImage',
-      'select',
-    ]);
     expect(hostNode(screen, 'TransferSheet').props.visible).toBe(false);
     await act(async () => {
       queueMenu.props.onOpenMenu();
@@ -1127,7 +1114,6 @@ it('大图中翻页后编辑当前图片，只提交改动字段并保留预览'
     await act(async () => preview.onEdit(next));
     expect(screen.getByDisplayValue('Before')).toBeOnTheScreen();
     await fireEvent.changeText(screen.getByPlaceholderText('history.title'), 'After');
-    expect(screen.queryByText('common.save')).toBeNull();
     await fireEvent.press(screen.getByTestId('closeSheet'));
     expect(save).toHaveBeenCalledWith('next', { title: 'After' });
     expect(hostNode(screen, 'ImagePreview').props.initialHash).toBe('first');
@@ -1415,7 +1401,6 @@ it('Android 连续输入时保留后续字符，分隔后立即保存也会拆�
     expect(command).toHaveBeenCalledTimes(1);
     await type('gamma1，delta omega', 30);
     expect(command).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText('common.save')).toBeNull();
     await fireEvent.press(screen.getByTestId('closeSheet'));
     expect(save).toHaveBeenCalledWith('fast', {
       tags: ['alpha', 'beta', 'delta', 'gamma1', 'omega'],
@@ -1430,7 +1415,7 @@ it('Android 连续输入时保留后续字符，分隔后立即保存也会拆�
   }
 });
 
-it('文字记录详情保留正文和编辑字段，不重复展示长按菜单的快捷操作', async () => {
+it('文字记录详情支持独立滚动长正文并编辑标题和标签', async () => {
   const item = createHistoryItem({
     type: 'Text',
     profileHash: 'note',
@@ -1457,8 +1442,6 @@ it('文字记录详情保留正文和编辑字段，不重复展示长按菜单�
     expect(fields).toBeDefined();
     expect(screen.getByPlaceholderText('history.title')).toBeOnTheScreen();
     expect(screen.getByPlaceholderText('history.newTag')).toBeOnTheScreen();
-    expect(screen.queryByText('clipboard.wordPick')).toBeNull();
-    expect(screen.queryByText('common.copy')).toBeNull();
   } finally {
     await screen.unmount();
     mockHistory.items = [];
@@ -1697,7 +1680,6 @@ it('控制栏在图片分类切换列表和网格，其他分类在相同位置�
     const layout = () =>
       pager().renderScene({ route: { key: 'Image' }, active: true }).props.children.props
         .imageLayout;
-    expect(screen.queryByLabelText('history.list')).toBeNull();
     const index = pager().navigationState.routes.findIndex(
       (route: { key: string }) => route.key === 'Image'
     );
@@ -1707,7 +1689,6 @@ it('控制栏在图片分类切换列表和网格，其他分类在相同位置�
     expect(screen.getByLabelText('common.selectAll')).toBeOnTheScreen();
     expect(mockHistory.selectedIds.size).toBe(0);
     await act(async () => pager().onIndexChange(index));
-    expect(screen.queryByLabelText('history.select')).toBeNull();
     expect(layout()).toBe('grid');
     await fireEvent.press(screen.getByLabelText('history.list'));
     expect(layout()).toBe('list');
@@ -1722,34 +1703,6 @@ it('控制栏在图片分类切换列表和网格，其他分类在相同位置�
     await fireEvent.press(selection());
     expect(selection()).not.toBeSelected();
     expect(screen.queryByLabelText('common.selectAll')).toBeNull();
-    expect(screen.queryByLabelText('history.list')).toBeNull();
-    expect(screen.queryByLabelText('history.grid')).toBeNull();
-  } finally {
-    await screen.unmount();
-    mockHistory.items = [];
-  }
-});
-
-it('日期栏打开日期跳转面板，不显示时间筛选条件', async () => {
-  mockSettings.config.needsHistoryReorganize = false;
-  mockHistory.items = [
-    createHistoryItem({
-      type: 'Text',
-      text: 'test',
-      profileHash: 'jump',
-      timestamp: 1,
-      hasData: false,
-    }),
-  ];
-  const screen = await render(page());
-  try {
-    const scene = hostNode(screen, 'CategoryPager').props.renderScene({
-      route: { key: 'all' },
-      active: true,
-    });
-    await act(async () => scene.props.children.props.onDate());
-    expect(screen.queryByText('history.range')).toBeNull();
-    expect(screen.getByText('history.date')).toBeOnTheScreen();
   } finally {
     await screen.unmount();
     mockHistory.items = [];

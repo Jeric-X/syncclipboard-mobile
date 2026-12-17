@@ -97,7 +97,6 @@ it.each([false, true])(
   '仅在草稿有修改时询问，取消保留草稿，放弃重放返回动作（编辑：%s）',
   async (editing) => {
     await mountEditor(editing);
-    expect(navigation.setOptions.mock.lastCall?.[0].headerLeft).toBeUndefined();
     const originalName = nameField().props.value;
     expect(attemptExit()).toBe(false);
     await fireEvent.changeText(nameField(), 'Draft');

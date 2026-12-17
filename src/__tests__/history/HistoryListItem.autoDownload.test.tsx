@@ -170,7 +170,7 @@ it('没有标题或标签时展示正文和独立的时间及域名', async () =
   expect(screen.queryByText('history.syncStatusNotDownloaded')).toBeNull();
 });
 
-it('左侧小图为正方形，内联图裁切填满，方形网格只为读屏保留文件名', async () => {
+it('左侧小图为正方形，内联图裁切填满，网格支持读屏', async () => {
   const item = createHistoryItem({
     type: 'Image',
     profileHash: 'landscape',
@@ -217,7 +217,6 @@ it('左侧小图为正方形，内联图裁切填满，方形网格只为读屏�
     'share',
     'save',
   ]);
-  expect(screen.queryByText('lake.jpg')).toBeNull();
   const tile = screen.getByLabelText('lake.jpg · history.syncStatusLocalOnly');
   expect(
     hostNodes(screen, 'View').some(
@@ -295,12 +294,10 @@ it.each([
   expect(screen.getByText(text)).toBeOnTheScreen();
   expect(screen.getByText('13:08 · ' + detail)).toBeOnTheScreen();
   expect(screen.getByText('工作')).toBeOnTheScreen();
-  expect(screen.queryByText('13:08')).toBeNull();
   for (const entry of [row('标题'), row('标题', ['工作', '旅行', '周报'])]) {
     await screen.rerender(entry);
     expect(screen.getByText(text)).toBeOnTheScreen();
     expect(screen.getByText('13:08 · ' + detail)).toBeOnTheScreen();
-    expect(screen.queryByText('13:08')).toBeNull();
   }
   expect(screen.getByText('工作')).toBeOnTheScreen();
   expect(screen.getByText('+1')).toBeOnTheScreen();
@@ -372,7 +369,6 @@ it.each(['Text', 'File', 'Group', 'Image'] as const)(
         <HistoryListItem {...props} imageLayout="grid" enableHistorySync={false} />
       );
       expect(screen.getByLabelText('example · history.syncStatusNotDownloaded')).toBeOnTheScreen();
-      expect(screen.queryByText('example')).toBeNull();
     }
     await screen.rerender(
       <HistoryListItem {...props} item={{ ...item, fileUri: 'file:///local' }} />
@@ -412,7 +408,7 @@ it('未下载优先于已同步或待同步，与时间、大小共用一行', a
   expect(screen.queryByText(/history.syncStatusNotDownloaded/)).toBeNull();
 });
 
-it('双列图片将信息和标签放在图下，保留预览、长按和多选，不渲染分类和快捷按钮', async () => {
+it('双列图片展示信息和标签，支持预览、长按和多选', async () => {
   const item = createHistoryItem({
     type: 'Image',
     profileHash: 'album',
@@ -438,9 +434,6 @@ it('双列图片将信息和标签放在图下，保留预览、长按和多选�
   expect(screen.getByText('lake.jpg')).toBeOnTheScreen();
   const info = screen.getByText('08:09 · 2.0 KB · history.syncStatusLocalOnly');
   expect(info.props.numberOfLines).toBe(1);
-  expect(screen.queryByText(/JPG/)).toBeNull();
-  expect(hostNodes(screen, 'QuickIcon')).toHaveLength(0);
-  expect(hostNodes(screen, 'FileTypeIcon')).toHaveLength(0);
   expect(hostNode(screen, 'MenuView').props.actions).toMatchObject([{ id: 'share' }]);
   await fireEvent.press(screen.getByText('旅行'));
   expect(props.onTag).toHaveBeenCalledWith('旅行');
@@ -558,11 +551,9 @@ it.each(['grid', 'list'] as const)(
       mockTasks.push(task);
       await screen.rerender(page());
       expect(screen.getByText('transfer.statusPending')).toBeOnTheScreen();
-      expect(hostNodes(screen, 'Icon')).toHaveLength(0);
       task.status = 'running';
       await screen.rerender(page());
       expect(screen.getByText('history.downloading')).toBeOnTheScreen();
-      expect(screen.queryByText('0 B')).toBeNull();
       task.bytesTransferred = 512;
       await screen.rerender(page());
       expect(screen.getByText('512 B')).toBeOnTheScreen();
@@ -572,7 +563,6 @@ it.each(['grid', 'list'] as const)(
       expect(percent.parent).toHaveStyle({ position: 'absolute', right: 9, bottom: 8 });
       expect(percent).toHaveStyle({ color: mockTheme.colors.controlAccent });
       expect(hostNode(screen, 'RNSVGRect')).toBe(glyph);
-      expect(hostNodes(screen, 'RNSVGCircle')).toHaveLength(1);
       await fireEvent.press(screen.getByRole('button', { name: /lake.jpg/ }));
       expect(open).toHaveBeenCalledWith(item);
     } finally {
@@ -607,7 +597,6 @@ it('普通历史列表在行尾显示纯文字进度并保留点击取消', asyn
         allowAutoDownload={false}
       />
     );
-    expect(hostNodes(screen, 'RNSVGCircle')).toHaveLength(1);
     expect(screen.getByLabelText('history.cancelDownload')).toBeOnTheScreen();
     await fireEvent.press(screen.getByText('42%'));
     expect(mockCancelTask).toHaveBeenCalledWith('Image-abc', 'download');

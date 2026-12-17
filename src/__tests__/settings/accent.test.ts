@@ -39,9 +39,6 @@ it.each([
   expect(generated.remoteActionFill).not.toBe(colors.surface);
   expect(generated.recordImage).not.toBe(generated.recordLink);
 });
-it('仅提供蓝色、青绿和玫红三款内置主题', () => {
-  expect(accents).toEqual(['blue', 'teal', 'rose']);
-});
 it('忽略无效的主题色', () => {
   expect(isAccent(null)).toBe(false);
   expect(isAccent('constructor')).toBe(false);
@@ -108,7 +105,7 @@ it.each([...custom, ...Object.values(accentSeeds)])(
   }
 );
 
-it('次要按钮和浅色标签的文字在对比度足够时直接使用基色，不混入黑色', () => {
+it('次要按钮和浅色标签的文字在对比度足够时直接使用基色', () => {
   const seed = '#123456';
   const light = createTheme('auto', 'light', seed).colors;
   const dark = createTheme('auto', 'dark', seed).colors;

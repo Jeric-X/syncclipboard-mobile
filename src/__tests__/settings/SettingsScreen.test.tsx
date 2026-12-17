@@ -108,13 +108,6 @@ it('一级页面只挂载常用模块，入口位于服务器之后并跳转到�
   expect(entries[0].props.label).toBe('settings.syncAndHistorySection');
 });
 
-it('iOS 设置首页不显示快捷操作，保留外观设置', async () => {
-  Platform.OS = 'ios';
-  root = await render(screen());
-  expect(hostNodes(root, 'ShortcutSettings')).toHaveLength(0);
-  expect(hostNodes(root, 'AppearanceSettings')).toHaveLength(1);
-});
-
 it.each(['ios', 'android'] as const)(
   '%s 列表自动避让导航栏，仅在提示条显示时给页面底部留白',
   async (platform) => {

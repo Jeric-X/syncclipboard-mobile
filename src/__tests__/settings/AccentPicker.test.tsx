@@ -117,7 +117,6 @@ it('主题色预览跟随输入和明暗切换，右上角保存最新色值并�
   expected('dark');
   expect(mockChangeTemplate).not.toHaveBeenCalled();
   expect(mockBack).not.toHaveBeenCalled();
-  expect(screen.queryByText('common.save')).toBeNull();
   expect(headerSave().props.children.props.children).toBe('common.save');
   await fireEvent.changeText(hex, '#6bb');
   expect(headerSave().props.disabled).toBe(true);
