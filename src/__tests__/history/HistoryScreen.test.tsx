@@ -1077,6 +1077,7 @@ it('底栏菜单可在没有任务时打开传输队列，筛选与切换分类�
     )!;
     const menuIds = queueMenu.props.actions.map((action: { id: string }) => action.id);
     expect(menuIds).not.toContain('dates');
+    expect(menuIds).not.toContain('timeFilter');
     expect(menuIds).not.toContain('grid');
     expect(hostNode(screen, 'TransferSheet').props.visible).toBe(false);
     await act(async () => {
@@ -1131,13 +1132,13 @@ it('大图中翻页后编辑当前图片，只提交改动字段并保留预览'
 });
 
 it('图片分类网格三列、列表两列，各自按日期分组', async () => {
-  const images = ['a', 'b', 'c', 'd', 'e'].map((profileHash, index) =>
+  const images = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((profileHash, index) =>
     createHistoryItem({
       type: 'Image',
       text: profileHash + '.png',
       profileHash,
       hasData: true,
-      timestamp: new Date(2026, 11, index === 4 ? 15 : 16, 12 - index).getTime(),
+      timestamp: new Date(2026, 11, index === 7 ? 15 : 16, 12 - index).getTime(),
     })
   );
   mockHistory.items = images;
@@ -1165,21 +1166,21 @@ it('图片分类网格三列、列表两列，各自按日期分组', async () =
       React.cloneElement(scene.props.children, { bottomSpace: 221, imageLayout: 'list' })
     );
     const updated = hostNode(list, 'NativeHistoryList').props;
-    expect(updated.data).toMatchObject([
-      { count: 4 },
-      { photos: images.slice(0, 2) },
-      { photos: images.slice(2, 4) },
-      { count: 1 },
-      { photos: [images[4]] },
-    ]);
+    expect(updated.data).toBe(native.data);
+    const photoWidth = (props: typeof native) => {
+      const block = props.renderItem({ item: props.data[1], index: 1, target: 'Cell' });
+      return block.props.children[0].props.style.width;
+    };
+    expect(parseFloat(photoWidth(native))).toBeCloseTo(100 / 3);
+    expect(photoWidth(updated)).toBe('50%');
     expect(updated.contentContainerStyle.paddingBottom).toBe(231);
     expect(updated.scrollIndicatorInsets.bottom).toBe(221);
     expect(native.data).toMatchObject([
-      { count: 4 },
-      { photos: images.slice(0, 3) },
-      { photos: [images[3]] },
+      { count: 7 },
+      { photos: images.slice(0, 6) },
+      { photos: [images[6]] },
       { count: 1 },
-      { photos: [images[4]] },
+      { photos: [images[7]] },
     ]);
   } finally {
     await list?.unmount();
@@ -1320,7 +1321,7 @@ it('文字记录详情保留正文和编辑字段，不重复展示长按菜单�
   }
 });
 
-it('额外筛选栏的标签和日期各自清除，分隔点不清除，右侧关闭按钮才清除整栏', async () => {
+it('额外筛选栏的标签各自清除，分隔点不清除，右侧关闭按钮才清除整栏', async () => {
   const patch = jest.fn();
   const screen = await render(
     <HistoryDock
@@ -1329,7 +1330,7 @@ it('额外筛选栏的标签和日期各自清除，分隔点不清除，右侧�
       index={0}
       counts={[1]}
       select={jest.fn()}
-      filter={{ ...blankFilter, tags: ['工作', '旅行'], days: 7 }}
+      filter={{ ...blankFilter, tags: ['工作', '旅行'] }}
       patch={patch}
       search={false}
       toggleSearch={jest.fn()}
@@ -1345,10 +1346,8 @@ it('额外筛选栏的标签和日期各自清除，分隔点不清除，右侧�
   expect(patch).not.toHaveBeenCalled();
   await fireEvent.press(screen.getByText('工作'));
   expect(patch).toHaveBeenLastCalledWith({ tags: ['旅行'] });
-  await fireEvent.press(screen.getByText('history.days'));
-  expect(patch).toHaveBeenLastCalledWith({ days: 0 });
   await fireEvent.press(screen.getByLabelText('history.clearFilters'));
-  expect(patch).toHaveBeenLastCalledWith({ tags: [], untagged: false, days: 0 });
+  expect(patch).toHaveBeenLastCalledWith({ tags: [], untagged: false });
 });
 
 it('详情未修改时直接收起，写入失败时保留草稿并允许重试', async () => {
@@ -1542,48 +1541,25 @@ it('图片分类在底栏双向切换列表和网格，其他分类不显示切�
   }
 });
 
-it('时间子菜单按创建时间筛选，单击筛选条恢复，日期栏仍能打开跳转面板', async () => {
+it('日期栏打开日期跳转面板，不显示时间筛选条件', async () => {
   mockSettings.config.needsHistoryReorganize = false;
-  const now = Date.now();
-  const records = [now, now - 14 * 86400000].map((timestamp, i) =>
+  mockHistory.items = [
     createHistoryItem({
       type: 'Text',
-      text: String(i),
-      profileHash: String(i),
-      timestamp,
+      text: 'test',
+      profileHash: 'jump',
+      timestamp: 1,
       hasData: false,
-    })
-  );
-  mockHistory.items = records;
+    }),
+  ];
   const screen = await render(page());
   try {
-    const menu = () =>
-      hostNodes(screen, 'MenuView').find((node) =>
-        node.props.actions.some((a: { id: string }) => a.id === 'timeFilter')
-      )!.props;
-    const ranges = () =>
-      menu().actions.find((a: { id: string }) => a.id === 'timeFilter').subactions;
-    const list = () =>
-      hostNode(screen, 'CategoryPager').props.renderScene({ route: { key: 'all' }, active: true })
-        .props.children.props;
-    expect(ranges().map((a: { id: string }) => a.id)).toEqual([
-      'days-0',
-      'days-1',
-      'days-7',
-      'days-30',
-    ]);
-    const native = menu();
-    await act(async () => {
-      native.onOpenMenu();
-      native.onPressAction({ nativeEvent: { event: 'days-7' } });
-      native.onCloseMenu();
+    const scene = hostNode(screen, 'CategoryPager').props.renderScene({
+      route: { key: 'all' },
+      active: true,
     });
-    expect(list().data).toEqual([records[0]]);
-    expect(ranges()[2].state).toBe('on');
-    await fireEvent.press(screen.getByText('history.days'));
-    expect(list().data).toEqual(records);
-    expect(ranges()[0].state).toBe('on');
-    await act(async () => list().onDate());
+    await act(async () => scene.props.children.props.onDate());
+    expect(screen.queryByText('history.range')).toBeNull();
     expect(screen.getByText('history.date')).toBeOnTheScreen();
   } finally {
     await screen.unmount();

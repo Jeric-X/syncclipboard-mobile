@@ -1276,8 +1276,7 @@ export function HistoryScreen() {
   );
 
   // 渲染空状态
-  const filtered =
-    !!searchText || filter.starred || !!filter.days || filter.untagged || !!filter.tags.length;
+  const filtered = !!searchText || filter.starred || filter.untagged || !!filter.tags.length;
   const renderEmptyComponent = useCallback(() => {
     if (isLoading || (isSyncing && !historyError)) {
       return (
@@ -1417,22 +1416,6 @@ export function HistoryScreen() {
     ]
   );
 
-  const timeFilters = useMemo(
-    () =>
-      [0, 1, 7, 30].map((days) => ({
-        id: 'days-' + days,
-        label:
-          days === 0
-            ? t('history.tabAll')
-            : days === 1
-              ? t('history.today')
-              : t('history.days', { count: days }),
-        checked: filter.days === days,
-        onPress: () => patch({ days }),
-      })),
-    [filter.days, patch, t]
-  );
-
   // 菜单项配置
   const menuItems = useMemo<MenuItemConfig[]>(() => {
     const items: MenuItemConfig[] = [
@@ -1456,11 +1439,6 @@ export function HistoryScreen() {
         label: t('history.showFullImage'),
         onPress: handleToggleFullImage,
         checked: showFullImage,
-      },
-      {
-        id: 'timeFilter',
-        label: t('history.filterByTime'),
-        submenu: timeFilters,
       },
       {
         id: 'sortBy',
@@ -1520,7 +1498,6 @@ export function HistoryScreen() {
     enterSelection,
     isMultiSelectMode,
     t,
-    timeFilters,
     showFullImage,
     sortField,
     isDebugMode,
@@ -1571,12 +1548,6 @@ export function HistoryScreen() {
       );
       return (
         <HistorySheet key={panel} title={t('history.date')} close={closeSheet}>
-          <Text style={{ color: theme.colors.textSecondary }}>{t('history.range')}</Text>
-          <View style={styles.choices}>
-            {timeFilters.map(({ id, label, checked, onPress }) => (
-              <TagButton key={id} name={label} active={checked} press={onPress} />
-            ))}
-          </View>
           {dayList.map((day) =>
             option(new Date(day).toLocaleDateString(), () => jumpRef.current?.(day))
           )}
@@ -1809,7 +1780,6 @@ const styles = StyleSheet.create({
   },
   dockArea: { flex: 0 },
   controls: { position: 'absolute', left: 0, right: 0, bottom: 0 },
-  choices: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
   emptyContainer: {
     flex: 1,
     alignItems: 'center',

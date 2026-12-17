@@ -8,7 +8,6 @@ export type BrowseFilter = {
   tags: string[];
   untagged: boolean;
   starred: boolean;
-  days: number;
 };
 export const blankFilter: BrowseFilter = {
   query: '',
@@ -16,7 +15,6 @@ export const blankFilter: BrowseFilter = {
   tags: [],
   untagged: false,
   starred: false,
-  days: 0,
 };
 
 export function isLink(item: Pick<HistoryItem, 'type' | 'text'>) {
@@ -31,15 +29,10 @@ export function startOfDay(timestamp: number) {
 }
 
 /** 对首屏和后续同步的记录使用同一组条件。每个关键词均须命中，标签之间取并集。 */
-export function browseHistory(items: HistoryItem[], f: BrowseFilter, now = Date.now()) {
+export function browseHistory(items: HistoryItem[], f: BrowseFilter) {
   const words = f.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const since = new Date(startOfDay(now));
-  since.setDate(since.getDate() - f.days + 1);
   const all = items.filter((item) => {
     if (item.isDeleted || (f.starred && !item.starred)) {
-      return false;
-    }
-    if (f.days && item.timestamp < since.getTime()) {
       return false;
     }
     if (f.untagged && item.tags?.length) {

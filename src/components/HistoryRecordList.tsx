@@ -38,6 +38,8 @@ export interface HistoryListRef {
 type DayRow = { day: number; count: number; key: string };
 const dayPadding = 17;
 const indicatorWidth = 8;
+// 6 同时是两列和三列的整行数。切换布局时只换宽度，图片留在同一个回收单元内。
+const photosPerBlock = 6;
 type ImageRow = { photos: HistoryItem[]; profileHash: string };
 type HistoryListRow = HistoryItem | DayRow | ImageRow;
 type HistoryRecordListProps = Pick<
@@ -82,7 +84,7 @@ function HistoryCell({
   const { data, added, until } = React.useContext(Motion);
   const itemIndex = React.useContext(RowIndex)[index];
   const hash = data[itemIndex]?.profileHash;
-  const { top, ...frame } = style;
+  const { top } = style;
   const position = useSharedValue(top);
   const incoming = itemIndex >= 0 && itemIndex < added;
   const animating = Date.now() < until;
@@ -106,8 +108,9 @@ function HistoryCell({
       opacity.value = 1;
     }
   }, [added, animating, hash, incoming, opacity, position, startingOpacity, top]);
+  // top 由 FlashList 在测量时同步更新。仅对插入动画应用偏移，避免换列后沿用上一帧的行位置。
   const motion = useAnimatedStyle(() => ({
-    top: animating ? position.value : top,
+    transform: [{ translateY: animating ? position.value - top : 0 }],
     opacity: animating ? opacity.value : 1,
   }));
   const touch = useAnimatedProps(() => ({
@@ -117,7 +120,7 @@ function HistoryCell({
     <Animated.View
       {...props}
       ref={ref}
-      style={[frame, motion]}
+      style={[style, motion]}
       animatedProps={touch}
       collapsable={false}
     >
@@ -236,7 +239,9 @@ export function HistoryRecordList({
     () => new Intl.DateTimeFormat(language, { year: 'numeric', month: 'short', day: 'numeric' }),
     [language]
   );
-  const columns = imageLayout === 'list' ? 2 : 3;
+  const groupPhotos = !!imageLayout;
+  const captioned = imageLayout === 'list';
+  const extraData = useMemo(() => ({ syncing, imageLayout }), [syncing, imageLayout]);
   const { rows, headers, indices } = useMemo(() => {
     const rows: HistoryListRow[] = [];
     const headers: number[] = [];
@@ -251,9 +256,9 @@ export function HistoryRecordList({
         rows.push(group);
       }
       group.count++;
-      if (imageLayout) {
+      if (groupPhotos) {
         const previous = rows[rows.length - 1];
-        if ('photos' in previous && previous.photos.length < columns) {
+        if ('photos' in previous && previous.photos.length < photosPerBlock) {
           previous.photos.push(record);
           return;
         }
@@ -264,7 +269,7 @@ export function HistoryRecordList({
       indices.push(index);
     });
     return { rows, headers, indices };
-  }, [displayed, sortField, imageLayout, columns]);
+  }, [displayed, sortField, groupPhotos]);
   React.useImperativeHandle(
     jumpRef,
     () => (day) => {
@@ -300,7 +305,7 @@ export function HistoryRecordList({
           automaticallyAdjustsScrollIndicatorInsets={false}
           scrollIndicatorInsets={{ bottom: bottomSpace }}
           data={rows}
-          extraData={syncing}
+          extraData={extraData}
           CellRendererComponent={HistoryCell}
           stickyHeaderIndices={headers}
           keyboardDismissMode="on-drag"
@@ -331,14 +336,14 @@ export function HistoryRecordList({
                 <Text style={[styles.count, { color: c.recordSecondary }]}>· {item.count}</Text>
               </Pressable>
             ) : 'photos' in item ? (
-              <View style={imageLayout === 'list' ? styles.imageList : styles.grid}>
+              <View style={[styles.photos, captioned ? styles.imageList : styles.grid]}>
                 {item.photos.map((photo) => (
-                  <View key={photo.profileHash} style={styles.photo}>
+                  <View
+                    key={photo.profileHash}
+                    style={captioned ? styles.listPhoto : styles.gridPhoto}
+                  >
                     {renderItem({ item: photo })}
                   </View>
-                ))}
-                {Array.from({ length: columns - item.photos.length }, (_, i) => (
-                  <View key={'blank-' + i} style={styles.photo} />
                 ))}
               </View>
             ) : (
@@ -352,9 +357,11 @@ export function HistoryRecordList({
 }
 
 const styles = StyleSheet.create({
-  imageList: { flexDirection: 'row', gap: 12, paddingHorizontal: 15, paddingBottom: 16 },
-  grid: { flexDirection: 'row', gap: 5, paddingHorizontal: 12, paddingBottom: 5 },
-  photo: { flex: 1, minWidth: 0 },
+  photos: { flexDirection: 'row', flexWrap: 'wrap' },
+  imageList: { paddingHorizontal: 9, rowGap: 16, paddingBottom: 16 },
+  grid: { paddingHorizontal: 9.5, rowGap: 5, paddingBottom: 5 },
+  listPhoto: { width: '50%', paddingHorizontal: 6 },
+  gridPhoto: { width: '33.33333%', paddingHorizontal: 2.5 },
   day: {
     flexDirection: 'row',
     alignItems: 'center',

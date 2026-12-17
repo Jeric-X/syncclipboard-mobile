@@ -1,4 +1,4 @@
-import { StyleSheet } from 'react-native';
+import { Platform, StyleSheet } from 'react-native';
 import { hostNode, hostNodes } from '../helpers/renderer';
 import { act, render, fireEvent } from '@testing-library/react-native';
 import { HistoryListItem } from '@/components/HistoryListItem';
@@ -379,7 +379,8 @@ it('双列图片将信息和标签放在图下，保留预览、长按和多选�
   const screen = await render(<HistoryListItem {...props} imageLayout="list" />);
   expect(screen.getByText('海子山')).toBeOnTheScreen();
   expect(screen.getByText('lake.jpg')).toBeOnTheScreen();
-  expect(screen.getByText('08:09 · JPG · 2.0 KB')).toBeOnTheScreen();
+  expect(screen.getByText('08:09 · 2.0 KB')).toBeOnTheScreen();
+  expect(screen.queryByText(/JPG/)).toBeNull();
   expect(screen.getByText('history.syncStatusLocalOnly')).toBeOnTheScreen();
   expect(hostNodes(screen, 'QuickIcon')).toHaveLength(0);
   expect(hostNodes(screen, 'FileTypeIcon')).toHaveLength(0);
@@ -393,4 +394,48 @@ it('双列图片将信息和标签放在图下，保留预览、长按和多选�
   await fireEvent.press(screen.getByText('海子山'));
   expect(props.onPress).toHaveBeenCalledWith(item);
   expect(props.onPreviewImage).toHaveBeenCalledTimes(1);
+  await screen.rerender(
+    <HistoryListItem {...props} item={{ ...item, size: undefined }} imageLayout="list" />
+  );
+  expect(screen.getByText('08:09')).toBeOnTheScreen();
+});
+
+it('Android 图片在进出多选与切换双列、三列时复用原来的图片视图', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  const item = createHistoryItem({
+    type: 'Image',
+    profileHash: 'retained',
+    text: 'test.png',
+    fileUri: 'file:///test.png',
+    timestamp: 1,
+    hasData: true,
+  });
+  const row = (imageLayout: 'list' | 'grid', selecting = false) => (
+    <HistoryListItem
+      item={item}
+      imageLayout={imageLayout}
+      isMultiSelectMode={selecting}
+      onCopy={jest.fn()}
+      onShare={jest.fn()}
+      menuItems={selecting ? [] : [{ id: 'save', label: 'Save' }]}
+    />
+  );
+  const screen = await render(row('grid'));
+  try {
+    const image = hostNode(screen, 'ExpoImage');
+    for (const next of [
+      row('grid', true),
+      row('grid'),
+      row('list'),
+      row('list', true),
+      row('grid', true),
+      row('grid'),
+    ]) {
+      await screen.rerender(next);
+      expect(hostNode(screen, 'ExpoImage')).toBe(image);
+    }
+  } finally {
+    await screen.unmount();
+    platform.restore();
+  }
 });

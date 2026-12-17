@@ -37,10 +37,9 @@ it('多词跨标题、正文、标签，限定范围后仅匹配指定字段', (
   ]);
   expect(browseHistory(rows, { ...blankFilter, query: 'heic', scope: 'body' }).all).toEqual([]);
 });
-it('标签并集与收藏、时间叠加，同步更新后立即移出结果', () => {
+it('标签并集与收藏叠加，同步更新后立即移出结果', () => {
   const filter = { ...blankFilter, tags: ['travel', 'ui'] };
   expect(browseHistory(rows, filter).all).toEqual([text, photo]);
-  expect(browseHistory(rows, { ...filter, days: 1 }, now).all).toEqual([text]);
   expect(browseHistory(rows, { ...filter, starred: true }).all).toEqual([text]);
   expect(
     browseHistory([{ ...text, tags: ['other'] }, photo, link], { ...filter, starred: true }).all

@@ -217,7 +217,9 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
     const quickId = showDownload ? 'download' : group ? 'save' : share ? 'share' : 'copy';
     const action = t(quickId === 'copy' ? 'common.copy' : `clipboard.${quickId}`);
     const withMenu = (content: React.ReactElement) => {
-      if (isMultiSelectMode || !menuItems.length) {
+      const android = Platform.OS === 'android';
+      const menuEnabled = !isMultiSelectMode && menuItems.length > 0;
+      if (!android && !menuEnabled) {
         return content;
       }
       const choices = menuItems.filter(({ id }) => {
@@ -226,7 +228,6 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
         }
         return !isSavingItem || id !== 'save';
       });
-      const android = Platform.OS === 'android';
       const menu = (
         <MenuView
           key={item.profileHash}
@@ -249,10 +250,10 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
           {!android && content}
         </MenuView>
       );
-      // Android PopupMenu 以原生视图为锚点，等触点处的视图布局完成后再展开。
+      // Android 多选时保留同一个宿主，只移除菜单锚点，避免重新挂载图片。
       return android ? (
         <View ref={menuHost} collapsable={false}>
-          {menuPoint?.hash === item.profileHash && (
+          {menuEnabled && menuPoint?.hash === item.profileHash && (
             <View
               pointerEvents="none"
               importantForAccessibility="no-hide-descendants"
@@ -320,6 +321,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
       activeTask
     );
     const showTimeInHeader = !!item.title;
+    const fileSize = () => (item.size != null && item.size >= 0 ? formatFileSize(item.size) : '');
     const detail = () => {
       if (isLink(item)) {
         return value.trim().split(/[/?#]/, 3)[2]?.split('@').pop() || t('history.tabLink');
@@ -342,8 +344,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
           : image
             ? t('common.typeImage')
             : t('common.typeFile');
-      const size = item.size != null && item.size >= 0 ? formatFileSize(item.size) : '';
-      return [ext || type, size].filter(Boolean).join(' · ');
+      return [ext || type, fileSize()].filter(Boolean).join(' · ');
     };
     const renderTags = () => {
       if (!tags.length) {
@@ -397,7 +398,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
     };
     if (imageLayout) {
       const captioned = imageLayout === 'list';
-      const info = captioned ? stamp + ' · ' + detail() : '';
+      const info = captioned ? [stamp, fileSize()].filter(Boolean).join(' · ') : '';
       const photo = (
         <Pressable
           accessibilityRole="button"
@@ -477,14 +478,10 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
         </Pressable>
       );
       return withMenu(
-        captioned ? (
-          <View>
-            {photo}
-            {renderTags()}
-          </View>
-        ) : (
-          photo
-        )
+        <View>
+          {photo}
+          {captioned && renderTags()}
+        </View>
       );
     }
     const large = image && imageAvailable && showFullImage;

@@ -168,13 +168,6 @@ export function HistoryDock({
       remove: () => patch({ untagged: false }),
     });
   }
-  if (filter.days) {
-    summary.push({
-      key: 'days',
-      label: filter.days === 1 ? t('history.today') : t('history.days', { count: filter.days }),
-      remove: () => patch({ days: 0 }),
-    });
-  }
   return (
     <View style={styles.dock} pointerEvents="box-none">
       {summary.length > 0 && (
@@ -206,7 +199,7 @@ export function HistoryDock({
             accessibilityRole="button"
             accessibilityLabel={t('history.clearFilters')}
             style={styles.clear}
-            onPress={() => patch({ tags: [], untagged: false, days: 0 })}
+            onPress={() => patch({ tags: [], untagged: false })}
           >
             <X stroke={c.recordAction} width={17} height={17} />
           </Pressable>
