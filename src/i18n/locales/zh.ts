@@ -410,9 +410,9 @@ const zh = {
     customColorTheme: '自定义',
     templates: {
       unsaved: '有未保存的修改',
-      leaveWarning: '离开前要保存并应用这个模板吗？',
-      colorWarning: '关闭前要将这个颜色应用到模板草稿吗？',
-      continue: '继续编辑',
+      leaveWarning: '离开前要保存这个模板吗？',
+      colorWarning: '关闭前要将这个颜色保存到模板草稿吗？',
+      invalidColor: '请输入完整的颜色值',
       failed: '保存失败，请重试',
       mine: '我的模板',
       preset: '内置模板',
@@ -429,7 +429,6 @@ const zh = {
       delete: '删除模板',
       confirm: '确定删除「{{name}}」吗？',
       fallback: '删除当前模板后将使用内置蓝色。',
-      save: '保存并应用',
     },
     accentPreview: {
       follow: '跟随主题',

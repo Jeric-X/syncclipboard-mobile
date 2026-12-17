@@ -90,7 +90,7 @@ export function updateLibrary(state: TemplateLibrary, action: TemplateAction): T
       return state;
     }
     const custom = state.custom.filter((other) => other.id !== item.id);
-    return { selected: item.id, custom: [{ ...item, name: item.name.trim() }, ...custom] };
+    return { ...state, custom: [{ ...item, name: item.name.trim() }, ...custom] };
   }
   if (!findTemplate(state, action.id)) {
     return state;

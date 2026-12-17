@@ -426,9 +426,9 @@ const en: DeepString<typeof zh> = {
     customColorTheme: 'Custom',
     templates: {
       unsaved: 'Unsaved changes',
-      leaveWarning: 'Save and apply this template before leaving?',
-      colorWarning: 'Apply this color to the draft before closing?',
-      continue: 'Keep editing',
+      leaveWarning: 'Save this template before leaving?',
+      colorWarning: 'Save this color to the draft before closing?',
+      invalidColor: 'Enter a complete color value.',
       failed: 'Couldn’t save changes. Try again.',
       mine: 'My templates',
       preset: 'Built-in templates',
@@ -445,7 +445,6 @@ const en: DeepString<typeof zh> = {
       delete: 'Delete template',
       confirm: 'Delete “{{name}}”?',
       fallback: 'The built-in blue theme will be applied.',
-      save: 'Save and apply',
     },
     accentPreview: {
       follow: 'Use theme',

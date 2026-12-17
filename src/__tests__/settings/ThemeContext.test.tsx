@@ -43,10 +43,15 @@ it('迁移旧版配色，保存多个模板，重新挂载后可以切换、编�
   await view.unmount();
   view = await mount();
   expect(view.result.current.library.custom).toHaveLength(3);
-  expect(view.result.current.selectedTemplate.id).toBe('plain');
+  expect(view.result.current.selectedTemplate.id).toBe('teal');
   await change({ type: 'save', item: { ...copy, name: '改名', overrides: {} } });
   expect(view.result.current.library.custom).toHaveLength(3);
+  expect(view.result.current.selectedTemplate.id).toBe('teal');
+  await change({ type: 'select', id: copy.id });
   expect(view.result.current.selectedTemplate.name).toBe('改名');
+  await change({ type: 'save', item: { ...copy, name: '当前模板' } });
+  expect(view.result.current.selectedTemplate.name).toBe('当前模板');
+  expect(view.result.current.theme.colors.recordFavorite).toBe('#AB2255');
   await change({ type: 'select', id: source.id });
   expect(view.result.current.theme.colors.recordFavorite).toBe('#AB2255');
   await change({ type: 'delete', id: copy.id });
@@ -86,7 +91,7 @@ it.each(builtins)('从内置模板 $id 派生的副本重新加载后两种模�
   });
   const restored = readLibrary(JSON.stringify(library), null, null);
   const copy = restored.custom[0];
-  expect(restored.selected).toBe(copy.id);
+  expect(restored.selected).toBe(defaultLibrary.selected);
   for (const mode of ['light', 'dark'] as const) {
     expect(createTheme('auto', mode, copy.base, copy.overrides)).toEqual(
       createTheme('auto', mode, source.base)

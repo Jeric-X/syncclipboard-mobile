@@ -7,7 +7,12 @@ import { Alert } from 'react-native';
 
 const mockBack = jest.fn();
 const mockDispatch = jest.fn();
-const mockNavigation = { goBack: mockBack, dispatch: mockDispatch };
+const mockNavigation = { goBack: mockBack, dispatch: mockDispatch, setOptions: jest.fn() };
+const headerSave = () => mockNavigation.setOptions.mock.lastCall?.[0].headerRight();
+const pressSave = () =>
+  act(async () => {
+    headerSave().props.onPress();
+  });
 const action = { type: 'GO_BACK' };
 type ExitCallback = (event: { data: { action: typeof action } }) => void;
 let mockPreventRemove: ExitCallback | undefined;
@@ -31,6 +36,7 @@ jest.mock('@/components/BottomSheetOverlay', () => ({ BottomSheetOverlay: 'Overl
 beforeEach(() => {
   mockChangeTemplate.mockClear().mockResolvedValue(true);
   mockDispatch.mockClear();
+  mockNavigation.setOptions.mockClear();
   mockPreventRemove = undefined;
   mockBack.mockClear();
   mockParams = { kind: 'new' };
@@ -86,7 +92,7 @@ it('调色盘和色相条拖出边界后沿边移动，重新进入时继续跟�
   expect(hex()).toBe('800000');
 });
 
-it('主题色预览跟随输入和明暗切换，只有保存时应用原色并返回', async () => {
+it('主题色预览跟随输入和明暗切换，右上角保存最新色值并返回', async () => {
   const screen = await render(<AccentPickerScreen />);
   const hex = screen.getByLabelText('HEX');
   await fireEvent.changeText(hex, '#6bb2ff');
@@ -112,11 +118,13 @@ it('主题色预览跟随输入和明暗切换，只有保存时应用原色并�
   expected('dark');
   expect(mockChangeTemplate).not.toHaveBeenCalled();
   expect(mockBack).not.toHaveBeenCalled();
-  const save = screen.getByRole('button', { name: 'settings.templates.save' });
+  expect(screen.queryByText('common.save')).toBeNull();
+  expect(headerSave().props.children.props.children).toBe('common.save');
   await fireEvent.changeText(hex, '#6bb');
-  expect(save).toBeDisabled();
+  expect(headerSave().props.disabled).toBe(true);
   await fireEvent.changeText(hex, '6bb2ff');
-  await fireEvent.press(save);
+  expect(headerSave().props.disabled).toBe(false);
+  await pressSave();
   expect(mockChangeTemplate).toHaveBeenCalledWith({
     type: 'save',
     item: expect.objectContaining({ id: 'new-id', base: '#6BB2FF', overrides: {} }),
@@ -153,7 +161,7 @@ it('单击色值按用途编辑，能恢复主题值，最后统一保存', asyn
   await apply('11AA3344');
   expect(mockChangeTemplate).not.toHaveBeenCalled();
   expect(mockPreventRemove).toBeDefined();
-  await open('settings.templates.save');
+  await pressSave();
   expect(mockChangeTemplate).toHaveBeenCalledWith({
     type: 'save',
     item: expect.objectContaining({
@@ -171,14 +179,14 @@ it('从用户模板复制会保留两套单项值，空名称和重复名称不�
   mockParams = { kind: 'copy', id: 'source' };
   const screen = await render(<AccentPickerScreen />);
   const name = screen.getByLabelText('settings.templates.name');
-  const save = screen.getByRole('button', { name: 'settings.templates.save' });
   await fireEvent.changeText(name, '   ');
-  expect(save).toBeDisabled();
+  expect(headerSave().props.disabled).toBe(true);
   await fireEvent.changeText(name, ' lagoon ');
-  expect(save).toBeDisabled();
+  expect(headerSave().props.disabled).toBe(true);
   await fireEvent.changeText(name, 'Forest');
   await fireEvent.changeText(screen.getByLabelText('HEX'), '#778833');
-  await fireEvent.press(save);
+  expect(headerSave().props.disabled).toBe(false);
+  await pressSave();
   expect(mockChangeTemplate).toHaveBeenCalledWith({
     type: 'save',
     item: { id: 'new-id', name: 'Forest', base: '#778833', overrides: mockSource.overrides },
@@ -189,7 +197,7 @@ it('编辑用户模板时沿用模板标识', async () => {
   mockParams = { kind: 'edit', id: 'source' };
   const screen = await render(<AccentPickerScreen />);
   await fireEvent.changeText(screen.getByLabelText('settings.templates.name'), 'Lake');
-  await fireEvent.press(screen.getByRole('button', { name: 'settings.templates.save' }));
+  await pressSave();
   expect(mockChangeTemplate).toHaveBeenCalledWith({
     type: 'save',
     item: { ...mockSource, name: 'Lake' },
@@ -213,16 +221,20 @@ it('未改动、仅切换预览或改回原值不拦截，名称或基色修改�
     mockPreventRemove!({ data: { action } });
     const buttons = alert.mock.calls[0][2]!;
     expect(buttons.map((item) => item.text)).toEqual([
-      'settings.templates.continue',
       'history.discardChanges',
-      'settings.templates.save',
+      'common.save',
+      'common.cancel',
     ]);
+    expect(buttons[2].style).toBe('cancel');
+    buttons[2].onPress?.();
+    expect(mockDispatch).not.toHaveBeenCalled();
     expect(mockChangeTemplate).not.toHaveBeenCalled();
-    buttons[1].onPress?.();
+    expect(mockPreventRemove).toBeDefined();
+    buttons[0].onPress?.();
     expect(mockDispatch).toHaveBeenCalledWith(action);
     mockDispatch.mockClear();
     await act(async () => {
-      buttons[2].onPress?.();
+      buttons[1].onPress?.();
     });
     expect(mockChangeTemplate).toHaveBeenCalledTimes(1);
     expect(mockDispatch).toHaveBeenCalledWith(action);
@@ -240,18 +252,27 @@ it('单项颜色编辑中关闭面板会拦截，放弃后模板无修改，保�
     await fireEvent.changeText(screen.getAllByLabelText('HEX')[1], '44AA11');
     await act(async () => hostNodes(screen, 'Overlay')[0].props.onRequestClose());
     const buttons = alert.mock.calls[0][2]!;
-    expect(buttons[2].text).toBe('settings.accentPreview.apply');
+    expect(buttons.map((item) => item.text)).toEqual([
+      'history.discardChanges',
+      'common.save',
+      'common.cancel',
+    ]);
     await act(async () => {
-      buttons[1].onPress?.();
+      buttons[0].onPress?.();
     });
     await act(async () => hostNodes(screen, 'Overlay')[0].props.onDismiss());
     expect(mockPreventRemove).toBeUndefined();
     await fireEvent.changeText(screen.getByLabelText('HEX'), 'AAB');
     mockPreventRemove!({ data: { action } });
-    expect(alert.mock.calls[1][2]).toHaveLength(2);
+    const invalid = alert.mock.calls[1][2]!;
+    expect(invalid).toHaveLength(3);
+    invalid[1].onPress?.();
+    expect(alert).toHaveBeenLastCalledWith('settings.templates.invalidColor');
+    expect(mockChangeTemplate).not.toHaveBeenCalled();
+    expect(mockDispatch).not.toHaveBeenCalled();
     await fireEvent.changeText(screen.getByLabelText('HEX'), 'AA3344');
     mockChangeTemplate.mockResolvedValueOnce(false);
-    await fireEvent.press(screen.getByText('settings.templates.save'));
+    await pressSave();
     expect(alert).toHaveBeenLastCalledWith('settings.templates.failed');
     expect(mockBack).not.toHaveBeenCalled();
     expect(mockPreventRemove).toBeDefined();

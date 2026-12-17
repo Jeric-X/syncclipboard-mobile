@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Alert,
-  type AlertButton,
   Keyboard,
   ScrollView,
   Pressable,
@@ -34,7 +33,6 @@ import {
 import { BottomSheetOverlay } from '@/components/BottomSheetOverlay';
 import { AccentPreview, type AccentTarget } from './AccentPreview';
 import { useTheme } from '@/hooks/useTheme';
-import { createTheme } from '@/theme';
 import {
   accentSeeds,
   isCustomAccent,
@@ -208,21 +206,15 @@ function ColorEditor({
   );
 }
 
-function confirmLeave(t: TFunction, discard: () => void, apply?: () => void, singleColor = false) {
-  const buttons: AlertButton[] = [
-    { text: t('settings.templates.continue'), style: 'cancel' },
-    { text: t('history.discardChanges'), style: 'destructive', onPress: discard },
-  ];
-  if (apply) {
-    buttons.push({
-      text: t(singleColor ? 'settings.accentPreview.apply' : 'settings.templates.save'),
-      onPress: apply,
-    });
-  }
+function confirmLeave(t: TFunction, discard: () => void, save: () => void, singleColor = false) {
   Alert.alert(
     t('settings.templates.unsaved'),
     t(singleColor ? 'settings.templates.colorWarning' : 'settings.templates.leaveWarning'),
-    buttons
+    [
+      { text: t('history.discardChanges'), style: 'destructive', onPress: discard },
+      { text: t('common.save'), onPress: save },
+      { text: t('common.cancel'), style: 'cancel' },
+    ]
   );
 }
 
@@ -250,12 +242,14 @@ function RoleEditor({
     setVisible(false);
   };
   const apply = () => {
-    if (isRoleColor(target.role, draft.value)) {
-      if (changed) {
-        onChange(draft.value);
-      }
-      close();
+    if (!isRoleColor(target.role, draft.value)) {
+      Alert.alert(t('settings.templates.invalidColor'));
+      return;
     }
+    if (changed) {
+      onChange(draft.value);
+    }
+    close();
   };
   return (
     <BottomSheetOverlay
@@ -267,7 +261,7 @@ function RoleEditor({
           return;
         }
         setRestoreKey({});
-        confirmLeave(t, close, draft.valid ? apply : undefined, true);
+        confirmLeave(t, close, apply, true);
       }}
       onDismiss={onDismiss}
       title={t(`settings.accentPreview.${target.mode}`) + ' · ' + target.label}
@@ -347,7 +341,6 @@ export function AccentPickerScreen() {
   const initial = isCustomAccent(base) ? base : accentSeeds[base];
   const draft = useColorDraft(initial);
   const accent = draft.preview === initial.toUpperCase() ? base : draft.preview;
-  const preview = createTheme('auto', theme.isDark ? 'dark' : 'light', accent).colors;
   const nameError = !name.trim()
     ? t('settings.templates.empty')
     : names.includes(name.trim().toLowerCase())
@@ -379,6 +372,7 @@ export function AccentPickerScreen() {
   };
   const save = (destination?: NavigationAction) => {
     if (!valid) {
+      Alert.alert(nameError ?? t('settings.templates.invalidColor'));
       return;
     }
     void persist(
@@ -389,6 +383,29 @@ export function AccentPickerScreen() {
       destination
     );
   };
+  const saveRef = useRef(save);
+  useLayoutEffect(() => {
+    saveRef.current = save;
+  });
+  const disabled = !valid || saving || !!exit;
+  useLayoutEffect(() => {
+    navigation.setOptions({
+      headerRight: () => (
+        <Pressable
+          accessibilityRole="button"
+          disabled={disabled}
+          accessibilityState={{ disabled }}
+          onPress={() => saveRef.current()}
+          style={({ pressed }) => [styles.headerButton, (disabled || pressed) && styles.dimmed]}
+        >
+          <Text style={[styles.headerText, { color: theme.colors.primary }]}>
+            {t('common.save')}
+          </Text>
+        </Pressable>
+      ),
+    });
+  }, [navigation, t, disabled, theme.colors.primary]);
+
   usePreventRemove(!exit && (changed || saving || !!target), ({ data }) => {
     if (saving || target) {
       return;
@@ -396,7 +413,7 @@ export function AccentPickerScreen() {
     confirmLeave(
       t,
       () => navigation.dispatch(data.action),
-      valid ? () => save(data.action) : undefined
+      () => save(data.action)
     );
   });
   useEffect(() => {
@@ -483,25 +500,6 @@ export function AccentPickerScreen() {
           </Pressable>
         )}
       </ScrollView>
-      <View style={styles.footer}>
-        <Pressable
-          accessibilityRole="button"
-          disabled={!valid || saving}
-          accessibilityState={{ disabled: !valid || saving }}
-          onPress={() => save()}
-          style={({ pressed }) => [
-            styles.save,
-            {
-              backgroundColor: preview.localActionFill,
-              opacity: !valid ? 0.4 : pressed ? 0.75 : 1,
-            },
-          ]}
-        >
-          <Text style={[styles.saveLabel, { color: preview.localActionText }]}>
-            {t('settings.templates.save')}
-          </Text>
-        </Pressable>
-      </View>
       {target && (
         <RoleEditor
           target={target}
@@ -546,14 +544,15 @@ const styles = StyleSheet.create({
   track: { height: 50, justifyContent: 'center' },
   rainbow: { height: 18, borderRadius: 9, overflow: 'hidden' },
   marker: { position: 'absolute', borderRadius: 12, width: 24, height: 24, borderWidth: 3 },
-  footer: {
-    width: '100%',
-    maxWidth: 640,
-    alignSelf: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    flexDirection: 'row',
+  headerButton: {
+    minHeight: 44,
+    minWidth: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 10,
   },
+  headerText: { fontSize: 17, fontWeight: '600' },
+  dimmed: { opacity: 0.4 },
   sheet: { paddingHorizontal: 16, paddingBottom: 10 },
   hint: { fontSize: 13, marginTop: 8 },
   actions: { marginTop: 14, flexDirection: 'row', gap: 12 },
