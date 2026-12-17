@@ -110,7 +110,10 @@ export const SettingsScreen = ({ navigation, route }: Props) => {
               ))}
             </SettingsSection>
             <ShortcutSettings showMessage={showMessage} />
-            <AppearanceSettings showMessage={showMessage} />
+            <AppearanceSettings
+              showMessage={showMessage}
+              onCustomAccent={() => navigation.navigate('CustomAccent')}
+            />
             <AboutSettings showMessage={showMessage} />
           </>
         )}

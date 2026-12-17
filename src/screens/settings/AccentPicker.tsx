@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import {
   Keyboard,
+  ScrollView,
   Pressable,
   StyleSheet,
   Text,
@@ -11,7 +12,8 @@ import {
 } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
-import { BottomSheetOverlay } from '@/components/BottomSheetOverlay';
+import { useNavigation } from '@react-navigation/native';
+import { AccentPreview } from './AccentPreview';
 import { useTheme } from '@/hooks/useTheme';
 import { createTheme } from '@/theme';
 import { accentSeeds, isCustomAccent } from '@/theme/accent';
@@ -25,9 +27,10 @@ type PlaneProps = {
   hueOnly?: boolean;
   color: Hsv;
   onPick: (value: Hsv) => void;
+  onDragging: (active: boolean) => void;
 };
 
-function ColorPlane({ hueOnly, color, onPick }: PlaneProps) {
+function ColorPlane({ hueOnly, color, onPick, onDragging }: PlaneProps) {
   const {
     theme: { colors: c },
   } = useTheme();
@@ -67,11 +70,14 @@ function ColorPlane({ hueOnly, color, onPick }: PlaneProps) {
       onStartShouldSetResponder={() => true}
       onResponderTerminationRequest={() => false}
       onResponderGrant={(event) => {
+        onDragging(true);
         const { pageX, pageY, locationX, locationY } = event.nativeEvent;
         origin.current = { x: pageX - locationX, y: pageY - locationY };
         pick(event);
       }}
       onResponderMove={pick}
+      onResponderRelease={() => onDragging(false)}
+      onResponderTerminate={() => onDragging(false)}
     >
       <View pointerEvents="none" style={hueOnly ? styles.rainbow : styles.gradient}>
         <Svg width="100%" height="100%">
@@ -109,7 +115,10 @@ function ColorPlane({ hueOnly, color, onPick }: PlaneProps) {
   );
 }
 
-function PickerContent({ close }: { close: () => void }) {
+/** 调色仅更新页面草稿，保存后再将原始色值应用到全局。 */
+export function AccentPickerScreen() {
+  const navigation = useNavigation();
+  const [dragging, setDragging] = useState(false);
   const { t } = useTranslation();
   const { theme, accent, setAccent, autoOptimizeAccent } = useTheme();
   const c = theme.colors;
@@ -142,18 +151,26 @@ function PickerContent({ close }: { close: () => void }) {
   const save = () => {
     if (valid) {
       void setAccent(value);
-      close();
+      Keyboard.dismiss();
+      navigation.goBack();
     }
   };
   return (
-    <View style={styles.body}>
-      <ColorPlane color={color} onPick={pick} />
-      <ColorPlane hueOnly color={color} onPick={pick} />
+    <ScrollView
+      contentInsetAdjustmentBehavior="automatic"
+      automaticallyAdjustKeyboardInsets
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
+      scrollEnabled={!dragging}
+      contentContainerStyle={styles.body}
+    >
+      <ColorPlane color={color} onPick={pick} onDragging={setDragging} />
+      <ColorPlane hueOnly color={color} onPick={pick} onDragging={setDragging} />
       <View style={styles.actions}>
         <View
           style={[
             styles.field,
-            { backgroundColor: c.background, borderColor: valid ? c.border : c.error },
+            { backgroundColor: c.surface, borderColor: valid ? c.border : c.error },
           ]}
         >
           <View
@@ -190,35 +207,23 @@ function PickerContent({ close }: { close: () => void }) {
           </Text>
         </Pressable>
       </View>
-    </View>
-  );
-}
-
-/** 关闭时丢弃草稿，仅在用户保存后更改应用主题。 */
-export function AccentPicker({ visible, onClose }: { visible: boolean; onClose: () => void }) {
-  const { t } = useTranslation();
-  const close = () => {
-    Keyboard.dismiss();
-    onClose();
-  };
-  return (
-    <BottomSheetOverlay
-      visible={visible}
-      onRequestClose={close}
-      title={t('settings.customAccent')}
-      keyboardAware
-      dragFromHeaderOnly
-    >
-      <PickerContent close={close} />
-    </BottomSheetOverlay>
+      <AccentPreview accent={hsvToHex(color)} />
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  body: { paddingHorizontal: 20, paddingBottom: 6, flexShrink: 1, gap: 10 },
-  plane: { height: 190, flexShrink: 1 },
+  body: {
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 24,
+    width: '100%',
+    maxWidth: 640,
+    alignSelf: 'center',
+  },
+  plane: { height: 176 },
   gradient: { ...StyleSheet.absoluteFill, borderRadius: 14, overflow: 'hidden' },
-  track: { height: 44, justifyContent: 'center' },
+  track: { height: 50, justifyContent: 'center' },
   rainbow: { height: 18, borderRadius: 9, overflow: 'hidden' },
   marker: { position: 'absolute', borderRadius: 12, width: 24, height: 24, borderWidth: 3 },
   actions: { flexDirection: 'row', gap: 12 },

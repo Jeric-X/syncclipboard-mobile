@@ -7,7 +7,6 @@ import type { ThemeMode } from '@/theme';
 import { setExcludeFromRecents } from 'native-util';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AccentPicker } from './AccentPicker';
 import { accentSeeds, accents, isCustomAccent } from '@/theme/accent';
 import { Check, ChevronRight, Sliders } from 'react-native-feather';
 import { Platform, StyleSheet, Text, View, Pressable } from 'react-native';
@@ -15,7 +14,10 @@ import { WidgetStyleSetting } from './WidgetStyleSetting';
 import type { SettingsModuleProps } from './types';
 
 /** 语言、主题和最近任务显示设置。 */
-export const AppearanceSettings = ({ showMessage }: SettingsModuleProps) => {
+export const AppearanceSettings = ({
+  showMessage,
+  onCustomAccent,
+}: SettingsModuleProps & { onCustomAccent: () => void }) => {
   const {
     theme,
     themeMode,
@@ -40,7 +42,6 @@ export const AppearanceSettings = ({ showMessage }: SettingsModuleProps) => {
     setLocalHideFromRecents(config?.hideFromRecents ?? false);
   }, [config?.hideFromRecents]);
 
-  const [pickerOpen, setPickerOpen] = useState(false);
   const custom = isCustomAccent(accent);
   const themeOptions: { label: string; value: ThemeMode }[] = [
     { label: t('settings.themeAuto'), value: 'auto' },
@@ -130,11 +131,7 @@ export const AppearanceSettings = ({ showMessage }: SettingsModuleProps) => {
             );
           })}
         </View>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => setPickerOpen(true)}
-          style={styles.custom}
-        >
+        <Pressable accessibilityRole="button" onPress={onCustomAccent} style={styles.custom}>
           {custom ? (
             <View
               style={[styles.sample, { backgroundColor: accent, borderColor: theme.colors.border }]}
@@ -147,7 +144,6 @@ export const AppearanceSettings = ({ showMessage }: SettingsModuleProps) => {
           </Text>
           <ChevronRight width={18} height={18} color={theme.colors.textSecondary} />
         </Pressable>
-        <AccentPicker visible={pickerOpen} onClose={() => setPickerOpen(false)} />
       </View>
 
       <SettingSwitch

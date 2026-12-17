@@ -426,6 +426,19 @@ const en: DeepString<typeof zh> = {
     autoOptimizeAccent: 'Auto-adjust accent brightness and contrast',
     autoOptimizeAccentDesc:
       'Adjust the accent for light and dark modes. Turn off to use the original color for selected tabs and primary buttons.',
+    accentPreview: {
+      preview: 'Color preview',
+      light: 'Light',
+      dark: 'Dark',
+      local: 'Local action',
+      remote: 'Remote action',
+      background: 'Fill',
+      label: 'Text',
+      tab: 'Selected tab',
+      category: 'Category filter',
+      primary: 'Switches and progress bars',
+      icons: 'Record icons',
+    },
     customAccent: 'Custom accent',
     accentColors: {
       blue: 'Blue',

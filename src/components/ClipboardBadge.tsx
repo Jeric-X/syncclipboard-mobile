@@ -22,7 +22,19 @@ export function ClipboardBadge({ item, compact }: Props) {
     File: c.recordFile,
     Image: c.recordImage,
   };
-  const tint = tones[type];
+  return <ClipboardTypeBadge type={type} tint={tones[type]} compact={compact} />;
+}
+
+/** 历史列表和配色预览共用同一套类型图标。 */
+export function ClipboardTypeBadge({
+  type,
+  tint,
+  compact,
+}: {
+  type: ClipboardContent['type'] | 'Link';
+  tint: string;
+  compact?: boolean;
+}) {
   const size = compact ? 20 : 23;
   const glyph = () => {
     switch (type) {
