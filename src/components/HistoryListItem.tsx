@@ -9,6 +9,7 @@ import {
   Keyboard,
   Platform,
   type ViewInstance,
+  type GestureResponderEvent,
   Text,
   StyleSheet,
   Pressable,
@@ -179,15 +180,32 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
       }
     };
     const anchor = useRef<MenuComponentRef>(null);
-    const hold = guard(() => {
+    const menuHost = useRef<ViewInstance>(null);
+    const [menuPoint, setMenuPoint] = useState<{ hash: string; left: number; top: number }>();
+    const hold = ({ nativeEvent: { pageX, pageY } }: GestureResponderEvent) => {
+      if (allowPress?.() === false) {
+        return;
+      }
       if (isMultiSelectMode) {
         onPress?.(item);
         return;
       }
-      if (Platform.OS === 'android') {
-        anchor.current?.show();
+      const host = menuHost.current;
+      if (Platform.OS !== 'android' || !host) {
+        return;
       }
-    });
+      // 行、标签和缩略图的触摸目标不同，统一换算到整条记录的局部坐标。
+      host.measure((_x, _y, width, height, left, top) => {
+        if (menuHost.current !== host || !width || !height) {
+          return;
+        }
+        setMenuPoint({
+          hash: item.profileHash,
+          left: Math.max(0, Math.min(width - 1, pageX - left)),
+          top: Math.max(0, Math.min(height - 1, pageY - top)),
+        });
+      });
+    };
     const open = guard(() => tap?.(item));
     const value = displayContent(item) || t(image ? 'common.typeImage' : 'common.typeFile');
     const share = item.type === 'File' || (image && !showImageCopyButton);
@@ -226,6 +244,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
             attributes: { destructive: entry.destructive },
           }))}
           onOpenMenu={() => Keyboard.dismiss()}
+          onCloseMenu={android ? () => setMenuPoint(undefined) : undefined}
           onPressAction={({ nativeEvent }) =>
             choices.find((entry) => entry.id === nativeEvent.event)?.onPress?.()
           }
@@ -233,16 +252,19 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
           {!android && content}
         </MenuView>
       );
-      // Android 的原生菜单拦截子视图点击，单独放在行后，由长按触发。
+      // Android PopupMenu 以原生视图为锚点，等触点处的视图布局完成后再展开。
       return android ? (
-        <View>
-          <View
-            pointerEvents="none"
-            importantForAccessibility="no-hide-descendants"
-            style={StyleSheet.absoluteFill}
-          >
-            {menu}
-          </View>
+        <View ref={menuHost} collapsable={false}>
+          {menuPoint?.hash === item.profileHash && (
+            <View
+              pointerEvents="none"
+              importantForAccessibility="no-hide-descendants"
+              style={[styles.menuPoint, { left: menuPoint.left, top: menuPoint.top }]}
+              onLayout={() => anchor.current?.show()}
+            >
+              {menu}
+            </View>
+          )}
           {content}
         </View>
       ) : (
@@ -351,7 +373,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
         </Pressable>
       );
     }
-    const simple = !item.title && !tags.length;
+    const showTimeInHeader = !!item.title || tags.length > 0;
     const detail = () => {
       if (isLink(item)) {
         return value.trim().split(/[/?#]/, 3)[2]?.split('@').pop() || t('history.tabLink');
@@ -374,7 +396,8 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
           : image
             ? t('common.typeImage')
             : t('common.typeFile');
-      return [ext || type, item.size ? formatFileSize(item.size) : ''].filter(Boolean).join(' · ');
+      const size = item.size != null && item.size >= 0 ? formatFileSize(item.size) : '';
+      return [ext || type, size].filter(Boolean).join(' · ');
     };
     const priority = (tag: string) => {
       const selected = filter?.tags.includes(tag) ? 1 : 0;
@@ -454,23 +477,20 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
             <Pressable onPress={open} onLongPress={hold}>
               {large && picture}
               <View style={styles.headline}>
-                <Text
-                  numberOfLines={plain ? 2 : 1}
-                  style={[
-                    styles.content,
-                    styles.text,
-                    plain ? null : styles.strong,
-                    { color: c.recordInk },
-                  ]}
-                >
-                  {named}
-                </Text>
-                {item.starred && (
-                  <View style={styles.favorite}>
-                    <StarIcon size={14} color={c.recordAction} />
-                  </View>
-                )}
-                {!simple && (
+                <View style={[styles.content, item.starred && styles.starred]}>
+                  <Text
+                    numberOfLines={plain ? 2 : 1}
+                    style={[styles.text, !plain && styles.strong, { color: c.recordInk }]}
+                  >
+                    {named}
+                  </Text>
+                  {item.starred && (
+                    <View style={styles.favorite}>
+                      <StarIcon size={14} color={c.recordAction} />
+                    </View>
+                  )}
+                </View>
+                {showTimeInHeader && (
                   <Text
                     style={[
                       styles.small,
@@ -483,11 +503,6 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                   </Text>
                 )}
               </View>
-              {simple && (
-                <Text numberOfLines={1} style={[styles.info, { color: c.recordSecondary }]}>
-                  {stamp} · {detail()}
-                </Text>
-              )}
               {!!item.title && (
                 <Text numberOfLines={1} style={[styles.preview, { color: c.recordSecondary }]}>
                   {match(value, field)}
@@ -508,40 +523,45 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                 </Text>
               )}
             </Pressable>
-            {!!tags.length && (
-              <View style={[styles.horizontal, styles.tags]}>
-                {sorted.slice(0, 2).map((tag) => (
-                  <Pressable
-                    key={tag}
-                    onLongPress={hold}
-                    onPress={guard(() => (isMultiSelectMode ? onPress?.(item) : onTag?.(tag)))}
-                    hitSlop={{ top: 5, bottom: 6 }}
-                    style={[
-                      styles.tag,
-                      {
-                        backgroundColor: c.recordTagFill,
-                        borderColor: filter?.tags.includes(tag) ? c.recordTag : c.transparent,
-                      },
-                    ]}
-                  >
-                    <Text numberOfLines={1} style={[styles.small, { color: c.recordTag }]}>
-                      {match(tag, 'tags')}
+            <View style={[styles.footer, !!tags.length && styles.taggedFooter]}>
+              {!!tags.length && (
+                <View style={styles.tags}>
+                  {sorted.slice(0, 2).map((tag) => (
+                    <Pressable
+                      key={tag}
+                      onLongPress={hold}
+                      onPress={guard(() => (isMultiSelectMode ? onPress?.(item) : onTag?.(tag)))}
+                      hitSlop={{ top: 5, bottom: 6 }}
+                      style={[
+                        styles.tag,
+                        {
+                          backgroundColor: c.recordTagFill,
+                          borderColor: filter?.tags.includes(tag) ? c.recordTag : c.transparent,
+                        },
+                      ]}
+                    >
+                      <Text numberOfLines={1} style={[styles.small, { color: c.recordTag }]}>
+                        {match(tag, 'tags')}
+                      </Text>
+                    </Pressable>
+                  ))}
+                  {tags.length > 2 && (
+                    <Text
+                      style={[
+                        styles.small,
+                        styles.more,
+                        { color: c.recordSecondary, backgroundColor: c.background },
+                      ]}
+                    >
+                      +{tags.length - 2}
                     </Text>
-                  </Pressable>
-                ))}
-                {tags.length > 2 && (
-                  <Text
-                    style={[
-                      styles.small,
-                      styles.more,
-                      { color: c.recordSecondary, backgroundColor: c.background },
-                    ]}
-                  >
-                    +{tags.length - 2}
-                  </Text>
-                )}
-              </View>
-            )}
+                  )}
+                </View>
+              )}
+              <Text numberOfLines={1} style={[styles.info, { color: c.recordSecondary }]}>
+                {showTimeInHeader ? detail() : stamp + ' · ' + detail()}
+              </Text>
+            </View>
           </View>
           <View style={[styles.action, styles.trailing]}>{quick()}</View>
         </View>
@@ -559,10 +579,21 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   leading: { marginTop: 14 },
-  info: { fontSize: 12, lineHeight: 17, marginTop: 5, fontVariant: ['tabular-nums'] },
+  menuPoint: { position: 'absolute', width: 1, height: 1 },
+  footer: {
+    marginTop: 5,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  taggedFooter: { marginTop: 8 },
+  info: { fontSize: 12, lineHeight: 17, maxWidth: '100%', fontVariant: ['tabular-nums'] },
   headline: { flexDirection: 'row', alignItems: 'flex-start', gap: 5 },
   time: { lineHeight: 21 },
-  favorite: { height: 22, justifyContent: 'center' },
+  starred: { paddingEnd: 19 },
+  favorite: { position: 'absolute', end: 0, top: 4 },
   pressed: { opacity: 0.65 },
   square: {
     aspectRatio: 1,
@@ -581,7 +612,6 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 56,
   },
-  horizontal: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   large: {
     width: '100%',
     aspectRatio: 1.6,
@@ -602,10 +632,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   photoEntry: { minHeight: 78 },
-  tags: { marginTop: 8, gap: 6 },
+  tags: { flexDirection: 'row', alignItems: 'center', maxWidth: '100%', gap: 6 },
   more: { borderRadius: 7, overflow: 'hidden', paddingVertical: 3, paddingHorizontal: 6 },
   tag: {
-    maxWidth: '38%',
+    maxWidth: 96,
+    flexShrink: 1,
     borderWidth: 1,
     borderRadius: Platform.OS === 'android' ? 5 : 8,
     paddingHorizontal: 5,

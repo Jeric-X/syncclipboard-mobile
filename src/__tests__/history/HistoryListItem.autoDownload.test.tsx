@@ -206,3 +206,43 @@ it.each(['light', 'dark'] as const)(
     }
   }
 );
+
+it.each([
+  ['File', 'report.pdf', 2048, 'PDF · 2.0 KB'],
+  ['Image', 'lake.jpg', 1048576, 'JPG · 1.0 MB'],
+  ['File', 'empty.txt', 0, 'TXT · 0 B'],
+  ['File', 'draft.xlsx', undefined, 'XLSX'],
+  ['Text', 'https://example.org/read/7', undefined, 'example.org'],
+  ['Text', 'sample', undefined, 'history.characters'],
+] as const)('记录 %s %s 添加标签或标题后保留原文、时间和详情', async (type, text, size, detail) => {
+  const base = createHistoryItem({
+    type,
+    text,
+    size,
+    profileHash: 'metadata',
+    timestamp: new Date(2026, 11, 16, 13, 8).getTime(),
+    hasData: type !== 'Text',
+  });
+  const row = (title?: string, tags?: string[]) => (
+    <HistoryListItem
+      item={{ ...base, title, tags }}
+      onCopy={jest.fn()}
+      onShare={jest.fn()}
+      menuItems={[]}
+    />
+  );
+  const screen = await render(row());
+  expect(screen.getByText('13:08 · ' + detail)).toBeOnTheScreen();
+  for (const entry of [
+    row(undefined, ['工作']),
+    row('标题'),
+    row('标题', ['工作', '旅行', '周报']),
+  ]) {
+    await screen.rerender(entry);
+    expect(screen.getByText(text)).toBeOnTheScreen();
+    expect(screen.getByText('13:08')).toBeOnTheScreen();
+    expect(screen.getByText(detail)).toBeOnTheScreen();
+  }
+  expect(screen.getByText('工作')).toBeOnTheScreen();
+  expect(screen.getByText('+1')).toBeOnTheScreen();
+});

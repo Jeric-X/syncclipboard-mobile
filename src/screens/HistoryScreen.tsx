@@ -528,11 +528,17 @@ export function HistoryScreen() {
     [toggleStar, showMessage]
   );
 
-  const enterSelection = useCallback(() => {
-    Keyboard.dismiss();
-    clearSelection();
-    setIsMultiSelectMode(true);
-  }, [clearSelection]);
+  const enterSelection = useCallback(
+    (item?: HistoryItem) => {
+      Keyboard.dismiss();
+      clearSelection();
+      if (item) {
+        toggleSelection(hashKey(item.profileHash));
+      }
+      setIsMultiSelectMode(true);
+    },
+    [clearSelection, toggleSelection]
+  );
   // 多选模式下点击 item 切换选中
   const handleMultiSelectPress = useCallback(
     (item: HistoryItem) => {
@@ -1085,7 +1091,7 @@ export function HistoryScreen() {
     [confirmDelete, showMessage, t]
   );
 
-  // 详情和原生菜单共用可用操作，列表再按实际显示的快捷按钮去重。
+  // 按内容生成原生菜单，行内已显示的快捷操作由列表项去重。
   const recordActions = useCallback(
     (item: HistoryItem) => {
       const actions: MenuItemConfig[] = [];
@@ -1213,6 +1219,7 @@ export function HistoryScreen() {
                     label: item.starred ? t('history.unstar') : t('history.tabStarred'),
                     onPress: () => void handleToggleStar(item),
                   },
+                  { id: 'select', label: t('history.select'), onPress: () => enterSelection(item) },
                   ...recordActions(item),
                   {
                     id: 'delete',
@@ -1253,6 +1260,7 @@ export function HistoryScreen() {
       handlePreviewDelete,
       t,
       recordActions,
+      enterSelection,
       handleMultiSelectPress,
       handleDownload,
       showFullImage,
@@ -1468,7 +1476,7 @@ export function HistoryScreen() {
     ];
 
     if (!isMultiSelectMode) {
-      items.unshift({ id: 'select', label: t('history.select'), onPress: enterSelection });
+      items.unshift({ id: 'select', label: t('history.select'), onPress: () => enterSelection() });
     }
     if (historySyncEnabled) {
       items.push({

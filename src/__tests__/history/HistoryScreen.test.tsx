@@ -379,7 +379,7 @@ it.each([
     try {
       screen = await render(page());
       expect(handlers.size).toBe(0);
-      expect(row().menuItems.map((choice: { id: string }) => choice.id)).not.toContain('select');
+      expect(row().menuItems.map((choice: { id: string }) => choice.id)).toContain('select');
       await selectFromDock(screen);
       expect(mockHistory.selectedIds.size).toBe(0);
       expect(row().isSelected).toBe(false);
@@ -1323,5 +1323,35 @@ it('详情未修改时直接收起，写入失败时保留草稿并允许重试'
     await screen.unmount();
     get.mockRestore();
     save.mockRestore();
+  }
+});
+
+it('长按菜单的选择进入多选并只勾选长按的记录', async () => {
+  const item = createHistoryItem({
+    type: 'Text',
+    text: 'hello',
+    profileHash: 'A',
+    timestamp: 1,
+    hasData: false,
+  });
+  mockHistory.items = [item, { ...item, profileHash: 'B' }];
+  mockSettings.config.needsHistoryReorganize = false;
+  const screen = await render(page());
+  const row = () => {
+    const pager = hostNode(screen, 'CategoryPager').props;
+    const scene = pager.renderScene({ route: { key: 'all' }, active: true });
+    return scene.props.children.props.renderItem({ item }).props;
+  };
+  try {
+    const select = row().menuItems.find((action: { id: string }) => action.id === 'select');
+    await act(async () => select.onPress());
+    expect(row().isMultiSelectMode).toBe(true);
+    expect(row().isSelected).toBe(true);
+    expect(mockHistory.selectedIds.size).toBe(1);
+    expect(row().menuItems).toEqual([]);
+  } finally {
+    await screen.unmount();
+    mockHistory.clearSelection();
+    mockHistory.items = [];
   }
 });
