@@ -1125,7 +1125,7 @@ export function HistoryScreen() {
       const actions: MenuItemConfig[] = [];
       const ready = !item.hasData || !!item.fileUri;
       const text = item.type === 'Text';
-      const copy = text || (item.type === 'Image' && config?.showImageCopyButton);
+      const copy = text || item.type === 'Image';
       if (text && item.text) {
         actions.push({
           id: 'wordPick',
@@ -1188,7 +1188,6 @@ export function HistoryScreen() {
       return actions;
     },
     [
-      config?.showImageCopyButton,
       t,
       showMessage,
       handleItemPress,
@@ -1275,7 +1274,6 @@ export function HistoryScreen() {
           enableHistorySync={historySyncEnabled}
           isMultiSelectMode={isMultiSelectMode}
           isSelected={selectedIds.has(hashKey(item.profileHash))}
-          showImageCopyButton={config?.showImageCopyButton ?? false}
           saveProgress={save?.progress}
           onCancelSave={save ? () => save.abortController.abort() : undefined}
         />
@@ -1306,7 +1304,6 @@ export function HistoryScreen() {
       historySyncEnabled,
       isMultiSelectMode,
       selectedIds,
-      config?.showImageCopyButton,
       activeSaves,
     ]
   );
@@ -1746,7 +1743,7 @@ export function HistoryScreen() {
             onStar={handleToggleStar}
             onSave={handleSave}
             onShare={handleShare}
-            onCopy={config?.showImageCopyButton ? handleItemPress : undefined}
+            onCopy={handleItemPress}
             onUpload={historySyncEnabled ? handleUpload : undefined}
             onDownload={historySyncEnabled ? handleDownload : undefined}
           >

@@ -285,8 +285,6 @@ const en: DeepString<typeof zh> = {
     imageAutoDownloadWifi: 'Wi-Fi only',
     imageAutoDownloadAlways: 'Always',
     imageAutoDownloadOff: 'Off',
-    showImageCopyButton: 'Show copy button for images',
-    showImageCopyButtonDesc: 'Show a copy-to-clipboard button on image history items',
     // Background tasks
     backgroundTasksSection: 'Background Tasks',
     clipboardAccessSection: 'Background Clipboard Access',

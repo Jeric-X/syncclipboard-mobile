@@ -275,8 +275,6 @@ const zh = {
     imageAutoDownloadWifi: '仅 Wi-Fi',
     imageAutoDownloadAlways: '总是',
     imageAutoDownloadOff: '关闭',
-    showImageCopyButton: '为图片显示复制按钮',
-    showImageCopyButtonDesc: '在历史记录的图片项显示复制到剪贴板按钮',
     // 后台任务
     backgroundTasksSection: '后台任务',
     clipboardAccessSection: '后台剪贴板读取',

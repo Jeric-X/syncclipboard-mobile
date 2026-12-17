@@ -61,7 +61,6 @@ interface HistoryListItemProps {
   allowAutoDownload?: boolean;
   isSelected?: boolean;
   isMultiSelectMode?: boolean;
-  showImageCopyButton?: boolean;
   /** 保存进度 */
   saveProgress?: ProgressInfo | null;
   /** 取消保存回调 */
@@ -92,7 +91,6 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
       allowAutoDownload = true,
       isSelected = false,
       isMultiSelectMode = false,
-      showImageCopyButton = false,
       saveProgress,
       onCancelSave,
     },
@@ -210,7 +208,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
     };
     const open = guard(() => tap?.(item));
     const value = displayContent(item) || t(image ? 'common.typeImage' : 'common.typeFile');
-    const share = item.type === 'File' || (image && !showImageCopyButton);
+    const share = item.type === 'File' || image;
     const group = item.type === 'Group';
     const Icon = group ? Download : share ? Share : Copy;
     const act = showDownload ? onDownload : group ? onSave : share ? onShare : onCopy;

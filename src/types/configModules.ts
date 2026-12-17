@@ -29,12 +29,7 @@ export const CONFIG_MODULE_FIELDS = {
     'enableForegroundServiceSticky',
   ],
   clipboard: ['enableClipboardOverlay', 'enableShizukuClipboard', 'enableSmsForwarding'],
-  history: [
-    'maxHistoryItems',
-    'enableHistorySync',
-    'historyImageAutoDownload',
-    'showImageCopyButton',
-  ],
+  history: ['maxHistoryItems', 'enableHistorySync', 'historyImageAutoDownload'],
   updates: ['autoCheckUpdate', 'lastUpdateCheckDate', 'updateToBeta', 'updateChannel'],
   debug: [
     'debugMode',

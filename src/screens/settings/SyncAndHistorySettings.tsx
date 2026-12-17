@@ -495,13 +495,6 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
           value={localImageAutoDownload}
           onChange={handleImageAutoDownloadChange}
         />
-
-        <SettingSwitch
-          label={t('settings.showImageCopyButton')}
-          description={t('settings.showImageCopyButtonDesc')}
-          value={config?.showImageCopyButton ?? false}
-          onChange={(enabled) => updateModule('history', { showImageCopyButton: enabled })}
-        />
       </SettingsSection>
 
       {/* 短信自动化部分 */}
