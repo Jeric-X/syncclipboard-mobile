@@ -144,6 +144,7 @@ export const ShareReceiveScreen: React.FC<ShareReceiveScreenProps> = ({ onComple
 
   return (
     <QuickLoadingPage
+      direction="upload"
       task={task}
       loadingText={loadingText}
       successText={t('shareReceive.success')}
