@@ -41,7 +41,8 @@ export function GlassPanel({ children, target }: PanelProps) {
     );
   }
   const live = target && Number(Platform.Version) >= 31;
-  const fill = isDark ? '#23252B' : '#FAFBFD';
+  const tint = isDark ? '#23252B66' : '#FFFFFFB3';
+  const fallback = isDark ? '#23252BED' : '#FFFFFFED';
   const rim = isDark ? '#FFFFFF30' : '#FFFFFFE0';
   const shadow = isDark ? '#00000055' : '#0E1D361F';
   return (
@@ -62,28 +63,27 @@ export function GlassPanel({ children, target }: PanelProps) {
           styles.glass,
           {
             borderColor: rim,
-            backgroundColor: live ? c.transparent : fill + 'EB',
+            backgroundColor: live ? c.transparent : fallback,
           },
         ]}
       >
         {live && (
-          <BlurView
-            blurTarget={target}
-            tint={isDark ? 'dark' : 'default'}
-            intensity={65}
-            blurReductionFactor={4}
-            blurMethod="dimezisBlurViewSdk31Plus"
-            pointerEvents="none"
-            style={styles.blur}
-          />
+          <>
+            <BlurView
+              blurTarget={target}
+              tint={isDark ? 'dark' : 'default'}
+              intensity={65}
+              blurReductionFactor={4}
+              blurMethod="dimezisBlurViewSdk31Plus"
+              pointerEvents="none"
+              style={styles.blur}
+            />
+            <View
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, { backgroundColor: tint }]}
+            />
+          </>
         )}
-        <View
-          pointerEvents="none"
-          style={[
-            StyleSheet.absoluteFill,
-            { backgroundColor: fill + (live ? (isDark ? '66' : '6A') : '1C') },
-          ]}
-        />
         {children}
       </View>
     </View>
