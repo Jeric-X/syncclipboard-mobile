@@ -3,7 +3,6 @@ import {
   accents,
   isAccent,
   isCustomAccent,
-  legacyRawColors,
   readAccentSettings,
   readOverrides,
   type Accent,
@@ -30,11 +29,7 @@ export function isBuiltin(id: string): id is PresetAccent {
   return builtins.some((item) => item.id === id);
 }
 
-export function readLibrary(
-  saved: string | null,
-  legacy: string | null,
-  oldOptimization: string | null
-): TemplateLibrary {
+export function readLibrary(saved: string | null, legacy: string | null): TemplateLibrary {
   if (saved) {
     try {
       const data = JSON.parse(saved);
@@ -73,7 +68,7 @@ export function readLibrary(
     custom.push({
       id: 'migrated',
       base,
-      overrides: oldOptimization === 'false' ? legacyRawColors(base, overrides) : overrides,
+      overrides,
     });
   }
   return { selected: isCustomAccent(accent) ? 'migrated' : accent, custom };

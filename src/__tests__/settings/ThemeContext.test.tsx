@@ -65,7 +65,7 @@ it('迁移旧版配色，保存多个模板，重新挂载后可以切换、编�
 });
 
 it('过滤损坏的模板、重复标识和内置标识，不可覆盖或删除内置模板', () => {
-  expect(readLibrary('{', null, null)).toEqual(defaultLibrary);
+  expect(readLibrary('{', null)).toEqual(defaultLibrary);
   const item = { id: 'blue', name: 'X', base: 'green', overrides: {} } as const;
   expect(updateLibrary(defaultLibrary, { type: 'delete', id: item.id })).toEqual(defaultLibrary);
   expect(updateLibrary(defaultLibrary, { type: 'save', item })).toEqual(defaultLibrary);
@@ -76,11 +76,12 @@ it('过滤损坏的模板、重复标识和内置标识，不可覆盖或删除�
     { ...item, id: 'ok' },
     { id: 'bad', base: 42 },
   ];
-  const result = readLibrary(JSON.stringify({ selected: 'bad', custom }), null, null);
+  const result = readLibrary(JSON.stringify({ selected: 'bad', custom }), null);
   expect(result.selected).toBe('blue');
   expect(result.custom.map((entry) => entry.id)).toEqual(['ok']);
-  const old = readLibrary(null, '#007AFF', 'false');
-  expect(old.custom[0].overrides.dark?.localActionFill).toBe('#007AFF');
+  const old = readLibrary(null, '#007AFF');
+  expect(old.custom[0].base).toBe('#007AFF');
+  expect(old.custom[0].overrides).toEqual({});
   expect(old.selected).toBe(old.custom[0].id);
 });
 
@@ -89,7 +90,7 @@ it.each(builtins)('从内置模板 $id 派生的副本重新加载后两种模�
     type: 'save',
     item: { ...source, id: 'copy', name: '副本' },
   });
-  const restored = readLibrary(JSON.stringify(library), null, null);
+  const restored = readLibrary(JSON.stringify(library), null);
   const copy = restored.custom[0];
   expect(restored.selected).toBe(defaultLibrary.selected);
   for (const mode of ['light', 'dark'] as const) {

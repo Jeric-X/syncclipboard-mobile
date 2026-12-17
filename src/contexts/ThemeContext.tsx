@@ -19,7 +19,6 @@ import {
 } from '@/theme/colorTemplates';
 const TEMPLATES_STORAGE_KEY = '@syncclipboard:color_templates';
 const ACCENT_STORAGE_KEY = '@syncclipboard:theme_accent';
-const AUTO_OPTIMIZE_ACCENT_KEY = '@syncclipboard:auto_optimize_accent';
 const THEME_STORAGE_KEY = '@syncclipboard:theme_mode';
 
 interface ThemeContextValue {
@@ -66,9 +65,8 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
       AsyncStorage.getItem(THEME_STORAGE_KEY),
       AsyncStorage.getItem(TEMPLATES_STORAGE_KEY),
       AsyncStorage.getItem(ACCENT_STORAGE_KEY),
-      AsyncStorage.getItem(AUTO_OPTIMIZE_ACCENT_KEY),
     ])
-      .then(([mode, saved, color, optimize]) => {
+      .then(([mode, saved, color]) => {
         if (cancelled) {
           return;
         }
@@ -77,7 +75,7 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
           setThemeModeState(mode);
         }
         if (currentLibrary.current === defaultLibrary) {
-          currentLibrary.current = readLibrary(saved, color, optimize);
+          currentLibrary.current = readLibrary(saved, color);
           setLibrary(currentLibrary.current);
         }
       })

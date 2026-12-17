@@ -53,19 +53,32 @@ it('灰阶保留上一次色相，色条两端都是红色', () => {
   expect(hsvToHex({ h: 1, s: 1, v: 1 })).toBe('#FF0000');
   expect(hsvToHex({ h: 0, s: 1, v: 1 })).toBe('#FF0000');
 });
-it.each([...accents, ...custom])(
-  '主题 %s 在两种模式下都保留本地深底与远程浅底，标签文字可读',
-  (accent) => {
+it.each([...accents, ...custom])('主题 %s 在两种模式下按按钮和标签背景选择文字颜色', (accent) => {
+  for (const mode of ['light', 'dark'] as const) {
+    const c = createTheme('auto', mode, accent).colors;
+    expect(contrast(c.localActionFill, c.localActionText)).toBeGreaterThanOrEqual(4);
+    expect(contrast(c.remoteActionFill, c.remoteActionText)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(c.recordTagFill, c.recordTag)).toBeGreaterThanOrEqual(4.5);
+    expect(c.error).toBe(createTheme('auto', mode).colors.error);
+    expect(contrast(c.primary, c.onPrimary)).toBeGreaterThanOrEqual(3);
+  }
+});
+
+it.each([...custom, ...Object.values(accentSeeds)])(
+  '从 %s 派生模板时明暗模式都保留基色',
+  (seed) => {
     for (const mode of ['light', 'dark'] as const) {
-      const c = createTheme('auto', mode, accent).colors;
-      expect(luminance(c.localActionFill)).toBeLessThan(luminance(c.remoteActionFill));
-      expect(contrast(c.localActionFill, c.white)).toBeGreaterThanOrEqual(4.5);
-      expect(contrast(c.remoteActionFill, c.remoteActionText)).toBeGreaterThanOrEqual(4.5);
-      expect(contrast(c.recordTagFill, c.recordTag)).toBeGreaterThanOrEqual(4.5);
-      expect(c.error).toBe(createTheme('auto', mode).colors.error);
-      expect(contrast(c.recordAction, c.surface)).toBeGreaterThanOrEqual(4.5);
-      expect(contrast(c.tabBarActive, c.surface)).toBeGreaterThanOrEqual(3);
-      expect(contrast(c.primary, c.onPrimary)).toBeGreaterThanOrEqual(3);
+      const colors = createTheme('auto', mode, seed).colors;
+      expect(colors).toMatchObject({
+        primary: seed,
+        localActionFill: seed,
+        tabBarActive: seed,
+        controlAccent: seed,
+        recordFavorite: seed,
+        recordAction: seed,
+        recordCategoryText: seed,
+        recordText: seed,
+      });
     }
   }
 );
@@ -77,6 +90,7 @@ it.each([
 ] as const)('单独设置 %s 按钮背景时自动适配文字', (fill, text) => {
   const c = createTheme('auto', 'light', 'blue', { light: { localActionFill: fill } }).colors;
   expect(c.localActionText).toBe(text);
+  expect(createTheme('auto', 'dark', fill).colors.localActionText).toBe(text);
   expect(contrast(c.localActionFill, c.localActionText)).toBeGreaterThanOrEqual(4);
 });
 
