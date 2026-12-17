@@ -13,6 +13,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { pickClipboardImage } from '@/screens/pickClipboardImage';
 import { useMessageStore } from '@/stores/messageStore';
 import { scrolledPreviewSource } from '@/components/historyImagePreviewSource';
+import { MetadataEditor } from '@/components/MetadataEditor';
 import { HistoryScreen } from '@/screens/HistoryScreen';
 import { historyService } from '@/services/history/HistoryService';
 import { pickSaveDirectory } from '@/utils/fileActions';
@@ -178,6 +179,33 @@ jest.mock('expo-document-picker', () => ({ getDocumentAsync: jest.fn() }));
 jest.mock('@/screens/pickClipboardImage', () => ({ pickClipboardImage: jest.fn() }));
 jest.mock('expo-image-picker', () => ({}));
 jest.mock('expo-file-system/legacy', () => ({}));
+function MockBottomSheetOverlay({
+  title,
+  children,
+  visible,
+  onDismiss,
+}: {
+  title: string;
+  children: React.ReactNode;
+  visible: boolean;
+  onDismiss: () => void;
+}) {
+  React.useEffect(() => {
+    if (!visible) {
+      onDismiss();
+    }
+  }, [visible, onDismiss]);
+  return visible ? (
+    <>
+      <Text>{title}</Text>
+      {children}
+    </>
+  ) : null;
+}
+jest.mock('@/components/BottomSheetOverlay', () => ({
+  BottomSheetOverlay: MockBottomSheetOverlay,
+  BottomSheetScrollView: 'SheetScroll',
+}));
 jest.mock('@/components/HistoryImageViewer', () => ({ HistoryImageViewer: 'ImagePreview' }));
 jest.mock('react-native-screens/experimental', () => ({ SafeAreaView: 'NativeSafeArea' }));
 jest.mock('@/components/HistoryListItem', () => ({ HistoryListItem: 'HistoryRow' }));
@@ -341,9 +369,11 @@ it.each([
     try {
       screen = await render(page());
       expect(handlers.size).toBe(0);
-      await act(async () => row().onLongPress(item));
-      expect(handlers.size).toBe(0);
-      await fireEvent.press(screen.getByText('history.select'));
+      expect(row().menuItems.map((choice: { id: string }) => choice.id)).not.toContain('select');
+      await selectFromDock(screen);
+      expect(mockHistory.selectedIds.size).toBe(0);
+      expect(row().isSelected).toBe(false);
+      await act(async () => row().onPress(item));
       expect(handlers.size).toBe(1);
 
       if (overlay === 'picker') {
@@ -822,8 +852,7 @@ it.each(['ios', 'android'] as const)(
       expect(bottomInsets()).toHaveLength(expected);
       await act(async () => clearMessage());
       expect(bottomInsets()).toHaveLength(os === 'ios' ? 1 : 0);
-      await act(async () => list('all').renderItem({ item }).props.onLongPress(item));
-      await fireEvent.press(screen.getByText('history.select'));
+      await selectFromDock(screen);
       expect(bottomInsets()).toHaveLength(expected);
       expect(list('Image').contentInsetAdjustmentBehavior).toBeUndefined();
       await act(async () => list('all').renderItem({ item }).props.onWordPick('分词'));
@@ -1057,14 +1086,14 @@ it('大图中翻页后编辑当前图片，只提交改动字段并保留预览'
   }
 });
 
-it('图片分类固定两列，日期切换时不把下一天的照片补到上一行', async () => {
-  const images = ['a', 'b', 'c', 'd'].map((profileHash, index) =>
+it('图片分类固定三列，日期切换时不把下一天的照片补到上一行', async () => {
+  const images = ['a', 'b', 'c', 'd', 'e'].map((profileHash, index) =>
     createHistoryItem({
       type: 'Image',
       text: profileHash + '.png',
       profileHash,
       hasData: true,
-      timestamp: new Date(2026, 11, index === 3 ? 15 : 16, 12 - index).getTime(),
+      timestamp: new Date(2026, 11, index === 4 ? 15 : 16, 12 - index).getTime(),
     })
   );
   mockHistory.items = images;
@@ -1079,15 +1108,97 @@ it('图片分类固定两列，日期切换时不把下一天的照片补到上�
     const native = hostNode(list, 'NativeHistoryList').props;
     expect(native.stickyHeaderIndices).toEqual([0, 3]);
     expect(native.data).toMatchObject([
-      { count: 3 },
-      { photos: images.slice(0, 2) },
-      { photos: [images[2]] },
-      { count: 1 },
+      { count: 4 },
+      { photos: images.slice(0, 3) },
       { photos: [images[3]] },
+      { count: 1 },
+      { photos: [images[4]] },
     ]);
   } finally {
     await list?.unmount();
     await screen.unmount();
     mockHistory.items = [];
+  }
+});
+
+it.each([false, true])('标签输入即时分隔、确认、去重与移除，批量模式 %s', async (batch) => {
+  const item = createHistoryItem({
+    type: 'Text',
+    text: 'example',
+    profileHash: 'tokens',
+    hasData: false,
+    timestamp: 1,
+    tags: ['old tag'],
+  });
+  const get = jest.spyOn(historyService, 'getItem').mockResolvedValue(item);
+  const save = jest.spyOn(historyService, 'updateMetadata').mockResolvedValue(true);
+  const screen = await render(
+    <MetadataEditor records={[item]} tags={['old tag', 'other']} close={jest.fn()} batch={batch} />
+  );
+  try {
+    const field = screen.getByLabelText('history.tags');
+    await fireEvent.changeText(field, '工作，旅行,  工作\u3000x\u00a0\t\ny');
+    expect(screen.getByDisplayValue('y')).toBeOnTheScreen();
+    expect(screen.getAllByText('工作')).toHaveLength(1);
+    await fireEvent(field, 'submitEditing');
+    expect(screen.getByText('y')).toBeOnTheScreen();
+    expect(field.props.value).toBe('');
+    await fireEvent.press(screen.getByText('x'));
+    await fireEvent.changeText(field, '末尾');
+    await fireEvent.press(screen.getAllByText(batch ? 'history.append' : 'common.save').at(-1)!);
+    expect(save).toHaveBeenCalledWith('tokens', {
+      tags: ['old tag', '工作', '旅行', 'y', '末尾'].sort(),
+    });
+  } finally {
+    await screen.unmount();
+    get.mockRestore();
+    save.mockRestore();
+  }
+});
+
+async function selectFromDock(screen: RenderResult) {
+  const menu = hostNodes(screen, 'MenuView').find((node) =>
+    node.props.actions.some((choice: { id: string }) => choice.id === 'select')
+  )!;
+  await act(async () => {
+    menu.props.onOpenMenu();
+    menu.props.onPressAction({ nativeEvent: { event: 'select' } });
+    menu.props.onCloseMenu();
+  });
+}
+
+it('Android 连续输入时保留后续字符，分隔后立即保存也会拆分末尾的标签', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  jest.useFakeTimers();
+  const item = createHistoryItem({
+    type: 'Text',
+    text: 'test',
+    profileHash: 'fast',
+    timestamp: 1,
+    hasData: false,
+  });
+  const get = jest.spyOn(historyService, 'getItem').mockResolvedValue(item);
+  const save = jest.spyOn(historyService, 'updateMetadata').mockResolvedValue(true);
+  const screen = await render(<MetadataEditor records={[item]} tags={[]} close={jest.fn()} />);
+  try {
+    const field = screen.getByLabelText('history.tags');
+    await fireEvent.changeText(field, 'alpha,b');
+    await fireEvent.changeText(field, 'alpha,beta,gamma');
+    expect(field.props.value).toBeUndefined();
+    await act(async () => {
+      jest.advanceTimersByTime(120);
+    });
+    expect(field.props.value).toBe('gamma');
+    await fireEvent.changeText(field, 'gamma，delta omega');
+    await fireEvent.press(screen.getByText('common.save'));
+    expect(save).toHaveBeenCalledWith('fast', {
+      tags: ['alpha', 'beta', 'delta', 'gamma', 'omega'],
+    });
+  } finally {
+    await screen.unmount();
+    get.mockRestore();
+    save.mockRestore();
+    jest.useRealTimers();
+    platform.restore();
   }
 });

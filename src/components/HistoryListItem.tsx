@@ -6,6 +6,7 @@
 import React, { useState, forwardRef, useEffect, useRef } from 'react';
 import {
   View,
+  Keyboard,
   Platform,
   type ViewInstance,
   Text,
@@ -13,6 +14,8 @@ import {
   Pressable,
   Image,
 } from 'react-native';
+import { MenuView, type MenuComponentRef } from '@react-native-menu/menu';
+import type { MenuItemConfig } from './TopRightMenu';
 import { Copy, Download, Share } from 'react-native-feather';
 import { TransferIndicator, currentTransfer } from './TransferIndicator';
 import { Image as ExpoImage } from 'expo-image';
@@ -20,7 +23,7 @@ import { displayContent, isLink, type BrowseFilter } from './historyBrowse';
 import { Ionicons } from '@expo/vector-icons';
 import { hasImageAttachment } from './HistoryImageTile';
 import { StarIcon } from './StarIcon';
-import { ClipboardBadge } from './ClipboardBadge';
+import { ClipboardBadge, clipboardBadgeFrame } from './ClipboardBadge';
 import { useTheme } from '@/hooks/useTheme';
 import { HistoryItem, isLocalFileReady } from '@/types/clipboard';
 import { useTransferQueueStore } from '@/stores/transferQueueStore';
@@ -41,7 +44,7 @@ interface HistoryListItemProps {
   onCopy: (item: HistoryItem) => void;
   onShare: (item: HistoryItem) => void;
   onSave?: (item: HistoryItem) => void;
-  onLongPress: (item: HistoryItem) => void;
+  menuItems: MenuItemConfig[];
   onPress?: (item: HistoryItem) => void;
   onDownload?: (item: HistoryItem) => void;
   onWordPick?: (text: string) => void;
@@ -73,7 +76,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
       allowPress,
       time,
       onShare,
-      onLongPress,
+      menuItems,
       onPress,
       onDownload,
       previewRef,
@@ -175,20 +178,77 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
         run();
       }
     };
-    const hold = guard(() => onLongPress(item));
+    const anchor = useRef<MenuComponentRef>(null);
+    const hold = guard(() => {
+      if (isMultiSelectMode) {
+        onPress?.(item);
+        return;
+      }
+      if (Platform.OS === 'android') {
+        anchor.current?.show();
+      }
+    });
     const open = guard(() => tap?.(item));
     const value = displayContent(item) || t(image ? 'common.typeImage' : 'common.typeFile');
     const share = item.type === 'File' || (image && !showImageCopyButton);
     const group = item.type === 'Group';
     const Icon = showDownload || group ? Download : share ? Share : Copy;
     const act = showDownload ? onDownload : group ? onSave : share ? onShare : onCopy;
-    const action = showDownload
-      ? t('clipboard.download')
-      : group
-        ? t('clipboard.save')
-        : share
-          ? t('clipboard.share')
-          : t('common.copy');
+    const quickId = showDownload ? 'download' : group ? 'save' : share ? 'share' : 'copy';
+    const action = t(quickId === 'copy' ? 'common.copy' : `clipboard.${quickId}`);
+    const withMenu = (content: React.ReactElement) => {
+      if (isMultiSelectMode || !menuItems.length) {
+        return content;
+      }
+      const quickVisible =
+        !thumbnail && !activeTask && !isSavingItem && (!canDownload || showDownload);
+      const choices = menuItems.filter(({ id }) => {
+        if (quickVisible && id === quickId) {
+          return false;
+        }
+        if (activeTask && (id === 'download' || id === 'upload')) {
+          return false;
+        }
+        return !isSavingItem || id !== 'save';
+      });
+      const android = Platform.OS === 'android';
+      const menu = (
+        <MenuView
+          key={item.profileHash}
+          ref={anchor}
+          shouldOpenOnLongPress
+          preferredMenuElementOrder="fixed"
+          themeVariant={theme.isDark ? 'dark' : 'light'}
+          style={android ? StyleSheet.absoluteFill : undefined}
+          actions={choices.map((entry) => ({
+            id: entry.id,
+            title: entry.label,
+            attributes: { destructive: entry.destructive },
+          }))}
+          onOpenMenu={() => Keyboard.dismiss()}
+          onPressAction={({ nativeEvent }) =>
+            choices.find((entry) => entry.id === nativeEvent.event)?.onPress?.()
+          }
+        >
+          {!android && content}
+        </MenuView>
+      );
+      // Android 的原生菜单拦截子视图点击，单独放在行后，由长按触发。
+      return android ? (
+        <View>
+          <View
+            pointerEvents="none"
+            importantForAccessibility="no-hide-descendants"
+            style={StyleSheet.absoluteFill}
+          >
+            {menu}
+          </View>
+          {content}
+        </View>
+      ) : (
+        menu
+      );
+    };
     const date = new Date(time ?? item.timestamp);
     const stamp =
       String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0');
@@ -234,7 +294,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
     const field = item.type === 'Text' ? 'body' : 'filename';
     const named = match(title, item.title ? 'title' : field);
     if (thumbnail) {
-      return (
+      return withMenu(
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={title}
@@ -246,7 +306,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
           <View
             ref={previewRef}
             collapsable={false}
-            style={[styles.landscape, { backgroundColor: c.background }]}
+            style={[styles.square, { backgroundColor: c.background }]}
           >
             {imageAvailable ? (
               <ExpoImage
@@ -265,6 +325,14 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                 color={c.recordImage}
               />
             )}
+            {item.starred && !isMultiSelectMode && (
+              <View
+                pointerEvents="none"
+                style={[styles.starBadge, { backgroundColor: c.backdrop }]}
+              >
+                <StarIcon size={14} color={c.warning} filled />
+              </View>
+            )}
             {isMultiSelectMode && (
               <View style={[styles.check, { backgroundColor: c.surface }]}>
                 <Ionicons
@@ -279,12 +347,6 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                 <TransferIndicator task={activeTask} />
               </View>
             )}
-          </View>
-          <View style={[styles.horizontal, styles.caption]}>
-            <Text numberOfLines={1} style={[styles.name, styles.content, { color: c.recordInk }]}>
-              {named}
-            </Text>
-            {item.starred && <StarIcon size={13} color={c.warning} filled />}
           </View>
         </Pressable>
       );
@@ -329,13 +391,13 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
       <View
         ref={previewRef}
         collapsable={false}
-        style={[large ? styles.large : styles.tile, { backgroundColor: c.background }]}
+        style={[large ? styles.large : clipboardBadgeFrame, { backgroundColor: c.background }]}
       >
         <Image
           source={{ uri: item.fileUri }}
           onError={handlePreviewError}
           style={StyleSheet.absoluteFill}
-          resizeMode={large ? 'contain' : 'cover'}
+          resizeMode="cover"
         />
       </View>
     );
@@ -374,7 +436,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
         </Pressable>
       );
     };
-    return (
+    return withMenu(
       <Pressable
         accessible={false}
         style={({ pressed }) => [
@@ -502,17 +564,16 @@ const styles = StyleSheet.create({
   time: { lineHeight: 21 },
   favorite: { paddingTop: 4 },
   pressed: { opacity: 0.65 },
-  landscape: {
-    aspectRatio: 1.62,
-    borderRadius: 12,
+  square: {
+    aspectRatio: 1,
+    borderRadius: 10,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
   },
   check: { position: 'absolute', top: 7, right: 7, borderRadius: 12 },
   progress: { position: 'absolute', bottom: 6, right: 6, borderRadius: 9 },
-  caption: { marginTop: 6, gap: 4 },
-  name: { fontSize: 13, lineHeight: 18 },
+  starBadge: { position: 'absolute', left: 6, top: 6, borderRadius: 12, padding: 4 },
   line: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -521,15 +582,14 @@ const styles = StyleSheet.create({
     minHeight: 56,
   },
   horizontal: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  tile: {
-    width: 38,
-    height: 52,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 11,
+  large: {
+    width: '100%',
+    aspectRatio: 1.6,
+    maxHeight: 240,
     overflow: 'hidden',
+    borderRadius: 11,
+    marginBottom: 8,
   },
-  large: { width: '100%', height: 180, overflow: 'hidden', borderRadius: 14, marginBottom: 7 },
   text: { fontSize: 16, lineHeight: 22 },
   strong: { fontWeight: '600' },
   preview: { fontSize: 14, lineHeight: 20, marginTop: 3 },

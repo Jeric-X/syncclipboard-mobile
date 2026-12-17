@@ -96,9 +96,13 @@ const styles = StyleSheet.create({
   tile: {
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
     width: 38,
     height: 38,
     borderRadius: Platform.OS === 'android' ? 10 : 12,
   },
   small: { width: 32, height: 32, borderRadius: 10 },
 });
+
+/** 列表缩略图和类型图标共用外框，预览退场时也使用同一圆角。 */
+export const clipboardBadgeFrame = styles.tile;

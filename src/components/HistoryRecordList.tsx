@@ -34,6 +34,7 @@ export interface HistoryListRef {
 }
 
 type DayRow = { day: number; count: number; key: string };
+const columns = 3;
 type ImageRow = { photos: HistoryItem[]; profileHash: string };
 type HistoryListRow = HistoryItem | DayRow | ImageRow;
 type HistoryRecordListProps = Pick<
@@ -246,7 +247,7 @@ export function HistoryRecordList({
       group.count++;
       if (gallery) {
         const previous = rows[rows.length - 1];
-        if ('photos' in previous && previous.photos.length === 1) {
+        if ('photos' in previous && previous.photos.length < columns) {
           previous.photos.push(record);
           return;
         }
@@ -297,7 +298,7 @@ export function HistoryRecordList({
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           keyExtractor={(item) => ('day' in item ? item.key : item.profileHash)}
-          getItemType={(item) => ('day' in item ? 'day' : 'photos' in item ? 'pair' : 'record')}
+          getItemType={(item) => ('day' in item ? 'day' : 'photos' in item ? 'grid' : 'record')}
           maintainVisibleContentPosition={{ autoscrollToTopThreshold: 0 }}
           contentContainerStyle={{ paddingBottom: bottomSpace + 10 }}
           renderItem={({ item }) =>
@@ -307,13 +308,15 @@ export function HistoryRecordList({
                 <Text style={[styles.count, { color: c.recordSecondary }]}>· {item.count}</Text>
               </Pressable>
             ) : 'photos' in item ? (
-              <View style={styles.pair}>
+              <View style={styles.grid}>
                 {item.photos.map((photo) => (
                   <View key={photo.profileHash} style={styles.photo}>
                     {renderItem({ item: photo })}
                   </View>
                 ))}
-                {item.photos.length === 1 && <View style={styles.photo} />}
+                {Array.from({ length: columns - item.photos.length }, (_, i) => (
+                  <View key={'blank-' + i} style={styles.photo} />
+                ))}
               </View>
             ) : (
               renderItem({ item })
@@ -326,7 +329,7 @@ export function HistoryRecordList({
 }
 
 const styles = StyleSheet.create({
-  pair: { flexDirection: 'row', gap: 8, paddingHorizontal: 14, paddingBottom: 13 },
+  grid: { flexDirection: 'row', gap: 5, paddingHorizontal: 12, paddingBottom: 5 },
   photo: { flex: 1, minWidth: 0 },
   day: {
     flexDirection: 'row',

@@ -1,7 +1,10 @@
+import { StyleSheet } from 'react-native';
+import { hostNodes } from '../helpers/renderer';
 import { act, render, fireEvent } from '@testing-library/react-native';
 import { HistoryListItem } from '@/components/HistoryListItem';
 import { createHistoryItem } from '@/types/clipboard';
 
+jest.mock('@react-native-menu/menu', () => ({ MenuView: 'MenuView' }));
 const mockEnqueue = jest.fn();
 jest.mock('@/services/history/HistorySyncService', () => ({
   getHistorySyncService: () => ({ enqueueTransfer: mockEnqueue }),
@@ -31,7 +34,7 @@ test('重新开启同步会再尝试下载，旧请求的失败结果不会清�
       item={item}
       onCopy={jest.fn()}
       onShare={jest.fn()}
-      onLongPress={jest.fn()}
+      menuItems={[]}
       enableHistorySync={enableHistorySync}
     />
   );
@@ -80,7 +83,7 @@ it.each([
         item={group}
         onCopy={jest.fn()}
         onShare={jest.fn()}
-        onLongPress={jest.fn()}
+        menuItems={[]}
         onSave={jest.fn()}
         saveProgress={{ progress, totalBytes, bytesTransferred: totalBytes === 0 ? 0 : 25 }}
         onCancelSave={cancel}
@@ -100,8 +103,63 @@ it('没有标题或标签时展示正文和独立的时间及域名', async () =
     timestamp: new Date(2026, 11, 16, 13, 8).getTime(),
   });
   const screen = await render(
-    <HistoryListItem item={item} onCopy={jest.fn()} onShare={jest.fn()} onLongPress={jest.fn()} />
+    <HistoryListItem item={item} onCopy={jest.fn()} onShare={jest.fn()} menuItems={[]} />
   );
   expect(screen.getByText(item.text)).toBeTruthy();
   expect(screen.getByText('13:08 · example.org')).toBeTruthy();
+});
+
+it('左侧小图为正方形，内联图裁切填满，方形网格只为读屏保留文件名', async () => {
+  const item = createHistoryItem({
+    type: 'Image',
+    profileHash: 'landscape',
+    text: 'lake.jpg',
+    timestamp: 1,
+    hasData: true,
+    fileUri: 'file:///lake.jpg',
+  });
+  const props = {
+    item,
+    onPreviewImage: jest.fn(),
+    onCopy: jest.fn(),
+    onShare: jest.fn(),
+    menuItems: [
+      { id: 'share', label: 'Share', onPress: jest.fn() },
+      { id: 'save', label: 'Save', onPress: jest.fn() },
+    ],
+  };
+  const screen = await render(<HistoryListItem {...props} />);
+  expect(hostNodes(screen, 'MenuView')[0].props.actions.map((a: { id: string }) => a.id)).toEqual([
+    'save',
+  ]);
+  const small = hostNodes(screen, 'View')
+    .map((node) => StyleSheet.flatten(node.props.style))
+    .find((style) => style?.width === 38);
+  expect(small).toMatchObject({ width: 38, height: 38, overflow: 'hidden' });
+  expect(hostNodes(screen, 'Image')[0].props.resizeMode).toBe('cover');
+  await screen.rerender(<HistoryListItem {...props} showFullImage />);
+  const photo = hostNodes(screen, 'Image')[0];
+  expect(photo.props.resizeMode).toBe('cover');
+  expect(
+    hostNodes(screen, 'View')
+      .map((node) => StyleSheet.flatten(node.props.style))
+      .find((style) => style?.aspectRatio === 1.6)
+  ).toMatchObject({
+    width: '100%',
+    aspectRatio: 1.6,
+  });
+  await screen.rerender(<HistoryListItem {...props} thumbnail />);
+  expect(hostNodes(screen, 'MenuView')[0].props.actions.map((a: { id: string }) => a.id)).toEqual([
+    'share',
+    'save',
+  ]);
+  expect(screen.queryByText('lake.jpg')).toBeNull();
+  const tile = screen.getByLabelText('lake.jpg');
+  expect(
+    hostNodes(screen, 'View').some(
+      (node) => StyleSheet.flatten(node.props.style)?.aspectRatio === 1
+    )
+  ).toBe(true);
+  await fireEvent.press(tile);
+  expect(props.onPreviewImage).toHaveBeenCalledWith(item);
 });

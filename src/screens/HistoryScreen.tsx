@@ -12,7 +12,6 @@ import {
   StyleSheet,
   KeyboardAvoidingView,
   Keyboard,
-  Pressable,
   Linking,
   TouchableOpacity,
   Alert,
@@ -30,6 +29,7 @@ import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { HistoryDock } from '@/components/HistoryDock';
 import {
   HistorySheet,
+  HistoryOption,
   MetadataEditor,
   TagButton,
   TagChoices,
@@ -39,7 +39,6 @@ import {
   blankFilter,
   browseHistory,
   type BrowseFilter,
-  displayContent,
   startOfDay,
 } from '@/components/historyBrowse';
 import { SafeAreaView } from 'react-native-screens/experimental';
@@ -66,6 +65,7 @@ import { HistoryItem, ClipboardContent, createHistoryItem } from '@/types/clipbo
 import { HistoryCategoryPager } from '@/components/HistoryCategoryPager';
 import { HistoryImageViewer } from '@/components/HistoryImageViewer';
 import { measurePreviewSource, type PreviewSource } from '@/components/historyImagePreviewSource';
+import { clipboardBadgeFrame } from '@/components/ClipboardBadge';
 import { HistoryListItem } from '@/components/HistoryListItem';
 import { MessageToast } from '@/components/MessageToast';
 import { type MenuItemConfig } from '@/components/TopRightMenu';
@@ -192,7 +192,7 @@ export function HistoryScreen() {
   const [grid, setGrid] = useState(true);
   const [popup, setPopup] = useState(false);
   const [panel, setPanel] = useState<
-    'tags' | 'dates' | 'more' | { action: HistoryItem } | { edit: HistoryItem[]; batch?: boolean }
+    'tags' | 'dates' | 'more' | { edit: HistoryItem[]; batch?: boolean }
   >();
   const jumpRef = useRef<(day: number) => void>(null);
   const allowPressRef = useRef<() => boolean>(null);
@@ -527,29 +527,11 @@ export function HistoryScreen() {
     [toggleStar, showMessage]
   );
 
-  // 在记录操作菜单中选择多选
-  const enterSelection = useCallback(
-    (item: HistoryItem) => {
-      if (!isMultiSelectMode) {
-        setIsMultiSelectMode(true);
-        clearSelection();
-      }
-      toggleSelection(hashKey(item.profileHash));
-    },
-    [isMultiSelectMode, clearSelection, toggleSelection]
-  );
-
-  const handleItemLongPress = useCallback(
-    (item: HistoryItem) => {
-      if (isMultiSelectMode) {
-        toggleSelection(hashKey(item.profileHash));
-        return;
-      }
-      Keyboard.dismiss();
-      setPanel({ action: item });
-    },
-    [isMultiSelectMode, toggleSelection]
-  );
+  const enterSelection = useCallback(() => {
+    Keyboard.dismiss();
+    clearSelection();
+    setIsMultiSelectMode(true);
+  }, [clearSelection]);
   // 多选模式下点击 item 切换选中
   const handleMultiSelectPress = useCallback(
     (item: HistoryItem) => {
@@ -590,12 +572,15 @@ export function HistoryScreen() {
     }, [handlesBack, exitMultiSelectMode, searchOpen, closeSearch])
   );
 
-  const confirmDelete = (count: number, onConfirm: () => Promise<void>) => {
-    Alert.alert(t('history.confirmDeleteTitle'), t('history.confirmDeleteMessage', { count }), [
-      { text: t('common.cancel'), style: 'cancel' },
-      { text: t('common.delete'), style: 'destructive', onPress: onConfirm },
-    ]);
-  };
+  const confirmDelete = useCallback(
+    (count: number, onConfirm: () => Promise<void>) => {
+      Alert.alert(t('history.confirmDeleteTitle'), t('history.confirmDeleteMessage', { count }), [
+        { text: t('common.cancel'), style: 'cancel' },
+        { text: t('common.delete'), style: 'destructive', onPress: onConfirm },
+      ]);
+    },
+    [t]
+  );
 
   // 批量删除
   const handleBatchDelete = () => {
@@ -959,7 +944,7 @@ export function HistoryScreen() {
     // no-op: 已移除分页，所有数据一次性加载
   }, []);
 
-  // 切换完整图片显示
+  // 切换列表内联图片预览
   const handleToggleFullImage = useCallback(async () => {
     await setShowFullImage(!showFullImage);
   }, [showFullImage, setShowFullImage]);
@@ -1047,16 +1032,20 @@ export function HistoryScreen() {
   useLayoutEffect(() => {
     activeCategoryRef.current = activeCategory;
   }, [activeCategory]);
-  const measurePreview = useCallback((hash: string, offset?: number): PreviewSource | null => {
-    const category = activeCategoryRef.current;
-    return measurePreviewSource(
-      previewNodes.current.get(category + ':' + hashKey(hash)),
-      sceneViewport.current,
-      category === 'Image' ? 12 : 11,
-      'cover',
-      offset
-    );
-  }, []);
+  const measurePreview = useCallback(
+    (hash: string, offset?: number): PreviewSource | null => {
+      const category = activeCategoryRef.current;
+      const listRadius = showFullImage ? 11 : clipboardBadgeFrame.borderRadius;
+      return measurePreviewSource(
+        previewNodes.current.get(category + ':' + hashKey(hash)),
+        sceneViewport.current,
+        category === 'Image' && grid ? 10 : listRadius,
+        'cover',
+        offset
+      );
+    },
+    [grid, showFullImage]
+  );
   const gallerySession = useRef(0);
   const [gallery, setGallery] = useState<{
     session: number;
@@ -1082,15 +1071,96 @@ export function HistoryScreen() {
     [filteredItemsByTab, measurePreview]
   );
 
-  const handlePreviewDelete = (item: HistoryItem) => {
-    confirmDelete(1, async () => {
-      try {
-        await historyService.deleteItemWithTransfers(item);
-      } catch {
-        showMessage(t('common.operationFailed'), 'error');
+  const handlePreviewDelete = useCallback(
+    (item: HistoryItem) => {
+      confirmDelete(1, async () => {
+        try {
+          await historyService.deleteItemWithTransfers(item);
+        } catch {
+          showMessage(t('common.operationFailed'), 'error');
+        }
+      });
+    },
+    [confirmDelete, showMessage, t]
+  );
+
+  // 详情和原生菜单共用可用操作，列表再按实际显示的快捷按钮去重。
+  const recordActions = useCallback(
+    (item: HistoryItem) => {
+      const actions: MenuItemConfig[] = [];
+      const ready = !item.hasData || !!item.fileUri;
+      const text = item.type === 'Text';
+      const copy = text || (item.type === 'Image' && config?.showImageCopyButton);
+      if (text && item.text) {
+        actions.push({
+          id: 'wordPick',
+          label: t('clipboard.wordPick'),
+          onPress: () => setWordPickerText(item.text),
+        });
+        const url = item.text.match(/https?:\/\/[^\s<>"']+/i)?.[0];
+        if (url) {
+          actions.push({
+            id: 'openLink',
+            label: t('clipboard.openLink'),
+            onPress: () =>
+              void Linking.openURL(url).catch(() => showMessage(t('history.openFailed'), 'error')),
+          });
+        }
       }
-    });
-  };
+      if (ready && copy) {
+        actions.push({
+          id: 'copy',
+          label: t('common.copy'),
+          onPress: () => void handleItemPress(item),
+        });
+      }
+      if (ready && item.type !== 'Group') {
+        actions.push({
+          id: 'share',
+          label: t('clipboard.share'),
+          onPress: () => void handleShare(item),
+        });
+      }
+      if (!text && item.fileUri) {
+        if (item.type === 'File') {
+          actions.push({
+            id: 'open',
+            label: t('clipboard.open'),
+            onPress: () => void handleOpen(item),
+          });
+        }
+        actions.push({
+          id: 'save',
+          label: t('clipboard.save'),
+          onPress: () => void handleSave(item),
+        });
+      }
+      if (historySyncEnabled) {
+        actions.push(
+          ready
+            ? { id: 'upload', label: t('clipboard.upload'), onPress: () => void handleUpload(item) }
+            : {
+                id: 'download',
+                label: t('clipboard.download'),
+                onPress: () => void handleDownload(item),
+              }
+        );
+      }
+      return actions;
+    },
+    [
+      config?.showImageCopyButton,
+      t,
+      showMessage,
+      handleItemPress,
+      handleShare,
+      handleOpen,
+      handleSave,
+      historySyncEnabled,
+      handleUpload,
+      handleDownload,
+    ]
+  );
 
   const galleryImages = useMemo(() => {
     if (!gallery) {
@@ -1133,7 +1203,24 @@ export function HistoryScreen() {
           onCopy={handleItemPress}
           onShare={handleShare}
           onSave={handleSave}
-          onLongPress={handleItemLongPress}
+          menuItems={
+            isMultiSelectMode
+              ? []
+              : [
+                  {
+                    id: 'star',
+                    label: item.starred ? t('history.unstar') : t('history.tabStarred'),
+                    onPress: () => void handleToggleStar(item),
+                  },
+                  ...recordActions(item),
+                  {
+                    id: 'delete',
+                    label: t('common.delete'),
+                    destructive: true,
+                    onPress: () => handlePreviewDelete(item),
+                  },
+                ]
+          }
           onPress={isMultiSelectMode ? handleMultiSelectPress : showDetails}
           onDownload={historySyncEnabled ? handleDownload : undefined}
           onWordPick={setWordPickerText}
@@ -1161,7 +1248,10 @@ export function HistoryScreen() {
       handleItemPress,
       handleShare,
       handleSave,
-      handleItemLongPress,
+      handleToggleStar,
+      handlePreviewDelete,
+      t,
+      recordActions,
       handleMultiSelectPress,
       handleDownload,
       showFullImage,
@@ -1373,6 +1463,9 @@ export function HistoryScreen() {
       },
     ];
 
+    if (!isMultiSelectMode) {
+      items.unshift({ id: 'select', label: t('history.select'), onPress: enterSelection });
+    }
     if (historySyncEnabled) {
       items.push({
         id: 'resync',
@@ -1405,6 +1498,9 @@ export function HistoryScreen() {
 
     return items;
   }, [
+    enterSelection,
+    isMultiSelectMode,
+    t,
     grid,
     activeCategory,
     tabRoutes,
@@ -1426,52 +1522,8 @@ export function HistoryScreen() {
 
   const closeSheet = () => setPanel(undefined);
   const option = (label: string, action: () => void, danger = false) => (
-    <Pressable
-      key={label}
-      style={styles.option}
-      onPress={() => {
-        closeSheet();
-        action();
-      }}
-    >
-      <Text style={[styles.optionText, { color: danger ? theme.colors.error : theme.colors.text }]}>
-        {label}
-      </Text>
-    </Pressable>
+    <HistoryOption key={label} label={label} action={action} danger={danger} />
   );
-  const recordActions = (item: HistoryItem) => {
-    const ready = !item.hasData || !!item.fileUri;
-    const url = item.type === 'Text' ? item.text?.match(/https?:\/\/[^\s<>"']+/i)?.[0] : undefined;
-    const copy = item.type === 'Text' || (item.type === 'Image' && config?.showImageCopyButton);
-    const hasFile = item.type !== 'Text' && !!item.fileUri;
-    return (
-      <>
-        {item.type === 'Text' &&
-          !!item.text &&
-          option(t('clipboard.wordPick'), () => setWordPickerText(item.text))}
-        {url &&
-          option(
-            t('clipboard.openLink'),
-            () =>
-              void Linking.openURL(url).catch(() => showMessage(t('history.openFailed'), 'error'))
-          )}
-        {ready && copy && option(t('common.copy'), () => void handleItemPress(item))}
-        {ready &&
-          item.type !== 'Group' &&
-          option(t('clipboard.share'), () => void handleShare(item))}
-        {hasFile &&
-          item.type === 'File' &&
-          option(t('clipboard.open'), () => void handleOpen(item))}
-        {hasFile && option(t('clipboard.save'), () => void handleSave(item))}
-        {historySyncEnabled &&
-          !ready &&
-          option(t('clipboard.download'), () => void handleDownload(item))}
-        {historySyncEnabled &&
-          ready &&
-          option(t('clipboard.upload'), () => void handleUpload(item))}
-      </>
-    );
-  };
   const renderSheet = () => {
     if (!panel) {
       return null;
@@ -1479,9 +1531,9 @@ export function HistoryScreen() {
     if (panel === 'tags') {
       return (
         <HistorySheet
+          key={panel}
           title={t('history.tags')}
           close={closeSheet}
-          submit={closeSheet}
           button={t('history.count', { count: visible.length })}
         >
           <View style={styles.choices}>
@@ -1508,7 +1560,7 @@ export function HistoryScreen() {
         new Set(visible.map((item) => startOfDay(item[sortField] || item.timestamp)))
       );
       return (
-        <HistorySheet title={t('history.date')} close={closeSheet}>
+        <HistorySheet key={panel} title={t('history.date')} close={closeSheet}>
           <Text style={{ color: theme.colors.textSecondary }}>{t('history.range')}</Text>
           <View style={styles.choices}>
             {[0, 1, 7, 30].map((days) => (
@@ -1528,47 +1580,36 @@ export function HistoryScreen() {
     }
     if (panel === 'more') {
       return (
-        <HistorySheet title={t('common.moreOptions')} close={closeSheet}>
+        <HistorySheet key={panel} title={t('common.moreOptions')} close={closeSheet}>
           {menuItems
-            .filter((item) => item.onPress && !item.disabled && !item.destructive)
+            .filter(
+              (item) => item.id !== 'select' && item.onPress && !item.disabled && !item.destructive
+            )
             .map((item) => option(item.label, () => item.onPress?.()))}
         </HistorySheet>
       );
     }
-    if ('edit' in panel) {
-      const item = panel.edit[0];
-      return (
-        <MetadataEditor
-          records={panel.edit}
-          tags={tags}
-          batch={panel.batch}
-          close={(saved) => {
-            closeSheet();
-            if (saved && panel.batch) {
-              exitMultiSelectMode();
-            }
-          }}
-          actions={
-            !panel.batch && !gallery && <View style={styles.choices}>{recordActions(item)}</View>
-          }
-        />
-      );
-    }
-    const item = panel.action;
+    const item = panel.edit[0];
     return (
-      <HistorySheet title={t('history.actions')} close={closeSheet}>
-        <Text numberOfLines={2} style={{ color: theme.colors.textSecondary }}>
-          {item.title || displayContent(item)}
-        </Text>
-        {option(t('history.details'), () => showDetails(item))}
-        {option(t('history.select'), () => enterSelection(item))}
-        {option(
-          item.starred ? t('history.unstar') : t('history.tabStarred'),
-          () => void handleToggleStar(item)
-        )}
-        {recordActions(item)}
-        {option(t('common.delete'), () => handlePreviewDelete(item), true)}
-      </HistorySheet>
+      <MetadataEditor
+        records={panel.edit}
+        tags={tags}
+        batch={panel.batch}
+        close={(saved) => {
+          closeSheet();
+          if (saved && panel.batch) {
+            exitMultiSelectMode();
+          }
+        }}
+        actions={
+          !panel.batch &&
+          !gallery && (
+            <View style={styles.choices}>
+              {recordActions(item).map((action) => option(action.label, () => action.onPress?.()))}
+            </View>
+          )
+        }
+      />
     );
   };
   const sheet = renderSheet();
@@ -1682,7 +1723,7 @@ export function HistoryScreen() {
             accessible={false}
           />
         )}
-        {sheet}
+        {!gallery && sheet}
         {/* 传输队列弹窗 */}
         <TransferQueueModal
           visible={showTransferQueue}
@@ -1708,7 +1749,9 @@ export function HistoryScreen() {
             onCopy={config?.showImageCopyButton ? handleItemPress : undefined}
             onUpload={historySyncEnabled ? handleUpload : undefined}
             onDownload={historySyncEnabled ? handleDownload : undefined}
-          />
+          >
+            {sheet}
+          </HistoryImageViewer>
         ) : (
           <MessageToast message={message} onMessageShown={clearMessage} />
         )}
@@ -1741,8 +1784,6 @@ const styles = StyleSheet.create({
   },
   controls: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   choices: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
-  option: { minHeight: 45, justifyContent: 'center' },
-  optionText: { fontSize: 16 },
   emptyContainer: {
     flex: 1,
     alignItems: 'center',
