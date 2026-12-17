@@ -23,6 +23,33 @@ jest.mock('@/utils/clipboard/clipboardContentUtils', () => ({
   saveContentDataToDirectory: jest.fn(),
 }));
 
+it('首页满一小时后显示时分，跨日保留日期', async () => {
+  const timestamp = new Date(2026, 11, 17, 22, 40).getTime();
+  jest.useFakeTimers({ now: timestamp + 3_599_999 });
+  const screen = await render(
+    <CurrentClipboardCard
+      clipboard={{ type: 'Text', text: 'example', timestamp, hasData: false }}
+      onPreviewImage={jest.fn()}
+    />
+  );
+  try {
+    expect(screen.getByText(/common.timeMinutesAgo/)).toBeOnTheScreen();
+    await act(async () => jest.advanceTimersByTime(1));
+    expect(screen.getByText(/ · 22:40$/)).toBeOnTheScreen();
+    await act(async () => jest.advanceTimersByTime(20 * 60_000));
+    const date = new Date(timestamp).toLocaleDateString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    expect(screen.getByText('common.typeText · ' + date)).toBeOnTheScreen();
+  } finally {
+    await screen.unmount();
+    jest.useRealTimers();
+  }
+});
+
 it.each([false, true])('剪贴板由文本切到图片时外框明确无填充，远程 %s', async (isRemote) => {
   const card = (type: 'Text' | 'Image') => (
     <CurrentClipboardCard

@@ -17,6 +17,7 @@ import {
   Linking,
 } from 'react-native';
 import { useTheme } from '@/hooks/useTheme';
+import { useClipboardTime } from '@/hooks/useClipboardTime';
 import { secondaryButtonStyle } from '@/theme/colors';
 import { useTranslation } from 'react-i18next';
 import { TransferIndicator } from './TransferIndicator';
@@ -124,6 +125,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   const { showMessage } = useMessageStore();
   const thumbnailRef = useRef<ViewInstance>(null);
   const isDebugMode = config?.debugMode ?? false;
+  const stamp = useClipboardTime(t, clipboard?.timestamp || undefined, 'home');
   const [, setUpdateTrigger] = useState(0);
 
   // 保存操作状态
@@ -143,15 +145,6 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
       setUpdateTrigger((prev) => prev + 1);
     }
   }, [clipboard?.localClipboardHash, clipboard?.fileUri]);
-
-  // 每 30 秒更新一次时间显示
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setUpdateTrigger((prev) => prev + 1);
-    }, 30000);
-
-    return () => clearInterval(interval);
-  }, []);
 
   // 检测文本中的 URL
   const detectedUrl = useMemo(() => {
@@ -208,22 +201,6 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
       default:
         return t('common.typeUnknown');
     }
-  };
-
-  const formatTime = (timestamp: number): string => {
-    const now = Date.now();
-    const diff = now - timestamp;
-
-    if (diff < 60000) return t('common.timeJustNow');
-    if (diff < 3600000) return t('common.timeMinutesAgo', { minutes: Math.floor(diff / 60000) });
-    if (diff < 86400000) return t('common.timeHoursAgo', { hours: Math.floor(diff / 3600000) });
-
-    return new Date(timestamp).toLocaleDateString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
   };
 
   // 获取预览文本
@@ -417,8 +394,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
               numberOfLines={1}
               style={[styles.typeLabel, { color: theme.colors.textSecondary }]}
             >
-              {link ? t('history.tabLink') : getTypeLabel(clipboard.type)} ·{' '}
-              {clipboard.timestamp ? formatTime(clipboard.timestamp) : t('common.timeJustNow')}
+              {link ? t('history.tabLink') : getTypeLabel(clipboard.type)} · {stamp}
             </Text>
           </View>
         </View>

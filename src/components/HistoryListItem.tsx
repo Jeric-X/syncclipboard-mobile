@@ -28,6 +28,7 @@ import { hasImageAttachment } from './HistoryImageTile';
 import { StarIcon } from './StarIcon';
 import { ClipboardBadge, ClipboardTypeGlyph, clipboardBadgeFrame } from './ClipboardBadge';
 import { useTheme } from '@/hooks/useTheme';
+import { useClipboardTime } from '@/hooks/useClipboardTime';
 import type { HistoryImageLayout } from '@/hooks/useHistoryDisplaySettings';
 import { HistoryItem, isLocalFileReady } from '@/types/clipboard';
 import { useTransferQueueStore } from '@/stores/transferQueueStore';
@@ -324,9 +325,11 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
         menu
       );
     };
-    const date = new Date(time ?? item.timestamp);
-    const stamp =
-      String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0');
+    const stamp = useClipboardTime(
+      t,
+      imageLayout === 'grid' ? undefined : (time ?? item.timestamp),
+      'history'
+    );
     const tags = item.tags ?? [];
     const title = item.title || value;
     const multiline = !item.title && item.type === 'Text' && !isLink(item);

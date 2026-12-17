@@ -26,7 +26,12 @@ const mockTasks: {
 jest.mock('@/stores/transferQueueStore', () => ({ useTransferQueueStore: () => mockTasks }));
 let mockTheme = createTheme('light', 'light');
 jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: mockTheme }) }));
-jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+jest.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, values?: { minutes?: number }) =>
+      key === 'common.timeMinutesAgo' ? values?.minutes + ' 分钟前' : key,
+  }),
+}));
 jest.mock('@/utils', () => ({
   getProfileId: () => 'Image-abc',
   formatFileSize: (bytes: number) => bytes + ' B',
@@ -112,6 +117,42 @@ it.each([
     expect(cancel).toHaveBeenCalledTimes(1);
   }
 );
+
+it('历史列表按排序时间显示刚刚和分钟数，满一小时自动恢复时分', async () => {
+  const timestamp = new Date(2026, 11, 17, 8, 21, 32).getTime();
+  jest.useFakeTimers({ now: timestamp + 59_999 });
+  const item = createHistoryItem({
+    type: 'Text',
+    text: 'example',
+    profileHash: 'recent',
+    hasData: false,
+    timestamp,
+  });
+  const row = (time?: number) => (
+    <HistoryListItem
+      item={item}
+      time={time}
+      menuItems={[]}
+      onCopy={jest.fn()}
+      onShare={jest.fn()}
+    />
+  );
+  const screen = await render(row());
+  try {
+    expect(screen.getByText(/^common.timeJustNow ·/)).toBeOnTheScreen();
+    await act(async () => jest.advanceTimersByTime(1));
+    expect(screen.getByText(/^1 分钟前 ·/)).toBeOnTheScreen();
+    await act(async () => jest.advanceTimersByTime(3_539_999));
+    expect(screen.getByText(/^59 分钟前 ·/)).toBeOnTheScreen();
+    await act(async () => jest.advanceTimersByTime(1));
+    expect(screen.getByText(/^08:21 ·/)).toBeOnTheScreen();
+    await screen.rerender(row(Date.now() - 5 * 60_000));
+    expect(screen.getByText(/^5 分钟前 ·/)).toBeOnTheScreen();
+  } finally {
+    await screen.unmount();
+    jest.useRealTimers();
+  }
+});
 
 it('没有标题或标签时展示正文和独立的时间及域名', async () => {
   const item = createHistoryItem({
