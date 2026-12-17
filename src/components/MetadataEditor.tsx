@@ -1,5 +1,15 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Platform,
+  Keyboard,
+  UIManager,
+  findNodeHandle,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { BottomSheetOverlay, BottomSheetScrollView } from './BottomSheetOverlay';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
@@ -40,7 +50,10 @@ export function HistorySheet({
   children,
   close,
   submit,
+  saveOnClose,
+  error,
   button,
+  scrollable = true,
   busy = false,
   saved = false,
 }: {
@@ -48,7 +61,10 @@ export function HistorySheet({
   children: React.ReactNode;
   close: () => void;
   submit?: () => void;
+  saveOnClose?: () => void;
+  error?: { message: string };
   button?: string;
+  scrollable?: boolean;
   busy?: boolean;
   saved?: boolean;
 }) {
@@ -70,21 +86,44 @@ export function HistorySheet({
       keyboardAware
       title={title}
       visible={!closing && !saved}
+      dragFromHeaderOnly={!scrollable}
       dismissDisabled={busy}
-      onRequestClose={() => dismiss()}
+      restoreKey={error}
+      onRequestClose={saveOnClose ?? (() => dismiss())}
       onDismiss={() => {
         close();
         nextAction.current?.();
       }}
     >
       <CloseContext.Provider value={dismiss}>
-        <BottomSheetScrollView
-          nestedScrollEnabled
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={styles.body}
-        >
-          {children}
-        </BottomSheetScrollView>
+        {scrollable ? (
+          <BottomSheetScrollView
+            nestedScrollEnabled
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.body}
+          >
+            {children}
+          </BottomSheetScrollView>
+        ) : (
+          children
+        )}
+        {error && (
+          <View style={styles.failure}>
+            <Text accessibilityRole="alert" style={[styles.reason, { color: c.error }]}>
+              {error.message}
+            </Text>
+            {saveOnClose && (
+              <Pressable
+                disabled={busy}
+                accessibilityRole="button"
+                onPress={() => dismiss()}
+                hitSlop={6}
+              >
+                <Text style={{ color: c.recordAction }}>{t('history.discardChanges')}</Text>
+              </Pressable>
+            )}
+          </View>
+        )}
         {(submit || button) && (
           <Pressable
             accessibilityRole="button"
@@ -126,7 +165,7 @@ export function TagButton({
 export function toggleTag(tags: string[], tag: string) {
   return tags.includes(tag) ? tags.filter((t) => t !== tag) : [...tags, tag];
 }
-export function TagChoices({
+function TagChoices({
   tags,
   selected,
   toggle,
@@ -142,9 +181,7 @@ export function TagChoices({
   } = useTheme();
   const { t } = useTranslation();
   const [search, setSearch] = useState('');
-  const available = suggestionsOnly
-    ? tags.filter((tag) => !selected.includes(tag))
-    : [...selected, ...tags];
+  const available = suggestionsOnly ? tags.filter((tag) => !selected.includes(tag)) : tags;
   const choices = Array.from(new Set(available)).filter((tag) =>
     tag.toLowerCase().includes(search.trim().toLowerCase())
   );
@@ -177,6 +214,14 @@ export function TagChoices({
   );
 }
 
+// Fabric 支持命令名，RN 的 UIManager 类型只声明了旧架构的数字命令。
+const textCommands = UIManager as typeof UIManager & {
+  dispatchViewManagerCommand(
+    target: number,
+    command: 'setTextAndSelection',
+    args: [number, string, number, number]
+  ): void;
+};
 const tagSeparator = /[,，\s\u0085\u200B]+/u;
 function splitTags(text: string, confirm: boolean) {
   const parts = text.split(tagSeparator);
@@ -190,26 +235,24 @@ export function MetadataEditor({
   tags,
   close,
   batch = false,
-  actions,
 }: {
   records: HistoryItem[];
   tags: readonly string[];
   close: (saved: boolean) => void;
   batch?: boolean;
-  actions?: React.ReactNode;
 }) {
   const {
     theme: { colors: c },
   } = useTheme();
   const { t } = useTranslation();
   const first = records[0];
-  const [title, setTitle] = useState(first.title ?? '');
+  const title = useRef(first.title ?? '');
   const [adding, setAdding] = useState(true);
   const [selected, setSelected] = useState<string[]>(batch ? [] : [...(first.tags ?? [])]);
   const tagInput = useRef<React.ComponentRef<typeof TextInput>>(null);
-  const [draft, setDraft] = useState({ text: '', base: '', typing: false });
-  const pending = draft.text;
-  const [error, setError] = useState('');
+  const [pending, setPending] = useState('');
+  const lastChange = useRef<{ target: number; eventCount: number } | null>(null);
+  const [error, setError] = useState<{ message: string }>();
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const locked = useRef(false);
@@ -220,15 +263,31 @@ export function MetadataEditor({
     if (completed.length) {
       setSelected((current) => Array.from(new Set([...current, ...completed])));
     }
-    setDraft({ text: rest, base: rest, typing: false });
+    // Android 连续输入时不逐字回写。与原生输入事件匹配，过期的拆分请求会被原生端忽略。
+    const change = lastChange.current;
+    if (Platform.OS === 'android' && change && text !== rest) {
+      textCommands.dispatchViewManagerCommand(change.target, 'setTextAndSelection', [
+        change.eventCount,
+        rest,
+        rest.length,
+        rest.length,
+      ]);
+    }
+    setPending(rest);
   };
-  // Android 连输时由原生输入框持有文本，避免重绘覆盖在途按键。出现分隔符后等输入间隙再回写。
+
+  // 输入法仍在连续送入字符时不替换原生缓冲区，确认和保存无需等待。
   useEffect(() => {
     if (Platform.OS !== 'android' || !tagSeparator.test(pending)) {
       return;
     }
-    const timeout = setTimeout(() => finishTags(pending), 90);
-    return () => clearTimeout(timeout);
+    const source = lastChange.current;
+    const timer = setTimeout(() => {
+      if (lastChange.current === source) {
+        finishTags(pending);
+      }
+    }, 140);
+    return () => clearTimeout(timer);
   }, [pending]);
 
   const submit = async () => {
@@ -237,7 +296,7 @@ export function MetadataEditor({
     }
     locked.current = true;
     setBusy(true);
-    setError('');
+    Keyboard.dismiss();
     let count = 0;
     try {
       const values = normalizeHistoryMetadata({
@@ -248,9 +307,13 @@ export function MetadataEditor({
       }
       const tagChanged = !sameTags(first.tags ?? [], values);
       const change = normalizeHistoryMetadata({
-        title: !batch && title !== (first.title ?? '') ? title : undefined,
+        title: !batch && title.current !== (first.title ?? '') ? title.current : undefined,
         tags: !batch && tagChanged ? values : undefined,
       });
+      if (!batch && change.title === undefined && change.tags === undefined) {
+        setSaved(true);
+        return;
+      }
       if (batch && adding) {
         for (const record of records) {
           editTags(record.tags, values, []);
@@ -273,7 +336,15 @@ export function MetadataEditor({
           : change;
         const changedTags = edits.tags !== undefined && !sameTags(latest.tags ?? [], edits.tags);
         if (edits.title !== undefined || changedTags) {
-          await historyService.updateMetadata(record.profileHash, edits);
+          const updated = await historyService.updateMetadata(record.profileHash, edits);
+          if (!updated) {
+            const current = await historyService.getItem(record.profileHash);
+            const sameTitle = edits.title === undefined || edits.title === current?.title;
+            const sameLabels = edits.tags === undefined || sameTags(edits.tags, current?.tags);
+            if (!current || current.isDeleted || !sameTitle || !sameLabels) {
+              throw new Error(t('history.changed'));
+            }
+          }
         }
         count++;
       }
@@ -285,7 +356,7 @@ export function MetadataEditor({
           : e instanceof Error
             ? e.message
             : t('common.operationFailed');
-      setError((count ? t('history.partial', { count }) + ' ' : '') + reason);
+      setError({ message: (count ? t('history.partial', { count }) + ' ' : '') + reason });
     } finally {
       locked.current = false;
       setBusy(false);
@@ -298,7 +369,9 @@ export function MetadataEditor({
       busy={busy}
       saved={saved}
       close={() => close(saved)}
-      submit={submit}
+      error={error}
+      saveOnClose={batch ? undefined : submit}
+      submit={batch ? submit : undefined}
       button={batch ? mode : undefined}
     >
       {batch ? (
@@ -312,7 +385,7 @@ export function MetadataEditor({
                 if (value !== adding) {
                   setAdding(value);
                   setSelected([]);
-                  setDraft({ text: '', base: '', typing: false });
+                  setPending('');
                 }
               }}
             />
@@ -323,14 +396,16 @@ export function MetadataEditor({
           <Text selectable style={[styles.preview, { color: c.textSecondary }]}>
             {displayContent(first)}
           </Text>
-          {actions}
           <Text style={[styles.strong, { color: c.text }]}>{t('history.title')}</Text>
           <TextInput
             style={field}
             placeholderTextColor={c.textTertiary}
             placeholder={t('history.title')}
-            value={title}
-            onChangeText={setTitle}
+            editable={!busy}
+            defaultValue={first.title ?? ''}
+            onChangeText={(text) => {
+              title.current = text;
+            }}
           />
         </>
       )}
@@ -354,17 +429,25 @@ export function MetadataEditor({
             </Pressable>
           ))}
           <TextInput
+            editable={!busy}
             ref={tagInput}
             style={[styles.draft, { color: c.text }]}
             accessibilityLabel={t('history.tags')}
-            // 切回原生输入时保持上次下发的文本属性，避免 Android 将值重置为空串。
-            defaultValue={draft.typing ? draft.base : undefined}
-            value={draft.typing ? undefined : pending}
+            value={Platform.OS === 'android' ? undefined : pending}
+            onChange={({ nativeEvent }) => {
+              const target =
+                typeof nativeEvent.target === 'number'
+                  ? nativeEvent.target
+                  : findNodeHandle(tagInput.current);
+              if (typeof target === 'number' && typeof nativeEvent.eventCount === 'number') {
+                lastChange.current = { target, eventCount: nativeEvent.eventCount };
+              }
+            }}
             autoCorrect={false}
             autoCapitalize="none"
             onChangeText={(text) => {
               if (Platform.OS === 'android') {
-                setDraft((current) => ({ ...current, text, typing: true }));
+                setPending(text);
               } else {
                 finishTags(text);
               }
@@ -383,15 +466,18 @@ export function MetadataEditor({
         selected={selected}
         toggle={(name) => setSelected((prev) => toggleTag(prev, name))}
       />
-      {!!error && (
-        <Text accessibilityRole="alert" style={{ color: c.error }}>
-          {error}
-        </Text>
-      )}
     </HistorySheet>
   );
 }
 const styles = StyleSheet.create({
+  failure: {
+    flexDirection: 'row',
+    gap: 12,
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+  },
+  reason: { flex: 1 },
   option: { minHeight: 45, justifyContent: 'center' },
   optionText: { fontSize: 16 },
   strong: { fontSize: 16, fontWeight: '600' },

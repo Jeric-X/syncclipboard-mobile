@@ -1,4 +1,11 @@
-import { blankFilter, browseHistory, editTags, startOfDay } from '@/components/historyBrowse';
+import {
+  blankFilter,
+  groupFilterTags,
+  placePinnedTag,
+  browseHistory,
+  editTags,
+  startOfDay,
+} from '@/components/historyBrowse';
 import { createHistoryItem } from '@/types/clipboard';
 const now = new Date(2026, 11, 17, 10).getTime();
 const text = createHistoryItem({
@@ -45,4 +52,24 @@ it('增删标签保留各记录其他标签，遵循存储层约束', () => {
   expect(editTags(text.tags, [' travel ', 'ui'], ['work'])).toEqual(['travel', 'ui']);
   expect(editTags(undefined, ['tag'], [])).toEqual(['tag']);
   expect(() => editTags([], ['x'.repeat(65)], [])).toThrow();
+});
+
+it('点选、取消与搜索不会移动筛选标签，暂时不可用的固定标签保留原顺序', () => {
+  const tags = ['alpha', 'bravo', 'charlie', 'delta'];
+  const order = ['delta', 'other', 'bravo'];
+  const expected = { pinned: ['delta', 'bravo'], rest: ['alpha', 'charlie'] };
+  expect(groupFilterTags(tags, [], order, '')).toEqual(expected);
+  expect(groupFilterTags(tags, ['charlie', 'bravo'], order, '')).toEqual(expected);
+  expect(groupFilterTags(tags, ['alpha'], order, ' BR ')).toEqual({ pinned: ['bravo'], rest: [] });
+  expect(groupFilterTags(tags, ['other'], order, '').pinned).toEqual(order);
+});
+it('长按固定标签支持前移、后移、取消固定及重复放置', () => {
+  const order = ['一', '二', '三'];
+  expect(placePinnedTag([], '一', null)).toEqual(['一']);
+  expect(placePinnedTag(order, '三', '一')).toEqual(['三', '一', '二']);
+  expect(placePinnedTag(order, '一', '三')).toEqual(['二', '一', '三']);
+  expect(placePinnedTag(order, '一', null)).toEqual(['二', '三', '一']);
+  expect(placePinnedTag(order, '二', '二')).toEqual(order);
+  expect(placePinnedTag(order, '二', undefined)).toEqual(['一', '三']);
+  expect(order).toEqual(['一', '二', '三']);
 });

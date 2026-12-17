@@ -37,6 +37,7 @@ import {
 } from './historyImagePreviewSource';
 import { NavigationOverlay, NavigationOverlayHost } from './NavigationOverlay';
 import { MessageToast } from './MessageToast';
+import { useTheme } from '@/hooks/useTheme';
 import { darkColors } from '@/theme/colors';
 import { useMessageStore } from '@/stores/messageStore';
 import { useTransferQueueStore } from '@/stores/transferQueueStore';
@@ -169,7 +170,12 @@ export function HistoryImageViewer({
     }
   );
   const insets = useSafeAreaInsets();
-  const backgroundColor = darkColors.background;
+  const {
+    theme: { colors, isDark },
+  } = useTheme();
+  const scheme = isDark ? 'dark' : 'light';
+  const themedBackground = isDark ? colors.surface : colors.background;
+  const backgroundColor = controlsVisible ? themedBackground : darkColors.background;
   const android = Platform.OS === 'android';
   const { t } = useTranslation();
   const { message, clearMessage } = useMessageStore();
@@ -269,8 +275,8 @@ export function HistoryImageViewer({
       <Icon
         width={21}
         height={21}
-        stroke={selected ? darkColors.warning : darkColors.white}
-        fill={selected ? darkColors.warning : 'none'}
+        stroke={selected ? colors.warning : colors.recordInk}
+        fill={selected ? colors.warning : 'none'}
       />
     </Pressable>
   );
@@ -285,7 +291,8 @@ export function HistoryImageViewer({
     options.push({ id: 'delete', title: t('common.delete'), attributes: { destructive: true } });
   }
   const glass = !android && isLiquidGlassAvailable();
-  const panel = glass ? null : styles.panel;
+  const material = { backgroundColor: colors.recordGlass };
+  const panel = glass || android ? null : material;
   const label = item?.title || item?.text || item?.dataName || t('common.typeImage');
 
   return (
@@ -302,7 +309,10 @@ export function HistoryImageViewer({
             style={styles.screen}
           >
             {phase !== 'closing' && (
-              <StatusBar hidden={!controlsVisible} barStyle="light-content" />
+              <StatusBar
+                hidden={!controlsVisible}
+                barStyle={isDark ? 'light-content' : 'dark-content'}
+              />
             )}
             <Animated.View
               pointerEvents="none"
@@ -377,18 +387,18 @@ export function HistoryImageViewer({
                   <Svg style={StyleSheet.absoluteFill} width="100%" height="100%">
                     <Defs>
                       <LinearGradient id="shade" x1="0" y1="0" x2="0" y2="100%">
-                        <Stop offset="0" stopColor={backgroundColor} stopOpacity={0.72} />
-                        <Stop offset="0.67" stopColor={backgroundColor} stopOpacity={0.42} />
+                        <Stop offset="0" stopColor={backgroundColor} stopOpacity={0.94} />
+                        <Stop offset="0.67" stopColor={backgroundColor} stopOpacity={0.74} />
                         <Stop offset="1" stopColor={backgroundColor} stopOpacity={0} />
                       </LinearGradient>
                     </Defs>
                     <Rect width="100%" height="100%" fill="url(#shade)" />
                   </Svg>
-                  <Text style={styles.name} numberOfLines={1}>
+                  <Text style={[styles.name, { color: colors.recordInk }]} numberOfLines={1}>
                     {label}
                   </Text>
                   {images.length > 1 && (
-                    <Text style={styles.position}>
+                    <Text style={[styles.position, { color: colors.recordSecondary }]}>
                       {activeIndex + 1} / {images.length}
                     </Text>
                   )}
@@ -398,7 +408,7 @@ export function HistoryImageViewer({
                   <View
                     style={[
                       styles.toolbar,
-                      android && styles.material,
+                      android && material,
                       {
                         paddingLeft: insets.left + 14,
                         paddingRight: insets.right + 14,
@@ -406,18 +416,18 @@ export function HistoryImageViewer({
                       },
                     ]}
                   >
-                    <GlassView colorScheme="dark" style={[styles.back, panel]}>
+                    <GlassView colorScheme={scheme} style={[styles.back, panel]}>
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={t('common.close')}
                         style={styles.back}
                         onPress={closePreview}
                       >
-                        <ChevronLeft stroke={darkColors.white} width={25} height={25} />
+                        <ChevronLeft stroke={colors.recordInk} width={25} height={25} />
                       </Pressable>
                     </GlassView>
                     {item && (
-                      <GlassView colorScheme="dark" style={[styles.actions, panel]}>
+                      <GlassView colorScheme={scheme} style={[styles.actions, panel]}>
                         {available && button(t('clipboard.share'), Share, () => onShare(item))}
                         {onStar &&
                           button(t('history.tabStarred'), Star, () => onStar(item), item.starred)}
@@ -440,7 +450,7 @@ export function HistoryImageViewer({
                           <MenuView
                             key={item.profileHash}
                             actions={options}
-                            themeVariant="dark"
+                            themeVariant={scheme}
                             {...({
                               accessible: true,
                               accessibilityRole: 'button',
@@ -464,7 +474,7 @@ export function HistoryImageViewer({
                             }}
                           >
                             <View pointerEvents="none" style={styles.more}>
-                              <MoreHorizontal stroke={darkColors.white} width={23} height={23} />
+                              <MoreHorizontal stroke={colors.recordInk} width={23} height={23} />
                             </View>
                           </MenuView>
                         )}
@@ -492,8 +502,8 @@ const styles = StyleSheet.create({
     paddingBottom: 28,
     gap: 4,
   },
-  name: { fontSize: 16, fontWeight: '600', color: darkColors.white },
-  position: { fontSize: 12, color: darkColors.recordSecondary, fontVariant: ['tabular-nums'] },
+  name: { fontSize: 16, fontWeight: '600' },
+  position: { fontSize: 12, fontVariant: ['tabular-nums'] },
   bottomOverlay: { position: 'absolute', bottom: 0, left: 0, right: 0 },
   toolbar: {
     flexDirection: 'row',
@@ -510,10 +520,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     overflow: 'hidden',
   },
-  panel: {
-    backgroundColor: Platform.OS === 'android' ? darkColors.transparent : darkColors.recordGlass,
-  },
-  material: { backgroundColor: darkColors.recordGlass },
   actions: {
     flexDirection: 'row',
     flexShrink: 1,

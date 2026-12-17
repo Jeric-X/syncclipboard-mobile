@@ -116,3 +116,6 @@ jest.mock('@microsoft/signalr', () => ({
     build: jest.fn(),
   })),
 }));
+
+// 原生背景模糊由设备渲染。
+jest.mock('expo-blur', () => ({ BlurTargetView: 'BlurTarget', BlurView: 'BlurSurface' }));

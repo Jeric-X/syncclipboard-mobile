@@ -1,8 +1,7 @@
 import React, { useRef } from 'react';
 import {
-  ActivityIndicator,
-  Platform,
   Pressable,
+  ScrollView,
   Text,
   TextInput,
   type TextInputInstance,
@@ -11,7 +10,7 @@ import {
   type ViewInstance,
 } from 'react-native';
 import { MenuView } from '@react-native-menu/menu';
-import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
+import { GlassPanel, type GlassTarget } from './GlassChrome';
 import { Star, Search, Tag, Trash2, CheckSquare, X, Square } from 'react-native-feather';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
@@ -19,9 +18,8 @@ import type { Route } from 'react-native-tab-view';
 import { TopRightMenu, type MenuItemConfig } from './TopRightMenu';
 import { scopes, type BrowseFilter } from './historyBrowse';
 
-const android = Platform.OS === 'android';
 interface Props {
-  syncing: boolean;
+  target?: GlassTarget;
   routes: Route[];
   index: number;
   counts: number[];
@@ -50,7 +48,7 @@ interface Props {
   };
 }
 export function HistoryDock({
-  syncing,
+  target,
   routes,
   index,
   counts,
@@ -79,26 +77,6 @@ export function HistoryDock({
     onOpenMenu: () => popup(true),
     onCloseMenu: () => popup(false),
   };
-  const glass = [
-    styles.bar,
-    !android && {
-      boxShadow: [
-        {
-          offsetX: 0,
-          offsetY: 3,
-          blurRadius: 16,
-          spreadDistance: -3,
-          color: isDark ? c.backdrop : c.borderSubtle,
-        },
-      ],
-    },
-    !android &&
-      !isLiquidGlassAvailable() && {
-        backgroundColor: c.recordGlass,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: c.border,
-      },
-  ];
   const tool = (
     label: string,
     Icon: typeof Star,
@@ -134,35 +112,61 @@ export function HistoryDock({
       </Pressable>
     );
   };
-  const summary = [
-    ...filter.tags,
-    filter.untagged ? t('history.untagged') : '',
-    filter.days ? t('history.days', { count: filter.days }) : '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const summary = filter.tags.map((tag) => ({
+    key: 'tag:' + tag,
+    label: tag,
+    remove: () => patch({ tags: filter.tags.filter((name) => name !== tag) }),
+  }));
+  if (filter.untagged) {
+    summary.push({
+      key: 'untagged',
+      label: t('history.untagged'),
+      remove: () => patch({ untagged: false }),
+    });
+  }
+  if (filter.days) {
+    summary.push({
+      key: 'days',
+      label: t('history.days', { count: filter.days }),
+      remove: () => patch({ days: 0 }),
+    });
+  }
   return (
-    <View
-      style={[
-        styles.dock,
-        android && {
-          backgroundColor: c.surface,
-          borderTopColor: c.recordLine,
-          borderTopWidth: StyleSheet.hairlineWidth,
-        },
-      ]}
-      pointerEvents={android ? 'auto' : 'box-none'}
-    >
-      {!!summary && (
-        <Pressable
-          onPress={() => patch({ tags: [], untagged: false, days: 0 })}
-          style={[styles.note, { backgroundColor: c.background }]}
-        >
-          <Text style={[styles.flex, { color: c.recordAction }]} numberOfLines={1}>
-            {summary}
-          </Text>
-          <X stroke={c.recordAction} width={17} />
-        </Pressable>
+    <View style={styles.dock} pointerEvents="box-none">
+      {summary.length > 0 && (
+        <View style={[styles.filters, { backgroundColor: c.background }]}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="always"
+            style={styles.flex}
+            contentContainerStyle={styles.tokens}
+          >
+            {summary.map(({ key, label, remove }, i) => (
+              <React.Fragment key={key}>
+                {i > 0 && <Text style={{ color: c.recordSecondary }}>·</Text>}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t('history.removeFilter', { label })}
+                  onPress={remove}
+                  style={styles.condition}
+                >
+                  <Text numberOfLines={1} style={{ color: c.recordAction }}>
+                    {label}
+                  </Text>
+                </Pressable>
+              </React.Fragment>
+            ))}
+          </ScrollView>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t('history.clearFilters')}
+            style={styles.clear}
+            onPress={() => patch({ tags: [], untagged: false, days: 0 })}
+          >
+            <X stroke={c.recordAction} width={17} height={17} />
+          </Pressable>
+        </View>
       )}
       {batch && batch.hidden > 0 && (
         <Pressable
@@ -176,7 +180,7 @@ export function HistoryDock({
         </Pressable>
       )}
       {batch && (
-        <GlassView glassEffectStyle="regular" style={glass}>
+        <GlassPanel target={target}>
           <Text style={[styles.badge, { color: c.recordAction }]}>{batch.count}</Text>
           {tool(
             t('common.selectAll'),
@@ -189,9 +193,9 @@ export function HistoryDock({
           {tool(t('history.starAction'), Star, batch.star, batch.starred, !batch.count)}
           {tool(t('common.delete'), Trash2, batch.remove, false, !batch.count)}
           {tool(t('common.cancel'), X, batch.exit)}
-        </GlassView>
+        </GlassPanel>
       )}
-      <GlassView glassEffectStyle="regular" style={glass}>
+      <GlassPanel target={target}>
         <MenuView
           {...native}
           style={styles.tool}
@@ -212,11 +216,7 @@ export function HistoryDock({
             accessibilityLabel: routes[index].title,
           } as const)}
         >
-          <View
-            pointerEvents="none"
-            style={[styles.category, { backgroundColor: android ? c.recordTagFill : c.recordLens }]}
-          >
-            {syncing && <ActivityIndicator color={c.recordAction} size="small" />}
+          <View pointerEvents="none" style={[styles.category, { backgroundColor: c.recordLens }]}>
             <Text
               numberOfLines={1}
               adjustsFontSizeToFit
@@ -249,16 +249,9 @@ export function HistoryDock({
         <View ref={menuRef} collapsable={false} style={styles.tool}>
           <TopRightMenu items={menu} horizontalHitSlop={0} onVisibilityChange={popup} />
         </View>
-      </GlassView>
+      </GlassPanel>
       {search && (
-        <GlassView
-          glassEffectStyle="regular"
-          style={[
-            glass,
-            android && styles.androidSearch,
-            android && { backgroundColor: c.background },
-          ]}
-        >
+        <GlassPanel target={target}>
           <MenuView
             {...native}
             style={styles.scope}
@@ -304,35 +297,26 @@ export function HistoryDock({
           >
             <X stroke={c.textSecondary} width={20} />
           </Pressable>
-        </GlassView>
+        </GlassPanel>
       )}
     </View>
   );
 }
 const styles = StyleSheet.create({
-  androidSearch: { borderRadius: 10 },
   dock: {
-    paddingHorizontal: android ? 8 : 16,
-    paddingVertical: android ? 4 : 7,
+    paddingHorizontal: 16,
+    paddingVertical: 7,
     gap: 7,
     width: '100%',
     maxWidth: 660,
     alignSelf: 'center',
-  },
-  bar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: android ? 0 : 28,
-    paddingHorizontal: 7,
-    minHeight: 52,
-    overflow: 'hidden',
   },
   tool: { flex: 1, height: 48, alignItems: 'center', justifyContent: 'center' },
   category: {
     flexDirection: 'row',
     gap: 3,
     height: 36,
-    borderRadius: android ? 9 : 22,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
     width: '100%',
@@ -351,11 +335,21 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.55 },
   badge: { minWidth: 36, textAlign: 'center', fontWeight: '600' },
   flex: { flex: 1 },
+  filters: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 20,
+    paddingLeft: 10,
+    overflow: 'hidden',
+  },
+  tokens: { alignItems: 'center', gap: 3 },
+  condition: { minHeight: 38, paddingHorizontal: 5, justifyContent: 'center' },
+  clear: { width: 44, height: 38, alignItems: 'center', justifyContent: 'center' },
   note: {
     flexDirection: 'row',
     alignItems: 'center',
     minHeight: 36,
     paddingHorizontal: 15,
-    borderRadius: android ? 8 : 20,
+    borderRadius: 20,
   },
 });

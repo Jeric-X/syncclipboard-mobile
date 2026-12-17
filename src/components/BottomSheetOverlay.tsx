@@ -104,6 +104,8 @@ type BottomSheetOverlayProps = React.PropsWithChildren<
     dismissDisabled?: boolean;
     /** 内容区有二维拖动控件时，只允许从顶部拖动面板。 */
     dragFromHeaderOnly?: boolean;
+    /** 下滑关闭被校验或写入错误阻止时，恢复面板原位。 */
+    restoreKey?: object;
   }
 >;
 
@@ -209,7 +211,7 @@ export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
     return () => {
       current = false;
     };
-  }, [mounted, visible, slide, backdrop, ready, scrolling, dragStart, motion]);
+  }, [mounted, visible, slide, backdrop, ready, scrolling, dragStart, motion, props.restoreKey]);
 
   const requestClose = () => {
     if (props.dismissDisabled) {

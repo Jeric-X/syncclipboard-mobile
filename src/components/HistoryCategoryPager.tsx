@@ -40,6 +40,7 @@ import Reanimated, {
   useAnimatedStyle,
   useScrollOffset,
   useSharedValue,
+  withDelay,
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
@@ -150,6 +151,108 @@ function CategoryTab({
   );
 }
 
+/** 指示器与分页共用连续位置。松手且页面停稳后再开始计时。 */
+function CategoryIndicator({
+  routes,
+  position,
+  moving,
+  width,
+}: {
+  routes: Route[];
+  position: SharedValue<number>;
+  moving: SharedValue<boolean>;
+  width: number;
+}) {
+  const {
+    theme: { colors: c },
+  } = useTheme();
+  const opacity = useSharedValue(0);
+  const slot = Math.max(0, Math.min(width - 48, 390)) / routes.length;
+  const direction = I18nManager.isRTL ? -1 : 1;
+  useAnimatedReaction(
+    () => ({ active: moving.value, index: Math.round(position.value) }),
+    (current, previous) => {
+      if (!previous) {
+        return;
+      }
+      if (current.active === previous.active && current.index === previous.index) {
+        return;
+      }
+      cancelAnimation(opacity);
+      opacity.value = 1;
+      if (!current.active) {
+        opacity.value = withDelay(500, withTiming(0, { duration: 130 }));
+      }
+    }
+  );
+  const fade = useAnimatedStyle(() => ({ opacity: opacity.value }));
+  const highlight = useAnimatedStyle(() => ({
+    transform: [{ translateX: direction * position.value * slot }],
+  }));
+  return (
+    <Reanimated.View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={[
+        styles.floating,
+        { backgroundColor: c.surface + 'EE', borderColor: c.border + '99' },
+        fade,
+      ]}
+    >
+      <Reanimated.View
+        style={[styles.highlight, { width: slot, backgroundColor: c.localActionFill }, highlight]}
+      />
+      {routes.map((route, i) => (
+        <FloatingLabel
+          key={route.key}
+          title={route.title}
+          width={slot}
+          index={i}
+          position={position}
+        />
+      ))}
+    </Reanimated.View>
+  );
+}
+
+function FloatingLabel({
+  title,
+  index,
+  width,
+  position,
+}: {
+  title?: string;
+  index: number;
+  width: number;
+  position: SharedValue<number>;
+}) {
+  const {
+    theme: { colors: c },
+  } = useTheme();
+  const selected = useAnimatedStyle(() => ({
+    opacity: Math.max(0, 1 - Math.abs(position.value - index)),
+  }));
+  return (
+    <View style={{ width }}>
+      <Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        style={[styles.floatingLabel, { color: c.recordInk }]}
+      >
+        {title}
+      </Text>
+      <Reanimated.Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        style={[styles.floatingLabel, styles.selectedLabel, { color: c.white }, selected]}
+      >
+        {title}
+      </Reanimated.Text>
+    </View>
+  );
+}
+
 interface Props {
   allowPressRef?: React.Ref<() => boolean>;
   selectPageRef?: React.Ref<(index: number) => void>;
@@ -210,6 +313,7 @@ export function HistoryCategoryPager({
     transform: [{ translateX: nativePaging ? 0 : -offset.value }],
   }));
   const nativeDragging = useSharedValue(false);
+  const indicating = useDerivedValue(() => nativeDragging.value || animatedX.value >= 0);
   const generation = useSharedValue(0);
   const dragOrigin = useSharedValue<number | null>(null);
   const finger = useSharedValue<{ x: number; y: number } | null>(null);
@@ -578,12 +682,33 @@ export function HistoryCategoryPager({
           </ScrollView>
         </PageViewport>
       </SwipeContext.Provider>
+      {!!selectPageRef && (
+        <CategoryIndicator routes={routes} position={position} moving={indicating} width={width} />
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   pager: { flex: 1 },
+  floating: {
+    position: 'absolute',
+    alignSelf: 'center',
+    top: 40,
+    flexDirection: 'row',
+    borderRadius: 24,
+    padding: 5,
+    borderWidth: StyleSheet.hairlineWidth,
+    boxShadow: [{ offsetX: 0, offsetY: 3, blurRadius: 14, color: '#0000001A' }],
+  },
+  highlight: { position: 'absolute', start: 5, top: 5, bottom: 5, borderRadius: 18 },
+  floatingLabel: {
+    textAlign: 'center',
+    fontSize: 14,
+    fontWeight: '600',
+    lineHeight: 34,
+    paddingHorizontal: 3,
+  },
   // 指示条只在分类栏内置顶，避免穿透分词等页面浮层。
   tabBar: { flexDirection: 'row', isolation: 'isolate' },
   tab: { flex: 1, minHeight: 48, padding: 10, alignItems: 'center', justifyContent: 'center' },

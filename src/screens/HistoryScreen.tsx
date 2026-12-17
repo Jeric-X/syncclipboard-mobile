@@ -26,13 +26,14 @@ import {
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
+import { BlurTargetView } from 'expo-blur';
+import { TagFilter } from '@/components/TagFilter';
 import { HistoryDock } from '@/components/HistoryDock';
 import {
   HistorySheet,
   HistoryOption,
   MetadataEditor,
   TagButton,
-  TagChoices,
   toggleTag,
 } from '@/components/MetadataEditor';
 import {
@@ -1269,7 +1270,7 @@ export function HistoryScreen() {
   const filtered =
     !!searchText || filter.starred || !!filter.days || filter.untagged || !!filter.tags.length;
   const renderEmptyComponent = useCallback(() => {
-    if (isLoading) {
+    if (isLoading || (isSyncing && !historyError)) {
       return (
         <View style={styles.emptyContainer}>
           <ActivityIndicator color={theme.colors.primary} />
@@ -1305,7 +1306,7 @@ export function HistoryScreen() {
         )}
       </View>
     );
-  }, [theme, filtered, t, isLoading, historyError, loadItems]);
+  }, [theme, filtered, t, isLoading, isSyncing, historyError, loadItems]);
 
   // 全选当前分类的项目
   const handleSelectAllInCurrentTab = useCallback(() => {
@@ -1339,7 +1340,8 @@ export function HistoryScreen() {
 
   // 渲染每个 Tab 的内容
   const insetForControls = !wordPickerText && !keyboard;
-  const [bottomSpace, setBottomSpace] = useState(72);
+  const glassSource = useRef<ViewInstance>(null);
+  const [bottomSpace, setBottomSpace] = useState(66);
   const renderScene = useCallback(
     ({
       route,
@@ -1356,6 +1358,7 @@ export function HistoryScreen() {
         onEndReachedThreshold: 0.5,
         ListEmptyComponent: renderEmptyComponent,
         refreshing: isRefreshing,
+        syncing: active && isSyncing,
         onRefresh: historySyncEnabled ? () => handleIncrementalSync(true) : undefined,
       };
       const renderTabItem = (info: { item: HistoryItem }) => renderItem(info, route.key, active);
@@ -1399,6 +1402,7 @@ export function HistoryScreen() {
       handleEndReached,
       renderEmptyComponent,
       isRefreshing,
+      isSyncing,
       historySyncEnabled,
       handleIncrementalSync,
     ]
@@ -1533,21 +1537,14 @@ export function HistoryScreen() {
         <HistorySheet
           key={panel}
           title={t('history.tags')}
+          scrollable={false}
           close={closeSheet}
           button={t('history.count', { count: visible.length })}
         >
-          <View style={styles.choices}>
-            <TagButton
-              name={t('history.untagged')}
-              active={filter.untagged}
-              press={() => patch({ untagged: !filter.untagged, tags: [] })}
-            />
-            <TagButton
-              name={t('common.clearSearch')}
-              press={() => patch({ tags: [], untagged: false })}
-            />
-          </View>
-          <TagChoices
+          <TagFilter
+            untagged={filter.untagged}
+            toggleUntagged={() => patch({ untagged: !filter.untagged, tags: [] })}
+            clear={() => patch({ tags: [], untagged: false })}
             tags={tags}
             selected={filter.tags}
             toggle={(name) => patch({ untagged: false, tags: toggleTag(filter.tags, name) })}
@@ -1589,7 +1586,6 @@ export function HistoryScreen() {
         </HistorySheet>
       );
     }
-    const item = panel.edit[0];
     return (
       <MetadataEditor
         records={panel.edit}
@@ -1601,14 +1597,6 @@ export function HistoryScreen() {
             exitMultiSelectMode();
           }
         }}
-        actions={
-          !panel.batch &&
-          !gallery && (
-            <View style={styles.choices}>
-              {recordActions(item).map((action) => option(action.label, () => action.onPress?.()))}
-            </View>
-          )
-        }
       />
     );
   };
@@ -1639,31 +1627,50 @@ export function HistoryScreen() {
           bottom: false,
         }}
       >
-        <HistoryCategoryPager
-          allowPressRef={allowPressRef}
-          selectPageRef={selectPage}
-          navigationState={{ index: tabIndex, routes: tabRoutes }}
-          renderScene={renderScene}
-          nativePaging={screenReaderEnabled}
-          onIndexChange={setTabIndex}
-          initialWidth={layout.width}
-        />
-
-        {contentExtendsUnderTabBar() && (
-          <View pointerEvents="none" style={[styles.controls, { height: bottomSpace + 18 }]}>
-            <Svg width="100%" height="100%">
-              <Defs>
-                <LinearGradient id="dockFade" x1="0%" y1="0%" x2="0%" y2="100%">
-                  <Stop offset="0" stopColor={theme.colors.surface} stopOpacity={0} />
-                  <Stop offset="0.26" stopColor={theme.colors.surface} stopOpacity={0.56} />
-                  <Stop offset="0.68" stopColor={theme.colors.surface} stopOpacity={0.83} />
-                  <Stop offset="1" stopColor={theme.colors.surface} stopOpacity={0.94} />
-                </LinearGradient>
-              </Defs>
-              <Rect width="100%" height="100%" fill="url(#dockFade)" />
-            </Svg>
-          </View>
-        )}
+        <BlurTargetView ref={glassSource} style={styles.container} collapsable={false}>
+          <HistoryCategoryPager
+            allowPressRef={allowPressRef}
+            selectPageRef={selectPage}
+            navigationState={{ index: tabIndex, routes: tabRoutes }}
+            renderScene={renderScene}
+            nativePaging={screenReaderEnabled}
+            onIndexChange={setTabIndex}
+            initialWidth={layout.width}
+          />
+          {(Platform.OS === 'android' || contentExtendsUnderTabBar()) && (
+            <View
+              pointerEvents="none"
+              style={[
+                styles.controls,
+                { height: bottomSpace + (Platform.OS === 'android' ? 25 : 18) },
+              ]}
+            >
+              <Svg width="100%" height="100%">
+                <Defs>
+                  <LinearGradient id="dockFade" x1="0%" y1="0%" x2="0%" y2="100%">
+                    <Stop offset="0" stopColor={theme.colors.surface} stopOpacity={0} />
+                    <Stop
+                      offset="0.26"
+                      stopColor={theme.colors.surface}
+                      stopOpacity={Platform.OS === 'android' ? 0.36 : 0.56}
+                    />
+                    <Stop
+                      offset="0.68"
+                      stopColor={theme.colors.surface}
+                      stopOpacity={Platform.OS === 'android' ? 0.71 : 0.83}
+                    />
+                    <Stop
+                      offset="1"
+                      stopColor={theme.colors.surface}
+                      stopOpacity={Platform.OS === 'android' ? 0.96 : 0.94}
+                    />
+                  </LinearGradient>
+                </Defs>
+                <Rect width="100%" height="100%" fill="url(#dockFade)" />
+              </Svg>
+            </View>
+          )}
+        </BlurTargetView>
         <SafeAreaView
           style={styles.controls}
           pointerEvents="box-none"
@@ -1676,7 +1683,7 @@ export function HistoryScreen() {
           onLayout={({ nativeEvent }) => setBottomSpace(Math.ceil(nativeEvent.layout.height))}
         >
           <HistoryDock
-            syncing={isSyncing}
+            target={glassSource}
             routes={tabRoutes}
             index={tabIndex}
             counts={tabRoutes.map((route) => filteredItemsByTab[route.key].length)}

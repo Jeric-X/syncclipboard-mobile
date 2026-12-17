@@ -1,0 +1,104 @@
+import type { ComponentRef, PropsWithChildren, RefObject } from 'react';
+import { Platform, StyleSheet, View } from 'react-native';
+import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
+import { BlurView } from 'expo-blur';
+import { useTheme } from '@/hooks/useTheme';
+export type GlassTarget = RefObject<ComponentRef<typeof View> | null>;
+type PanelProps = PropsWithChildren<{ target?: GlassTarget }>;
+
+/** Android 12 以上只采样内容层，所有控制栏共享同一个背景。 */
+export function GlassPanel({ children, target }: PanelProps) {
+  const {
+    theme: { colors: c, isDark },
+  } = useTheme();
+  if (Platform.OS !== 'android') {
+    return (
+      <GlassView
+        glassEffectStyle="regular"
+        style={[
+          styles.row,
+          styles.ios,
+          {
+            boxShadow: [
+              {
+                offsetX: 0,
+                offsetY: 3,
+                blurRadius: 16,
+                spreadDistance: -3,
+                color: isDark ? c.backdrop : c.borderSubtle,
+              },
+            ],
+          },
+          !isLiquidGlassAvailable() && {
+            backgroundColor: c.recordGlass,
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: c.border,
+          },
+        ]}
+      >
+        {children}
+      </GlassView>
+    );
+  }
+  const live = target && Number(Platform.Version) >= 31;
+  const fill = isDark ? '#23252B' : '#FAFBFD';
+  const rim = isDark ? '#FFFFFF30' : '#FFFFFFE0';
+  const shadow = isDark ? '#00000055' : '#0E1D361F';
+  return (
+    <View
+      style={[
+        styles.shadow,
+        {
+          boxShadow: [
+            { offsetX: 0, offsetY: 4, blurRadius: 17, spreadDistance: -2, color: shadow },
+            { offsetX: 0, offsetY: 1, blurRadius: 3, color: isDark ? '#0000003D' : '#1723450B' },
+          ],
+        },
+      ]}
+    >
+      <View
+        style={[
+          styles.row,
+          styles.glass,
+          {
+            borderColor: rim,
+            backgroundColor: live ? c.transparent : fill + 'EB',
+          },
+        ]}
+      >
+        {live && (
+          <BlurView
+            blurTarget={target}
+            tint={isDark ? 'dark' : 'default'}
+            intensity={65}
+            blurReductionFactor={4}
+            blurMethod="dimezisBlurViewSdk31Plus"
+            pointerEvents="none"
+            style={styles.blur}
+          />
+        )}
+        <View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            { backgroundColor: fill + (live ? (isDark ? '66' : '6A') : '1C') },
+          ]}
+        />
+        {children}
+      </View>
+    </View>
+  );
+}
+const styles = StyleSheet.create({
+  shadow: { borderRadius: 40, alignSelf: 'stretch' },
+  ios: { borderRadius: 28 },
+  glass: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 40 },
+  row: {
+    minHeight: 52,
+    overflow: 'hidden',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 7,
+  },
+  blur: { ...StyleSheet.absoluteFill, borderRadius: 40 },
+});

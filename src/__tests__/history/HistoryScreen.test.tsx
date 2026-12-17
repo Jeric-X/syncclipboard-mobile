@@ -7,12 +7,14 @@ import {
 } from '@testing-library/react-native';
 import { hostNode, hostNodes } from '../helpers/renderer';
 import React, { useEffect } from 'react';
-import { Alert, AppState, BackHandler, Platform, Text } from 'react-native';
+import { Alert, UIManager, AppState, BackHandler, Platform, Text } from 'react-native';
 import { NavigationOverlay, NavigationOverlayHost } from '@/components/NavigationOverlay';
 import * as DocumentPicker from 'expo-document-picker';
 import { pickClipboardImage } from '@/screens/pickClipboardImage';
 import { useMessageStore } from '@/stores/messageStore';
 import { scrolledPreviewSource } from '@/components/historyImagePreviewSource';
+import { HistoryDock } from '@/components/HistoryDock';
+import { blankFilter } from '@/components/historyBrowse';
 import { MetadataEditor } from '@/components/MetadataEditor';
 import { HistoryScreen } from '@/screens/HistoryScreen';
 import { historyService } from '@/services/history/HistoryService';
@@ -134,6 +136,10 @@ jest.mock('expo-glass-effect', () => ({
 }));
 jest.mock('@react-native-menu/menu', () => ({ MenuView: 'MenuView' }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeScreen' }));
+jest.mock('react-native-gesture-handler', () => ({
+  GestureDetector: 'GestureDetector',
+  usePanGesture: () => ({}),
+}));
 jest.mock('@/components/HistoryCategoryPager', () => ({ HistoryCategoryPager: 'CategoryPager' }));
 const mockTiming = jest.fn((value: number, _config: { duration: number }) => value);
 const mockDelay = jest.fn((_ms: number, value: number) => value);
@@ -180,11 +186,13 @@ jest.mock('@/screens/pickClipboardImage', () => ({ pickClipboardImage: jest.fn()
 jest.mock('expo-image-picker', () => ({}));
 jest.mock('expo-file-system/legacy', () => ({}));
 function MockBottomSheetOverlay({
+  onRequestClose,
   title,
   children,
   visible,
   onDismiss,
 }: {
+  onRequestClose: () => void;
   title: string;
   children: React.ReactNode;
   visible: boolean;
@@ -197,7 +205,9 @@ function MockBottomSheetOverlay({
   }, [visible, onDismiss]);
   return visible ? (
     <>
-      <Text>{title}</Text>
+      <Text onPress={onRequestClose} testID="closeSheet">
+        {title}
+      </Text>
       {children}
     </>
   ) : null;
@@ -1075,7 +1085,8 @@ it('大图中翻页后编辑当前图片，只提交改动字段并保留预览'
     await act(async () => preview.onEdit(next));
     expect(screen.getByDisplayValue('Before')).toBeOnTheScreen();
     await fireEvent.changeText(screen.getByPlaceholderText('history.title'), 'After');
-    await fireEvent.press(screen.getByText('common.save'));
+    expect(screen.queryByText('common.save')).toBeNull();
+    await fireEvent.press(screen.getByTestId('closeSheet'));
     expect(save).toHaveBeenCalledWith('next', { title: 'After' });
     expect(hostNode(screen, 'ImagePreview').props.initialHash).toBe('first');
   } finally {
@@ -1145,7 +1156,11 @@ it.each([false, true])('标签输入即时分隔、确认、去重与移除，�
     expect(field.props.value).toBe('');
     await fireEvent.press(screen.getByText('x'));
     await fireEvent.changeText(field, '末尾');
-    await fireEvent.press(screen.getAllByText(batch ? 'history.append' : 'common.save').at(-1)!);
+    if (batch) {
+      await fireEvent.press(screen.getAllByText('history.append').at(-1)!);
+    } else {
+      await fireEvent.press(screen.getByTestId('closeSheet'));
+    }
     expect(save).toHaveBeenCalledWith('tokens', {
       tags: ['old tag', '工作', '旅行', 'y', '末尾'].sort(),
     });
@@ -1170,6 +1185,7 @@ async function selectFromDock(screen: RenderResult) {
 it('Android 连续输入时保留后续字符，分隔后立即保存也会拆分末尾的标签', async () => {
   const platform = jest.replaceProperty(Platform, 'OS', 'android');
   jest.useFakeTimers();
+  const command = jest.spyOn(UIManager, 'dispatchViewManagerCommand').mockImplementation(() => {});
   const item = createHistoryItem({
     type: 'Text',
     text: 'test',
@@ -1182,23 +1198,130 @@ it('Android 连续输入时保留后续字符，分隔后立即保存也会拆�
   const screen = await render(<MetadataEditor records={[item]} tags={[]} close={jest.fn()} />);
   try {
     const field = screen.getByLabelText('history.tags');
-    await fireEvent.changeText(field, 'alpha,b');
-    await fireEvent.changeText(field, 'alpha,beta,gamma');
+    async function type(text: string, eventCount: number) {
+      await fireEvent(field, 'change', { nativeEvent: { target: 12, text, eventCount } });
+      await fireEvent.changeText(field, text);
+    }
+    await type('alpha,b', 7);
+    await type('alpha,beta,gamma', 16);
     expect(field.props.value).toBeUndefined();
+    expect(command).not.toHaveBeenCalled();
     await act(async () => {
-      jest.advanceTimersByTime(120);
+      jest.advanceTimersByTime(150);
     });
-    expect(field.props.value).toBe('gamma');
-    await fireEvent.changeText(field, 'gamma，delta omega');
-    await fireEvent.press(screen.getByText('common.save'));
+    expect(command).toHaveBeenLastCalledWith(12, 'setTextAndSelection', [16, 'gamma', 5, 5]);
+    await type('gamma1', 17);
+    expect(command).toHaveBeenCalledTimes(1);
+    await type('gamma1，delta omega', 30);
+    expect(command).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('common.save')).toBeNull();
+    await fireEvent.press(screen.getByTestId('closeSheet'));
     expect(save).toHaveBeenCalledWith('fast', {
-      tags: ['alpha', 'beta', 'delta', 'gamma', 'omega'],
+      tags: ['alpha', 'beta', 'delta', 'gamma1', 'omega'],
     });
   } finally {
     await screen.unmount();
     get.mockRestore();
     save.mockRestore();
+    command.mockRestore();
     jest.useRealTimers();
     platform.restore();
+  }
+});
+
+it('文字记录详情保留正文和编辑字段，不重复展示长按菜单的快捷操作', async () => {
+  const item = createHistoryItem({
+    type: 'Text',
+    profileHash: 'note',
+    text: 'sample note',
+    timestamp: 1,
+    hasData: false,
+  });
+  mockHistory.items = [item];
+  mockSettings.config.needsHistoryReorganize = false;
+  const screen = await render(page());
+  try {
+    const scene = hostNode(screen, 'CategoryPager').props.renderScene({
+      route: { key: 'all' },
+      active: true,
+    });
+    const row = scene.props.children.props.renderItem({ item }).props;
+    await act(async () => row.onPress(item));
+    expect(screen.getByText('history.details')).toBeOnTheScreen();
+    expect(screen.getByText('sample note')).toBeOnTheScreen();
+    expect(screen.getByPlaceholderText('history.title')).toBeOnTheScreen();
+    expect(screen.getByPlaceholderText('history.newTag')).toBeOnTheScreen();
+    expect(screen.queryByText('clipboard.wordPick')).toBeNull();
+    expect(screen.queryByText('common.copy')).toBeNull();
+  } finally {
+    await screen.unmount();
+    mockHistory.items = [];
+  }
+});
+
+it('额外筛选栏的标签和日期各自清除，分隔点不清除，右侧关闭按钮才清除整栏', async () => {
+  const patch = jest.fn();
+  const screen = await render(
+    <HistoryDock
+      routes={[{ key: 'all', title: 'all' }]}
+      index={0}
+      counts={[1]}
+      select={jest.fn()}
+      filter={{ ...blankFilter, tags: ['工作', '旅行'], days: 7 }}
+      patch={patch}
+      search={false}
+      toggleSearch={jest.fn()}
+      closeSearch={jest.fn()}
+      menu={[]}
+      menuRef={{ current: null }}
+      popup={jest.fn()}
+      tags={jest.fn()}
+      more={jest.fn()}
+    />
+  );
+  await fireEvent.press(screen.getAllByText('·')[0]);
+  expect(patch).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByText('工作'));
+  expect(patch).toHaveBeenLastCalledWith({ tags: ['旅行'] });
+  await fireEvent.press(screen.getByText('history.days'));
+  expect(patch).toHaveBeenLastCalledWith({ days: 0 });
+  await fireEvent.press(screen.getByLabelText('history.clearFilters'));
+  expect(patch).toHaveBeenLastCalledWith({ tags: [], untagged: false, days: 0 });
+});
+
+it('详情未修改时直接收起，写入失败时保留草稿并允许重试', async () => {
+  const item = createHistoryItem({
+    type: 'Text',
+    text: 'body',
+    profileHash: 'autosave',
+    timestamp: 1,
+    hasData: false,
+  });
+  const get = jest.spyOn(historyService, 'getItem').mockResolvedValue(item);
+  const save = jest
+    .spyOn(historyService, 'updateMetadata')
+    .mockRejectedValueOnce(new Error('storage failed'))
+    .mockResolvedValue(true);
+  const close = jest.fn();
+  const screen = await render(<MetadataEditor records={[item]} tags={[]} close={close} />);
+  try {
+    await fireEvent.press(screen.getByTestId('closeSheet'));
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(get).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    close.mockClear();
+    await screen.rerender(<MetadataEditor key="second" records={[item]} tags={[]} close={close} />);
+    await fireEvent.changeText(screen.getByPlaceholderText('history.title'), 'notes');
+    await fireEvent.press(screen.getByTestId('closeSheet'));
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.getByText('storage failed')).toBeOnTheScreen();
+    expect(screen.getByDisplayValue('notes')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByTestId('closeSheet'));
+    expect(save).toHaveBeenLastCalledWith('autosave', { title: 'notes' });
+    expect(close).toHaveBeenCalledTimes(1);
+  } finally {
+    await screen.unmount();
+    get.mockRestore();
+    save.mockRestore();
   }
 });

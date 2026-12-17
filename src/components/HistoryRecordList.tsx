@@ -5,6 +5,7 @@ import {
   Text,
   Pressable,
   AccessibilityInfo,
+  ActivityIndicator,
   StyleSheet,
   View,
   type ViewStyle,
@@ -48,6 +49,7 @@ type HistoryRecordListProps = Pick<
 > & {
   data: HistoryItem[];
   gallery: boolean;
+  syncing?: boolean;
   bottomSpace: number;
   onDate: () => void;
   sortField: 'timestamp' | 'lastAccessed';
@@ -139,6 +141,7 @@ export function HistoryRecordList({
   ref,
   onDate,
   gallery,
+  syncing = false,
   bottomSpace,
   sortField,
   jumpRef,
@@ -293,6 +296,7 @@ export function HistoryRecordList({
           scrollEventThrottle={16}
           scrollIndicatorInsets={{ bottom: bottomSpace }}
           data={rows}
+          extraData={syncing}
           CellRendererComponent={HistoryCell}
           stickyHeaderIndices={headers}
           keyboardDismissMode="on-drag"
@@ -301,10 +305,18 @@ export function HistoryRecordList({
           getItemType={(item) => ('day' in item ? 'day' : 'photos' in item ? 'grid' : 'record')}
           maintainVisibleContentPosition={{ autoscrollToTopThreshold: 0 }}
           contentContainerStyle={{ paddingBottom: bottomSpace + 10 }}
-          renderItem={({ item }) =>
+          renderItem={({ item, index, target }) =>
             'day' in item ? (
               <Pressable onPress={onDate} style={[styles.day, { backgroundColor: c.surface }]}>
                 <Text style={[styles.title, { color: c.recordInk }]}>{heading(item.day)}</Text>
+                {syncing && (target === 'StickyHeader' || index === 0) && (
+                  <ActivityIndicator
+                    accessibilityLabel={t('history.syncing')}
+                    color={c.recordAction}
+                    size="small"
+                    style={styles.spinner}
+                  />
+                )}
                 <Text style={[styles.count, { color: c.recordSecondary }]}>· {item.count}</Text>
               </Pressable>
             ) : 'photos' in item ? (
@@ -338,6 +350,7 @@ const styles = StyleSheet.create({
     minHeight: 34,
     paddingHorizontal: 17,
   },
-  title: { fontWeight: '600', fontSize: 14 },
+  title: { flex: 1, fontWeight: '600', fontSize: 14 },
+  spinner: { marginRight: 5, transform: [{ scale: 0.75 }] },
   count: { fontSize: 12, fontVariant: ['tabular-nums'] },
 });

@@ -88,3 +88,36 @@ export function editTags(
   const retained = (existing ?? []).filter((tag) => !remove.includes(tag));
   return normalizeHistoryMetadata({ tags: [...retained, ...add] }).tags!;
 }
+
+/** 固定顺序独立于当前筛选，暂时没有对应记录的标签只隐藏、不丢失顺序。 */
+export function groupFilterTags(
+  tags: readonly string[],
+  selected: readonly string[],
+  order: readonly string[],
+  query: string
+) {
+  const all = new Set([...tags, ...selected]);
+  const needle = query.trim().toLowerCase();
+  const matches = (name: string) => name.toLowerCase().includes(needle);
+  const pinned = order.filter((name) => all.has(name) && matches(name));
+  const fixed = new Set(order);
+  const rest = [...all].filter((name) => !fixed.has(name) && matches(name)).sort();
+  return { pinned, rest };
+}
+
+/** before 为 null 时放到末尾，undefined 表示从固定区移出。 */
+export function placePinnedTag(
+  order: readonly string[],
+  name: string,
+  before: string | null | undefined
+) {
+  if (name === before) {
+    return order;
+  }
+  const next = order.filter((tag) => tag !== name);
+  if (before !== undefined) {
+    const index = before === null ? -1 : next.indexOf(before);
+    next.splice(index < 0 ? next.length : index, 0, name);
+  }
+  return next;
+}
