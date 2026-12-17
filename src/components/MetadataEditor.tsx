@@ -35,7 +35,12 @@ import {
   getHistoryTransferQueue,
   type TransferTask,
 } from '@/services/history/HistoryTransferQueue';
-import { recordStatusLabel, currentTransfer, TransferIndicator } from './TransferIndicator';
+import {
+  recordStatusLabel,
+  currentTransfer,
+  TransferIndicator,
+  TransferProgressButton,
+} from './TransferIndicator';
 import { displayContent } from './historyBrowse';
 
 // 退场结束后再打开详情、分词或队列，避免两个面板同时争用导航浮层。
@@ -309,6 +314,7 @@ function RecordInfo({ item }: { item: HistoryItem }) {
   }, [item.profileHash]);
   const missing = React.useMemo(() => record.hasData && !getExistingFile(record.fileUri), [record]);
   const active = enabled ? task : undefined;
+  const ProgressButton = active?.type === 'download' ? TransferProgressButton : TransferIndicator;
   const status = recordStatusLabel(t, enabled ? record.syncStatus : undefined, missing && !active);
   const size = record.size != null && record.size >= 0 ? ' · ' + formatFileSize(record.size) : '';
   const showAction = enabled && (missing || record.syncStatus === HistorySyncStatus.LocalOnly);
@@ -349,7 +355,7 @@ function RecordInfo({ item }: { item: HistoryItem }) {
             <Text style={[styles.statusText, { color: c.recordSecondary }]}>{status}</Text>
           )}
           {active ? (
-            <TransferIndicator
+            <ProgressButton
               task={active}
               onCancel={() => getHistoryTransferQueue().cancelTask(profileId, active.type)}
             />

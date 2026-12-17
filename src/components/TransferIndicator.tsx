@@ -76,6 +76,45 @@ export function recordStatusLabel(
     .join(' · ');
 }
 
+/** 历史列表和详情页共用单行进度，点击可取消传输。 */
+export function TransferProgressButton({
+  task,
+  onCancel,
+}: {
+  task: Progress;
+  onCancel: () => void;
+}) {
+  const {
+    theme: { colors: c },
+  } = useTheme();
+  const { t } = useTranslation();
+  const label = transferLabel(t, task);
+  const running = task.status === 'running';
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={t(
+        task.type === 'upload' ? 'history.cancelUpload' : 'history.cancelDownload'
+      )}
+      accessibilityValue={{ text: label }}
+      onPress={onCancel}
+      style={styles.progressAction}
+    >
+      <Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        style={[
+          styles.progressText,
+          running && task.progress >= 0 && styles.rowPercent,
+          { color: running ? c.controlAccent : c.recordSecondary },
+        ]}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
 /** 队列采用百分制；未知长度显示实际已接收的字节数。 */
 export function TransferIndicator({
   task,
@@ -155,6 +194,16 @@ export function TransferIndicator({
   );
 }
 const styles = StyleSheet.create({
+  progressAction: {
+    minHeight: 44,
+    minWidth: 48,
+    maxWidth: 82,
+    paddingHorizontal: 4,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  progressText: { fontVariant: ['tabular-nums'], fontSize: 13, fontWeight: '600' },
+  rowPercent: { fontSize: 15 },
   transfer: {
     minHeight: 46,
     minWidth: 48,
