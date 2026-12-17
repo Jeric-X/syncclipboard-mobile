@@ -510,3 +510,58 @@ it.each([
     }
   }
 );
+
+it.each(['light', 'dark'] as const)(
+  '文件名、链接与正文同字重，缺少附件时弱化内容并保留标题（%s）',
+  async (mode) => {
+    mockTheme = createTheme(mode, mode, 'blue');
+    const { recordInk, recordSecondary, textTertiary } = mockTheme.colors;
+    const text = createHistoryItem({
+      type: 'Text',
+      text: '普通文字',
+      timestamp: 1,
+      profileHash: 'body',
+      hasData: false,
+    });
+    const row = (item: typeof text, imageLayout?: 'list') => (
+      <HistoryListItem
+        item={item}
+        imageLayout={imageLayout}
+        onCopy={jest.fn()}
+        onShare={jest.fn()}
+        menuItems={[]}
+        allowAutoDownload={false}
+      />
+    );
+    const screen = await render(row(text));
+    const style = (value: string) => StyleSheet.flatten(screen.getByText(value).props.style);
+    try {
+      const weight = style(text.text).fontWeight;
+      const link = 'https://example.org';
+      await screen.rerender(row({ ...text, text: link }));
+      expect(style(link).fontWeight).toBe(weight);
+      expect(style(link).color).toBe(recordInk);
+      for (const type of ['File', 'Group', 'Image'] as const) {
+        const item = {
+          ...text,
+          type,
+          text: type === 'Image' ? 'photo.png' : 'report.zip',
+          hasData: true,
+        };
+        const layout = type === 'Image' ? 'list' : undefined;
+        await screen.rerender(row(item, layout));
+        expect(style(item.text).fontWeight).toBe(weight);
+        expect(style(item.text).color).toBe(recordSecondary);
+        await screen.rerender(row({ ...item, title: '标题' }, layout));
+        expect(style('标题')).toMatchObject({ fontWeight: '600', color: recordInk });
+        expect(style(item.text).color).toBe(textTertiary);
+        await screen.rerender(row({ ...item, fileUri: 'file:///local' }, layout));
+        expect(style(item.text).fontWeight).toBe(weight);
+        expect(style(item.text).color).toBe(recordInk);
+      }
+    } finally {
+      mockTheme = createTheme('light', 'light');
+      await screen.unmount();
+    }
+  }
+);

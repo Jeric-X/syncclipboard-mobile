@@ -329,7 +329,9 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
       String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0');
     const tags = item.tags ?? [];
     const title = item.title || value;
-    const plain = !item.title && item.type === 'Text' && !isLink(item);
+    const multiline = !item.title && item.type === 'Text' && !isLink(item);
+    const nameColor = missing && !item.title ? c.recordSecondary : c.recordInk;
+    const previewColor = missing ? c.textTertiary : c.recordSecondary;
     const scope = filter?.scope;
     const words = filter?.query.trim().toLowerCase().split(/\s+/).filter(Boolean) ?? [];
     const match = (text: string, field: BrowseFilter['scope']) => {
@@ -521,11 +523,14 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
           </View>
           {captioned && (
             <View style={styles.caption}>
-              <Text numberOfLines={1} style={[styles.photoTitle, { color: c.recordInk }]}>
+              <Text
+                numberOfLines={1}
+                style={[styles.photoTitle, !!item.title && styles.strong, { color: nameColor }]}
+              >
                 {named}
               </Text>
               {!!item.title && item.title !== value && (
-                <Text numberOfLines={1} style={[styles.info, { color: c.recordSecondary }]}>
+                <Text numberOfLines={1} style={[styles.info, { color: previewColor }]}>
                   {match(value, field)}
                 </Text>
               )}
@@ -621,8 +626,8 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
               {large && picture}
               <View style={item.starred && styles.starred}>
                 <Text
-                  numberOfLines={plain ? 2 : 1}
-                  style={[styles.text, !plain && styles.strong, { color: c.recordInk }]}
+                  numberOfLines={multiline ? 2 : 1}
+                  style={[styles.text, !!item.title && styles.strong, { color: nameColor }]}
                 >
                   {named}
                 </Text>
@@ -633,7 +638,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                 )}
               </View>
               {!!item.title && (
-                <Text numberOfLines={1} style={[styles.preview, { color: c.recordSecondary }]}>
+                <Text numberOfLines={1} style={[styles.preview, { color: previewColor }]}>
                   {match(value, field)}
                 </Text>
               )}
@@ -709,7 +714,7 @@ const styles = StyleSheet.create({
   },
   landscape: { aspectRatio: 4 / 3 },
   caption: { marginTop: 7, gap: 2, paddingHorizontal: 1 },
-  photoTitle: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
+  photoTitle: { fontSize: 15, lineHeight: 20 },
   check: { position: 'absolute', top: 7, right: 7, borderRadius: 12 },
   progress: { position: 'absolute', bottom: 6, right: 6, borderRadius: 9 },
   starBadge: { position: 'absolute', left: 6, top: 6, borderRadius: 12, padding: 4 },
