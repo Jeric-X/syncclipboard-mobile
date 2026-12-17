@@ -306,6 +306,38 @@ test('调高保留上限尚在保存时，整理等待提交并按新上限保�
   expect(await restart().getCount()).toBe(12);
 });
 
+test('按数量清理时分别保护带标签和带标题的记录，设置变更后按最新规则清理', async () => {
+  const storage = new HistoryStorage(new HistoryDatabase(async () => connection));
+  const local = (hash: string, timestamp: number) => ({
+    ...item(hash),
+    timestamp,
+    syncStatus: HistorySyncStatus.LocalOnly,
+  });
+  await storage.addItems([
+    { ...local('both', 1), title: '标题', tags: ['工作'] },
+    { ...local('tagged', 2), tags: ['工作'] },
+    { ...local('titled', 3), title: '标题' },
+    local('older', 4),
+    local('newer', 5),
+  ]);
+  await expect(storage.cleanupByCount(1)).resolves.toBe(1);
+  await expect(storage.getItem('older')).resolves.toBeNull();
+  const config = await configService.getConfig();
+  const read = jest.spyOn(configService, 'getConfig');
+  read.mockResolvedValue({ ...config, protectTaggedRecords: false, protectTitledRecords: true });
+  await expect(storage.cleanupByCount(1)).resolves.toBe(1);
+  await expect(storage.getItem('tagged')).resolves.toBeNull();
+  read.mockResolvedValue({ ...config, protectTaggedRecords: true, protectTitledRecords: false });
+  await expect(storage.cleanupByCount(1)).resolves.toBe(1);
+  await expect(storage.getItem('titled')).resolves.toBeNull();
+  await expect(storage.getItem('both')).resolves.toMatchObject({ title: '标题', tags: ['工作'] });
+  read.mockResolvedValue({ ...config, protectTaggedRecords: false, protectTitledRecords: false });
+  await expect(storage.cleanupByCount(1)).resolves.toBe(1);
+  await expect(restart().getAllItemsIncludingDeleted()).resolves.toMatchObject([
+    { profileHash: 'newer' },
+  ]);
+});
+
 test('整理跳过已同步的软删除记录，保留收藏并清理未下载和超限记录', async () => {
   const storage = restart();
   const records = Array.from({ length: 12 }, (_, i) => ({ ...item(String(i)), timestamp: i + 1 }));

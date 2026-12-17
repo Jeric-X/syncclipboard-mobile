@@ -489,6 +489,20 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
           placeholder="100"
         />
 
+        <SettingSwitch
+          label={t('settings.protectTaggedRecords')}
+          description={t('settings.protectTaggedRecordsDesc')}
+          value={config?.protectTaggedRecords ?? true}
+          onChange={(enabled) => updateModule('history', { protectTaggedRecords: enabled })}
+        />
+
+        <SettingSwitch
+          label={t('settings.protectTitledRecords')}
+          description={t('settings.protectTitledRecordsDesc')}
+          value={config?.protectTitledRecords ?? true}
+          onChange={(enabled) => updateModule('history', { protectTitledRecords: enabled })}
+        />
+
         <SettingDropdown
           label={t('settings.imageAutoDownload')}
           options={imageAutoDownloadOptions}

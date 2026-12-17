@@ -1747,13 +1747,20 @@ export class HistoryStorage {
       return [];
     }
 
+    // 清理前取最新设置，让切换保护开关、导入配置后下一次清理立即使用新规则。
+    const { protectTaggedRecords = true, protectTitledRecords = true } =
+      await configService.getConfig();
     const localOnlyItems = await this.filterHistory((item) => {
-      return (
-        (item.syncStatus === HistorySyncStatus.LocalOnly || item.syncStatus === undefined) &&
-        !item.isDeleted &&
-        !item.starred &&
-        !item.pinned
-      );
+      if (item.isDeleted || item.starred || item.pinned) {
+        return false;
+      }
+      if (protectTaggedRecords && item.tags?.length) {
+        return false;
+      }
+      if (protectTitledRecords && item.title) {
+        return false;
+      }
+      return item.syncStatus === HistorySyncStatus.LocalOnly || item.syncStatus === undefined;
     }, signal);
 
     console.log(

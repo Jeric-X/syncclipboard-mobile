@@ -64,6 +64,10 @@ export interface AppConfig {
   /** 历史记录最大保留条数，默认 1000 */
   maxHistoryItems: number;
 
+  /** 按数量自动清理历史记录时，分别保留带标签、带标题的记录。 */
+  protectTaggedRecords: boolean;
+  protectTitledRecords: boolean;
+
   /** 是否自动检查更新（每天一次） */
   autoCheckUpdate: boolean;
 
@@ -337,6 +341,8 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   autoDownloadMaxSize: 5 * 1024 * 1024, // 5MB
   debugMode: false,
   maxHistoryItems: 1000, // 默认 1000 条
+  protectTaggedRecords: true,
+  protectTitledRecords: true,
   autoCheckUpdate: true,
   lastUpdateCheckDate: '',
   updateToBeta: false,
