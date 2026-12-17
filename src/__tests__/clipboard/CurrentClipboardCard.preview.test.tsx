@@ -1,5 +1,5 @@
 import { act, render, userEvent, fireEvent } from '@testing-library/react-native';
-import { hostNodes } from '../helpers/renderer';
+import { hostNode, hostNodes } from '../helpers/renderer';
 import { createTheme } from '@/theme';
 import { lightColors, darkColors } from '@/theme/colors';
 import { createHistoryItem } from '@/types/clipboard';
@@ -22,6 +22,21 @@ jest.mock('@/utils/fileActions', () => ({ pickSaveDirectory: async () => 'file:/
 jest.mock('@/utils/clipboard/clipboardContentUtils', () => ({
   saveContentDataToDirectory: jest.fn(),
 }));
+
+it.each([false, true])('剪贴板由文本切到图片时外框明确无填充，远程 %s', async (isRemote) => {
+  const card = (type: 'Text' | 'Image') => (
+    <CurrentClipboardCard
+      clipboard={{ type, text: 'example', hasData: type === 'Image' }}
+      isRemote={isRemote}
+      onPreviewImage={jest.fn()}
+    />
+  );
+  const screen = await render(card('Text'));
+  await screen.rerender(card('Image'));
+  const frame = hostNode(screen, 'RNSVGRect');
+  expect(frame.props.fill).toBeNull();
+  expect(frame.props.propList).toContain('fill');
+});
 
 it('limits a multiline attachment preview even when omitting an emoji leaves only 200 units', async () => {
   const text = 'a\n'.repeat(98) + 'a...';

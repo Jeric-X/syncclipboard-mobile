@@ -71,7 +71,8 @@ export function ClipboardTypeBadge({
       case 'Image':
         return (
           <>
-            <Rect transform="translate(2.5 4)" width="19" height="16" rx="3" />
+            {/* 文本切为图片时 iOS 会复用矩形，显式清除文本底色，避免继承到 SVG 默认黑色。 */}
+            <Rect transform="translate(2.5 4)" width="19" height="16" rx="3" fill="none" />
             <Circle cx="8" cy="9" r="1.4" fill={tint} stroke="none" />
             <Path d="m3 17 5-5 3 3 5-6 5 6v2q0 3-3 3H6q-3 0-3-3Z" fill={tint} fillOpacity={0.15} />
           </>
