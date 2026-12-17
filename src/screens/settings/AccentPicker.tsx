@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Keyboard,
   Pressable,
@@ -33,11 +33,15 @@ function ColorPlane({ hueOnly, color, onPick }: PlaneProps) {
   } = useTheme();
   const [size, setSize] = useState({ width: 0, height: 0 });
   const hue = hsvToHex({ h: color.h, s: 1, v: 1 });
+  // Android 越界后 locationX/Y 可能相对其他视图，整次拖动都沿用按下时的原点。
+  const origin = useRef({ x: 0, y: 0 });
   const pick = (event: GestureResponderEvent) => {
     if (!size.width || !size.height) {
       return;
     }
-    const { locationX, locationY } = event.nativeEvent;
+    const { pageX, pageY } = event.nativeEvent;
+    const locationX = pageX - origin.current.x;
+    const locationY = pageY - origin.current.y;
     const x = clamp(locationX / size.width);
     onPick(
       hueOnly ? { ...color, h: x } : { ...color, s: x, v: 1 - clamp(locationY / size.height) }
@@ -62,7 +66,11 @@ function ColorPlane({ hueOnly, color, onPick }: PlaneProps) {
       style={hueOnly ? styles.track : styles.plane}
       onStartShouldSetResponder={() => true}
       onResponderTerminationRequest={() => false}
-      onResponderGrant={pick}
+      onResponderGrant={(event) => {
+        const { pageX, pageY, locationX, locationY } = event.nativeEvent;
+        origin.current = { x: pageX - locationX, y: pageY - locationY };
+        pick(event);
+      }}
       onResponderMove={pick}
     >
       <View pointerEvents="none" style={hueOnly ? styles.rainbow : styles.gradient}>
