@@ -414,6 +414,7 @@ const en: DeepString<typeof zh> = {
     appearanceSection: 'Appearance',
     theme: 'Theme',
     accent: 'Accent color',
+    customAccent: 'Custom accent',
     accentColors: {
       blue: 'Blue',
       teal: 'Teal',

@@ -398,6 +398,7 @@ const zh = {
     appearanceSection: '外观',
     theme: '主题',
     accent: '主题色',
+    customAccent: '自定义主题色',
     accentColors: {
       blue: '蓝色',
       teal: '青绿',

@@ -8,12 +8,22 @@ export const accentSeeds = {
   violet: '#7146C9',
   rose: '#B63364',
   amber: '#A94E09',
-};
-export type Accent = keyof typeof accentSeeds;
-export const accents = Object.keys(accentSeeds) as Accent[];
+} as const;
+type PresetAccent = keyof typeof accentSeeds;
+export type CustomAccent = `#${string}`;
+export type Accent = PresetAccent | CustomAccent;
+export const accents = Object.keys(accentSeeds) as PresetAccent[];
+
+/** 只允许不带透明度的六位色值。 */
+export function isCustomAccent(value: string | null): value is CustomAccent {
+  return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
+}
 
 export function isAccent(value: string | null): value is Accent {
-  return value !== null && Object.prototype.hasOwnProperty.call(accentSeeds, value);
+  return (
+    isCustomAccent(value) ||
+    (value !== null && Object.prototype.hasOwnProperty.call(accentSeeds, value))
+  );
 }
 
 /** 按 RGB 通道混色，保留六位格式以便控件追加透明度。 */
@@ -29,12 +39,38 @@ function mix(from: string, to: string, ratio: number) {
   return result;
 }
 
+function luminance(hex: string) {
+  const [r, g, b] = [1, 3, 5].map((offset) => {
+    const v = parseInt(hex.slice(offset, offset + 2), 16) / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** 保留用户原始色值，只调整生成界面配色用的亮度，兼顾浅底文字和深底按钮。 */
+function readableSeed(hex: CustomAccent) {
+  const brightness = luminance(hex);
+  if (brightness >= 0.1 && brightness <= 0.17) {
+    return hex;
+  }
+  const lift = brightness < 0.1;
+  const target = lift ? '#FFFFFF' : '#000000';
+  for (let step = 1; step <= 32; step++) {
+    const candidate = mix(hex, target, step / 32);
+    const light = luminance(candidate);
+    if (lift ? light >= 0.1 : light <= 0.17) {
+      return candidate;
+    }
+  }
+  return hex;
+}
+
 export function accentPalette(base: ColorScheme, accent: Accent, dark: boolean): ColorScheme {
   // 默认蓝色沿用原有平台色值。
   if (accent === 'blue') {
     return base;
   }
-  const seed = accentSeeds[accent];
+  const seed = isCustomAccent(accent) ? readableSeed(accent) : accentSeeds[accent];
   const tint = (ratio: number) => mix(seed, '#FFFFFF', ratio);
   const shade = (ratio: number) => mix(seed, '#000000', ratio);
   const action = dark ? tint(0.57) : shade(0.06);

@@ -1,3 +1,4 @@
+import { hexToHsv, hsvToHex } from '@/theme/colorPicker';
 import { createTheme, darkColors, lightColors } from '@/theme';
 import { accents, isAccent } from '@/theme/accent';
 
@@ -20,17 +21,48 @@ it('已有用户保持默认配色，忽略无效的主题色', () => {
   expect(isAccent('constructor')).toBe(false);
   expect(isAccent('violet')).toBe(true);
 });
-it.each(accents)('主题 %s 在两种模式下都保留本地深底与远程浅底，标签文字可读', (accent) => {
-  for (const mode of ['light', 'dark'] as const) {
-    const c = createTheme('auto', mode, accent).colors;
-    expect(luminance(c.localActionFill)).toBeLessThan(luminance(c.remoteActionFill));
-    expect(contrast(c.localActionFill, c.white)).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(c.remoteActionFill, c.remoteActionText)).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(c.recordTagFill, c.recordTag)).toBeGreaterThanOrEqual(4.5);
-    expect(c.error).toBe(createTheme('auto', mode).colors.error);
-    if (accent !== 'blue') {
-      expect(c.tabBarActive).toBe(c.recordAction);
-      expect(c.recordAction).not.toEqual(createTheme('auto', mode).colors.recordAction);
+const custom = [
+  '#FFFFFF',
+  '#000000',
+  '#FFFF00',
+  '#00FF00',
+  '#0000FF',
+  '#cE48Fa',
+  '#818181',
+  '#A13C09',
+  '#00FFEE',
+  '#FF0066',
+] as const;
+it.each(custom)('自定义颜色 %s 可以持久化并在调色盘中无损往返', (hex) => {
+  expect(isAccent(hex)).toBe(true);
+  expect(hsvToHex(hexToHsv(hex))).toBe(hex.toUpperCase());
+});
+it.each(['#fff', 'ff88aa', '#12345600', '#12345X', ' #112233', ''])(
+  '拒绝非法主题色 %s',
+  (value) => {
+    expect(isAccent(value)).toBe(false);
+  }
+);
+it('灰阶保留上一次色相，色条两端都是红色', () => {
+  expect(hexToHsv('#666666', 0.75).h).toBe(0.75);
+  expect(hsvToHex({ h: 1, s: 1, v: 1 })).toBe('#FF0000');
+  expect(hsvToHex({ h: 0, s: 1, v: 1 })).toBe('#FF0000');
+});
+it.each([...accents, ...custom])(
+  '主题 %s 在两种模式下都保留本地深底与远程浅底，标签文字可读',
+  (accent) => {
+    for (const mode of ['light', 'dark'] as const) {
+      const c = createTheme('auto', mode, accent).colors;
+      expect(luminance(c.localActionFill)).toBeLessThan(luminance(c.remoteActionFill));
+      expect(contrast(c.localActionFill, c.white)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(c.remoteActionFill, c.remoteActionText)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(c.recordTagFill, c.recordTag)).toBeGreaterThanOrEqual(4.5);
+      expect(c.error).toBe(createTheme('auto', mode).colors.error);
+      if (accent !== 'blue') {
+        expect(contrast(c.recordAction, c.surface)).toBeGreaterThanOrEqual(4.5);
+        expect(c.tabBarActive).toBe(c.recordAction);
+        expect(c.recordAction).not.toEqual(createTheme('auto', mode).colors.recordAction);
+      }
     }
   }
-});
+);

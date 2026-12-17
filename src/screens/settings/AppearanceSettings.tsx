@@ -7,8 +7,9 @@ import type { ThemeMode } from '@/theme';
 import { setExcludeFromRecents } from 'native-util';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { accentSeeds, accents } from '@/theme/accent';
-import { Check } from 'react-native-feather';
+import { AccentPicker } from './AccentPicker';
+import { accentSeeds, accents, isCustomAccent } from '@/theme/accent';
+import { Check, ChevronRight, Sliders } from 'react-native-feather';
 import { Platform, StyleSheet, Text, View, Pressable } from 'react-native';
 import { WidgetStyleSetting } from './WidgetStyleSetting';
 import type { SettingsModuleProps } from './types';
@@ -31,6 +32,8 @@ export const AppearanceSettings = ({ showMessage }: SettingsModuleProps) => {
     setLocalHideFromRecents(config?.hideFromRecents ?? false);
   }, [config?.hideFromRecents]);
 
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const custom = isCustomAccent(accent);
   const themeOptions: { label: string; value: ThemeMode }[] = [
     { label: t('settings.themeAuto'), value: 'auto' },
     { label: t('settings.themeLight'), value: 'light' },
@@ -87,7 +90,7 @@ export const AppearanceSettings = ({ showMessage }: SettingsModuleProps) => {
         <View style={styles.heading}>
           <Text style={[styles.title, { color: theme.colors.text }]}>{t('settings.accent')}</Text>
           <Text style={{ color: theme.colors.recordAction }}>
-            {t(`settings.accentColors.${accent}`)}
+            {custom ? accent : t(`settings.accentColors.${accent}`)}
           </Text>
         </View>
         <View style={styles.swatches} accessibilityRole="radiogroup">
@@ -119,6 +122,24 @@ export const AppearanceSettings = ({ showMessage }: SettingsModuleProps) => {
             );
           })}
         </View>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setPickerOpen(true)}
+          style={styles.custom}
+        >
+          {custom ? (
+            <View
+              style={[styles.sample, { backgroundColor: accent, borderColor: theme.colors.border }]}
+            />
+          ) : (
+            <Sliders width={20} height={20} color={theme.colors.recordAction} />
+          )}
+          <Text style={[styles.customLabel, { color: theme.colors.text }]}>
+            {t('settings.customAccent')}
+          </Text>
+          <ChevronRight width={18} height={18} color={theme.colors.textSecondary} />
+        </Pressable>
+        <AccentPicker visible={pickerOpen} onClose={() => setPickerOpen(false)} />
       </View>
 
       {(Platform.OS === 'android' || Platform.OS === 'ios') && (
@@ -144,6 +165,9 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  custom: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  customLabel: { flex: 1, fontSize: 16 },
+  sample: { width: 20, height: 20, borderWidth: StyleSheet.hairlineWidth, borderRadius: 10 },
   heading: {
     flexDirection: 'row',
     justifyContent: 'space-between',

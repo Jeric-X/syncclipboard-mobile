@@ -102,6 +102,8 @@ type BottomSheetOverlayProps = React.PropsWithChildren<
     headerActions?: React.ReactNode;
     keyboardAware?: boolean;
     dismissDisabled?: boolean;
+    /** 内容区有二维拖动控件时，只允许从顶部拖动面板。 */
+    dragFromHeaderOnly?: boolean;
   }
 >;
 
@@ -221,6 +223,7 @@ export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
   };
   const pan = usePanGesture({
     enabled: visible && ready && !props.dismissDisabled,
+    hitSlop: props.dragFromHeaderOnly ? { top: 0, height: 72 } : undefined,
     maxPointers: 1,
     activeOffsetY: 8,
     failOffsetY: -6,
