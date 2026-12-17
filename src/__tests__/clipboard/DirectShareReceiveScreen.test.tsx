@@ -62,6 +62,7 @@ it('shows archive bytes before upload and clears them while waiting for upload p
       onComplete={jest.fn()}
     />
   );
+  expect(page().direction).toBe('upload');
   const onCancel = jest.fn();
   let task!: Promise<void>;
   await act(async () => {
@@ -95,12 +96,12 @@ it('shows archive bytes before upload and clears them while waiting for upload p
   });
 });
 
-it('keeps the text upload confirmation visible briefly', async () => {
+it('uses the shared upload confirmation for selected text', async () => {
   const root = await render(
     <DirectShareReceiveScreen
       shareData={{ type: 'text', text: 'selected text' }}
       onComplete={jest.fn()}
     />
   );
-  expect(hostNode(root, 'LoadingPage').props.autoCloseDelayMs).toBe(300);
+  expect(hostNode(root, 'LoadingPage').props.direction).toBe('upload');
 });

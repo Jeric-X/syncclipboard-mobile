@@ -531,3 +531,38 @@ it.each(['ios', 'android'] as const)('%s 在结果卡显示目录写入失败，
   expect(button('clipboard.save').props.disabled).toBe(false);
   expect(ToastAndroid.show).not.toHaveBeenCalled();
 });
+
+it.each(['android', 'ios'] as const)('%s 快捷上传成功提示保留 300 毫秒', async (platform) => {
+  Platform.OS = platform;
+  jest.useFakeTimers();
+  jest.mocked(localClipboard.getClipboardContent).mockResolvedValueOnce(imageContent);
+  jest.mocked(setRemoteClipboard).mockResolvedValueOnce(true);
+  root = await render(
+    <QuickTileLoadingScreen direction={SyncDirection.Upload} onLoadingComplete={complete} />
+  );
+  expect(root.getByText('quickTile.uploadSuccess')).toBeOnTheScreen();
+  expect(getAutoSyncSignal().aborted).toBe(false);
+  await act(async () => jest.advanceTimersByTime(299));
+  expect(complete).not.toHaveBeenCalled();
+  await act(async () => jest.advanceTimersByTime(1));
+  expect(complete).toHaveBeenCalledTimes(1);
+});
+
+it('分享成功提示期间系统返回键由卡片处理，等待窗口销毁时不会再次关闭', async () => {
+  jest.useFakeTimers();
+  const content: ClipboardContent = { type: 'Text', text: 'share', timestamp: 1, hasData: false };
+  jest.mocked(createContentFromText).mockResolvedValueOnce(content);
+  jest.mocked(setRemoteClipboard).mockResolvedValueOnce(true);
+  root = await render(
+    <DirectShareReceiveScreen shareData={{ type: 'text', text: 'share' }} onComplete={complete} />
+  );
+  expect(root.getByText('shareReceive.success')).toBeOnTheScreen();
+  expect(complete).not.toHaveBeenCalled();
+  expect(backPress()).toBe(true);
+  expect(complete).toHaveBeenCalledTimes(1);
+  await act(async () => jest.advanceTimersByTime(300));
+  expect(complete).toHaveBeenCalledTimes(1);
+  // 若系统在后台忽略了关闭请求，恢复后仍可手动关闭。
+  await fireEvent.press(hostNode(root, 'TouchableWithoutFeedback'));
+  expect(complete).toHaveBeenCalledTimes(2);
+});

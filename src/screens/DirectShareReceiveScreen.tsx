@@ -116,8 +116,6 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
     [shareData, t]
   );
 
-  const showTextUploadConfirmation = shareData.type === 'text';
-
   return (
     <QuickLoadingPage
       direction="upload"
@@ -127,7 +125,6 @@ export const DirectShareReceiveScreen: React.FC<DirectShareReceiveScreenProps> =
       successText={t('shareReceive.success')}
       failureText={t('shareReceive.failed')}
       onComplete={onComplete}
-      autoCloseDelayMs={showTextUploadConfirmation ? 300 : undefined}
       progress={progress}
       previewText={previewText}
       previewImage={previewImage}

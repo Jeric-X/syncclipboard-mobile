@@ -58,7 +58,7 @@ export interface QuickLoadingPageProps {
   successError?: string;
   /** 有操作进度时显示单行状态，空闲时不占用空间。 */
   successStatus?: string;
-  /** 成功后保留预览的时间；不设置时沿用原有关闭行为。 */
+  /** 成功后保留预览的时间，上传默认显示 300 毫秒。 */
   autoCloseDelayMs?: number;
   progress?: ProgressInfo | null;
   previewText?: string;
@@ -81,7 +81,7 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
   successButtons,
   successError,
   successStatus,
-  autoCloseDelayMs,
+  autoCloseDelayMs = direction === 'upload' ? 300 : undefined,
   progress,
   previewText,
   previewImage,
@@ -168,42 +168,44 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
     onComplete();
   }, [onComplete]);
 
+  // 手动关闭时先取消计时，原生窗口恢复后仍可再次手动关闭。
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const handleClose = useCallback(() => {
+    clearTimeout(closeTimer.current);
+    onComplete();
+  }, [onComplete]);
+
   // 成功后：指定延迟时先展示预览，否则无内容、无操作时立即关闭。
   // 放在独立 useEffect 中，确保在 React 批处理完成、父组件更新 successButtons prop 后再判断
   useEffect(() => {
     if (state !== 'success') return;
     if (autoCloseDelayMs !== undefined) {
-      const timer = setTimeout(onComplete, autoCloseDelayMs);
-      return () => clearTimeout(timer);
+      closeTimer.current = setTimeout(onComplete, autoCloseDelayMs);
+      return () => clearTimeout(closeTimer.current);
     }
     if (successContent !== undefined || (successButtons && successButtons.length > 0)) return;
     // 无需显示成功界面，直接退出
     onComplete();
   }, [state, successContent, successButtons, onComplete, autoCloseDelayMs]);
 
-  // 返回键：loading 时允许取消；error / success-with-content/extra 时允许离开
+  // 成功提示自动关闭前也由卡片接管返回键，避免底层页面响应。
   useEffect(() => {
     if (covered) {
       return;
     }
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (disableDismiss) return true;
+      if (disableDismiss) {
+        return true;
+      }
       if (state === 'loading') {
         handleCancel();
-        return true;
+      } else {
+        handleClose();
       }
-      if (
-        state === 'error' ||
-        (state === 'success' &&
-          (successContent !== undefined || (successButtons && successButtons.length > 0)))
-      ) {
-        onComplete();
-        return true;
-      }
-      return false;
+      return true;
     });
     return () => sub.remove();
-  }, [state, successContent, successButtons, onComplete, handleCancel, disableDismiss, covered]);
+  }, [state, handleClose, handleCancel, disableDismiss, covered]);
 
   const progressFillDynamic = useMemo(
     () => ({
@@ -442,7 +444,7 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
       accessible={false}
       onPress={() => {
         if (!disableDismiss && state !== 'loading') {
-          onComplete();
+          handleClose();
         }
       }}
     >
