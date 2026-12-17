@@ -516,7 +516,6 @@ export function HomeScreen() {
                 <CurrentClipboardCard
                   clipboard={remoteContent}
                   record={remoteRecord}
-                  onEdit={setEditing}
                   isRemote={true}
                   onAction={handleDownloadRemoteFile}
                   acting={downloadingRemote}
@@ -552,7 +551,6 @@ export function HomeScreen() {
               <CurrentClipboardCard
                 clipboard={currentContent}
                 record={localRecord}
-                onEdit={setEditing}
                 isRemote={false}
                 onAction={handleUpload}
                 acting={uploadingClipboard}
@@ -606,7 +604,6 @@ export function HomeScreen() {
             <CurrentClipboardCard
               clipboard={currentContent}
               record={localRecord}
-              onEdit={setEditing}
               isRemote={false}
               onPreviewImage={openImagePreview}
               onWordPick={setWordPickerText}

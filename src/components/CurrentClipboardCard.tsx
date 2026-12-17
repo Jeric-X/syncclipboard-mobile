@@ -21,7 +21,6 @@ import { useTranslation } from 'react-i18next';
 import { TransferIndicator } from './TransferIndicator';
 import { ClipboardBadge } from './ClipboardBadge';
 import { isLink } from './historyBrowse';
-import { Edit3 } from 'react-native-feather';
 import { ClipboardContent, type HistoryItem } from '@/types/clipboard';
 import { useSettingsStore } from '@/stores';
 import { useMessageStore } from '@/stores/messageStore';
@@ -45,9 +44,50 @@ export interface ClipboardImagePreview {
   onCopy?: () => void;
 }
 
+/** 按操作是否需要与同步服务器交互配色，与内容来自哪张卡片无关。 */
+function CardAction({
+  label,
+  onPress,
+  remote = false,
+  disabled = false,
+  progress,
+}: {
+  label: string;
+  onPress: () => void;
+  remote?: boolean;
+  disabled?: boolean;
+  progress?: number;
+}) {
+  const {
+    theme: { colors },
+  } = useTheme();
+  const backgroundColor = remote ? colors.remoteActionFill : colors.localActionFill;
+  const color = remote ? colors.remoteActionText : colors.white;
+  return (
+    <TouchableOpacity
+      accessibilityRole="button"
+      style={[styles.actionButton, { backgroundColor }, disabled && styles.actionButtonDisabled]}
+      onPress={onPress}
+      disabled={disabled}
+    >
+      {progress !== undefined && (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.progressFill,
+            { backgroundColor: color, width: `${Math.min(progress * 100, 100)}%` },
+          ]}
+        />
+      )}
+      <Text style={[styles.actionButtonText, { color }]} numberOfLines={1} adjustsFontSizeToFit>
+        {label}
+      </Text>
+    </TouchableOpacity>
+  );
+}
+
 interface CurrentClipboardCardProps {
   record?: HistoryItem;
-  onEdit?: (item: HistoryItem) => void;
   onPreviewImage: (preview: ClipboardImagePreview) => void;
   clipboard: ClipboardContent | null;
   isRemote?: boolean;
@@ -62,7 +102,6 @@ interface CurrentClipboardCardProps {
 export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   clipboard,
   record,
-  onEdit,
   isRemote = false,
   onAction,
   acting = false,
@@ -229,7 +268,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   };
 
   const needsDownload = needsFileDownload();
-  const showActionButton = !!onAction && (!isRemote || needsDownload);
+  const showActionButton = !acting && (!isRemote || needsDownload);
   const showActionProgress =
     acting &&
     actionProgress != null &&
@@ -354,14 +393,6 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   };
 
   const link = isLink(clipboard);
-  const actionSurface =
-    Platform.OS === 'android'
-      ? {
-          backgroundColor: theme.colors.surface,
-          borderColor: theme.colors.recordLine,
-          borderWidth: 1,
-        }
-      : { backgroundColor: theme.colors.primary + '14' };
   return (
     <View
       style={[
@@ -388,17 +419,6 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
           <Text style={[styles.sizeLabel, { color: theme.colors.textSecondary }]}>
             {formatSizeWithType(clipboard.fileSize, clipboard.type)}
           </Text>
-        )}
-        {record && onEdit && (
-          <Pressable
-            style={styles.edit}
-            accessibilityLabel={t('common.edit')}
-            accessibilityRole="button"
-            hitSlop={6}
-            onPress={() => onEdit(record)}
-          >
-            <Edit3 width={18} height={18} stroke={theme.colors.primary} />
-          </Pressable>
         )}
       </View>
       {!!record?.title && (
@@ -512,145 +532,39 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
           onCancel={onCancelAction}
         />
       )}
-      {/* 按钮区域 */}
       <View style={styles.actionButtons}>
-        {/* 文本中包含 URL：打开链接按钮 */}
-        {clipboard.type === 'Text' && detectedUrl && (
-          <TouchableOpacity
-            style={[styles.actionButton, actionSurface]}
+        {detectedUrl && (
+          <CardAction
+            label={t('clipboard.openLink')}
             onPress={() => Linking.openURL(detectedUrl)}
-          >
-            <Text
-              style={[styles.actionButtonText, { color: theme.colors.recordAction }]}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-            >
-              {t('clipboard.openLink')}
-            </Text>
-          </TouchableOpacity>
+          />
         )}
-
-        {/* 文本类型：分词按钮 */}
         {clipboard.type === 'Text' && onWordPick && !isTextInvalid(clipboard.text) && (
-          <TouchableOpacity
-            style={[styles.actionButton, actionSurface]}
-            onPress={() => onWordPick(clipboard.text!)}
-          >
-            <Text
-              style={[styles.actionButtonText, { color: theme.colors.recordAction }]}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-            >
-              {t('clipboard.wordPick')}
-            </Text>
-          </TouchableOpacity>
+          <CardAction label={t('clipboard.wordPick')} onPress={() => onWordPick(clipboard.text)} />
         )}
-
-        {canOpenFile && (
-          <TouchableOpacity style={[styles.actionButton, actionSurface]} onPress={handleOpenFile}>
-            <Text
-              style={[styles.actionButtonText, { color: theme.colors.recordAction }]}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-            >
-              {t('clipboard.open')}
-            </Text>
-          </TouchableOpacity>
-        )}
-
-        {/* 非Text类型且已下载：保存按钮 */}
+        {canOpenFile && <CardAction label={t('clipboard.open')} onPress={handleOpenFile} />}
         {canShowSaveButton && (
-          <TouchableOpacity
-            style={[
-              styles.actionButton,
-              actionSurface,
-              isSaving && styles.actionButtonLast,
-              isSaving && !canCancelSave && styles.actionButtonDisabled,
-            ]}
-            onPress={isSaving && canCancelSave ? handleCancelSave : handleSaveFile}
-            disabled={isSaving && !canCancelSave}
-          >
-            {showSaveProgress && (
-              <View
-                style={[
-                  styles.progressFill,
-                  {
-                    backgroundColor: theme.colors.primary,
-                    width: `${Math.min(saveProgress.progress * 100, 100)}%`,
-                  },
-                ]}
-              />
-            )}
-            <Text
-              style={[styles.actionButtonText, { color: theme.colors.recordAction }]}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-            >
-              {showSaveProgress
+          <CardAction
+            label={
+              showSaveProgress
                 ? `${(saveProgress.progress * 100).toFixed(0)}% ${formatFileSize(
                     saveProgress.bytesTransferred
                   )} / ${formatFileSize(saveProgress.totalBytes)}`
                 : isSaving
                   ? t('clipboard.saving')
-                  : t('clipboard.save')}
-            </Text>
-          </TouchableOpacity>
+                  : t('clipboard.save')
+            }
+            progress={showSaveProgress ? saveProgress.progress : undefined}
+            onPress={isSaving && canCancelSave ? handleCancelSave : handleSaveFile}
+            disabled={isSaving && !canCancelSave}
+          />
         )}
-
         {canCopy && onCopy && (
-          <TouchableOpacity
-            style={[styles.actionButton, styles.actionButtonLast, actionSurface]}
-            onPress={() => onCopy(clipboard)}
-          >
-            <Text
-              style={[styles.actionButtonText, { color: theme.colors.recordAction }]}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-            >
-              {t('common.copy')}
-            </Text>
-          </TouchableOpacity>
+          <CardAction label={t('common.copy')} onPress={() => onCopy(clipboard)} />
         )}
-
-        {/* 非Text类型且已下载：分享按钮 */}
-        {canShowShareButton && (
-          <TouchableOpacity
-            style={[styles.actionButton, styles.actionButtonLast, actionSurface]}
-            onPress={handleShare}
-          >
-            <Text
-              style={[styles.actionButtonText, { color: theme.colors.recordAction }]}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-            >
-              {t('clipboard.share')}
-            </Text>
-          </TouchableOpacity>
-        )}
-
-        {/* 同步操作按钮 */}
-        {showActionButton && !acting && (
-          <TouchableOpacity
-            style={[
-              styles.actionButton,
-              styles.secondaryButton,
-              styles.actionButtonLast,
-              { borderColor: theme.colors.primary, backgroundColor: theme.colors.primary },
-            ]}
-            onPress={onAction}
-          >
-            <Text
-              style={[
-                styles.actionButtonText,
-                styles.secondaryButtonText,
-                { color: theme.colors.white },
-              ]}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-            >
-              {getActionLabel()}
-            </Text>
-          </TouchableOpacity>
+        {canShowShareButton && <CardAction label={t('clipboard.share')} onPress={handleShare} />}
+        {showActionButton && onAction && (
+          <CardAction remote label={getActionLabel()} onPress={onAction} />
         )}
       </View>
 
@@ -695,7 +609,6 @@ const styles = StyleSheet.create({
     maxWidth: '100%',
   },
   tagName: { fontSize: 13, fontWeight: '500' },
-  edit: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', marginLeft: 6 },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -738,22 +651,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     overflow: 'hidden',
   },
-  actionButtonLast: {},
   actionButtonDisabled: {
     opacity: 0.7,
-  },
-  secondaryButton: {
-    borderWidth: 1,
   },
   actionButtonText: {
     fontSize: 15,
     fontWeight: '600',
-  },
-  actionButtonTextWrapper: {
-    flex: 1,
-  },
-  secondaryButtonText: {
-    fontWeight: '500',
   },
   previewText: {
     fontSize: 16,

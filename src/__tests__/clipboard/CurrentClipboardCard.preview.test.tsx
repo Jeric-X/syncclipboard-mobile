@@ -1,16 +1,22 @@
 import { act, render, userEvent, fireEvent } from '@testing-library/react-native';
 import { hostNodes } from '../helpers/renderer';
+import { lightColors, darkColors } from '@/theme/colors';
+import { createHistoryItem } from '@/types/clipboard';
 import { StyleSheet } from 'react-native';
 import { saveContentDataToDirectory } from '@/utils/clipboard/clipboardContentUtils';
 import type { ProgressInfo } from '@/types/progress';
 import { CurrentClipboardCard } from '@/components/CurrentClipboardCard';
 
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } }) }));
+let mockColors = lightColors;
+jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: mockColors } }) }));
 jest.mock('@/stores', () => ({ useSettingsStore: () => ({}) }));
 jest.mock('@/stores/messageStore', () => ({ useMessageStore: () => ({}) }));
 jest.mock('@/components/ClipboardTypeIcon', () => ({ ClipboardTypeIcon: 'Icon' }));
-jest.mock('@/utils', () => ({ formatFileSize: (bytes: number) => String(bytes) }));
+jest.mock('@/utils', () => ({
+  formatFileSize: (bytes: number) => String(bytes),
+  isTextInvalid: (value: unknown) => value == null,
+}));
 jest.mock('@/utils/fileActions', () => ({ pickSaveDirectory: async () => 'file:///dest' }));
 jest.mock('@/utils/clipboard/clipboardContentUtils', () => ({
   saveContentDataToDirectory: jest.fn(),
@@ -86,3 +92,53 @@ it('文件组解压总量未知时不绘制负宽度，进度可计算后显示�
   await fireEvent.press(screen.getByText(/50%/));
   expect(signal.aborted).toBe(true);
 });
+
+it.each([lightColors, darkColors])(
+  '首页两张卡片按操作区分深浅色，保留元数据并隐藏编辑按钮 %#',
+  async (colors) => {
+    mockColors = colors;
+    const text = 'https://example.com';
+    const clipboard = { type: 'Text' as const, text, hasData: false };
+    const record = createHistoryItem({
+      ...clipboard,
+      title: '设计资料',
+      tags: ['设计'],
+      profileHash: 'sample',
+      timestamp: 1,
+    });
+    const props = {
+      clipboard,
+      record,
+      onWordPick: jest.fn(),
+      onPreviewImage: jest.fn(),
+      onAction: jest.fn(),
+      onCopy: jest.fn(),
+    };
+    const screen = await render(<CurrentClipboardCard {...props} />);
+    const button = (name: string) => screen.getByRole('button', { name });
+    const local = { backgroundColor: colors.localActionFill };
+    const remote = { backgroundColor: colors.remoteActionFill };
+    try {
+      expect(screen.getByText('设计资料')).toBeOnTheScreen();
+      expect(screen.getByText('设计')).toBeOnTheScreen();
+      expect(screen.queryByLabelText('common.edit')).toBeNull();
+      expect(button('clipboard.openLink')).toHaveStyle(local);
+      expect(button('clipboard.wordPick')).toHaveStyle(local);
+      expect(button('clipboard.upload')).toHaveStyle(remote);
+      await screen.rerender(<CurrentClipboardCard {...props} isRemote />);
+      expect(button('common.copy')).toHaveStyle(local);
+      expect(button('clipboard.wordPick')).toHaveStyle(local);
+      await screen.rerender(
+        <CurrentClipboardCard
+          {...props}
+          isRemote
+          clipboard={{ ...clipboard, hasData: true, fileName: 'text.txt' }}
+        />
+      );
+      expect(button('clipboard.download')).toHaveStyle(remote);
+    } finally {
+      mockColors = lightColors;
+      await screen.unmount();
+    }
+  }
+);
