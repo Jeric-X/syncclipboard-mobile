@@ -20,10 +20,10 @@ import {
   Download,
   Share,
   MoreHorizontal,
-  Edit3,
   Star,
   DownloadCloud,
 } from 'react-native-feather';
+import { EditIcon } from './EditIcon';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { useTranslation } from 'react-i18next';
 import { nearestQuarterTurn, imageQuarterTurn } from './historyImageRotation';
@@ -255,7 +255,7 @@ export function HistoryImageViewer({
   }, [item, profileId, canDownload, onDownload]);
   const button = (
     label: string,
-    Icon: typeof Edit3,
+    Icon: typeof EditIcon,
     press: () => void,
     selected?: boolean,
     disabled = false
@@ -438,7 +438,7 @@ export function HistoryImageViewer({
                         {available && button(t('clipboard.share'), Share, () => onShare(item))}
                         {onStar &&
                           button(t('history.tabStarred'), Star, () => onStar(item), item.starred)}
-                        {onEdit && button(t('common.edit'), Edit3, () => onEdit(item))}
+                        {onEdit && button(t('common.edit'), EditIcon, () => onEdit(item))}
                         {profileId && transfer && (onDownload || onUpload) ? (
                           <TransferIndicator
                             task={transfer}

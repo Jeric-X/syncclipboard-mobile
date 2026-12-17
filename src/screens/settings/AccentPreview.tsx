@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Clock, ChevronRight, Edit3 } from 'react-native-feather';
+import { Clock, ChevronRight } from 'react-native-feather';
+import { EditIcon } from '@/components/EditIcon';
 import { useTranslation } from 'react-i18next';
 import { ClipboardTypeBadge } from '@/components/ClipboardBadge';
 import { StarIcon } from '@/components/StarIcon';
@@ -30,7 +31,7 @@ export function AccentPreview({
   const open = (role: AccentRole, label: string) => onEdit({ mode, role, label, value: c[role] });
   const code = (role: AccentRole, label?: string) => {
     const customized = !!overrides[mode]?.[role];
-    const Trail = customized ? Edit3 : ChevronRight;
+    const Trail = customized ? EditIcon : ChevronRight;
     return (
       <View style={styles.value}>
         {label && <Text style={[styles.caption, { color: c.recordSecondary }]}>{label}</Text>}

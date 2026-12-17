@@ -30,7 +30,6 @@ jest.mock('react-native-feather', () => ({
   Clock: 'Clock',
   Star: 'Star',
   ChevronRight: 'ChevronRight',
-  Edit3: 'Edit3',
 }));
 jest.mock('@/components/BottomSheetOverlay', () => ({ BottomSheetOverlay: 'Overlay' }));
 beforeEach(() => {

@@ -11,7 +11,8 @@ import {
 } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ChevronDown, ChevronRight, ChevronUp, Edit3, Plus, Trash2 } from 'react-native-feather';
+import { ChevronDown, ChevronRight, ChevronUp, Plus, Trash2 } from 'react-native-feather';
+import { EditIcon } from '@/components/EditIcon';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
 import { useSettingsStore } from '@/stores/settingsStore';
@@ -418,7 +419,7 @@ export const NetworkAutoSwitchScreen = ({ navigation }: Props) => {
                         accessibilityLabel={t('common.edit')}
                         onPress={() => openRuleEditor(rule.id)}
                       >
-                        <Edit3 color={theme.colors.primary} width={20} height={20} />
+                        <EditIcon color={theme.colors.primary} width={20} height={20} />
                       </TouchableOpacity>
                       <TouchableOpacity
                         accessibilityLabel={t('common.delete')}

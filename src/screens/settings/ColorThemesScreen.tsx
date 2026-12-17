@@ -1,5 +1,6 @@
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Check, Copy, Edit3, Plus } from 'react-native-feather';
+import { Check, Copy, Plus } from 'react-native-feather';
+import { EditIcon } from '@/components/EditIcon';
 import { useTranslation } from 'react-i18next';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { SettingsStackParamList } from '@/navigation/types';
@@ -70,7 +71,7 @@ export function ColorThemesScreen({ navigation }: Props) {
                   accessibilityLabel={t('settings.templates.editName', { name })}
                   onPress={() => navigation.navigate('CustomAccent', { kind: 'edit', id: item.id })}
                 >
-                  <Edit3 width={18} height={18} color={c.textSecondary} />
+                  <EditIcon width={18} height={18} color={c.textSecondary} />
                 </Pressable>
               )}
               <Pressable
