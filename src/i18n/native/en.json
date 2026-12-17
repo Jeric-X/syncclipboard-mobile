@@ -2,6 +2,7 @@
   "ios": {
     "NSLocationWhenInUseUsageDescription": "SyncClipboard needs precise location permission to read the current Wi-Fi name and select a sync server on this device. It does not collect your coordinates.",
     "NSLocalNetworkUsageDescription": "SyncClipboard connects to the server you configured on your local network to sync clipboard content and history.",
+    "NSPhotoLibraryUsageDescription": "SyncClipboard uses photos you select to upload images to your server or add them to clipboard history.",
     "NSPhotoLibraryAddUsageDescription": "SyncClipboard adds images you choose from the clipboard or history to your photo library."
   }
 }

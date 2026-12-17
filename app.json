@@ -74,6 +74,14 @@
       "./plugins/build/withShizukuProvider.js",
       "./plugins/build/withAbiSplits.js",
       [
+        "expo-image-picker",
+        {
+          "cameraPermission": false,
+          "microphonePermission": false,
+          "photosPermission": "SyncClipboard uses photos you select to upload images to your server or add them to clipboard history."
+        }
+      ],
+      [
         "expo-sharing",
         {
           "ios": {
