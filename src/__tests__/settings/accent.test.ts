@@ -71,6 +71,7 @@ it.each([...custom, ...Object.values(accentSeeds)])(
       const colors = createTheme('auto', mode, seed).colors;
       expect(colors).toMatchObject({
         primary: seed,
+        primaryDark: seed,
         localActionFill: seed,
         tabBarActive: seed,
         controlAccent: seed,
@@ -82,6 +83,15 @@ it.each([...custom, ...Object.values(accentSeeds)])(
     }
   }
 );
+
+it('次要按钮和浅色标签的文字在对比度足够时直接使用基色，不混入黑色', () => {
+  const seed = '#123456';
+  const light = createTheme('auto', 'light', seed).colors;
+  const dark = createTheme('auto', 'dark', seed).colors;
+  expect(light.remoteActionText).toBe(seed);
+  expect(dark.remoteActionText).toBe(seed);
+  expect(light.recordTag).toBe(seed);
+});
 
 it.each([
   ['#007AFF', '#FFFFFF'],

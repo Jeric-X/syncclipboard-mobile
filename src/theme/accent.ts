@@ -156,7 +156,6 @@ function foregroundOn(fill: string, preferred: string, minContrast = 4.5) {
 function derivePalette(seed: CustomAccent, dark: boolean): ColorScheme {
   const base = dark ? darkColors : lightColors;
   const tint = (ratio: number) => mix(seed, '#FFFFFF', ratio);
-  const shade = (ratio: number) => mix(seed, '#000000', ratio);
   const buttonText = foregroundOn(seed, base.white, 4);
   const remoteActionFill = tint(dark ? 0.72 : 0.89);
   const recordTagFill = mix(base.surface, seed, dark ? 0.3 : 0.09);
@@ -167,7 +166,7 @@ function derivePalette(seed: CustomAccent, dark: boolean): ColorScheme {
     primary: seed,
     controlAccent: seed,
     onPrimary: buttonText,
-    primaryDark: shade(0.2),
+    primaryDark: seed,
     primaryLight: tint(0.52),
     secondary,
     secondaryLight: tint(0.72),
@@ -182,8 +181,8 @@ function derivePalette(seed: CustomAccent, dark: boolean): ColorScheme {
     localActionFill: seed,
     localActionText: buttonText,
     remoteActionFill,
-    remoteActionText: foregroundOn(remoteActionFill, shade(dark ? 0.49 : 0.29)),
-    recordTag: foregroundOn(recordTagFill, dark ? tint(0.66) : shade(0.15)),
+    remoteActionText: foregroundOn(remoteActionFill, seed),
+    recordTag: foregroundOn(recordTagFill, dark ? tint(0.66) : seed),
     recordTagFill,
     recordLens: seed + (dark ? '29' : '17'),
     recordText: seed,
