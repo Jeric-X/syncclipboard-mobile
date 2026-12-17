@@ -245,7 +245,7 @@ function FloatingLabel({
       <Reanimated.Text
         numberOfLines={1}
         adjustsFontSizeToFit
-        style={[styles.floatingLabel, styles.selectedLabel, { color: c.white }, selected]}
+        style={[styles.floatingLabel, styles.selectedLabel, { color: c.localActionText }, selected]}
       >
         {title}
       </Reanimated.Text>

@@ -131,7 +131,9 @@ export function HistorySheet({
             style={[styles.save, { backgroundColor: busy ? c.textDisabled : c.localActionFill }]}
             onPress={submit ?? (() => dismiss())}
           >
-            <Text style={[styles.strong, { color: c.white }]}>{button ?? t('common.save')}</Text>
+            <Text style={[styles.strong, { color: c.localActionText }]}>
+              {button ?? t('common.save')}
+            </Text>
           </Pressable>
         )}
       </CloseContext.Provider>
@@ -157,7 +159,7 @@ export function TagButton({
       style={[styles.chip, { backgroundColor: active ? c.localActionFill : c.background }]}
       onPress={press}
     >
-      <Text style={{ color: active ? c.white : c.text }}>{name}</Text>
+      <Text style={{ color: active ? c.localActionText : c.text }}>{name}</Text>
     </Pressable>
   );
 }

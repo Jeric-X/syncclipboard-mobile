@@ -1,6 +1,6 @@
 import { hexToHsv, hsvToHex } from '@/theme/colorPicker';
-import { createTheme, darkColors, lightColors } from '@/theme';
-import { accents, isAccent } from '@/theme/accent';
+import { createTheme } from '@/theme';
+import { accents, accentSeeds, isAccent } from '@/theme/accent';
 
 function luminance(color: string) {
   const channels = [1, 3, 5].map((offset) => {
@@ -14,9 +14,18 @@ function contrast(a: string, b: string) {
     y = luminance(b);
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
-it('已有用户保持默认配色，忽略无效的主题色', () => {
-  expect(createTheme('auto', 'light').colors).toBe(lightColors);
-  expect(createTheme('dark', 'light').colors).toBe(darkColors);
+it.each(accents)('预设 %s 和相同的自定义色使用同一套配色规则', (preset) => {
+  for (const mode of ['light', 'dark'] as const) {
+    for (const optimize of [true, false]) {
+      expect(createTheme('auto', mode, preset, optimize)).toEqual(
+        createTheme('auto', mode, accentSeeds[preset], optimize)
+      );
+    }
+  }
+});
+
+it('默认使用开启优化的蓝色，忽略无效的主题色', () => {
+  expect(createTheme('auto', 'light')).toEqual(createTheme('auto', 'light', '#007AFF', true));
   expect(isAccent(null)).toBe(false);
   expect(isAccent('constructor')).toBe(false);
   expect(isAccent('violet')).toBe(true);
@@ -58,11 +67,23 @@ it.each([...accents, ...custom])(
       expect(contrast(c.remoteActionFill, c.remoteActionText)).toBeGreaterThanOrEqual(4.5);
       expect(contrast(c.recordTagFill, c.recordTag)).toBeGreaterThanOrEqual(4.5);
       expect(c.error).toBe(createTheme('auto', mode).colors.error);
-      if (accent !== 'blue') {
-        expect(contrast(c.recordAction, c.surface)).toBeGreaterThanOrEqual(4.5);
-        expect(c.tabBarActive).toBe(c.recordAction);
-        expect(c.recordAction).not.toEqual(createTheme('auto', mode).colors.recordAction);
-      }
+      expect(contrast(c.recordAction, c.surface)).toBeGreaterThanOrEqual(4.5);
+      expect(c.tabBarActive).toBe(c.recordAction);
+      expect(contrast(c.primary, c.onPrimary)).toBeGreaterThanOrEqual(4.5);
     }
   }
 );
+
+it.each([...Object.values(accentSeeds), ...custom])('关闭优化后 %s 保留原色并配可读文字', (raw) => {
+  for (const mode of ['light', 'dark'] as const) {
+    const c = createTheme('auto', mode, raw, false).colors;
+    expect(c.primary).toBe(raw);
+    expect(c.localActionFill).toBe(raw);
+    expect(c.tabBarActive).toBe(raw);
+    expect(c.recordAction).toBe(raw);
+    expect(contrast(c.primary, c.onPrimary)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(c.localActionFill, c.localActionText)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(c.remoteActionFill, c.remoteActionText)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(c.recordTagFill, c.recordTag)).toBeGreaterThanOrEqual(4.5);
+  }
+});

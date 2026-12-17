@@ -210,7 +210,7 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
                 <Text
                   style={[
                     styles.tokenText,
-                    { color: isSelected ? theme.colors.white : theme.colors.text },
+                    { color: isSelected ? theme.colors.onPrimary : theme.colors.text },
                   ]}
                 >
                   {token}
@@ -258,7 +258,7 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
           <Text
             style={[
               styles.bottomButtonText,
-              { color: selected.size > 0 ? theme.colors.white : theme.colors.textDisabled },
+              { color: selected.size > 0 ? theme.colors.onPrimary : theme.colors.textDisabled },
             ]}
           >
             {t('common.copy')}

@@ -1,6 +1,6 @@
 import type { ColorScheme } from './colors';
 
-/** 色板种子以白色图标可读为准，深色模式的文字和选中态独立提亮。 */
+/** 预设与自定义颜色均从原始色值生成主题。 */
 export const accentSeeds = {
   blue: '#007AFF',
   teal: '#007870',
@@ -65,21 +65,37 @@ function readableSeed(hex: CustomAccent) {
   return hex;
 }
 
-export function accentPalette(base: ColorScheme, accent: Accent, dark: boolean): ColorScheme {
-  // 默认蓝色沿用原有平台色值。
-  if (accent === 'blue') {
-    return base;
+/** 优先沿用原前景色，对比不足时改用黑字或白字，保留选定的底色。 */
+function foregroundOn(fill: string, preferred = '#FFFFFF') {
+  const bg = luminance(fill) + 0.05;
+  const fg = luminance(preferred) + 0.05;
+  if (Math.max(bg, fg) / Math.min(bg, fg) >= 4.5) {
+    return preferred;
   }
-  const seed = isCustomAccent(accent) ? readableSeed(accent) : accentSeeds[accent];
+  return bg / 0.05 >= 4.5 ? '#000000' : '#FFFFFF';
+}
+
+export function accentPalette(
+  base: ColorScheme,
+  accent: Accent,
+  dark: boolean,
+  optimize: boolean
+): ColorScheme {
+  const raw = isCustomAccent(accent) ? accent : accentSeeds[accent];
+  const seed = optimize ? readableSeed(raw) : raw;
   const tint = (ratio: number) => mix(seed, '#FFFFFF', ratio);
   const shade = (ratio: number) => mix(seed, '#000000', ratio);
-  const action = dark ? tint(0.57) : shade(0.06);
-  const primary = dark ? tint(0.29) : seed;
+  const action = optimize ? (dark ? tint(0.57) : shade(0.06)) : seed;
+  const primary = optimize && dark ? tint(0.29) : seed;
+  const localActionFill = optimize ? shade(0.12) : seed;
+  const remoteActionFill = tint(dark ? 0.72 : 0.89);
+  const recordTagFill = mix(base.surface, seed, dark ? 0.3 : 0.09);
   const secondary = dark ? tint(0.52) : tint(0.24);
   const related = (color: string) => mix(color, action, 0.28);
   return {
     ...base,
     primary,
+    onPrimary: foregroundOn(primary),
     primaryDark: shade(0.2),
     primaryLight: tint(0.52),
     secondary,
@@ -89,11 +105,12 @@ export function accentPalette(base: ColorScheme, accent: Accent, dark: boolean):
     active: action,
     tabBarActive: action,
     recordAction: action,
-    localActionFill: shade(0.12),
-    remoteActionFill: tint(dark ? 0.72 : 0.89),
-    remoteActionText: shade(dark ? 0.49 : 0.29),
-    recordTag: dark ? tint(0.66) : shade(0.15),
-    recordTagFill: mix(base.surface, seed, dark ? 0.3 : 0.09),
+    localActionFill,
+    localActionText: foregroundOn(localActionFill),
+    remoteActionFill,
+    remoteActionText: foregroundOn(remoteActionFill, shade(dark ? 0.49 : 0.29)),
+    recordTag: foregroundOn(recordTagFill, dark ? tint(0.66) : shade(0.15)),
+    recordTagFill,
     recordLens: action + (dark ? '29' : '17'),
     recordText: action,
     recordImage: related(base.recordImage),

@@ -521,7 +521,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
               </View>
               {type === 'syncclipboard' && (
                 <View style={[styles.checkmark, { backgroundColor: theme.colors.primary }]}>
-                  <Text style={[styles.checkmarkIcon, { color: theme.colors.white }]}>✓</Text>
+                  <Text style={[styles.checkmarkIcon, { color: theme.colors.onPrimary }]}>✓</Text>
                 </View>
               )}
             </TouchableOpacity>
@@ -545,7 +545,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
               </View>
               {type === 'webdav' && (
                 <View style={[styles.checkmark, { backgroundColor: theme.colors.primary }]}>
-                  <Text style={[styles.checkmarkIcon, { color: theme.colors.white }]}>✓</Text>
+                  <Text style={[styles.checkmarkIcon, { color: theme.colors.onPrimary }]}>✓</Text>
                 </View>
               )}
             </TouchableOpacity>
@@ -568,7 +568,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
               </View>
               {type === 's3' && (
                 <View style={[styles.checkmark, { backgroundColor: theme.colors.primary }]}>
-                  <Text style={[styles.checkmarkIcon, { color: theme.colors.white }]}>✓</Text>
+                  <Text style={[styles.checkmarkIcon, { color: theme.colors.onPrimary }]}>✓</Text>
                 </View>
               )}
             </TouchableOpacity>

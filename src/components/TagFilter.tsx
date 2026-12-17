@@ -99,7 +99,7 @@ function FilterChip({
         ]}
       >
         {marker && <View style={[styles.marker, { backgroundColor: c.recordAction }]} />}
-        <Text style={{ color: selected ? c.white : c.text }} numberOfLines={1}>
+        <Text style={{ color: selected ? c.localActionText : c.text }} numberOfLines={1}>
           {name}
         </Text>
       </Pressable>
@@ -295,7 +295,7 @@ export function TagFilter({
             },
           ]}
         >
-          <Text numberOfLines={1} style={{ color: c.white }}>
+          <Text numberOfLines={1} style={{ color: c.localActionText }}>
             {drag.name}
           </Text>
         </View>

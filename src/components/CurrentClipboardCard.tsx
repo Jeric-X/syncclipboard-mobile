@@ -64,7 +64,7 @@ function CardAction({
     theme: { colors },
   } = useTheme();
   const backgroundColor = remote ? colors.remoteActionFill : colors.localActionFill;
-  const color = remote ? colors.remoteActionText : colors.white;
+  const color = remote ? colors.remoteActionText : colors.localActionText;
   return (
     <TouchableOpacity
       accessibilityRole="button"

@@ -423,6 +423,9 @@ const en: DeepString<typeof zh> = {
     appearanceSection: 'Appearance',
     theme: 'Theme',
     accent: 'Accent color',
+    autoOptimizeAccent: 'Auto-optimize accent color',
+    autoOptimizeAccentDesc:
+      'Adjust the accent for light and dark modes. Turn off to use the original color for selected tabs and primary buttons.',
     customAccent: 'Custom accent',
     accentColors: {
       blue: 'Blue',

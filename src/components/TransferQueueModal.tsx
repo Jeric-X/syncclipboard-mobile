@@ -124,9 +124,9 @@ export const TransferQueueModal: React.FC<TransferQueueModalProps> = ({
         <View style={styles.taskHeader}>
           <View style={[styles.taskTypeIcon, { backgroundColor: theme.colors.primary }]}>
             {task.type === 'upload' ? (
-              <Upload width={20} height={20} strokeWidth={2.5} color={theme.colors.white} />
+              <Upload width={20} height={20} strokeWidth={2.5} color={theme.colors.onPrimary} />
             ) : (
-              <Download width={20} height={20} strokeWidth={2.5} color={theme.colors.white} />
+              <Download width={20} height={20} strokeWidth={2.5} color={theme.colors.onPrimary} />
             )}
           </View>
           <View style={styles.taskInfo}>

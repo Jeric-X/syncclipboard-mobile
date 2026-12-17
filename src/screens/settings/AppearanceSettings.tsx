@@ -16,7 +16,15 @@ import type { SettingsModuleProps } from './types';
 
 /** 语言、主题和最近任务显示设置。 */
 export const AppearanceSettings = ({ showMessage }: SettingsModuleProps) => {
-  const { theme, themeMode, setThemeMode, accent, setAccent } = useTheme();
+  const {
+    theme,
+    themeMode,
+    setThemeMode,
+    accent,
+    setAccent,
+    autoOptimizeAccent,
+    setAutoOptimizeAccent,
+  } = useTheme();
 
   const { t } = useTranslation();
 
@@ -141,6 +149,13 @@ export const AppearanceSettings = ({ showMessage }: SettingsModuleProps) => {
         </Pressable>
         <AccentPicker visible={pickerOpen} onClose={() => setPickerOpen(false)} />
       </View>
+
+      <SettingSwitch
+        label={t('settings.autoOptimizeAccent')}
+        description={t('settings.autoOptimizeAccentDesc')}
+        value={autoOptimizeAccent}
+        onChange={setAutoOptimizeAccent}
+      />
 
       {(Platform.OS === 'android' || Platform.OS === 'ios') && (
         <WidgetStyleSetting showMessage={showMessage} />

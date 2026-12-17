@@ -10,12 +10,15 @@ import { createTheme, type Theme, type ThemeMode } from '@/theme';
 import { isAccent, type Accent } from '@/theme/accent';
 
 const ACCENT_STORAGE_KEY = '@syncclipboard:theme_accent';
+const AUTO_OPTIMIZE_ACCENT_KEY = '@syncclipboard:auto_optimize_accent';
 const THEME_STORAGE_KEY = '@syncclipboard:theme_mode';
 
 interface ThemeContextValue {
   theme: Theme;
   accent: Accent;
   setAccent: (accent: Accent) => Promise<void>;
+  autoOptimizeAccent: boolean;
+  setAutoOptimizeAccent: (enabled: boolean) => Promise<void>;
   themeMode: ThemeMode;
   setThemeMode: (mode: ThemeMode) => Promise<void>;
   toggleTheme: () => Promise<void>;
@@ -39,18 +42,24 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
   const systemColorScheme = systemColorSchemeOverride ?? rnColorScheme;
   const [themeMode, setThemeModeState] = useState<ThemeMode>(initialMode);
   const [accent, setAccentState] = useState<Accent>('blue');
+  const [autoOptimizeAccent, setAutoOptimizeAccentState] = useState(true);
+  const optimizationChanged = useRef(false);
   const modeChanged = useRef(false);
   const accentChanged = useRef(false);
   const theme = useMemo(
-    () => createTheme(themeMode, systemColorScheme, accent),
-    [themeMode, systemColorScheme, accent]
+    () => createTheme(themeMode, systemColorScheme, accent, autoOptimizeAccent),
+    [themeMode, systemColorScheme, accent, autoOptimizeAccent]
   );
 
   // 首次读取期间的手动选择优先于存储中的旧值。
   useEffect(() => {
     let cancelled = false;
-    Promise.all([AsyncStorage.getItem(THEME_STORAGE_KEY), AsyncStorage.getItem(ACCENT_STORAGE_KEY)])
-      .then(([mode, color]) => {
+    Promise.all([
+      AsyncStorage.getItem(THEME_STORAGE_KEY),
+      AsyncStorage.getItem(ACCENT_STORAGE_KEY),
+      AsyncStorage.getItem(AUTO_OPTIMIZE_ACCENT_KEY),
+    ])
+      .then(([mode, color, optimize]) => {
         if (cancelled) {
           return;
         }
@@ -60,6 +69,9 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
         }
         if (!accentChanged.current && isAccent(color)) {
           setAccentState(color);
+        }
+        if (!optimizationChanged.current && optimize === 'false') {
+          setAutoOptimizeAccentState(false);
         }
       })
       .catch((error) => console.error('Failed to load appearance:', error));
@@ -75,6 +87,16 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
       await AsyncStorage.setItem(ACCENT_STORAGE_KEY, color);
     } catch (error) {
       console.error('Failed to save accent:', error);
+    }
+  }, []);
+
+  const setAutoOptimizeAccent = useCallback(async (enabled: boolean) => {
+    optimizationChanged.current = true;
+    setAutoOptimizeAccentState(enabled);
+    try {
+      await AsyncStorage.setItem(AUTO_OPTIMIZE_ACCENT_KEY, String(enabled));
+    } catch (error) {
+      console.error('Failed to save accent optimization:', error);
     }
   }, []);
 
@@ -97,6 +119,8 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
     theme,
     accent,
     setAccent,
+    autoOptimizeAccent,
+    setAutoOptimizeAccent,
     themeMode,
     setThemeMode,
     toggleTheme,

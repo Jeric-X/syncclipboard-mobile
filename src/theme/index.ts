@@ -20,13 +20,14 @@ export interface Theme {
 export const createTheme = (
   mode: ThemeMode,
   systemColorScheme: 'light' | 'dark',
-  accent: Accent = 'blue'
+  accent: Accent = 'blue',
+  autoOptimizeAccent = true
 ): Theme => {
   const isDark = mode === 'auto' ? systemColorScheme === 'dark' : mode === 'dark';
 
   return {
     mode,
-    colors: accentPalette(isDark ? darkColors : lightColors, accent, isDark),
+    colors: accentPalette(isDark ? darkColors : lightColors, accent, isDark, autoOptimizeAccent),
     isDark,
   };
 };

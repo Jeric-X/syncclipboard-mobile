@@ -111,14 +111,19 @@ function ColorPlane({ hueOnly, color, onPick }: PlaneProps) {
 
 function PickerContent({ close }: { close: () => void }) {
   const { t } = useTranslation();
-  const { theme, accent, setAccent } = useTheme();
+  const { theme, accent, setAccent, autoOptimizeAccent } = useTheme();
   const c = theme.colors;
   const initial = isCustomAccent(accent) ? accent : accentSeeds[accent];
   const [digits, setDigits] = useState(initial.slice(1).toUpperCase());
   const [color, setColor] = useState(() => hexToHsv(initial));
   const value = '#' + digits;
   const valid = isCustomAccent(value);
-  const preview = createTheme(theme.isDark ? 'dark' : 'light', 'light', hsvToHex(color)).colors;
+  const preview = createTheme(
+    theme.isDark ? 'dark' : 'light',
+    'light',
+    hsvToHex(color),
+    autoOptimizeAccent
+  ).colors;
   const updateText = (text: string) => {
     const next = text.trim().replace(/^#/, '').toUpperCase();
     if (!/^[0-9A-F]{0,6}$/.test(next)) {
@@ -180,7 +185,9 @@ function PickerContent({ close }: { close: () => void }) {
             },
           ]}
         >
-          <Text style={[styles.saveLabel, { color: c.white }]}>{t('common.save')}</Text>
+          <Text style={[styles.saveLabel, { color: preview.localActionText }]}>
+            {t('common.save')}
+          </Text>
         </Pressable>
       </View>
     </View>
