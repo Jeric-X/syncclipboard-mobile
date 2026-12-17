@@ -18,7 +18,7 @@ import {
 import { MenuView, type MenuComponentRef } from '@react-native-menu/menu';
 import type { MenuItemConfig } from './TopRightMenu';
 import { Copy, Download, Share } from 'react-native-feather';
-import { TransferIndicator, currentTransfer, recordStatusLabel } from './TransferIndicator';
+import { TransferIndicator, currentTransfer, recordSummaryLabel } from './TransferIndicator';
 import { Image as ExpoImage } from 'expo-image';
 import { displayContent, isLink, type BrowseFilter } from './historyBrowse';
 import { Ionicons } from '@expo/vector-icons';
@@ -314,13 +314,9 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
     const field = item.type === 'Text' ? 'body' : 'filename';
     const named = match(title, item.title ? 'title' : field);
     const separateProgress = !!activeTask && (!isMultiSelectMode || !!imageLayout);
-    const status = recordStatusLabel(
-      t,
-      enableHistorySync ? item.syncStatus : undefined,
-      missing && !separateProgress,
-      activeTask
-    );
-    const showTimeInHeader = !!item.title;
+    const status = separateProgress
+      ? ''
+      : recordSummaryLabel(t, enableHistorySync ? item.syncStatus : undefined, missing, activeTask);
     const fileSize = () => (item.size != null && item.size >= 0 ? formatFileSize(item.size) : '');
     const detail = () => {
       if (isLink(item)) {
@@ -398,11 +394,11 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
     };
     if (imageLayout) {
       const captioned = imageLayout === 'list';
-      const info = captioned ? [stamp, fileSize()].filter(Boolean).join(' · ') : '';
+      const info = captioned ? [stamp, fileSize(), status].filter(Boolean).join(' · ') : status;
       const photo = (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={[title, captioned && item.title && value, info, status]
+          accessibilityLabel={[title, captioned && item.title && value, info]
             .filter(Boolean)
             .join(' · ')}
           accessibilityState={{ selected: isSelected }}
@@ -469,10 +465,14 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                   {match(value, field)}
                 </Text>
               )}
-              <Text style={[styles.info, { color: c.recordSecondary }]}>{info}</Text>
-              {!!status && (
-                <Text style={[styles.info, { color: c.recordSecondary }]}>{status}</Text>
-              )}
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
+                style={[styles.info, { color: c.recordSecondary }]}
+              >
+                {info}
+              </Text>
             </View>
           )}
         </Pressable>
@@ -555,26 +555,17 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
           <View style={[styles.entry, { borderColor: c.recordLine }]}>
             <Pressable onPress={open} onLongPress={hold} style={image && styles.photoContent}>
               {large && picture}
-              <View style={styles.headline}>
-                <View style={[styles.content, item.starred && styles.starred]}>
-                  <Text
-                    numberOfLines={plain ? 2 : 1}
-                    style={[styles.text, !plain && styles.strong, { color: c.recordInk }]}
-                  >
-                    {named}
-                  </Text>
-                  {item.starred && (
-                    <View style={styles.favorite}>
-                      <StarIcon size={14} color={c.recordFavorite} />
-                    </View>
-                  )}
-                </View>
-                {showTimeInHeader && (
-                  <Text
-                    style={[styles.small, styles.time, styles.strong, { color: c.recordSecondary }]}
-                  >
-                    {stamp}
-                  </Text>
+              <View style={item.starred && styles.starred}>
+                <Text
+                  numberOfLines={plain ? 2 : 1}
+                  style={[styles.text, !plain && styles.strong, { color: c.recordInk }]}
+                >
+                  {named}
+                </Text>
+                {item.starred && (
+                  <View style={styles.favorite}>
+                    <StarIcon size={14} color={c.recordFavorite} />
+                  </View>
                 )}
               </View>
               {!!item.title && (
@@ -597,11 +588,16 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                 </Text>
               )}
               <View style={styles.infoRow}>
-                <Text numberOfLines={1} style={[styles.info, { color: c.recordSecondary }]}>
-                  {showTimeInHeader ? detail() : stamp + ' · ' + detail()}
+                <Text
+                  numberOfLines={1}
+                  style={[styles.info, styles.detail, { color: c.recordSecondary }]}
+                >
+                  {stamp + ' · ' + detail()}
                 </Text>
                 {!!status && (
-                  <Text style={[styles.info, { color: c.recordSecondary }]}>{status}</Text>
+                  <Text numberOfLines={1} style={[styles.info, { color: c.recordSecondary }]}>
+                    {status}
+                  </Text>
                 )}
               </View>
             </Pressable>
@@ -628,7 +624,6 @@ const styles = StyleSheet.create({
     marginTop: 5,
     flexDirection: 'row',
     alignItems: 'center',
-    flexWrap: 'wrap',
     columnGap: 8,
   },
   info: {
@@ -637,8 +632,7 @@ const styles = StyleSheet.create({
     maxWidth: '100%',
     fontVariant: ['tabular-nums'],
   },
-  headline: { flexDirection: 'row', alignItems: 'flex-start', gap: 5 },
-  time: { lineHeight: 21 },
+  detail: { flexShrink: 1 },
   starred: { paddingEnd: 19 },
   favorite: { position: 'absolute', end: 0, top: 4 },
   pressed: { opacity: 0.65 },
@@ -692,7 +686,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 5,
     paddingVertical: 2,
   },
-  content: { flex: 1 },
   small: { fontSize: 12, fontVariant: ['tabular-nums'] },
   trailing: { marginTop: 3 },
   action: { minWidth: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center' },

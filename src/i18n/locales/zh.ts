@@ -112,6 +112,7 @@ const zh = {
     tags: '标签',
     untagged: '无标签',
     editTags: '修改标签',
+    openDetails: '打开详情',
     details: '记录详情',
     select: '选择',
     append: '添加标签',
@@ -205,6 +206,7 @@ const zh = {
     syncStatusNotDownloaded: '未下载',
     cancelUpload: '取消上传',
     cancelDownload: '取消下载',
+    uploadingProgress: '正在上传 {{progress}}',
     downloadingProgress: '正在下载 {{progress}}',
   },
 

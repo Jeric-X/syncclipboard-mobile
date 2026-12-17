@@ -245,8 +245,8 @@ it.each([
   for (const entry of [row('标题'), row('标题', ['工作', '旅行', '周报'])]) {
     await screen.rerender(entry);
     expect(screen.getByText(text)).toBeOnTheScreen();
-    expect(screen.getByText('13:08')).toBeOnTheScreen();
-    expect(screen.getByText(detail)).toBeOnTheScreen();
+    expect(screen.getByText('13:08 · ' + detail)).toBeOnTheScreen();
+    expect(screen.queryByText('13:08')).toBeNull();
   }
   expect(screen.getByText('工作')).toBeOnTheScreen();
   expect(screen.getByText('+1')).toBeOnTheScreen();
@@ -302,8 +302,9 @@ it.each(['Text', 'File', 'Group', 'Image'] as const)(
       allowAutoDownload: false,
     };
     const screen = await render(<HistoryListItem {...props} />);
-    const status = 'history.syncStatusLocalOnly · history.syncStatusNotDownloaded';
+    const status = 'history.syncStatusNotDownloaded';
     expect(screen.getByText(status)).toBeOnTheScreen();
+    expect(screen.queryByText(/history.syncStatusLocalOnly/)).toBeNull();
     await fireEvent.press(screen.getByLabelText('clipboard.download'));
     expect(props.onDownload).toHaveBeenCalledWith(item);
     await screen.rerender(<HistoryListItem {...props} enableHistorySync={false} />);
@@ -328,7 +329,7 @@ it.each(['Text', 'File', 'Group', 'Image'] as const)(
   }
 );
 
-it('同步状态和附件状态分别判断，未下载与时间、大小使用相同样式', async () => {
+it('未下载优先于已同步或待同步，与时间、大小共用一行', async () => {
   const item = createHistoryItem({
     type: 'File',
     text: 'paper.pdf',
@@ -342,10 +343,12 @@ it('同步状态和附件状态分别判断，未下载与时间、大小使用�
     <HistoryListItem item={record} onCopy={jest.fn()} onShare={jest.fn()} menuItems={[]} />
   );
   const screen = await render(row(item));
-  const status = screen.getByText('history.syncStatusSynced · history.syncStatusNotDownloaded');
-  expect(StyleSheet.flatten(status.props.style)).toEqual(
-    StyleSheet.flatten(screen.getByText(/PDF · 2.0 KB/).props.style)
-  );
+  const status = screen.getByText('history.syncStatusNotDownloaded');
+  expect(status.parent).toBe(screen.getByText(/PDF · 2.0 KB/).parent);
+  expect(screen.queryByText(/history.syncStatusSynced/)).toBeNull();
+  await screen.rerender(row({ ...item, syncStatus: HistorySyncStatus.NeedSync }));
+  expect(screen.getByText('history.syncStatusNotDownloaded')).toBeOnTheScreen();
+  expect(screen.queryByText(/history.syncStatusPending/)).toBeNull();
   await screen.rerender(row({ ...item, fileUri: 'file:///local' }));
   expect(screen.getByText('history.syncStatusSynced')).toBeOnTheScreen();
   await screen.rerender(
@@ -379,9 +382,9 @@ it('双列图片将信息和标签放在图下，保留预览、长按和多选�
   const screen = await render(<HistoryListItem {...props} imageLayout="list" />);
   expect(screen.getByText('海子山')).toBeOnTheScreen();
   expect(screen.getByText('lake.jpg')).toBeOnTheScreen();
-  expect(screen.getByText('08:09 · 2.0 KB')).toBeOnTheScreen();
+  const info = screen.getByText('08:09 · 2.0 KB · history.syncStatusLocalOnly');
+  expect(info.props.numberOfLines).toBe(1);
   expect(screen.queryByText(/JPG/)).toBeNull();
-  expect(screen.getByText('history.syncStatusLocalOnly')).toBeOnTheScreen();
   expect(hostNodes(screen, 'QuickIcon')).toHaveLength(0);
   expect(hostNodes(screen, 'FileTypeIcon')).toHaveLength(0);
   expect(hostNode(screen, 'MenuView').props.actions).toMatchObject([{ id: 'share' }]);
@@ -397,7 +400,16 @@ it('双列图片将信息和标签放在图下，保留预览、长按和多选�
   await screen.rerender(
     <HistoryListItem {...props} item={{ ...item, size: undefined }} imageLayout="list" />
   );
-  expect(screen.getByText('08:09')).toBeOnTheScreen();
+  expect(screen.getByText('08:09 · history.syncStatusLocalOnly')).toBeOnTheScreen();
+  await screen.rerender(
+    <HistoryListItem
+      {...props}
+      item={{ ...item, fileUri: undefined, syncStatus: HistorySyncStatus.Synced }}
+      imageLayout="list"
+    />
+  );
+  expect(screen.getByText('08:09 · 2.0 KB · history.syncStatusNotDownloaded')).toBeOnTheScreen();
+  expect(screen.queryByText(/history.syncStatusSynced/)).toBeNull();
 });
 
 it('Android 图片在进出多选与切换双列、三列时复用原来的图片视图', async () => {

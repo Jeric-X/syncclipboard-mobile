@@ -1387,6 +1387,39 @@ it('详情未修改时直接收起，写入失败时保留草稿并允许重试'
   }
 });
 
+it.each(['Text', 'File', 'Group', 'Image'] as const)(
+  '长按 %s 可直接打开对应记录详情，不进入大图预览',
+  async (type) => {
+    const item = createHistoryItem({
+      type,
+      text: 'record',
+      title: '测试标题',
+      profileHash: 'target',
+      timestamp: 1,
+      hasData: type !== 'Text',
+    });
+    mockHistory.items = [{ ...item, profileHash: 'first', title: '另一条记录' }, item];
+    mockSettings.config.needsHistoryReorganize = false;
+    const screen = await render(page());
+    try {
+      const scene = hostNode(screen, 'CategoryPager').props.renderScene({
+        route: { key: type === 'Image' ? 'Image' : 'all' },
+        active: true,
+      });
+      const row = scene.props.children.props.renderItem({ item }).props;
+      const details = row.menuItems.find((action: { id: string }) => action.id === 'details');
+      expect(details.label).toBe('history.openDetails');
+      await act(async () => details.onPress());
+      expect(screen.getByText('history.details')).toBeOnTheScreen();
+      expect(screen.getByDisplayValue('测试标题')).toBeOnTheScreen();
+      expect(hostNodes(screen, 'ImagePreview')).toHaveLength(0);
+    } finally {
+      await screen.unmount();
+      mockHistory.items = [];
+    }
+  }
+);
+
 it('长按菜单的选择进入多选并只勾选长按的记录', async () => {
   const item = createHistoryItem({
     type: 'Text',

@@ -23,41 +23,51 @@ function progressText(task: Progress) {
   return Math.round(Math.min(100, task.progress)) + '%';
 }
 
-function downloadStatus(t: TFunction, task?: Progress) {
-  if (task?.type !== 'download') {
-    return t('history.syncStatusNotDownloaded');
-  }
-  if (task.status === 'running') {
-    return t('history.downloadingProgress', { progress: progressText(task) });
-  }
-  return task.status === 'waitForRetry'
-    ? t('transfer.statusWaitForRetry')
-    : t('transfer.statusPending');
-}
-
-/** 记录同步和本机附件可用性相互独立。已下载的附件无需额外标记。 */
-export function recordStatusLabel(
+/** 列表和预览只显示一个状态，传输任务和缺失的附件优先于记录同步状态。 */
+export function recordSummaryLabel(
   t: TFunction,
   syncStatus: HistorySyncStatus | undefined,
   missing: boolean,
   task?: Progress
 ) {
-  const labels = [];
-  switch (syncStatus) {
-    case HistorySyncStatus.Synced:
-      labels.push(t('history.syncStatusSynced'));
-      break;
-    case HistorySyncStatus.LocalOnly:
-      labels.push(t('history.syncStatusLocalOnly'));
-      break;
-    case HistorySyncStatus.NeedSync:
-      labels.push(t('history.syncStatusPending'));
-      break;
+  if (task) {
+    if (task.status === 'running') {
+      const key =
+        task.type === 'upload' ? 'history.uploadingProgress' : 'history.downloadingProgress';
+      return t(key, { progress: progressText(task) });
+    }
+    return task.status === 'waitForRetry'
+      ? t('transfer.statusWaitForRetry')
+      : t('transfer.statusPending');
   }
   if (missing) {
-    labels.push(downloadStatus(t, task));
+    return t('history.syncStatusNotDownloaded');
   }
-  return labels.join(' · ');
+  return syncLabel(t, syncStatus);
+}
+
+function syncLabel(t: TFunction, syncStatus?: HistorySyncStatus) {
+  switch (syncStatus) {
+    case HistorySyncStatus.Synced:
+      return t('history.syncStatusSynced');
+    case HistorySyncStatus.LocalOnly:
+      return t('history.syncStatusLocalOnly');
+    case HistorySyncStatus.NeedSync:
+      return t('history.syncStatusPending');
+    default:
+      return '';
+  }
+}
+
+/** 详情页分别显示记录同步状态和本机附件可用性。 */
+export function recordStatusLabel(
+  t: TFunction,
+  syncStatus: HistorySyncStatus | undefined,
+  missing: boolean
+) {
+  return [syncLabel(t, syncStatus), missing && t('history.syncStatusNotDownloaded')]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 /** 队列采用百分制；未知长度显示实际已接收的字节数。 */

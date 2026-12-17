@@ -1221,6 +1221,11 @@ export function HistoryScreen() {
                     onPress: () => void handleToggleStar(item),
                   },
                   { id: 'select', label: t('history.select'), onPress: () => enterSelection(item) },
+                  {
+                    id: 'details',
+                    label: t('history.openDetails'),
+                    onPress: () => showDetails(item),
+                  },
                   ...recordActions(item),
                   {
                     id: 'delete',

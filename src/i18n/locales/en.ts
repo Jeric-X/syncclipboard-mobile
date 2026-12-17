@@ -119,6 +119,7 @@ const en: DeepString<typeof zh> = {
     tags: 'Tags',
     untagged: 'Untagged',
     editTags: 'Edit tags',
+    openDetails: 'Open details',
     details: 'Details',
     select: 'Select',
     append: 'Add tags',
@@ -213,6 +214,7 @@ const en: DeepString<typeof zh> = {
     syncStatusNotDownloaded: 'Not downloaded',
     cancelUpload: 'Cancel upload',
     cancelDownload: 'Cancel download',
+    uploadingProgress: 'Uploading {{progress}}',
     downloadingProgress: 'Downloading {{progress}}',
   },
 

@@ -1,5 +1,7 @@
 import { render, fireEvent } from '@testing-library/react-native';
-import { TransferIndicator } from '@/components/TransferIndicator';
+import type { TFunction } from 'i18next';
+import { HistorySyncStatus } from '@/types/clipboard';
+import { recordSummaryLabel, TransferIndicator } from '@/components/TransferIndicator';
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } }) }));
 jest.mock('@/utils', () => ({ formatFileSize: (n: number) => String(n) + ' B' }));
@@ -20,3 +22,12 @@ it.each([
     expect(stop).toHaveBeenCalledTimes(1);
   }
 );
+
+it.each([
+  ['upload', HistorySyncStatus.NeedSync, 'history.uploadingProgress'],
+  ['download', HistorySyncStatus.Synced, 'history.downloadingProgress'],
+] as const)('摘要只展示当前 %s 进度，不叠加记录同步状态', (type, status, expected) => {
+  const translate = ((key: string) => key) as TFunction;
+  const task = { type, status: 'running' as const, progress: 42, bytesTransferred: 1024 };
+  expect(recordSummaryLabel(translate, status, type === 'download', task)).toBe(expected);
+});

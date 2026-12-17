@@ -42,7 +42,7 @@ import { darkColors } from '@/theme/colors';
 import { useMessageStore } from '@/stores/messageStore';
 import { useTransferQueueStore } from '@/stores/transferQueueStore';
 import { getHistoryTransferQueue } from '@/services/history/HistoryTransferQueue';
-import { TransferIndicator, currentTransfer, recordStatusLabel } from './TransferIndicator';
+import { TransferIndicator, currentTransfer, recordSummaryLabel } from './TransferIndicator';
 import { getProfileId } from '@/utils';
 import { HistorySyncStatus, type HistoryItem } from '@/types/clipboard';
 
@@ -296,7 +296,7 @@ export function HistoryImageViewer({
   const syncStatus = onUpload || onDownload ? item?.syncStatus : undefined;
   const position = [
     images.length > 1 ? activeIndex + 1 + ' / ' + images.length : '',
-    recordStatusLabel(t, syncStatus, !!item?.hasData && !available, transfer),
+    recordSummaryLabel(t, syncStatus, !!item?.hasData && !available, transfer),
   ]
     .filter(Boolean)
     .join(' · ');
