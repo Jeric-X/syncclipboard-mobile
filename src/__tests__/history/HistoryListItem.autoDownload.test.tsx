@@ -10,14 +10,27 @@ const mockEnqueue = jest.fn();
 jest.mock('@/services/history/HistorySyncService', () => ({
   getHistorySyncService: () => ({ enqueueTransfer: mockEnqueue }),
 }));
-jest.mock('@/services/history/HistoryTransferQueue', () => ({}));
+const mockCancelTask = jest.fn();
+jest.mock('@/services/history/HistoryTransferQueue', () => ({
+  getHistoryTransferQueue: () => ({ cancelTask: mockCancelTask }),
+}));
 jest.mock('@react-native-community/netinfo', () => ({ fetch: async () => ({ type: 'wifi' }) }));
 jest.mock('@/stores', () => ({ useSettingsStore: () => 'wifi' }));
-jest.mock('@/stores/transferQueueStore', () => ({ useTransferQueueStore: () => [] }));
+const mockTasks: {
+  profileId: string;
+  type: string;
+  status: string;
+  progress: number;
+  bytesTransferred: number;
+}[] = [];
+jest.mock('@/stores/transferQueueStore', () => ({ useTransferQueueStore: () => mockTasks }));
 let mockTheme = createTheme('light', 'light');
 jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: mockTheme }) }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-jest.mock('@/utils', () => ({ getProfileId: () => 'Image-abc' }));
+jest.mock('@/utils', () => ({
+  getProfileId: () => 'Image-abc',
+  formatFileSize: (bytes: number) => bytes + ' B',
+}));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Icon', MaterialCommunityIcons: 'Icon' }));
 jest.mock('react-native-feather', () => ({
   Copy: 'QuickIcon',
@@ -410,6 +423,103 @@ it('双列图片将信息和标签放在图下，保留预览、长按和多选�
   );
   expect(screen.getByText('08:09 · 2.0 KB · history.syncStatusNotDownloaded')).toBeOnTheScreen();
   expect(screen.queryByText(/history.syncStatusSynced/)).toBeNull();
+});
+
+it.each(['grid', 'list'] as const)(
+  '图片 %s 占位图固定，右下角从云朵切换为文字进度',
+  async (imageLayout) => {
+    const item = createHistoryItem({
+      type: 'Image',
+      profileHash: 'abc',
+      text: 'lake.jpg',
+      timestamp: 1,
+      hasData: true,
+      syncStatus: HistorySyncStatus.Synced,
+    });
+    const open = jest.fn();
+    const page = () => (
+      <HistoryListItem
+        imageLayout={imageLayout}
+        item={item}
+        menuItems={[]}
+        onCopy={jest.fn()}
+        onShare={jest.fn()}
+        onPreviewImage={open}
+        allowAutoDownload={false}
+      />
+    );
+    const screen = await render(page());
+    try {
+      const glyph = hostNode(screen, 'RNSVGRect');
+      const cloud = hostNode(screen, 'Icon');
+      expect(cloud.props.name).toBe('cloud-download-outline');
+      expect(cloud.parent).toHaveStyle({ position: 'absolute', right: 9, bottom: 8 });
+      const task = {
+        profileId: 'Image-abc',
+        type: 'download',
+        status: 'pending',
+        progress: -1,
+        bytesTransferred: 0,
+      };
+      mockTasks.push(task);
+      await screen.rerender(page());
+      expect(screen.getByText('transfer.statusPending')).toBeOnTheScreen();
+      expect(hostNodes(screen, 'Icon')).toHaveLength(0);
+      task.status = 'running';
+      await screen.rerender(page());
+      expect(screen.getByText('history.downloading')).toBeOnTheScreen();
+      expect(screen.queryByText('0 B')).toBeNull();
+      task.bytesTransferred = 512;
+      await screen.rerender(page());
+      expect(screen.getByText('512 B')).toBeOnTheScreen();
+      task.progress = 42;
+      await screen.rerender(page());
+      const percent = screen.getByText('42%');
+      expect(percent.parent).toHaveStyle({ position: 'absolute', right: 9, bottom: 8 });
+      expect(percent).toHaveStyle({ color: mockTheme.colors.controlAccent });
+      expect(hostNode(screen, 'RNSVGRect')).toBe(glyph);
+      expect(hostNodes(screen, 'RNSVGCircle')).toHaveLength(1);
+      await fireEvent.press(screen.getByRole('button', { name: /lake.jpg/ }));
+      expect(open).toHaveBeenCalledWith(item);
+    } finally {
+      mockTasks.length = 0;
+      await screen.unmount();
+    }
+  }
+);
+
+it('普通历史列表在行尾显示纯文字进度并保留点击取消', async () => {
+  const item = createHistoryItem({
+    type: 'Image',
+    profileHash: 'abc',
+    text: 'lake.jpg',
+    timestamp: 1,
+    hasData: true,
+  });
+  mockTasks.push({
+    profileId: 'Image-abc',
+    type: 'download',
+    status: 'running',
+    progress: 42,
+    bytesTransferred: 512,
+  });
+  try {
+    const screen = await render(
+      <HistoryListItem
+        item={item}
+        menuItems={[]}
+        onCopy={jest.fn()}
+        onShare={jest.fn()}
+        allowAutoDownload={false}
+      />
+    );
+    expect(hostNodes(screen, 'RNSVGCircle')).toHaveLength(1);
+    expect(screen.getByLabelText('history.cancelDownload')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByText('42%'));
+    expect(mockCancelTask).toHaveBeenCalledWith('Image-abc', 'download');
+  } finally {
+    mockTasks.length = 0;
+  }
 });
 
 it('Android 图片在进出多选与切换双列、三列时复用原来的图片视图', async () => {

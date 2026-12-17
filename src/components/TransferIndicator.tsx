@@ -16,11 +16,24 @@ export function currentTransfer(tasks: TransferTask[], profileId?: string) {
   );
 }
 type Progress = Pick<TransferTask, 'type' | 'status' | 'progress' | 'bytesTransferred'>;
-function progressText(task: Progress) {
-  if (task.progress < 0) {
-    return formatFileSize(task.bytesTransferred);
+/** 进度未知时，第一批数据到达前只显示方向，之后显示已传输大小。 */
+export function transferLabel(t: TFunction, task: Progress, includeDirection = false) {
+  if (task.status !== 'running') {
+    return task.status === 'waitForRetry'
+      ? t('transfer.statusWaitForRetry')
+      : t('transfer.statusPending');
   }
-  return Math.round(Math.min(100, task.progress)) + '%';
+  const upload = task.type === 'upload';
+  const unknown = task.progress < 0;
+  if (unknown && !task.bytesTransferred) {
+    return t(upload ? 'history.uploading' : 'history.downloading');
+  }
+  const progress = unknown
+    ? formatFileSize(task.bytesTransferred)
+    : Math.round(Math.min(100, task.progress)) + '%';
+  return includeDirection
+    ? t(upload ? 'history.uploadingProgress' : 'history.downloadingProgress', { progress })
+    : progress;
 }
 
 /** 列表和预览只显示一个状态，传输任务和缺失的附件优先于记录同步状态。 */
@@ -31,14 +44,7 @@ export function recordSummaryLabel(
   task?: Progress
 ) {
   if (task) {
-    if (task.status === 'running') {
-      const key =
-        task.type === 'upload' ? 'history.uploadingProgress' : 'history.downloadingProgress';
-      return t(key, { progress: progressText(task) });
-    }
-    return task.status === 'waitForRetry'
-      ? t('transfer.statusWaitForRetry')
-      : t('transfer.statusPending');
+    return transferLabel(t, task, true);
   }
   if (missing) {
     return t('history.syncStatusNotDownloaded');
@@ -90,9 +96,7 @@ export function TransferIndicator({
   const waiting = task.status !== 'running';
   const percent = Math.min(100, Math.max(0, task.progress));
   const known = !waiting && task.progress >= 0;
-  const status =
-    task.status === 'waitForRetry' ? t('transfer.statusWaitForRetry') : t('transfer.statusPending');
-  const label = waiting ? status : progressText(task);
+  const label = transferLabel(t, task);
   const color = waiting ? c.textSecondary : c.controlAccent;
   const icon = waiting
     ? 'M14 8v6l4 2'

@@ -29,19 +29,31 @@ export function ClipboardBadge({ item, compact }: Props) {
   );
 }
 
+type GlyphProps = {
+  type: ClipboardContent['type'] | 'Link';
+  fileName?: string;
+  tint: string;
+};
+
 /** 历史列表和配色预览共用同一套类型图标。 */
 export function ClipboardTypeBadge({
   type,
   fileName,
   tint,
   compact,
-}: {
-  type: ClipboardContent['type'] | 'Link';
-  fileName?: string;
-  tint: string;
-  compact?: boolean;
-}) {
-  const size = compact ? 20 : 23;
+}: GlyphProps & { compact?: boolean }) {
+  return (
+    <View style={[styles.tile, compact && styles.small, { backgroundColor: tint + '19' }]}>
+      <ClipboardTypeGlyph type={type} fileName={fileName} tint={tint} size={compact ? 20 : 23} />
+    </View>
+  );
+}
+
+/** 缩略图占位与类型徽标复用同一图形，无需叠加第二层底色。 */
+export function ClipboardTypeGlyph({ type, fileName, tint, size }: GlyphProps & { size: number }) {
+  if (type === 'File' || type === 'Group') {
+    return <ClipboardTypeIcon type={type} fileName={fileName} size={size} color={tint} />;
+  }
   const glyph = () => {
     switch (type) {
       case 'Text':
@@ -80,24 +92,18 @@ export function ClipboardTypeBadge({
     }
   };
   return (
-    <View style={[styles.tile, compact && styles.small, { backgroundColor: tint + '19' }]}>
-      {type === 'File' || type === 'Group' ? (
-        <ClipboardTypeIcon type={type} fileName={fileName} size={size} color={tint} />
-      ) : (
-        <Svg
-          width={size}
-          height={size}
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke={tint}
-          strokeWidth={1.7}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          {glyph()}
-        </Svg>
-      )}
-    </View>
+    <Svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke={tint}
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {glyph()}
+    </Svg>
   );
 }
 const styles = StyleSheet.create({

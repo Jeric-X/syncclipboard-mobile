@@ -19,14 +19,14 @@ import {
 import { MenuView, type MenuComponentRef } from '@react-native-menu/menu';
 import type { MenuItemConfig } from './TopRightMenu';
 import { Copy, Download, Share } from 'react-native-feather';
-import { TransferIndicator, currentTransfer, recordSummaryLabel } from './TransferIndicator';
+import { currentTransfer, recordSummaryLabel, transferLabel } from './TransferIndicator';
 import { Image as ExpoImage } from 'expo-image';
 import { displayContent, isLink, type BrowseFilter } from './historyBrowse';
 import { Ionicons } from '@expo/vector-icons';
 import { thumbnailEdge } from './historyGridThumbnails';
 import { hasImageAttachment } from './HistoryImageTile';
 import { StarIcon } from './StarIcon';
-import { ClipboardBadge, clipboardBadgeFrame } from './ClipboardBadge';
+import { ClipboardBadge, ClipboardTypeGlyph, clipboardBadgeFrame } from './ClipboardBadge';
 import { useTheme } from '@/hooks/useTheme';
 import type { HistoryImageLayout } from '@/hooks/useHistoryDisplaySettings';
 import { HistoryItem, isLocalFileReady } from '@/types/clipboard';
@@ -371,6 +371,23 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
     const field = item.type === 'Text' ? 'body' : 'filename';
     const named = match(title, item.title ? 'title' : field);
     const separateProgress = !!activeTask && (!isMultiSelectMode || !!imageLayout);
+    const progress = activeTask && separateProgress ? transferLabel(t, activeTask) : undefined;
+    const progressText = progress && (
+      <Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        style={[
+          styles.progressText,
+          !imageLayout &&
+            activeTask?.status === 'running' &&
+            activeTask.progress >= 0 &&
+            styles.rowPercent,
+          { color: activeTask?.status === 'running' ? c.controlAccent : c.recordSecondary },
+        ]}
+      >
+        {progress}
+      </Text>
+    );
     const status = separateProgress
       ? ''
       : recordSummaryLabel(t, enableHistorySync ? item.syncStatus : undefined, missing, activeTask);
@@ -455,7 +472,12 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
       const photo = (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={[title, captioned && item.title && value, info]
+          accessibilityLabel={[
+            title,
+            captioned && item.title && value,
+            info,
+            activeTask && transferLabel(t, activeTask, true),
+          ]
             .filter(Boolean)
             .join(' · ')}
           accessibilityState={{ selected: isSelected }}
@@ -492,11 +514,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                 />
               )
             ) : (
-              <Ionicons
-                name={missing ? 'cloud-download-outline' : 'image-outline'}
-                size={29}
-                color={missing ? c.recordSecondary : c.recordImage}
-              />
+              <ClipboardTypeGlyph type="Image" size={31} tint={c.recordImage} />
             )}
             {item.starred && !isMultiSelectMode && (
               <View
@@ -515,9 +533,18 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                 />
               </View>
             )}
-            {activeTask && (
-              <View pointerEvents="none" style={[styles.progress, { backgroundColor: c.surface }]}>
-                <TransferIndicator task={activeTask} />
+            {(missing || activeTask) && (
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.cornerStatus,
+                  imageAvailable && styles.onPhoto,
+                  imageAvailable && { backgroundColor: c.surface },
+                ]}
+              >
+                {progressText ?? (
+                  <Ionicons name="cloud-download-outline" size={19} color={c.recordSecondary} />
+                )}
               </View>
             )}
           </View>
@@ -579,7 +606,19 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
         );
       }
       if (activeTask) {
-        return <TransferIndicator task={activeTask} onCancel={guard(handleCancelTransfer)} />;
+        return (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t(
+              activeTask.type === 'upload' ? 'history.cancelUpload' : 'history.cancelDownload'
+            )}
+            accessibilityValue={{ text: progress }}
+            onPress={guard(handleCancelTransfer)}
+            style={[styles.action, styles.progressAction]}
+          >
+            {progressText}
+          </Pressable>
+        );
       }
       if (isSavingItem) {
         return (
@@ -716,7 +755,18 @@ const styles = StyleSheet.create({
   caption: { marginTop: 7, gap: 2, paddingHorizontal: 1 },
   photoTitle: { fontSize: 15, lineHeight: 20 },
   check: { position: 'absolute', top: 7, right: 7, borderRadius: 12 },
-  progress: { position: 'absolute', bottom: 6, right: 6, borderRadius: 9 },
+  cornerStatus: {
+    position: 'absolute',
+    bottom: 8,
+    right: 9,
+    maxWidth: '85%',
+    minHeight: 19,
+    justifyContent: 'center',
+  },
+  onPhoto: { borderRadius: 6, paddingHorizontal: 5, paddingVertical: 2 },
+  progressText: { fontVariant: ['tabular-nums'], fontSize: 13, fontWeight: '600' },
+  rowPercent: { fontSize: 15 },
+  progressAction: { maxWidth: 82, minWidth: 48, paddingHorizontal: 4 },
   starBadge: { position: 'absolute', left: 6, top: 6, borderRadius: 12, padding: 4 },
   line: {
     flexDirection: 'row',
