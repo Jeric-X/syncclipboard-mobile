@@ -1424,15 +1424,24 @@ it('首页打开标签层才加载候选，等待时可搜索，其他记录的�
     expect(input.props.value).toBe('');
     const another = { ...batchRecord('another'), tags: ['old tag'] };
     const removed = { ...batchRecord('removed'), tags: ['stale'] };
-    await act(async () => mockNotify([removed], 'delete'));
+    mockHistoryItems.mockResolvedValueOnce([item, another]);
+    await act(async () => {
+      mockNotify([removed], 'delete');
+      mockNotify([removed], 'update');
+    });
     await act(async () => resolve([item, another, removed]));
     expect(screen.queryByRole('button', { name: 'stale' })).toBeNull();
     expect(screen.getByRole('button', { name: 'old tag', selected: true })).toBeOnTheScreen();
+    await act(async () => mockNotify([{ ...another, starred: true }], 'update'));
+    expect(mockHistoryItems).toHaveBeenCalledTimes(2);
+    mockHistoryItems.mockResolvedValue([item]);
     await act(async () => mockNotify([another], 'delete'));
-    expect(mockHistoryItems).toHaveBeenCalledTimes(1);
+    // 单条更新可能比后提交的批量删除更晚送达。
+    await act(async () => mockNotify([another], 'update'));
     expect(screen.queryByRole('button', { name: 'old tag' })).toBeNull();
     expect(screen.getByLabelText('移除标签 old tag')).toBeOnTheScreen();
   } finally {
+    mockHistoryItems.mockResolvedValue([]);
     await screen.unmount();
   }
 });

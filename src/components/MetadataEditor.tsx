@@ -835,7 +835,7 @@ function SelectedTags({ selected, remove }: { selected: string[]; remove: (tag: 
   ));
 }
 
-// 首页未必打开过历史页。仅在抽屉打开时读取一次，之后按记录更新，忽略不涉及标签的通知。
+// 首页没有实时历史列表，仅在标签抽屉打开期间订阅，忽略不涉及标签的通知。
 function useHistoryTagChoices(enabled: boolean) {
   const [tags, setTags] = useState<string[] | null>();
   const [attempt, setAttempt] = useState(0);
@@ -845,56 +845,57 @@ function useHistoryTagChoices(enabled: boolean) {
     }
     const controller = new AbortController();
     const byHash = new Map<string, readonly string[]>();
-    const publish = () => setTags(Array.from(new Set(Array.from(byHash.values()).flat())).sort());
-    let loading = true;
+    let reading = false;
+    const pending: { key: string; tags: readonly string[] }[] = [];
     let cleared = false;
-    const changed: HistoryChangeCallback = (items, action) => {
-      let dirty = false;
-      if (action === 'clear') {
-        byHash.clear();
-        cleared = true;
-        dirty = true;
-      }
-      for (const item of items) {
-        const key = hashKey(item.profileHash);
-        const removed = action === 'delete' || item.isDeleted;
-        const next = removed ? [] : (item.tags ?? []);
-        if (loading || next.length) {
-          dirty ||= !sameTags(byHash.get(key), next);
-          byHash.set(key, next);
-        } else if (byHash.delete(key)) {
-          dirty = true;
-        }
-      }
-      if (!loading && dirty) {
-        publish();
-      }
-    };
-    historyService.addChangeCallback(changed);
-    void historyStorage.getAllItems(controller.signal).then(
-      (items) => {
-        if (controller.signal.aborted) {
-          return;
-        }
-        // 读取期间收到的更新或删除优先于初始快照。
-        if (!cleared) {
+    const needsRefresh = () =>
+      cleared || pending.some((change) => !sameTags(byHash.get(change.key) ?? [], change.tags));
+    // 单条通知可能晚于批量删除。只用通知判断是否刷新，始终以存储中的最新结果为准。
+    const refresh = async () => {
+      reading = true;
+      try {
+        do {
+          pending.length = 0;
+          cleared = false;
+          const items = await historyStorage.getAllItems(controller.signal);
+          if (controller.signal.aborted) {
+            return;
+          }
+          byHash.clear();
           for (const item of items) {
-            const key = hashKey(item.profileHash);
-            if (item.tags?.length && !byHash.has(key)) {
-              byHash.set(key, item.tags);
+            if (item.tags?.length) {
+              byHash.set(hashKey(item.profileHash), item.tags);
             }
           }
-        }
-        loading = false;
-        publish();
-      },
-      () => {
+          // 每次读取都先展示结果，再对照新快照检查期间收到的通知。
+          setTags(Array.from(new Set(Array.from(byHash.values()).flat())).sort());
+        } while (needsRefresh());
+      } catch {
         if (!controller.signal.aborted) {
           historyService.removeChangeCallback(changed);
           setTags(null);
         }
+      } finally {
+        reading = false;
       }
-    );
+    };
+    const changed: HistoryChangeCallback = (items, action) => {
+      cleared ||= action === 'clear';
+      for (const item of items) {
+        const removed = action === 'delete' || item.isDeleted;
+        pending.push({ key: hashKey(item.profileHash), tags: removed ? [] : (item.tags ?? []) });
+      }
+      if (reading) {
+        return;
+      }
+      if (needsRefresh()) {
+        void refresh();
+      } else {
+        pending.length = 0;
+      }
+    };
+    historyService.addChangeCallback(changed);
+    void refresh();
     return () => {
       controller.abort();
       historyService.removeChangeCallback(changed);
