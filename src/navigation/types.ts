@@ -12,6 +12,7 @@ export type SettingsStackParamList = {
   NetworkAutoSwitch: undefined;
   NetworkRuleEditor: { ruleId?: string; duplicateFromId?: string } | undefined;
   ColorThemes: undefined;
+  WidgetStyle: undefined;
   CustomAccent: { kind: 'new' } | { kind: 'copy' | 'edit'; id: string };
   CurrentNetwork: undefined;
 };

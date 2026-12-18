@@ -26,6 +26,7 @@ import { SettingsScreen } from '@/screens/settings/SettingsScreen';
 import { NetworkAutoSwitchScreen } from '@/screens/settings/NetworkAutoSwitchScreen';
 import { ServerEditorScreen } from '@/screens/settings/ServerEditorScreen';
 import { NetworkRuleEditorScreen } from '@/screens/settings/NetworkRuleEditorScreen';
+import { WidgetStyleScreen } from '@/screens/settings/WidgetStyleSetting';
 import { ColorThemesScreen } from '@/screens/settings/ColorThemesScreen';
 import { AccentPickerScreen } from '@/screens/settings/AccentPicker';
 import { CurrentNetworkScreen } from '@/screens/settings/CurrentNetworkScreen';
@@ -109,6 +110,11 @@ const SettingsStackNavigator = () => {
           name="ColorThemes"
           component={ColorThemesScreen}
           options={{ title: t('settings.accent') }}
+        />
+        <SettingsStack.Screen
+          name="WidgetStyle"
+          component={WidgetStyleScreen}
+          options={{ title: t('settings.widgetStyle') }}
         />
         <SettingsStack.Screen
           name="CustomAccent"

@@ -1,14 +1,14 @@
-import { fireEvent, render } from '@testing-library/react-native';
-import { NavigationOverlayHost } from '@/components/NavigationOverlay';
-import { WidgetStyleSetting } from '@/screens/settings/WidgetStyleSetting';
-import { setWidgetStyle } from 'native-util';
+import { act, fireEvent, render } from '@testing-library/react-native';
+import { Alert } from 'react-native';
+import { WidgetStyleScreen, WidgetStyleSetting } from '@/screens/settings/WidgetStyleSetting';
+import { getWidgetAppearance, setWidgetStyle } from 'native-util';
 
 jest.mock('native-util', () => ({
-  getWidgetAppearance: () => ({
+  getWidgetAppearance: jest.fn(() => ({
     style: 'lake',
     artworkRoot: 'file:///widgets/',
     simplifiedChinese: true,
-  }),
+  })),
   setWidgetStyle: jest.fn(),
 }));
 jest.mock('expo-image', () => ({ Image: 'Image', useImage: (uri: string) => uri }));
@@ -16,50 +16,84 @@ jest.mock('react-native-feather', () => ({
   CheckCircle: 'CheckCircle',
   ChevronRight: 'ChevronRight',
 }));
-jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView' }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } }) }));
 
 const save = jest.mocked(setWidgetStyle);
-const showMessage = jest.fn();
 
-function screen(covered = false) {
-  return (
-    <NavigationOverlayHost covered={covered}>
-      <WidgetStyleSetting showMessage={showMessage} />
-    </NavigationOverlayHost>
-  );
-}
-
-beforeEach(() => {
-  jest.clearAllMocks();
+afterEach(() => {
+  jest.restoreAllMocks();
+  save.mockReset();
 });
 
-it('预览和取消不刷新桌面，快捷操作期间隐藏样式选择器', async () => {
-  const tree = await render(screen());
-  await fireEvent.press(tree.getByText('settings.widgetStyle'));
+it('保存失败恢复已选样式，允许留在当前页重试', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const tree = await render(<WidgetStyleScreen />);
+  save
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error('Unavailable'))
+    .mockResolvedValueOnce(undefined);
+  await fireEvent.press(tree.getByLabelText('settings.widgetStyles.classic'));
+  jest
+    .mocked(getWidgetAppearance)
+    .mockReturnValueOnce({ ...getWidgetAppearance(), style: 'classic' });
+  await fireEvent.press(tree.getByLabelText('settings.widgetStyles.blue'));
+  expect(alert).toHaveBeenCalledWith('common.setFailed', 'Unavailable');
+  expect(
+    tree.getByRole('radio', { name: 'settings.widgetStyles.classic', checked: true })
+  ).toBeVisible();
   await fireEvent.press(tree.getByLabelText('settings.widgetStyles.blue'));
   expect(
     tree.getByRole('radio', { name: 'settings.widgetStyles.blue', checked: true })
   ).toBeVisible();
-  await tree.rerender(screen(true));
-  expect(tree.queryByText('settings.applyWidgetStyle')).toBeNull();
-  await tree.rerender(screen());
-  await fireEvent.press(tree.getByText('common.cancel'));
-  expect(save).not.toHaveBeenCalled();
-  expect(tree.getByText('settings.widgetStyles.lake')).toBeVisible();
+  expect(save).toHaveBeenCalledTimes(3);
+  expect(save).toHaveBeenLastCalledWith('blue');
 });
 
-it('确认后应用所选样式，保存失败时保留原值并提示错误', async () => {
-  const tree = await render(screen());
-  save.mockRejectedValueOnce(new Error('Unavailable')).mockResolvedValueOnce(undefined);
-  for (const expected of ['lake', 'blue']) {
-    await fireEvent.press(tree.getByText('settings.widgetStyle'));
-    await fireEvent.press(tree.getByLabelText('settings.widgetStyles.blue'));
-    await fireEvent.press(tree.getByText('settings.applyWidgetStyle'));
-    expect(tree.getByText(`settings.widgetStyles.${expected}`)).toBeVisible();
-  }
-  expect(showMessage).toHaveBeenCalledWith('Unavailable', 'error');
+it('写入期间返回设置，完成后入口仍更新，重复点选不会并发写入', async () => {
+  let finish!: () => void;
+  save.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    })
+  );
+  const entry = <WidgetStyleSetting onPress={jest.fn()} />;
+  const tree = await render(
+    <>
+      {entry}
+      <WidgetStyleScreen />
+    </>
+  );
+  await fireEvent.press(tree.getByLabelText('settings.widgetStyles.mist'));
+  expect(save).toHaveBeenCalledWith('mist');
+  expect(
+    tree.getByRole('radio', { name: 'settings.widgetStyles.mist', checked: true })
+  ).toBeVisible();
+  await fireEvent.press(tree.getByLabelText('settings.widgetStyles.classic'));
+  expect(save).toHaveBeenCalledTimes(1);
+  await tree.rerender(<>{entry}</>);
+  await act(async () => finish());
+  expect(tree.getByText('settings.widgetStyles.mist')).toBeVisible();
+});
+
+it('原生端已写入但刷新失败时，显示已保存的样式并允许重试刷新', async () => {
+  jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const tree = await render(
+    <>
+      <WidgetStyleSetting onPress={jest.fn()} />
+      <WidgetStyleScreen />
+    </>
+  );
+  save.mockRejectedValueOnce(new Error('Refresh failed')).mockResolvedValueOnce(undefined);
+  jest
+    .mocked(getWidgetAppearance)
+    .mockReturnValueOnce({ ...getWidgetAppearance(), style: 'midnight' });
+  await fireEvent.press(tree.getByLabelText('settings.widgetStyles.midnight'));
+  expect(
+    tree.getByRole('radio', { name: 'settings.widgetStyles.midnight', checked: true })
+  ).toBeVisible();
+  expect(tree.getAllByText('settings.widgetStyles.midnight')).toHaveLength(2);
+  await fireEvent.press(tree.getByLabelText('settings.widgetStyles.midnight'));
   expect(save).toHaveBeenCalledTimes(2);
-  expect(save).toHaveBeenCalledWith('blue');
+  expect(save).toHaveBeenLastCalledWith('midnight');
 });

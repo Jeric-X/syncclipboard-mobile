@@ -1,14 +1,12 @@
-import { NavigationOverlay } from '@/components/NavigationOverlay';
 import { SettingItem } from '@/components/settings';
 import { useTheme } from '@/hooks/useTheme';
 import { getWidgetAppearance, setWidgetStyle, type WidgetAppearance } from 'native-util';
 import { Image, useImage } from 'expo-image';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { FlatList, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, FlatList, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { CheckCircle, ChevronRight } from 'react-native-feather';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import type { SettingsModuleProps } from './types';
+import { create } from 'zustand';
 
 const styles = [
   'classic',
@@ -78,160 +76,139 @@ function Preview({ appearance, id, singles = false }: PreviewProps) {
   return <View style={layout.dual}>{image(false)}</View>;
 }
 
-/** 预览只在弹窗中切换，确认后持久化一次并刷新全部桌面实例。 */
+// 两个页面共享写入状态，保存完成前返回或重新进入也能看到同一次选择。
+const useSelection = create<{
+  saved: WidgetStyle | null;
+  pending: WidgetStyle | null;
+}>(() => ({
+  saved: null,
+  pending: null,
+}));
+
+/** 外观设置中的小组件入口只展示已保存的样式。 */
 export function WidgetStyleSetting({
-  showMessage,
+  onPress,
   showBorder,
-}: SettingsModuleProps & { showBorder?: boolean }) {
+}: {
+  onPress: () => void;
+  showBorder?: boolean;
+}) {
   const {
     theme: { colors },
   } = useTheme();
   const { t } = useTranslation();
-  const [appearance, setAppearance] = useState(getWidgetAppearance);
-  const [draft, setDraft] = useState<WidgetStyle | null>(null);
-  const [saving, setSaving] = useState(false);
-  const current = getStyle(appearance);
+  const [initial] = useState(() => getStyle(getWidgetAppearance()));
+  const current = useSelection((state) => state.saved) ?? initial;
+
+  return (
+    <SettingItem
+      label={t('settings.widgetStyle')}
+      pressFeedback="highlight"
+      onPress={onPress}
+      showBorder={showBorder}
+    >
+      <Text numberOfLines={1} style={[layout.value, { color: colors.textSecondary }]}>
+        {t(`settings.widgetStyles.${current}`)}
+      </Text>
+      <ChevronRight color={colors.textSecondary} width={18} height={18} />
+    </SettingItem>
+  );
+}
+
+/** 点选即更新预览并保存，出错时以原生端实际保存的样式为准。 */
+export function WidgetStyleScreen() {
+  const {
+    theme: { colors },
+  } = useTheme();
+  const { t } = useTranslation();
+  const [appearance] = useState(getWidgetAppearance);
+  const { saved, pending } = useSelection();
+  const current = pending ?? saved ?? getStyle(appearance);
   const name = (id: WidgetStyle) => t(`settings.widgetStyles.${id}`);
 
-  const open = () => {
-    const latest = getWidgetAppearance();
-    setAppearance(latest);
-    setDraft(getStyle(latest));
-  };
-
-  const close = () => {
-    if (!saving) {
-      setDraft(null);
-    }
-  };
-
-  const apply = async () => {
-    if (!draft || saving) {
+  const select = async (style: WidgetStyle) => {
+    // 允许再次点选当前样式，重试之前未能完成的桌面刷新。
+    if (useSelection.getState().pending) {
       return;
     }
-    setSaving(true);
+    useSelection.setState({ pending: style });
     try {
-      await setWidgetStyle(draft);
-      setAppearance({ ...appearance, style: draft });
+      await setWidgetStyle(style);
+      useSelection.setState({ saved: style, pending: null });
     } catch (error) {
-      showMessage(error instanceof Error ? error.message : t('common.setFailed'), 'error');
-    } finally {
-      setDraft(null);
-      setSaving(false);
+      // 原生端可能已写入样式，随后通知桌面刷新时才出错。
+      try {
+        useSelection.setState({
+          saved: getStyle(getWidgetAppearance()),
+          pending: null,
+        });
+      } catch {
+        useSelection.setState({ pending: null });
+      }
+      Alert.alert(t('common.setFailed'), error instanceof Error ? error.message : String(error));
     }
   };
 
   return (
-    <>
-      <SettingItem label={t('settings.widgetStyle')} onPress={open} showBorder={showBorder}>
-        <Text style={[layout.value, { color: colors.textSecondary }]}>{name(current)}</Text>
-        <ChevronRight color={colors.textTertiary} width={18} height={18} />
-      </SettingItem>
-      {draft && (
-        <NavigationOverlay onRequestClose={close}>
-          <SafeAreaView style={[layout.root, { backgroundColor: colors.background }]}>
-            <View style={layout.bar}>
-              <Pressable
-                style={layout.action}
-                disabled={saving}
-                onPress={close}
-                accessibilityRole="button"
-                hitSlop={10}
-              >
-                <Text style={[layout.button, { color: colors.primary }]}>{t('common.cancel')}</Text>
-              </Pressable>
+    <FlatList
+      style={layout.list}
+      contentInsetAdjustmentBehavior="automatic"
+      data={styles}
+      numColumns={2}
+      initialNumToRender={4}
+      windowSize={3}
+      keyExtractor={(item) => item}
+      extraData={current}
+      contentContainerStyle={layout.content}
+      columnWrapperStyle={layout.row}
+      ListHeaderComponent={
+        <View style={layout.header}>
+          <Preview key={current} id={current} appearance={appearance} singles />
+          <Text style={[layout.hint, { color: colors.textSecondary }]}>
+            {t('settings.widgetStyleHint')}
+          </Text>
+        </View>
+      }
+      renderItem={({ item }) => {
+        const selected = item === current;
+        return (
+          <Pressable
+            disabled={pending !== null}
+            accessibilityRole="radio"
+            accessibilityState={{ checked: selected }}
+            accessibilityLabel={name(item)}
+            onPress={() => void select(item)}
+            style={[
+              layout.card,
+              {
+                backgroundColor: colors.surface,
+                borderColor: selected ? colors.primary : colors.divider,
+              },
+            ]}
+          >
+            <Preview id={item} appearance={appearance} />
+            <View style={layout.caption}>
               <Text
-                numberOfLines={2}
-                accessibilityRole="header"
-                style={[layout.heading, { color: colors.text }]}
+                numberOfLines={1}
+                style={[layout.title, { color: selected ? colors.primary : colors.text }]}
               >
-                {t('settings.widgetStyle')}
+                {name(item)}
               </Text>
-              <Pressable
-                style={layout.action}
-                disabled={saving}
-                onPress={apply}
-                accessibilityRole="button"
-                hitSlop={10}
-              >
-                <Text style={[layout.button, { color: colors.primary }]}>
-                  {t('settings.applyWidgetStyle')}
-                </Text>
-              </Pressable>
+              {selected && <CheckCircle width={16} height={16} color={colors.primary} />}
             </View>
-            <FlatList
-              style={layout.list}
-              data={styles}
-              numColumns={2}
-              initialNumToRender={4}
-              windowSize={3}
-              keyExtractor={(item) => item}
-              extraData={draft}
-              contentContainerStyle={layout.content}
-              columnWrapperStyle={layout.row}
-              ListHeaderComponent={
-                <View style={layout.header}>
-                  <Preview key={draft} id={draft} appearance={appearance} singles />
-                  <Text style={[layout.hint, { color: colors.textSecondary }]}>
-                    {t('settings.widgetStyleHint')}
-                  </Text>
-                </View>
-              }
-              renderItem={({ item }) => {
-                const selected = item === draft;
-                return (
-                  <Pressable
-                    disabled={saving}
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: selected }}
-                    accessibilityLabel={name(item)}
-                    onPress={() => setDraft(item)}
-                    style={[
-                      layout.card,
-                      {
-                        backgroundColor: colors.surface,
-                        borderColor: selected ? colors.primary : colors.divider,
-                      },
-                    ]}
-                  >
-                    <Preview id={item} appearance={appearance} />
-                    <View style={layout.caption}>
-                      <Text
-                        numberOfLines={1}
-                        style={[layout.title, { color: selected ? colors.primary : colors.text }]}
-                      >
-                        {name(item)}
-                      </Text>
-                      {selected && <CheckCircle width={16} height={16} color={colors.primary} />}
-                    </View>
-                  </Pressable>
-                );
-              }}
-            />
-          </SafeAreaView>
-        </NavigationOverlay>
-      )}
-    </>
+          </Pressable>
+        );
+      }}
+    />
   );
 }
 
 const layout = StyleSheet.create({
-  root: { flex: 1 },
   value: { marginRight: 6, fontSize: 16, maxWidth: '48%' },
-  bar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    padding: 18,
-  },
-  heading: { fontWeight: '600', fontSize: 17, flexShrink: 1, textAlign: 'center' },
-  action: { maxWidth: '32%' },
-  button: { fontWeight: '500', fontSize: 16 },
   list: { width: '100%', maxWidth: 620, alignSelf: 'center' },
   header: { alignItems: 'center', gap: 12 },
   hint: { fontSize: 13, textAlign: 'center', marginBottom: 6 },
-  content: { paddingHorizontal: 16, paddingBottom: 20, gap: 12 },
+  content: { padding: 16, paddingBottom: 20, gap: 12 },
   row: { gap: 12 },
   card: { flex: 1, borderWidth: 2, padding: 6, borderRadius: 18 },
   caption: {
