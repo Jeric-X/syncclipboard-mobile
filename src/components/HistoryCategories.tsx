@@ -19,7 +19,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { CheckSquare, Edit2, Menu, Plus, Square, Trash2 } from 'react-native-feather';
+import { CheckSquare, Menu, Plus, Square, Trash2 } from 'react-native-feather';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { usePreventRemove, type NavigationAction } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -30,6 +30,7 @@ import { useTheme } from '@/hooks/useTheme';
 import { confirmUnsavedChanges } from '@/screens/settings/confirmUnsavedChanges';
 import { useHistoryStore } from '@/stores/historyStore';
 import { ClipboardTypeBadge } from './ClipboardBadge';
+import { EditIcon } from './EditIcon';
 import { TagEditor } from './TagEditor';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { browseHistory, type BrowseFilter } from './historyBrowse';
@@ -579,7 +580,7 @@ export function HistoryCategories({
                       onPress={() => navigation.navigate('CategoryEditor', { id: item.id })}
                       style={styles.icon}
                     >
-                      <Edit2 width={18} height={18} stroke={c.recordAction} />
+                      <EditIcon width={18} height={18} stroke={c.recordAction} />
                     </Pressable>
                     <Pressable
                       accessibilityRole="button"

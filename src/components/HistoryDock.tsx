@@ -233,8 +233,7 @@ export function HistoryDock({
           <View pointerEvents="none" style={[styles.category, { backgroundColor: c.recordLens }]}>
             <Text
               numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.8}
+              ellipsizeMode="tail"
               style={[styles.label, styles.categoryLabel, { color: c.recordCategoryText }]}
             >
               {routes[index].title}
