@@ -4,15 +4,7 @@
  */
 
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  ToastAndroid,
-  Platform,
-  Switch,
-} from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ToastAndroid } from 'react-native';
 import { BottomSheetOverlay, BottomSheetScrollView } from '@/components/BottomSheetOverlay';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { Segment, useDefault } from 'segmentit';
@@ -68,11 +60,12 @@ function tokenPositions(tokens: string[]): Array<[number, number]> {
 }
 
 export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComplete }) => {
-  const { theme } = useTheme();
+  const {
+    theme: { colors },
+  } = useTheme();
   const { t } = useTranslation();
   const [visible, setVisible] = useState(true);
   const [splitAll, setSplitAll] = useState(false);
-  const androidThumbColor = splitAll ? theme.colors.controlAccent : theme.colors.surface;
   const tokens = useMemo(
     () => (splitAll ? tokenizeByChar(text) : tokenize(text)),
     [text, splitAll]
@@ -150,6 +143,10 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
     }
   }, [tokens, selected]);
 
+  const hasSelection = selected.size > 0;
+  // 自定义主色可能接近未选中的底色。两种状态文字同色时，用文字色描边区分。
+  const selectedBorder = colors.onPrimary === colors.text ? colors.text + '80' : colors.primary;
+
   return (
     <BottomSheetOverlay
       expanded
@@ -158,34 +155,17 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
       title={t('wordPicker.title')}
       onDismiss={onComplete}
       onReplaced={onComplete}
-      headerActions={
-        <View style={styles.headerRight}>
-          <Text style={[styles.splitAllLabel, { color: theme.colors.textSecondary }]}>
-            {t('wordPicker.byChar')}
-          </Text>
-          <Switch
-            value={splitAll}
-            onValueChange={setSplitAll}
-            trackColor={{
-              false: theme.colors.border,
-              true: theme.colors.controlAccent + '80',
-            }}
-            thumbColor={Platform.OS === 'android' ? androidThumbColor : undefined}
-            style={styles.switchStyle}
-          />
-        </View>
-      }
     >
       {/* 选中预览 */}
       <BottomSheetScrollView
-        style={[styles.previewContainer, { backgroundColor: theme.colors.background }]}
+        style={[styles.previewContainer, { backgroundColor: colors.background }]}
         nestedScrollEnabled
       >
-        <Text style={[styles.previewLabel, { color: theme.colors.textSecondary }]}>
+        <Text style={[styles.previewLabel, { color: colors.textSecondary }]}>
           {t('wordPicker.selectedCount', { count: selected.size })}
         </Text>
-        <Text style={[styles.previewText, { color: theme.colors.text }]}>
-          {selected.size > 0
+        <Text style={[styles.previewText, { color: colors.text }]}>
+          {hasSelection
             ? tokens.filter((_, i) => selected.has(i)).join('')
             : t('wordPicker.selectionHint')}
         </Text>
@@ -202,20 +182,19 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
             return (
               <TouchableOpacity
                 key={index}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isSelected }}
                 onPress={() => toggleToken(index)}
                 style={[
                   styles.token,
                   {
-                    backgroundColor: isSelected ? theme.colors.primary : theme.colors.surface,
-                    borderColor: isSelected ? theme.colors.primary : theme.colors.border,
+                    backgroundColor: isSelected ? colors.primary : colors.background,
+                    borderColor: isSelected ? selectedBorder : colors.transparent,
                   },
                 ]}
               >
                 <Text
-                  style={[
-                    styles.tokenText,
-                    { color: isSelected ? theme.colors.onPrimary : theme.colors.text },
-                  ]}
+                  style={[styles.tokenText, { color: isSelected ? colors.onPrimary : colors.text }]}
                 >
                   {token}
                 </Text>
@@ -226,47 +205,93 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
       </BottomSheetScrollView>
 
       {/* 底部操作栏 */}
-      <View
-        style={[
-          styles.bottomBar,
-          { backgroundColor: theme.colors.surface, borderTopColor: theme.colors.divider },
-        ]}
-      >
-        <TouchableOpacity
-          style={[styles.bottomButton, { borderColor: theme.colors.border }]}
-          onPress={selectAll}
+      <View style={[styles.bottomBar, { borderTopColor: colors.divider }]}>
+        <View
+          accessibilityRole="radiogroup"
+          style={[styles.modes, { backgroundColor: colors.background }]}
         >
-          <Text style={[styles.bottomButtonText, { color: theme.colors.primary }]}>
+          {[false, true].map((byChar) => {
+            const active = splitAll === byChar;
+            const label = byChar ? t('wordPicker.byChar') : t('wordPicker.byWord');
+            return (
+              <TouchableOpacity
+                key={String(byChar)}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: active }}
+                hitSlop={{ top: 6, bottom: 6 }}
+                style={[
+                  styles.mode,
+                  active && {
+                    backgroundColor: colors.surface,
+                    boxShadow: [
+                      { offsetX: 0, offsetY: 1, blurRadius: 4, color: colors.borderSubtle },
+                    ],
+                  },
+                ]}
+                onPress={() => setSplitAll(byChar)}
+              >
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  style={[
+                    styles.modeText,
+                    { color: active ? colors.text : colors.recordSecondary },
+                    active && styles.emphasis,
+                  ]}
+                >
+                  {label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+        <TouchableOpacity accessibilityRole="button" style={styles.action} onPress={selectAll}>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            style={[styles.label, { color: colors.text }]}
+          >
             {t('common.selectAll')}
           </Text>
         </TouchableOpacity>
         <TouchableOpacity
-          style={[styles.bottomButton, { borderColor: theme.colors.border }]}
+          accessibilityRole="button"
+          style={styles.action}
           onPress={clearSelection}
+          disabled={!hasSelection}
         >
-          <Text style={[styles.bottomButtonText, { color: theme.colors.primary }]}>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            style={[styles.label, { color: hasSelection ? colors.text : colors.textTertiary }]}
+          >
             {t('wordPicker.clearSelection')}
           </Text>
         </TouchableOpacity>
         <TouchableOpacity
-          style={[
-            styles.bottomButton,
-            styles.copyButton,
-            {
-              backgroundColor: selected.size > 0 ? theme.colors.primary : theme.colors.disabled,
-            },
-          ]}
+          accessibilityRole="button"
+          style={styles.copyAction}
           onPress={handleCopy}
-          disabled={selected.size === 0}
+          disabled={!hasSelection}
         >
-          <Text
+          <View
             style={[
-              styles.bottomButtonText,
-              { color: selected.size > 0 ? theme.colors.onPrimary : theme.colors.textDisabled },
+              styles.copyButton,
+              { backgroundColor: hasSelection ? colors.primary : colors.disabled },
             ]}
           >
-            {t('common.copy')}
-          </Text>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={[
+                styles.label,
+                styles.emphasis,
+                { color: hasSelection ? colors.onPrimary : colors.textTertiary },
+              ]}
+            >
+              {t('common.copy')}
+            </Text>
+          </View>
         </TouchableOpacity>
       </View>
     </BottomSheetOverlay>
@@ -274,23 +299,13 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
 };
 
 const styles = StyleSheet.create({
-  headerRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  splitAllLabel: {
-    fontSize: 14,
-  },
-  switchStyle: {
-    transform: [{ scaleX: 0.8 }, { scaleY: 0.8 }],
-  },
   previewContainer: {
-    maxHeight: 100,
+    flexGrow: 0,
+    height: 90,
     padding: 12,
-    marginHorizontal: 12,
-    marginTop: 10,
-    borderRadius: 10,
+    marginHorizontal: 16,
+    marginTop: 4,
+    borderRadius: 14,
   },
   previewLabel: {
     fontSize: 13,
@@ -304,7 +319,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   tokensContainer: {
-    padding: 12,
+    padding: 13,
   },
   tokensWrap: {
     flexDirection: 'row',
@@ -312,10 +327,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   token: {
-    paddingHorizontal: 10,
+    paddingHorizontal: 9,
     paddingVertical: 6,
-    borderRadius: 8,
     borderWidth: 1,
+    borderRadius: 10,
     margin: 3,
   },
   tokenText: {
@@ -326,23 +341,46 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderTopWidth: 1,
-    gap: 12,
+    paddingHorizontal: 18,
+    paddingVertical: 6,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 8,
   },
-  bottomButton: {
+  modes: {
+    flexDirection: 'row',
+    padding: 3,
+    borderRadius: 11,
+    width: 114,
+    minWidth: 94,
+    flexShrink: 1,
+  },
+  mode: {
+    minWidth: 44,
     flex: 1,
+    borderRadius: 9,
     alignItems: 'center',
-    paddingVertical: 12,
-    borderRadius: 10,
-    borderWidth: 1,
+    justifyContent: 'center',
+    paddingVertical: 7,
+    paddingHorizontal: 4,
   },
-  bottomButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
+  modeText: { fontSize: 14 },
+  emphasis: { fontWeight: '600' },
+  action: {
+    flexGrow: 1,
+    flexShrink: 1,
+    minWidth: 44,
+    maxWidth: 96,
+    minHeight: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
+  label: { fontSize: 15, fontWeight: '500' },
+  copyAction: { minHeight: 44, justifyContent: 'center', width: 72 },
   copyButton: {
-    borderWidth: 0,
+    minHeight: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    paddingHorizontal: 6,
   },
 });

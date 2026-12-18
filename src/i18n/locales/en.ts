@@ -804,7 +804,8 @@ const en: DeepString<typeof zh> = {
 
   wordPicker: {
     title: 'Word Picker',
-    byChar: 'By character',
+    byWord: 'Words',
+    byChar: 'Chars',
     selectedCount: '{{count}} word(s) selected',
     selectionHint: 'Tap text below to select',
     clearSelection: 'Clear',
