@@ -450,6 +450,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
               <Pressable
                 key={`${clipboard.fileUri}-${clipboard.localClipboardHash ?? ''}`}
                 ref={thumbnailRef}
+                style={styles.imageButton}
                 hitSlop={8}
                 accessibilityRole="button"
                 accessibilityLabel={clipboard.fileName || t('clipboard.imageFallback')}
@@ -659,9 +660,15 @@ const styles = StyleSheet.create({
   mediaPreview: {
     paddingVertical: 8,
   },
+  imageButton: {
+    // 加上上下各 8 的可点击留白，超宽图也保留至少 44 的点击高度。
+    minHeight: 28,
+    justifyContent: 'center',
+  },
   imagePreview: {
     alignSelf: 'center',
     width: '100%',
+    minWidth: 1,
     maxWidth: '100%',
     minHeight: 1,
     maxHeight: 165,
