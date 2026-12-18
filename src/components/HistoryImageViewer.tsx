@@ -294,7 +294,6 @@ export function HistoryImageViewer({
   ]
     .filter(Boolean)
     .join(' · ');
-  const label = item?.title || item?.text || item?.dataName || t('common.typeImage');
 
   return (
     <NavigationOverlay
@@ -395,9 +394,6 @@ export function HistoryImageViewer({
                     </Defs>
                     <Rect width="100%" height="100%" fill="url(#shade)" />
                   </Svg>
-                  <Text style={[styles.name, { color: colors.recordInk }]} numberOfLines={1}>
-                    {label}
-                  </Text>
                   {!!position && (
                     <Text style={[styles.position, { color: colors.recordSecondary }]}>
                       {position}
@@ -506,9 +502,7 @@ const styles = StyleSheet.create({
     top: 0,
     alignItems: 'center',
     paddingBottom: 28,
-    gap: 4,
   },
-  name: { fontSize: 16, fontWeight: '600' },
   position: { fontSize: 12, fontVariant: ['tabular-nums'] },
   bottomOverlay: { position: 'absolute', bottom: 0, left: 0, right: 0 },
   toolbar: {
