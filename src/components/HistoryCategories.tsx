@@ -58,6 +58,11 @@ const labelKeys = {
   File: 'history.tabFile',
 } as const;
 
+function categoryDescription(name: string | undefined, condition: string) {
+  const custom = name?.trim();
+  return custom ? custom + ' · ' + condition : condition;
+}
+
 function useCategoryTitles() {
   const { t } = useTranslation();
   return useCallback(
@@ -144,7 +149,7 @@ export function useHistoryCategories(items: HistoryItem[], filter: BrowseFilter)
         ...item,
         key: item.id,
         title: label,
-        menuTitle: item.name ? label + ' (' + condition + ')' : label,
+        menuTitle: categoryDescription(item.name, condition),
       };
     });
   }, [categories, title]);
@@ -209,9 +214,8 @@ export function HistoryCategories({
   const row = (item: Category) => {
     const Icon = item.hidden ? Square : CheckSquare;
     const key = item.id;
-    const label = title(item);
     const condition = title({ base: item.base, tag: item.tag });
-    const description = item.name?.trim() ? label + ' (' + condition + ')' : label;
+    const description = categoryDescription(item.name, condition);
     const update = (change: Pick<Category, 'name' | 'hidden'>) => {
       setError(undefined);
       setDraft((current) =>

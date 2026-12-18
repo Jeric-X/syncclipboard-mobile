@@ -172,7 +172,7 @@ const en: DeepString<typeof zh> = {
     noAvailableTags: 'No tags available to add',
     categoryLoadFailed: 'Could not load category settings. Editing is unavailable.',
     categoryName: 'Category name for {{condition}}',
-    optionalCategoryName: 'Custom name (optional)',
+    optionalCategoryName: 'Optional custom name',
     categoryFallback: 'When no categories are selected, history shows all records.',
     tabAll: 'All',
     tabText: 'Text',
