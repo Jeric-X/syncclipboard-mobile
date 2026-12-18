@@ -272,6 +272,10 @@ export function clearLogs(): void {
     for (const entry of files) {
       try {
         if (entry instanceof File) {
+          // MetricKit 可随时投递，原生队列已同步标记并删除此前的崩溃文件。
+          if (Platform.OS === 'ios' && entry.name.startsWith('crash_')) {
+            continue;
+          }
           entry.delete();
         }
       } catch {

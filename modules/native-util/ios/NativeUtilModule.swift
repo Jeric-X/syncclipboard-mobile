@@ -285,6 +285,8 @@ public final class NativeUtilModule: Module {
       }
     }
     Function("setNativeLogLevel") { (severity: Int) in NativeLogger.setLogLevel(severity) }
+    Function("collectCrashLogs") { (since: Double) in CrashLogs.collect(since: since) }
+    Function("markLogsCleared") { CrashLogs.markCleared() }
     // 用户导出或清除日志时，先等待已经排队的写入。
     Function("flushNativeLogs") { NativeLogger.queue.sync {} }
     OnAppEntersBackground { self.wifiPermission.finishPending() }
@@ -584,7 +586,7 @@ public final class NativeUtilModule: Module {
     UserDefaults.standard.set(severity, forKey: levelKey)
   }
 
-  fileprivate static let queue = DispatchQueue(label: "SyncClipboard.NativeLogger")
+  static let queue = DispatchQueue(label: "SyncClipboard.NativeLogger")
   private static let diagnostics = Logger(subsystem: "com.jericx.syncclipboardmobile", category: "NativeLogger")
   private static let formatter: DateFormatter = {
     let formatter = DateFormatter()
