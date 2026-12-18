@@ -113,6 +113,7 @@ export const SettingsScreen = ({ navigation, route }: Props) => {
             <AppearanceSettings
               showMessage={showMessage}
               onColorThemes={() => navigation.navigate('ColorThemes')}
+              onWidgetStyle={() => navigation.navigate('WidgetStyle')}
             />
             <AboutSettings showMessage={showMessage} />
           </>

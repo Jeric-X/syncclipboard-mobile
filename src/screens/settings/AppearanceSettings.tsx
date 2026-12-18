@@ -22,7 +22,8 @@ import type { SettingsModuleProps } from './types';
 export const AppearanceSettings = ({
   showMessage,
   onColorThemes,
-}: SettingsModuleProps & { onColorThemes: () => void }) => {
+  onWidgetStyle,
+}: SettingsModuleProps & { onColorThemes: () => void; onWidgetStyle: () => void }) => {
   const { theme, themeMode, setThemeMode, selectedTemplate } = useTheme();
 
   const { t } = useTranslation();
@@ -105,7 +106,7 @@ export const AppearanceSettings = ({
       </SettingItem>
 
       {(Platform.OS === 'android' || Platform.OS === 'ios') && (
-        <WidgetStyleSetting showMessage={showMessage} />
+        <WidgetStyleSetting onPress={onWidgetStyle} />
       )}
 
       {Platform.OS === 'android' && (
