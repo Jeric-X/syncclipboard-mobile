@@ -111,7 +111,6 @@ const en: DeepString<typeof zh> = {
 
   history: {
     characters: '{{count}} chars',
-    star: 'Favorite',
     unstar: 'Remove favorite',
     tabLink: 'Links',
     any: 'All',

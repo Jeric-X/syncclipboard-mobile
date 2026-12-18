@@ -1908,7 +1908,7 @@ it('详情操作等待编辑保存，失败后可改选收藏且不会误分享'
     expect(save).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByLabelText('clipboard.share'));
     expect(screen.getByText('保存失败')).toBeOnTheScreen();
-    await fireEvent.press(screen.getByLabelText('history.star'));
+    await fireEvent.press(screen.getByText('history.tabStarred'));
     expect(save).toHaveBeenLastCalledWith('link', { title: '参考资料', tags: ['文档'] });
     expect(favorite).toHaveBeenCalledWith(['link'], true);
     expect(share).not.toHaveBeenCalled();
@@ -1938,9 +1938,13 @@ it.each(['Image', 'File', 'Group'] as const)(
       <MetadataEditor records={[item]} handlers={{ onShare: jest.fn() }} close={jest.fn()} />
     );
     try {
-      expect(screen.getByLabelText('history.star')).toBeOnTheScreen();
+      expect(
+        screen.getByRole('button', { name: 'history.tabStarred', selected: false })
+      ).toBeOnTheScreen();
       await act(async () => mockNotify([{ ...item, starred: true }], 'update'));
-      await fireEvent.press(screen.getByLabelText('history.unstar'));
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'history.tabStarred', selected: true })
+      );
       expect(favorite).toHaveBeenCalledWith(['remote'], false);
     } finally {
       await screen.unmount();

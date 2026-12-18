@@ -7,7 +7,6 @@ import {
   UIManager,
   findNodeHandle,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -29,6 +28,7 @@ import {
   InvalidHistoryMetadataError,
 } from '@/services/history/historyMetadata';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { StarIcon } from './StarIcon';
 import { HistorySyncStatus, type HistoryItem } from '@/types/clipboard';
 import { compareHash, getProfileId } from '@/utils/clipboard/profileId';
 import { getExistingFile } from '@/utils/fileActions';
@@ -320,9 +320,11 @@ function RecordInfo({
       </Text>
     );
   }
-  const favorite = record.starred
-    ? ({ id: 'unstar', icon: 'star', label: t('history.unstar') } as const)
-    : ({ id: 'star', icon: 'star-outline', label: t('history.star') } as const);
+  const favorite = {
+    id: record.starred ? 'unstar' : 'star',
+    icon: 'favorite',
+    label: t('history.tabStarred'),
+  } as const;
   const actions = [favorite, ...contentActions];
   const statusRow = (
     <View>
@@ -374,17 +376,13 @@ function RecordInfo({
   return (
     <>
       {(!!info || !!status) && statusRow}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={styles.actions}
-      >
+      <View style={styles.actions}>
         {actions.map(({ id, icon, label }) => (
           <Pressable
             key={id}
             accessibilityRole="button"
             accessibilityLabel={label}
+            accessibilityState={icon === 'favorite' ? { selected: record.starred } : undefined}
             disabled={disabled}
             onPress={() => run(id)}
             style={({ pressed }) => [
@@ -393,15 +391,19 @@ function RecordInfo({
               (pressed || disabled) && styles.dimmed,
             ]}
           >
-            <Ionicons
-              name={icon}
-              size={20}
-              color={id === 'unstar' ? c.recordFavorite : c.recordTag}
-            />
+            {icon === 'favorite' ? (
+              <StarIcon
+                size={20}
+                color={record.starred ? c.recordFavorite : c.recordTag}
+                fill={record.starred ? c.recordFavorite : 'none'}
+              />
+            ) : (
+              <Ionicons name={icon} size={20} color={c.recordTag} />
+            )}
             <Text style={[styles.actionLabel, { color: c.recordTag }]}>{label}</Text>
           </Pressable>
         ))}
-      </ScrollView>
+      </View>
     </>
   );
 }
@@ -409,7 +411,7 @@ function RecordInfo({
 /** 预览与历史共用编辑器。旧服务器未提供的字段在没有编辑时不写回。 */
 export function MetadataEditor({
   records,
-  handlers,
+  handlers: contentHandlers,
   tags,
   close,
   batch = false,
@@ -426,6 +428,8 @@ export function MetadataEditor({
   } = useTheme();
   const { t } = useTranslation();
   const first = records[0];
+  // 分词仅保留在详情以外的入口。
+  const handlers = contentHandlers && { ...contentHandlers, onWordPick: undefined };
   const title = useRef(first.title ?? '');
   const [adding, setAdding] = useState(true);
   const [selected, setSelected] = useState<string[]>(batch ? [] : [...(first.tags ?? [])]);
@@ -764,10 +768,9 @@ const styles = StyleSheet.create({
   option: { minHeight: 45, justifyContent: 'center' },
   optionText: { fontSize: 16 },
   strong: { fontSize: 16, fontWeight: '600' },
-  actions: { flexGrow: 1, gap: 8 },
+  actions: { flexDirection: 'row', gap: 8 },
   action: {
-    flexGrow: 1,
-    minWidth: 60,
+    flex: 1,
     paddingHorizontal: 8,
     paddingVertical: 9,
     borderRadius: 12,
@@ -775,7 +778,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 4,
   },
-  actionLabel: { fontSize: 13, fontWeight: '500' },
+  actionLabel: { fontSize: 13, fontWeight: '500', textAlign: 'center' },
   dimmed: { opacity: 0.55 },
   recordInfo: {
     flexDirection: 'row',

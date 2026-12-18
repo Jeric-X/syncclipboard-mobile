@@ -104,7 +104,6 @@ const zh = {
 
   history: {
     characters: '{{count}} 个字符',
-    star: '收藏',
     unstar: '取消收藏',
     tabLink: '链接',
     any: '综合',

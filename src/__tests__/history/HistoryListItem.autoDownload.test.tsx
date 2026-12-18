@@ -62,8 +62,8 @@ jest.mock('react-native-feather', () => ({
   Copy: 'QuickIcon',
   Download: 'QuickIcon',
   Share: 'QuickIcon',
-  Star: 'Favorite',
 }));
+jest.mock('@/components/StarIcon', () => ({ StarIcon: 'Favorite' }));
 jest.mock('@/components/ClipboardTypeIcon', () => ({ ClipboardTypeIcon: 'FileTypeIcon' }));
 
 test('重新开启同步会再尝试下载，旧请求的失败结果不会清掉新请求的标记', async () => {
@@ -265,7 +265,7 @@ it.each(['light', 'dark'] as const)(
     try {
       const neutral = mockTheme.colors.recordSecondary;
       expect(hostNode(screen, 'QuickIcon').props.stroke).toBe(neutral);
-      expect(hostNode(screen, 'Favorite').props.fill).toBe(mockTheme.colors.recordAction);
+      expect(hostNode(screen, 'Favorite').props.color).toBe(mockTheme.colors.recordAction);
       mockTheme = createTheme(mode, mode, '#008878');
       const photo = {
         ...record,
@@ -275,9 +275,9 @@ it.each(['light', 'dark'] as const)(
       };
       await screen.rerender(<HistoryListItem {...props} item={photo} />);
       expect(hostNode(screen, 'QuickIcon').props.stroke).toBe(neutral);
-      expect(hostNode(screen, 'Favorite').props.fill).toBe(mockTheme.colors.recordAction);
+      expect(hostNode(screen, 'Favorite').props.color).toBe(mockTheme.colors.recordAction);
       await screen.rerender(<HistoryListItem {...props} item={photo} imageLayout="grid" />);
-      expect(hostNode(screen, 'Favorite').props.fill).toBe(mockTheme.colors.white);
+      expect(hostNode(screen, 'Favorite').props.color).toBe(mockTheme.colors.white);
     } finally {
       mockTheme = createTheme('light', 'light');
       await screen.unmount();

@@ -5,6 +5,7 @@ import { extractLink } from './historyBrowse';
 type ItemAction = (item: HistoryItem) => void;
 
 export interface HistoryContentHandlers {
+  onWordPick?: (text: string) => void;
   onOpenLink?: (url: string) => void;
   onCopy?: ItemAction;
   onShare: ItemAction;
@@ -13,6 +14,7 @@ export interface HistoryContentHandlers {
 }
 
 const icons = {
+  wordPick: 'cut-outline',
   copy: 'copy-outline',
   openLink: 'link-outline',
   share: 'share-outline',
@@ -26,7 +28,7 @@ export type HistoryActionId = keyof typeof icons;
 export function historyContentActions(
   t: TFunction,
   item: HistoryItem,
-  { onOpenLink, onCopy, onShare, onOpen, onSave }: HistoryContentHandlers
+  { onWordPick, onOpenLink, onCopy, onShare, onOpen, onSave }: HistoryContentHandlers
 ) {
   const action = (id: HistoryActionId, onPress: () => void) => ({
     id,
@@ -37,6 +39,9 @@ export function historyContentActions(
   const actions = [];
   const text = item.type === 'Text';
   if (text && item.text) {
+    if (onWordPick) {
+      actions.push(action('wordPick', () => onWordPick(item.text)));
+    }
     const url = extractLink(item.text);
     if (url && onOpenLink) {
       actions.push(action('openLink', () => onOpenLink(url)));
