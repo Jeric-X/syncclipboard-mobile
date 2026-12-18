@@ -296,7 +296,7 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
 const styles = StyleSheet.create({
   previewContainer: {
     flexGrow: 0,
-    maxHeight: 100,
+    height: 90,
     padding: 12,
     marginHorizontal: 16,
     marginTop: 4,
