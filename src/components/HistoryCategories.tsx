@@ -29,7 +29,9 @@ import { randomUUID } from 'expo-crypto';
 import { useTheme } from '@/hooks/useTheme';
 import { confirmUnsavedChanges } from '@/screens/settings/confirmUnsavedChanges';
 import { useHistoryStore } from '@/stores/historyStore';
-import { TagButton, toggleTag } from './MetadataEditor';
+import { ClipboardTypeBadge } from './ClipboardBadge';
+import { TagEditor } from './TagEditor';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { browseHistory, type BrowseFilter } from './historyBrowse';
 import type { HistoryItem } from '@/types/clipboard';
 
@@ -604,6 +606,57 @@ export function HistoryCategories({
   );
 }
 
+/** 关系选择与内容选项分开呈现，避免把“并且”当作另一条条件。 */
+function MatchMode({
+  label,
+  choices,
+  second,
+  change,
+}: {
+  label: string;
+  choices: [string, string];
+  second: boolean;
+  change: (value: boolean) => void;
+}) {
+  const {
+    theme: { colors: c },
+  } = useTheme();
+  return (
+    <View style={styles.modeRow}>
+      <Text style={[styles.fieldText, { color: c.text }]}>{label}</Text>
+      <View
+        accessibilityRole="radiogroup"
+        accessibilityLabel={label}
+        style={[styles.segment, { backgroundColor: c.recordLens }]}
+      >
+        {choices.map((text, i) => {
+          const checked = second === (i === 1);
+          return (
+            <Pressable
+              key={text}
+              accessibilityRole="radio"
+              accessibilityState={{ checked }}
+              onPress={() => change(i === 1)}
+              hitSlop={{ top: 5, bottom: 5 }}
+              style={[styles.mode, checked && { backgroundColor: c.surface }]}
+            >
+              <Text
+                style={[
+                  styles.modeLabel,
+                  { color: checked ? c.text : c.textSecondary },
+                  checked && styles.emphasis,
+                ]}
+              >
+                {text}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
 /** 组内先求值，再将类型、标签两组按所选关系组合。 */
 export function CategoryEditor({
   navigation,
@@ -619,17 +672,13 @@ export function CategoryEditor({
   const [original] = useState(() => categories.find((item) => item.id === route.params?.id));
   const [name, setName] = useState(original?.name ?? '');
   const [rules, setRules] = useState(original?.rules ?? emptyRules);
-  const [search, setSearch] = useState('');
+  const [editingTags, setEditingTags] = useState(false);
   const [error, setError] = useState('');
   const [exit, setExit] = useState<NavigationAction | 'back'>();
   const saved = !!exit;
   const tags = useMemo(
     () => Array.from(new Set(items.flatMap((item) => item.tags ?? []))).sort(),
     [items]
-  );
-  const needle = search.trim().toLowerCase();
-  const available = tags.filter(
-    (tag) => !rules.tags.includes(tag) && tag.toLowerCase().includes(needle)
   );
   const hasTypes = rules.types.length > 0;
   const hasTags = rules.tags.length > 0;
@@ -694,27 +743,44 @@ export function CategoryEditor({
       ),
     });
   }, [navigation, busy, saved, submit, c.recordAction, t]);
-  const update = (change: Partial<Rules>) => {
+  const update = (change: Partial<Rules> | ((current: Rules) => Partial<Rules>)) => {
     setError('');
-    const next = { ...rules, ...change };
-    if (next.tags.length < 2) {
-      next.anyTag = false;
-    }
-    if (!next.types.length || !next.tags.length) {
-      next.either = false;
-    }
-    setRules(next);
-  };
-  const toggleType = (type: Kind) => {
-    const selected = rules.types.includes(type);
-    update({
-      types: selected ? rules.types.filter((value) => value !== type) : [...rules.types, type],
+    setRules((current) => {
+      const patch = typeof change === 'function' ? change(current) : change;
+      const next = { ...current, ...patch };
+      if (next.tags.length < 2) {
+        next.anyTag = false;
+      }
+      if (!next.types.length || !next.tags.length) {
+        next.either = false;
+      }
+      return next;
     });
   };
-  const or = t('history.ruleOr');
-  const and = t('history.ruleAnd');
-  const typeSummary = rules.types.map((type) => t(labelKeys[type])).join(' ' + or + ' ');
-  const tagSummary = rules.tags.join(' ' + (rules.anyTag ? or : and) + ' ');
+  const setTags = (action: React.SetStateAction<string[]>) => {
+    update((current) => ({ tags: typeof action === 'function' ? action(current.tags) : action }));
+  };
+  const toggleType = (type: Kind) => {
+    update(({ types }) => ({
+      types: types.includes(type) ? types.filter((value) => value !== type) : [...types, type],
+    }));
+  };
+  const typeColors = {
+    Text: c.recordText,
+    Link: c.recordLink,
+    Image: c.recordImage,
+    File: c.recordFile,
+  };
+  const header = (label: string, hint?: string) => (
+    <View style={styles.sectionTitle}>
+      <Text accessibilityRole="header" style={[styles.heading, { color: c.textSecondary }]}>
+        {label}
+      </Text>
+      {!!hint && <Text style={[styles.caption, { color: c.recordSecondary }]}>{hint}</Text>}
+    </View>
+  );
+  const group = [styles.card, { backgroundColor: c.surface }];
+  const selectedTags = rules.tags.join(' · ');
   return (
     <>
       {!!error && (
@@ -731,111 +797,181 @@ export function CategoryEditor({
         contentContainerStyle={styles.content}
       >
         <View pointerEvents={busy ? 'none' : 'auto'} style={styles.sections}>
-          <View style={[styles.section, { backgroundColor: c.surface }]}>
-            <Text style={[styles.heading, { color: c.text }]}>{t('history.categoryName')}</Text>
+          <View>
+            {header(t('history.categoryName'), t('history.autoCategoryName'))}
             <TextInput
               accessibilityLabel={t('history.categoryName')}
               value={name}
               placeholder={autoName || t('history.optionalCategoryName')}
-              placeholderTextColor={c.textSecondary}
+              placeholderTextColor={autoName ? c.recordSecondary : c.textTertiary}
               editable={!busy}
               clearButtonMode="while-editing"
               onChangeText={setName}
-              style={[styles.input, { color: c.text, backgroundColor: c.background }]}
+              style={[styles.nameInput, { color: c.text, backgroundColor: c.surface }]}
             />
-            <Text style={{ color: c.textSecondary }}>{t('history.autoCategoryName')}</Text>
           </View>
-          <View style={[styles.section, { backgroundColor: c.surface }]}>
-            <Text style={[styles.heading, { color: c.text }]}>{t('history.categoryTypes')}</Text>
-            <View style={styles.chips}>
-              {types.map((type) => (
-                <TagButton
-                  key={type}
-                  name={t(labelKeys[type])}
-                  active={rules.types.includes(type)}
-                  press={() => toggleType(type)}
-                />
-              ))}
+          <View>
+            {header(t('history.categoryTypes'), t('history.categoryTypeHint'))}
+            <View style={group}>
+              {types.map((type, index) => {
+                const selected = rules.types.includes(type);
+                const label = t(labelKeys[type]);
+                return (
+                  <Pressable
+                    key={type}
+                    accessibilityRole="checkbox"
+                    accessibilityLabel={label}
+                    accessibilityState={{ checked: selected }}
+                    onPress={() => toggleType(type)}
+                    style={({ pressed }) => [
+                      styles.typeRow,
+                      pressed && { backgroundColor: c.recordLens },
+                    ]}
+                  >
+                    <ClipboardTypeBadge type={type} compact tint={typeColors[type]} />
+                    <View
+                      style={[
+                        styles.typeLabel,
+                        index > 0 && [styles.hairline, { borderColor: c.recordLine }],
+                      ]}
+                    >
+                      <Text style={[styles.fieldText, { color: c.text }]}>{label}</Text>
+                      <Ionicons
+                        name={selected ? 'checkmark-circle' : 'ellipse-outline'}
+                        size={24}
+                        color={selected ? c.recordAction : c.border}
+                      />
+                    </View>
+                  </Pressable>
+                );
+              })}
             </View>
-            {rules.types.length > 1 && (
-              <Text style={{ color: c.textSecondary }}>{typeSummary}</Text>
-            )}
           </View>
-          {hasTypes && hasTags && (
-            <View style={[styles.relation, { backgroundColor: c.surface }]}>
-              <TagButton
-                name={and}
-                active={!rules.either}
-                press={() => update({ either: false })}
-              />
-              <TagButton name={or} active={rules.either} press={() => update({ either: true })} />
-            </View>
-          )}
-          <View style={[styles.section, { backgroundColor: c.surface }]}>
-            <Text style={[styles.heading, { color: c.text }]}>{t('history.tags')}</Text>
-            {rules.tags.length > 1 && (
-              <View style={styles.chips}>
-                <TagButton
-                  name={t('history.allCategoryTags')}
-                  active={!rules.anyTag}
-                  press={() => update({ anyTag: false })}
-                />
-                <TagButton
-                  name={t('history.anyCategoryTag')}
-                  active={rules.anyTag}
-                  press={() => update({ anyTag: true })}
-                />
-              </View>
-            )}
-            {hasTags && (
-              <>
-                <View style={styles.chips}>
-                  {rules.tags.map((tag) => (
-                    <TagButton
-                      key={tag}
-                      name={tag}
-                      active
-                      press={() => update({ tags: toggleTag(rules.tags, tag) })}
-                    />
-                  ))}
+          <View>
+            {header(t('history.tags'))}
+            <View style={group}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t('history.editTags')}
+                accessibilityValue={{ text: selectedTags }}
+                disabled={busy}
+                onPress={() => setEditingTags(true)}
+                style={({ pressed }) => [
+                  styles.tagRow,
+                  pressed && { backgroundColor: c.recordLens },
+                ]}
+              >
+                <Ionicons name="pricetags-outline" color={c.recordAction} size={22} />
+                <Text
+                  numberOfLines={2}
+                  style={[styles.tagText, { color: hasTags ? c.text : c.recordAction }]}
+                >
+                  {selectedTags || t('history.selectCategoryTags')}
+                </Text>
+                <Ionicons name="chevron-forward" size={17} color={c.textTertiary} />
+              </Pressable>
+              {rules.tags.length > 1 && (
+                <View style={[styles.hairline, { borderColor: c.recordLine }]}>
+                  <MatchMode
+                    label={t('history.categoryTagMode')}
+                    choices={[t('history.allCategoryTags'), t('history.anyCategoryTag')]}
+                    second={rules.anyTag}
+                    change={(anyTag) => update({ anyTag })}
+                  />
                 </View>
-                {rules.tags.length > 1 && (
-                  <Text style={{ color: c.textSecondary }}>{tagSummary}</Text>
-                )}
-              </>
-            )}
-            <TextInput
-              value={search}
-              onChangeText={setSearch}
-              placeholder={t('history.tagSearch')}
-              editable={!busy}
-              placeholderTextColor={c.textSecondary}
-              style={[styles.input, { color: c.text, backgroundColor: c.background }]}
-            />
-            <View style={styles.chips}>
-              {available.map((tag) => (
-                <TagButton
-                  key={tag}
-                  name={tag}
-                  press={() => update({ tags: toggleTag(rules.tags, tag) })}
-                />
-              ))}
-              {!available.length && (
-                <Text style={{ color: c.textSecondary }}>{t('history.noAvailableTags')}</Text>
               )}
             </View>
           </View>
+          {hasTypes && hasTags && (
+            <View>
+              <View style={group}>
+                <MatchMode
+                  label={t('history.categoryJoin')}
+                  choices={[t('history.ruleAnd'), t('history.ruleOr')]}
+                  second={rules.either}
+                  change={(either) => update({ either })}
+                />
+              </View>
+              <Text style={[styles.explanation, { color: c.recordSecondary }]}>
+                {t(rules.either ? 'history.matchEitherGroup' : 'history.matchBothGroups')}
+              </Text>
+            </View>
+          )}
         </View>
       </ScrollView>
+      <TagEditor
+        visible={editingTags}
+        onClose={() => setEditingTags(false)}
+        tags={tags}
+        selected={rules.tags}
+        setSelected={setTags}
+        filter
+      />
     </>
   );
 }
 const styles = StyleSheet.create({
   fill: { flex: 1, paddingHorizontal: 16 },
-  content: { padding: 16, paddingBottom: 40 },
-  sections: { gap: 14 },
-  section: { gap: 12, padding: 16, borderRadius: 18 },
-  heading: { fontSize: 16, fontWeight: '600' },
+  content: { paddingHorizontal: 18, paddingTop: 22, paddingBottom: 40 },
+  sections: { gap: 22 },
+  sectionTitle: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    columnGap: 8,
+    rowGap: 4,
+    marginBottom: 8,
+    paddingHorizontal: 8,
+  },
+  heading: { fontSize: 15, fontWeight: '600' },
+  caption: { fontSize: 13, flexShrink: 1 },
+  nameInput: { paddingHorizontal: 16, minHeight: 52, borderRadius: 16, fontSize: 17 },
+  typeRow: { flexDirection: 'row', alignItems: 'center', paddingStart: 15, gap: 13 },
+  typeLabel: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 52,
+    gap: 12,
+    paddingEnd: 16,
+    paddingVertical: 9,
+  },
+  hairline: { borderTopWidth: StyleSheet.hairlineWidth },
+  fieldText: { fontSize: 17, flexShrink: 1 },
+  tagRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 16,
+    minHeight: 54,
+    paddingVertical: 12,
+  },
+  tagText: { fontSize: 17, flex: 1 },
+  modeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    minHeight: 56,
+  },
+  segment: { flexDirection: 'row', borderRadius: 10, padding: 3, minWidth: 148, maxWidth: '100%' },
+  mode: {
+    flexGrow: 1,
+    flexShrink: 1,
+    minHeight: 32,
+    paddingHorizontal: 14,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modeLabel: { fontSize: 14, textAlign: 'center' },
+  emphasis: { fontWeight: '600' },
+  explanation: { fontSize: 13, lineHeight: 19, paddingHorizontal: 10, marginTop: 8 },
   save: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 6 },
   saveText: { fontSize: 16, fontWeight: '600' },
   add: {
@@ -858,8 +994,5 @@ const styles = StyleSheet.create({
   icon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   option: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 },
   label: { fontSize: 16, flexShrink: 1 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  relation: { alignSelf: 'center', flexDirection: 'row', gap: 6, padding: 6, borderRadius: 18 },
-  input: { minHeight: 44, borderRadius: 12, paddingHorizontal: 12, fontSize: 16 },
   hint: { padding: 12 },
 });

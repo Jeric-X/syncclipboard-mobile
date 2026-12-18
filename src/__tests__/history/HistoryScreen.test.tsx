@@ -2419,6 +2419,47 @@ describe('历史页自定义分类', () => {
     await screen.unmount();
   });
 
+  async function toggleCategoryTag(screen: RenderResult, name: string) {
+    await fireEvent.press(screen.getByRole('button', { name: 'history.editTags' }));
+    await fireEvent.press(screen.getByRole('button', { name }));
+    await fireEvent.press(screen.getByTestId('closeSheet'));
+  }
+
+  it('分类共用标签抽屉，搜索不影响自动名称，新增、清空和关闭不修改原记录', async () => {
+    const record = batchRecord('tags');
+    mockHistory.items = [record];
+    const screen = await render(page());
+    try {
+      await selectFromDock(screen, 'categories');
+      await fireEvent.press(screen.getByText('history.addCategory'));
+      await fireEvent.press(screen.getByText('history.tabLink'));
+      const edit = () => fireEvent.press(screen.getByRole('button', { name: 'history.editTags' }));
+      const close = () => fireEvent.press(screen.getByTestId('closeSheet'));
+      await edit();
+      const search = () => screen.getByPlaceholderText('history.searchOrAddTag');
+      await fireEvent.changeText(search(), 'ol');
+      await fireEvent.press(screen.getByRole('button', { name: 'old' }));
+      expect(search().props.value).toBe('ol');
+      await close();
+      expect(screen.getByPlaceholderText('history.tabLink·old')).toBeOnTheScreen();
+      await edit();
+      expect(search().props.value).toBe('');
+      await fireEvent.press(screen.getByText('history.clearSelectedTags'));
+      await fireEvent.changeText(search(), '新 标签');
+      await fireEvent.press(screen.getByText('common.add'));
+      await fireEvent.changeText(search(), '未确认');
+      await close();
+      expect(screen.getByPlaceholderText('history.tabLink·新 标签')).toBeOnTheScreen();
+      expect(AsyncStorage.setItem).not.toHaveBeenCalled();
+      await fireEvent.press(screen.getByText('common.save'));
+      const saved = jest.mocked(AsyncStorage.setItem).mock.calls.at(-1)![1];
+      expect(JSON.parse(saved).at(-1).rules.tags).toEqual(['新 标签']);
+      expect(record.tags).toEqual(['old']);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
   it('隐藏图片分类不影响标签组合和网格，重启后仍按标签筛选', async () => {
     const image = { ...batchRecord('a'), type: 'Image' };
     mockHistory.items = [image, batchRecord('b'), { ...image, profileHash: 'c', tags: [] }];
@@ -2426,11 +2467,11 @@ describe('历史页自定义分类', () => {
     await selectFromDock(screen, 'categories');
     await fireEvent.press(screen.getByRole('checkbox', { name: 'history.tabImage' }));
     await fireEvent.press(screen.getByText('history.addCategory'));
-    await fireEvent.press(screen.getByText('old'));
+    await toggleCategoryTag(screen, 'old');
     await fireEvent.press(screen.getByText('common.save'));
     await fireEvent.press(screen.getByText('history.addCategory'));
     await fireEvent.press(screen.getByText('history.tabImage'));
-    await fireEvent.press(screen.getByText('old'));
+    await toggleCategoryTag(screen, 'old');
     await fireEvent.press(screen.getByText('common.save'));
     const [key, value] = jest.mocked(AsyncStorage.setItem).mock.calls.at(-1)!;
     const before = hostNode(screen, 'CategoryPager').props.navigationState.routes.at(-1).key;
@@ -2468,11 +2509,11 @@ describe('历史页自定义分类', () => {
     await press('history.addCategory');
     await press('history.tabImage');
     await press('history.tabLink');
-    await press('old');
+    await toggleCategoryTag(screen, 'old');
     const generated = 'history.tabImage·history.tabLink·old';
     expect(screen.getByPlaceholderText(generated)).toBeOnTheScreen();
     await fireEvent.changeText(screen.getByLabelText('history.categoryName'), 'Work');
-    await press('new');
+    await toggleCategoryTag(screen, 'new');
     await press('common.save');
     expect(last().title).toBe('Work');
     const key = last().key;
@@ -2484,7 +2525,7 @@ describe('历史页自定义分类', () => {
     expect(result().data).toEqual([image, link]);
     await fireEvent.press(screen.getByLabelText('history.editCategoryNamed'));
     await fireEvent.changeText(screen.getByLabelText('history.categoryName'), '');
-    await press('new');
+    await toggleCategoryTag(screen, 'new');
     await press('history.ruleOr');
     await press('common.save');
     expect(last()).toMatchObject({ key, title: generated });
