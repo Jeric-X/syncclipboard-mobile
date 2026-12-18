@@ -19,6 +19,7 @@ import java.util.concurrent.Executors
 object NativeLogger {
     private const val LOG_FOLDER = "logs"
 
+    private const val CLEARED_NAMES = "clearedCrashNames"
     private const val LEVEL_KEY = "minimumLevel"
 
     // 顺序与 JS 的 LOG_LEVELS 一致。首次同步前只记录错误，避免升级时绕过已选等级。
@@ -26,6 +27,7 @@ object NativeLogger {
     @Volatile private var minimumLevel = Level.ERROR
     private lateinit var preferences: SharedPreferences
 
+    private lateinit var systemInfo: String
     private var logDir: File? = null
     private val executor = Executors.newSingleThreadExecutor()
     private val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -49,7 +51,8 @@ object NativeLogger {
                 Log.w("NativeLogger", "Failed to clean abandoned log exports")
             }
         }
-        logSystemInfo(context)
+        systemInfo = systemInfo(context)
+        i("NativeLogger", "App started | $systemInfo")
     }
 
     fun setLogLevel(severity: Int) {
@@ -62,7 +65,37 @@ object NativeLogger {
         executor.submit {}.get()
     }
 
-    private fun logSystemInfo(context: Context) {
+    /** 与普通日志共用队列，导出和清空都会等到本次收集完成。 */
+    fun collectCrashLogs(context: Context, since: Long) {
+        val directory = logDir ?: return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return
+        }
+        executor.execute {
+            try {
+                val cleared = preferences.getStringSet(CLEARED_NAMES, emptySet()).orEmpty()
+                CrashLogs.collect(context, directory, since, systemInfo, cleared)
+            } catch (e: Exception) {
+                Log.w("NativeLogger", "Cannot read historical process exits", e)
+            }
+        }
+    }
+
+    /** 只覆盖保存系统当前仍持有的文件名，避免依赖可调的设备时钟或无限累积。 */
+    fun markLogsCleared(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return true
+        }
+        return try {
+            val names = CrashLogs.currentNames(context)
+            preferences.edit().putStringSet(CLEARED_NAMES, names).commit()
+        } catch (e: Exception) {
+            Log.w("NativeLogger", "Cannot mark cleared crash logs", e)
+            false
+        }
+    }
+
+    private fun systemInfo(context: Context): String {
         val pm = context.packageManager
         val appVersion = try {
             val pi = pm.getPackageInfo(context.packageName, 0)
@@ -78,13 +111,12 @@ object NativeLogger {
         val deviceInfo = "${Build.MANUFACTURER} ${Build.MODEL}"
         val customOs = detectCustomOsVersion()
 
-        val info = buildString {
-            append("App started | version: $appVersion")
+        return buildString {
+            append("version: $appVersion")
             append(" | Android $androidVersion")
             append(" | $deviceInfo")
             if (customOs != null) append(" | $customOs")
         }
-        i("NativeLogger", info)
     }
 
     private fun detectCustomOsVersion(): String? {

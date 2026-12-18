@@ -70,6 +70,12 @@ class NativeUtilModule : Module() {
         }
 
         Function("setNativeLogLevel") { severity: Int -> NativeLogger.setLogLevel(severity) }
+        Function("collectCrashLogs") { since: Double ->
+            appContext.reactContext?.applicationContext?.let { NativeLogger.collectCrashLogs(it, since.toLong()) }
+        }
+        Function("markLogsCleared") {
+            appContext.reactContext?.applicationContext?.let { NativeLogger.markLogsCleared(it) } ?: false
+        }
         Function("flushNativeLogs") { NativeLogger.flush() }
 
         View(PreviewStatusBarView::class) {

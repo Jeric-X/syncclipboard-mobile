@@ -1,17 +1,37 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { File } from 'expo-file-system';
 import { setNativeLogLevel } from 'native-util';
 import { logger } from 'react-native-logs';
 import { configService } from '@/services/ConfigService';
-import { initLogger, setLogLevel } from '@/utils/Logger';
+import {
+  cleanOldLogs,
+  getLogDirectory,
+  getLogFileUris,
+  initLogger,
+  setLogLevel,
+} from '@/utils/Logger';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   getItem: jest.fn(),
   setItem: jest.fn(),
 }));
-jest.mock('native-util', () => ({ setNativeLogLevel: jest.fn() }));
+jest.mock('native-util', () => ({
+  setNativeLogLevel: jest.fn(),
+  collectCrashLogs: jest.fn(),
+}));
 jest.mock('expo-application', () => ({}));
 jest.mock('expo-file-system', () => ({
-  Directory: jest.fn(() => ({ exists: false })),
+  Directory: jest.fn(() => ({ exists: false, list: jest.fn() })),
+  File: class {
+    delete = jest.fn();
+    uri: string;
+    constructor(uri: string) {
+      this.uri = uri;
+    }
+    get name() {
+      return this.uri.split('/').pop();
+    }
+  },
   Paths: { document: 'file://documents' },
 }));
 jest.mock('react-native-logs', () => ({
@@ -78,4 +98,29 @@ it('读取失败后使用默认等级，切换、导入和重置时与原生同�
   }
   await configService.updateModule('debug', { logLevel: 'debug' });
   expect(setNativeLogLevel).toHaveBeenLastCalledWith(0);
+});
+
+it('跨年时按同一当地零点清理崩溃和普通日志，未完成的文件不能导出', () => {
+  jest.useFakeTimers().setSystemTime(new Date(2027, 0, 2, 16));
+  const directory = getLogDirectory();
+  const boundary = new Date(2026, 11, 31).getTime();
+  const old = new File(`crash_${boundary - 1}_81.txt`);
+  const keep = new File(`crash_${boundary}_81.txt`);
+  const pending = new File(`crash_${boundary}_99.txt.tmp`);
+  const app = new File('app_2026-12-30.txt');
+  const swift = new File('swift_2026-12-31.txt');
+  try {
+    Object.assign(directory, { exists: true });
+    jest.mocked(directory.list).mockReturnValueOnce([old, keep, pending, app, swift]);
+    cleanOldLogs();
+    expect(old.delete).toHaveBeenCalledTimes(1);
+    expect(app.delete).toHaveBeenCalledTimes(1);
+    expect(keep.delete).not.toHaveBeenCalled();
+    expect(swift.delete).not.toHaveBeenCalled();
+    jest.mocked(directory.list).mockReturnValueOnce([keep, pending, swift]);
+    expect(getLogFileUris()).toEqual([keep.uri, swift.uri]);
+  } finally {
+    Object.assign(directory, { exists: false });
+    jest.useRealTimers();
+  }
 });

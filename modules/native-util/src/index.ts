@@ -102,6 +102,8 @@ export interface NativeUtilModuleType {
   wifiLocationPermission(request: boolean): Promise<WifiLocationState>;
   presentFilePreview(fileUri: string): Promise<boolean>;
   setNativeLogLevel(severity: number): void;
+  collectCrashLogs?(since: number): void;
+  markLogsCleared?(): boolean;
   flushNativeLogs(): void;
   shareLogArchive(fileUri: string): Promise<void>;
   getLegacyHistoryDatabasePath(): string | null;
@@ -207,6 +209,16 @@ export async function checkNetworkPath(origin: string | null, signal: AbortSigna
 /** 同步 JS 的最低日志等级，供原生模块在下次 JS 启动前使用。 */
 export function setNativeLogLevel(severity: number): void {
   NativeUtilModule?.setNativeLogLevel(severity);
+}
+
+/** 仅在原生端支持系统崩溃诊断时收集保留期内的记录。 */
+export function collectCrashLogs(since: number): void {
+  NativeUtilModule?.collectCrashLogs?.(since);
+}
+
+/** 清空后不再从系统导入已删除的记录。 */
+export function markLogsCleared(): boolean {
+  return NativeUtilModule?.markLogsCleared?.() ?? true;
 }
 
 /** 导出或清除前等待此前入队的原生日志写入完成。 */
