@@ -257,7 +257,14 @@ jest.mock('react-native-screens/experimental', () => ({ SafeAreaView: 'NativeSaf
 jest.mock('@/components/HistoryListItem', () => ({ HistoryListItem: 'HistoryRow' }));
 jest.mock('@/components/TransferQueueModal', () => ({ TransferQueueModal: 'TransferSheet' }));
 jest.mock('@/components/MessageToast', () => ({ MessageToast: () => null }));
-jest.mock('@/screens/WordPickerScreen', () => ({ WordPickerScreen: 'WordPicker' }));
+function MockWordPicker({ onComplete }: { onComplete: () => void }) {
+  return (
+    <NavigationOverlay onRequestClose={onComplete}>
+      <Text>分词</Text>
+    </NavigationOverlay>
+  );
+}
+jest.mock('@/screens/WordPickerScreen', () => ({ WordPickerScreen: MockWordPicker }));
 
 beforeEach(() => {
   AppState.currentState = 'active';
@@ -392,7 +399,7 @@ it.each([
   { scenario: '切到其他页面', focused: false, covered: false, overlay: null },
   { scenario: '被快捷卡片覆盖', focused: true, covered: true, overlay: null },
   { scenario: '传输队列被快捷卡片覆盖', focused: true, covered: true, overlay: 'queue' },
-  { scenario: '打开分词后切页', focused: false, covered: false, overlay: 'picker' },
+  { scenario: '分词被快捷卡片覆盖', focused: true, covered: true, overlay: 'picker' },
 ])(
   'Android 历史多选在$scenario时让出返回键，恢复后按返回退出多选',
   async ({ focused, covered, overlay }) => {
@@ -436,13 +443,11 @@ it.each([
       mockFocused = true;
       await screen.rerender(page(false, closeOverlay));
       if (overlay === 'picker') {
-        expect(handlers.size).toBe(0);
-        // 分词面板按 onComplete 的变化重新注册返回监听，不能抢在新浮层前面。
-        const closePicker = hostNode(screen, 'WordPicker').props.onComplete;
-        await screen.rerender(page(false, jest.fn()));
-        expect(hostNode(screen, 'WordPicker').props.onComplete).toBe(closePicker);
-        await screen.rerender(page());
-        await act(async () => closePicker());
+        expect(handlers.size).toBe(1);
+        const [dismiss] = handlers;
+        await act(() => {
+          expect(dismiss({ type: 'hardwareBackPress', timeStamp: 0 })).toBe(true);
+        });
       }
       if (closeOverlay) {
         await act(async () => {

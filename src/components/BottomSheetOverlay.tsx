@@ -1,7 +1,6 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
-  BackHandler,
   FlatList,
   type FlatListProps,
   ScrollView,
@@ -9,7 +8,6 @@ import {
   type ScrollViewProps,
   Keyboard,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   StyleSheet,
   useWindowDimensions,
@@ -84,40 +82,32 @@ export function BottomSheetFlatList<T>(
   return <FlatList {...props} renderScrollComponent={renderSheetScrollView} />;
 }
 
-type SheetPresentation =
-  // 页面内面板由父页面挂载，安全区由所在页面处理。
-  | { inline: true; onDismiss: () => void }
-  // 覆盖导航的面板由外部控制，退场前继续占用浮层宿主。
-  | {
-      inline?: false;
-      visible: boolean;
-      onRequestClose: () => void;
-      onDismiss?: () => void;
-      onRestoreAccessibilityFocus?: () => void;
-    };
+type BottomSheetOverlayProps = React.PropsWithChildren<{
+  visible: boolean;
+  onRequestClose: () => void;
+  onDismiss?: () => void;
+  /** 仍打开时被另一个导航浮层替换，不会经过正常退场。 */
+  onReplaced?: () => void;
+  onRestoreAccessibilityFocus?: () => void;
+  /** 固定占满面板可用高度，避免内容变化时滚动区伸缩。 */
+  expanded?: boolean;
+  title: string;
+  headerActions?: React.ReactNode;
+  keyboardAware?: boolean;
+  dismissDisabled?: boolean;
+  /** 内容区有二维拖动控件时，只允许从顶部拖动面板。 */
+  dragFromHeaderOnly?: boolean;
+  /** 下滑关闭被校验或写入错误阻止时，恢复面板原位。 */
+  restoreKey?: object;
+}>;
 
-type BottomSheetOverlayProps = React.PropsWithChildren<
-  SheetPresentation & {
-    title: string;
-    headerActions?: React.ReactNode;
-    keyboardAware?: boolean;
-    dismissDisabled?: boolean;
-    /** 内容区有二维拖动控件时，只允许从顶部拖动面板。 */
-    dragFromHeaderOnly?: boolean;
-    /** 下滑关闭被校验或写入错误阻止时，恢复面板原位。 */
-    restoreKey?: object;
-  }
->;
-
-/** 页面内和覆盖导航的底部面板共用布局、进退场和关闭时序。 */
+/** 底部面板在退场动画结束前持续覆盖导航。 */
 export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
-  const { inline, title, headerActions, children, onDismiss } = props;
+  const { visible, title, headerActions, children, onDismiss } = props;
   const { theme } = useTheme();
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
-  const [inlineOpen, setInlineOpen] = useState(true);
-  const visible = inline ? inlineOpen : props.visible;
   const [present, setPresent] = useState(visible);
   const [sheetHeight, setSheetHeight] = useState(0);
   const slide = useSharedValue(1);
@@ -140,19 +130,6 @@ export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
       onDismiss?.();
     }
   }, [mounted, onDismiss]);
-
-  useEffect(() => {
-    if (Platform.OS !== 'android' || !inline || !mounted) {
-      return;
-    }
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!props.dismissDisabled) {
-        setInlineOpen(false);
-      }
-      return true;
-    });
-    return () => subscription.remove();
-  }, [inline, mounted, props.dismissDisabled]);
 
   const ready = sheetHeight > 0;
   useLayoutEffect(() => {
@@ -217,9 +194,7 @@ export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
     if (props.dismissDisabled) {
       return;
     }
-    if (inline) {
-      setInlineOpen(false);
-    } else if (visible) {
+    if (visible) {
       props.onRequestClose();
     }
   };
@@ -287,10 +262,8 @@ export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
           onLayout={(event) => setSheetHeight(event.nativeEvent.layout.height)}
           style={[
             styles.sheet,
-            { backgroundColor: theme.colors.surface },
-            inline
-              ? [styles.inlineSheet, { height: height * 0.75 }]
-              : { paddingBottom: Math.max(insets.bottom, 16) },
+            props.expanded && styles.expandedSheet,
+            { backgroundColor: theme.colors.surface, paddingBottom: Math.max(insets.bottom, 16) },
             slideStyle,
           ]}
         >
@@ -301,21 +274,11 @@ export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
             <TouchableOpacity
               accessibilityRole="button"
               accessibilityLabel={t('common.close')}
-              style={
-                inline
-                  ? styles.closeTextButton
-                  : [styles.closeButton, { backgroundColor: theme.colors.background }]
-              }
+              style={[styles.closeButton, { backgroundColor: theme.colors.background }]}
               disabled={props.dismissDisabled}
               onPress={requestClose}
             >
-              {inline ? (
-                <Text style={[styles.closeText, { color: theme.colors.primary }]}>
-                  {t('common.close')}
-                </Text>
-              ) : (
-                <X color={theme.colors.textSecondary} width={20} height={20} />
-              )}
+              <X color={theme.colors.textSecondary} width={20} height={20} />
             </TouchableOpacity>
           </View>
           <SheetScrollContext.Provider value={{ pan, scrolling }}>
@@ -325,12 +288,10 @@ export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
       </GestureDetector>
     </View>
   );
-  if (inline) {
-    return content;
-  }
   return (
     <NavigationOverlay
       onRequestClose={requestClose}
+      onDismiss={visible ? props.onReplaced : undefined}
       onRestoreAccessibilityFocus={props.onRestoreAccessibilityFocus}
     >
       {props.keyboardAware ? (
@@ -352,7 +313,7 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 24,
     paddingTop: 8,
   },
-  inlineSheet: { maxHeight: '100%' },
+  expandedSheet: { height: '75%' },
   handle: { width: 38, height: 4, borderRadius: 2, alignSelf: 'center', marginVertical: 4 },
   header: {
     minHeight: 60,
@@ -363,8 +324,6 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   title: { flex: 1, fontSize: 18, fontWeight: '700' },
-  closeTextButton: { paddingVertical: 8 },
-  closeText: { fontSize: 16, fontWeight: '500' },
   closeButton: {
     width: 38,
     height: 38,

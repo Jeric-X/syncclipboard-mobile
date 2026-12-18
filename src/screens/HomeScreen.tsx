@@ -147,8 +147,6 @@ export function HomeScreen() {
   const [wordPickerText, setWordPickerText] = useState<string | null>(null);
   const { error, setError, clearError } = useErrorStore();
   const { message, showMessage, clearMessage } = useMessageStore();
-  // 分词浮层独立避让底栏，避免消息消失时面板跟着移动。
-  const insetForToast = !!message && !wordPickerText;
 
   const headerHeight = React.useContext(HeaderHeightContext);
   const headerInset = Platform.OS === 'ios' ? (headerHeight ?? 0) : 0;
@@ -473,7 +471,7 @@ export function HomeScreen() {
   return (
     <TabBarSafeArea
       right
-      bottom={insetForToast}
+      bottom={!!message}
       style={[styles.container, { backgroundColor: theme.colors.background }]}
     >
       {syncError && (
@@ -670,9 +668,7 @@ export function HomeScreen() {
       )}
 
       {wordPickerText && (
-        <TabBarSafeArea style={styles.fullScreenOverlay}>
-          <WordPickerScreen text={wordPickerText} onComplete={() => setWordPickerText(null)} />
-        </TabBarSafeArea>
+        <WordPickerScreen text={wordPickerText} onComplete={() => setWordPickerText(null)} />
       )}
     </TabBarSafeArea>
   );
