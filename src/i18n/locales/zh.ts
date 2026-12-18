@@ -784,6 +784,7 @@ const zh = {
 
   wordPicker: {
     title: '分词选择',
+    byWord: '按词',
     byChar: '逐字',
     selectedCount: '已选 {{count}} 个词',
     selectionHint: '点击下方文字选择',
