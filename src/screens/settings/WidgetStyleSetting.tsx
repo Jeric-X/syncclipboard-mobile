@@ -47,7 +47,7 @@ function Preview({ appearance, id, singles = false }: PreviewProps) {
   const sizeOffset = Platform.OS === 'android' ? 4 : 0;
   const languageOffset = appearance.simplifiedChinese ? 0 : 2;
   const row = sizeOffset + languageOffset + Number(singles);
-  const uri = `${appearance.artworkRoot}${id}.jpg`;
+  const uri = `${appearance.artworkRoot}${id}.webp`;
   // 选择器只解码缩略图，两个单按钮复用同一个原生图片对象。
   const preview = useImage(
     uri,

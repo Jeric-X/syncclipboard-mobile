@@ -51,7 +51,7 @@ class NativeUtilModule : Module() {
 
         AsyncFunction("setWidgetStyle") { style: String ->
             val context = requireNotNull(appContext.reactContext)
-            require(context.assets.list("QuickWidgetArt")?.contains("$style.jpg") == true)
+            require(context.assets.list("QuickWidgetArt")?.contains("$style.webp") == true)
             val prefs = context.getSharedPreferences("QuickWidgets", Context.MODE_PRIVATE)
             check(prefs.edit().putString("style", style).commit())
             // 只向本应用已放在桌面的组件发送显式广播，无需启动 Activity 或 JS。
