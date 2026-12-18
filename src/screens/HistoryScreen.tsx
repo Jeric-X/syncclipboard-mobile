@@ -176,7 +176,12 @@ export function HistoryScreen() {
         <Stack.Screen
           name="HistoryMain"
           component={HistoryMain}
-          options={{ headerShown: false, title: t('nav.history') }}
+          options={{
+            headerShown: false,
+            title: t('nav.history'),
+            // SafeAreaView 通过外边距避让状态栏，露出的栈背景需与列表同色。
+            contentStyle: { backgroundColor: theme.colors.surface },
+          }}
         />
         <Stack.Group
           screenLayout={({ children }) => (
