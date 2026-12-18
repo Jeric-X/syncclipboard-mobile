@@ -2,7 +2,8 @@
   "platforms": ["android", "apple"],
   "name": "native-util",
   "apple": {
-    "modules": ["NativeUtilModule"]
+    "modules": ["NativeUtilModule"],
+    "appDelegateSubscribers": ["CrashLogAppDelegateSubscriber"]
   },
   "android": {
     "modules": ["expo.modules.nativeutil.NativeUtilModule"]

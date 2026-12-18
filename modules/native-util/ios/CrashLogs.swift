@@ -1,6 +1,13 @@
-import CryptoKit
+import ExpoModulesCore
 import Foundation
 import MetricKit
+
+/// 在 JS 和原生模块初始化前注册，避免启动阶段的未捕获异常缺少现场日志。
+public final class CrashLogAppDelegateSubscriber: ExpoAppDelegateSubscriber {
+  public func subscriberDidRegister() {
+    CrashLogFiles.installExceptionHandler()
+  }
+}
 
 /// 订阅者随进程存活。所有读取、回调和清空标记均在原生日志队列中串行处理。
 final class CrashLogs: NSObject, MXMetricManagerSubscriber {
@@ -50,23 +57,12 @@ final class CrashLogs: NSObject, MXMetricManagerSubscriber {
         let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask,
                                                     appropriateFor: nil, create: true)
         let logs = documents.appendingPathComponent("logs", isDirectory: true)
-        guard FileManager.default.fileExists(atPath: logs.path) else { return true }
-        try clear(directory: logs, markers: markerDirectory())
+        try CrashLogFiles.clear(directory: logs, markers: markerDirectory())
         return true
       } catch {
         NativeLogger.failure(error, tag: "CrashLogs")
         return false
       }
-    }
-  }
-
-  static func clear(directory: URL, markers: URL) throws {
-    let files = FileManager.default
-    for name in try files.contentsOfDirectory(atPath: directory.path) {
-      guard name.hasPrefix("crash_"), name.hasSuffix(".txt") else { continue }
-      try files.createDirectory(at: markers, withIntermediateDirectories: true)
-      try Data().write(to: markers.appendingPathComponent(name), options: .atomic)
-      try files.removeItem(at: directory.appendingPathComponent(name))
     }
   }
 
@@ -93,7 +89,6 @@ final class CrashLogs: NSObject, MXMetricManagerSubscriber {
       var occurrences: [Data: Int] = [:]
       for crash in payload.crashDiagnostics ?? [] {
         do {
-          // 只保留定位调用栈所需的字段，异常名称和消息可能包含业务数据。
           var report: [String: Any] = [
             "source": "MetricKit",
             "payloadBeginMs": Self.milliseconds(payload.timeStampBegin),
@@ -107,28 +102,16 @@ final class CrashLogs: NSObject, MXMetricManagerSubscriber {
           report["signal"] = crash.signal
           report["exceptionType"] = crash.exceptionType
           report["exceptionCode"] = crash.exceptionCode
-          try Self.write(report, end: end, directory: directory, occurrences: &occurrences, markers: Self.markerDirectory())
+          if #available(iOS 17.0, *), let reason = crash.exceptionReason {
+            report["exceptionName"] = reason.exceptionName
+            report["exceptionReason"] = reason.composedMessage
+          }
+          try CrashLogFiles.writeMetricKit(report, end: end, directory: directory,
+                                           occurrences: &occurrences, markers: Self.markerDirectory())
         } catch {
           NativeLogger.failure(error, tag: "CrashLogs")
         }
       }
     }
-  }
-
-  /// 订阅与历史读取可能交付同一份报告，同一批次内完全相同的多次崩溃仍分别保留。
-  static func write(_ report: [String: Any], end: Int64, directory: URL, occurrences: inout [Data: Int],
-                    markers: URL) throws {
-    let data = try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys, .prettyPrinted])
-    let digest = Data(SHA256.hash(data: data))
-    let index = occurrences[digest, default: 0]
-    occurrences[digest] = index + 1
-    let id = digest.prefix(8).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
-    let identifier = String(format: "%020llu", id)
-    let file = directory.appendingPathComponent("crash_\(end)_\(identifier)\(index).txt")
-    let marker = markers.appendingPathComponent(file.lastPathComponent)
-    guard !FileManager.default.fileExists(atPath: marker.path),
-          !FileManager.default.fileExists(atPath: file.path) else { return }
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    try data.write(to: file, options: .atomic)
   }
 }
