@@ -176,6 +176,7 @@ const en: DeepString<typeof zh> = {
     optionalCategoryName: 'Enter a name',
     autoCategoryName: 'Leave blank to name automatically',
     categoryTypes: 'Content type',
+    categoryAnyType: 'Any type',
     categoryTypeHint: 'Match any selected type',
     invalidCategoryTag:
       'A tag can contain up to 64 characters, without line breaks or control characters.',
@@ -188,7 +189,7 @@ const en: DeepString<typeof zh> = {
     matchBothGroups: 'Match both the content type and the tag criteria.',
     ruleOr: 'OR',
     ruleAnd: 'AND',
-    categoryRuleRequired: 'Select at least one content type or tag.',
+    categoryRuleRequired: 'Choose at least one tag when matching any content type.',
     categoryLoadFailed: 'Could not load category settings. Editing is unavailable.',
     categoryFallback: 'When no categories are selected, history shows all records.',
     tabAll: 'All',

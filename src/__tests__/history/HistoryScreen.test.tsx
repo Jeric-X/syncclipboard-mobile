@@ -17,6 +17,7 @@ import {
   BackHandler,
   Platform,
   Share,
+  StyleSheet,
   Text,
 } from 'react-native';
 import { NavigationOverlay, NavigationOverlayHost } from '@/components/NavigationOverlay';
@@ -265,6 +266,10 @@ function mockSharedValue(value: number) {
   return React.useRef({ value }).current;
 }
 const mockVisibility = jest.fn();
+const mockFrame = jest.fn((_tick: (frame: { timeSincePreviousFrame: number }) => void) => ({
+  setActive: jest.fn(),
+}));
+const mockScrollTo = jest.fn();
 jest.mock('react-native-worklets', () => ({
   scheduleOnRN: (callback: (visible: boolean) => void, visible: boolean) => callback(visible),
 }));
@@ -272,7 +277,14 @@ jest.mock('react-native-reanimated', () => ({
   useAnimatedReaction: (read: () => boolean, apply: (visible: boolean, prev: boolean) => void) =>
     mockVisibility(read, apply),
   __esModule: true,
-  default: { View: 'AnimatedHistoryCell' },
+  default: { View: 'AnimatedHistoryCell', ScrollView: 'ScrollView' },
+  useFrameCallback: (tick: Parameters<typeof mockFrame>[0]) => mockFrame(tick),
+  scrollTo: (...args: unknown[]) => mockScrollTo(...args),
+  useDerivedValue: (read: () => number) => ({
+    get value() {
+      return read();
+    },
+  }),
   FadeIn: { duration: () => ({}) },
   useReducedMotion: () => false,
   useAnimatedRef: () => mockAnimatedRef,
@@ -281,7 +293,10 @@ jest.mock('react-native-reanimated', () => ({
   useSharedValue: (v: number) => mockSharedValue(v),
   useAnimatedStyle: (read: () => unknown) => read(),
   useAnimatedProps: (read: () => unknown) => read(),
-  withTiming: (v: number, config: { duration: number }) => mockTiming(v, config),
+  withTiming: (v: number, config: { duration: number }, complete?: (finished: boolean) => void) => {
+    complete?.(true);
+    return mockTiming(v, config);
+  },
   withDelay: (ms: number, v: number) => mockDelay(ms, v),
 }));
 const mockAnimatedRef = Object.assign(
@@ -2468,6 +2483,17 @@ describe('历史页自定义分类', () => {
     await fireEvent.press(screen.getByRole('checkbox', { name: 'history.tabImage' }));
     await fireEvent.press(screen.getByText('history.addCategory'));
     await toggleCategoryTag(screen, 'old');
+    const anyType = () => screen.getByRole('checkbox', { name: 'history.categoryAnyType' });
+    expect(anyType()).toBeChecked();
+    await fireEvent.press(screen.getByText('history.tabImage'));
+    expect(anyType()).not.toBeChecked();
+    await fireEvent.press(screen.getByText('history.tabImage'));
+    expect(anyType()).toBeChecked();
+    await fireEvent.press(screen.getByText('history.tabLink'));
+    await fireEvent.press(screen.getByText('history.tabImage'));
+    await fireEvent.press(anyType());
+    expect(screen.getByPlaceholderText('old')).toBeOnTheScreen();
+    expect(screen.queryByText('history.categoryJoin')).toBeNull();
     await fireEvent.press(screen.getByText('common.save'));
     await fireEvent.press(screen.getByText('history.addCategory'));
     await fireEvent.press(screen.getByText('history.tabImage'));
@@ -2591,16 +2617,68 @@ describe('历史页自定义分类', () => {
     const pager = () => hostNode(screen, 'CategoryPager').props;
     await act(async () => pager().onIndexChange(3));
     await selectFromDock(screen, 'categories');
-    const handle = () =>
-      hostNodes(screen, 'GestureDetector').filter(
-        (node) => node.props.gesture?.minDistance === 3
-      )[3].props.gesture;
+    const handle = (i = 3) =>
+      hostNodes(screen, 'GestureDetector').filter((node) => node.props.gesture?.minDistance === 3)[
+        i
+      ].props.gesture;
+    const rowHeight = hostNodes(screen, 'AnimatedHistoryCell')
+      .map((cell) => StyleSheet.flatten(cell.props.style))
+      .find((style) => style?.flexDirection === 'row' && typeof style.height === 'number')!.height;
+    const layoutList = (height: number) =>
+      hostNodes(screen, 'ScrollView')
+        .find((node) => node.props.scrollEventThrottle === 16 && node.props.onLayout)!
+        .props.onLayout({ nativeEvent: { layout: { height } } });
+    // 第四行只露出 20 点，轻拖不应因为行底超出视口而被向上换位。
+    await act(async () => layoutList(3 * rowHeight + 20));
+    await act(async () => handle().onActivate({ translationY: -3 }));
+    await act(async () => handle().onDeactivate({ translationY: -3, canceled: false }));
+    expect(AsyncStorage.setItem).not.toHaveBeenCalled();
+    // 在底边向上拖动并停住，不能触发向下滚动。
+    await act(async () => layoutList(4 * rowHeight));
+    await act(async () => handle().onActivate({ translationY: -18 }));
+    const tick = mockFrame.mock.lastCall![0];
+    await act(async () => tick({ timeSincePreviousFrame: 16 }));
+    expect(mockScrollTo).not.toHaveBeenCalled();
+    await act(async () => handle().onDeactivate({ translationY: -18, canceled: false }));
+    expect(AsyncStorage.setItem).not.toHaveBeenCalled();
+    const hold = async () => {
+      const frame = mockFrame.mock.lastCall![0];
+      await act(async () => {
+        for (let i = 0; i < 100; i++) {
+          frame({ timeSincePreviousFrame: 16 });
+        }
+      });
+    };
+    // 从首行拖到底，再把手指移回按下位置，自动滚动也要能回到顶部。
+    await act(async () => layoutList(3 * rowHeight));
+    await act(async () => handle(0).onActivate({ translationY: 3 * rowHeight }));
+    await hold();
+    expect(mockScrollTo.mock.lastCall?.[2]).toBe(3 * rowHeight);
+    await act(async () => handle(0).onUpdate({ translationY: 0 }));
+    await hold();
+    expect(mockScrollTo.mock.lastCall?.[2]).toBe(0);
+    await act(async () => handle(0).onDeactivate({ translationY: 0, canceled: false }));
+    expect(AsyncStorage.setItem).not.toHaveBeenCalled();
+    await act(async () => layoutList(6 * rowHeight));
+    await act(async () => handle().onActivate({ translationY: 4 }));
+    await act(async () => handle().onUpdate({ translationY: 125 }));
+    await act(async () => handle().onDeactivate({ translationY: 125, canceled: true }));
+    expect(AsyncStorage.setItem).not.toHaveBeenCalled();
+    expect(pager().navigationState.index).toBe(3);
     await act(async () => handle().onActivate({ translationY: 4 }));
     await act(async () => handle().onUpdate({ translationY: 125 }));
     await act(async () => handle().onDeactivate({ translationY: 125, canceled: false }));
     expect(pager().navigationState.index).toBe(5);
     expect(pager().navigationState.routes[5].key).toBe('Image');
     const value = jest.mocked(AsyncStorage.setItem).mock.calls.at(-1)![1];
+    // 在不足一行半的窗口中，从首行拖动到底仍可放在最后一行。
+    await act(async () => layoutList(1.2 * rowHeight));
+    await act(async () => handle(0).onActivate({ translationY: rowHeight }));
+    await hold();
+    await act(async () => handle(0).onDeactivate({ translationY: rowHeight, canceled: false }));
+    expect(JSON.parse(jest.mocked(AsyncStorage.setItem).mock.calls.at(-1)![1]).at(-1).id).toBe(
+      'all'
+    );
     await screen.unmount();
     jest
       .mocked(AsyncStorage.getItem)

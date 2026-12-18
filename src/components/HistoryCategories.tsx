@@ -21,6 +21,18 @@ import {
 } from 'react-native';
 import { CheckSquare, Menu, Plus, Square, Trash2 } from 'react-native-feather';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
+import Animated, {
+  type SharedValue,
+  scrollTo,
+  useAnimatedRef,
+  useAnimatedStyle,
+  useDerivedValue,
+  useFrameCallback,
+  useScrollOffset,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { usePreventRemove, type NavigationAction } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -50,7 +62,8 @@ type Category = { id: string; hidden?: boolean } & (
   | { base: Base; rules?: never; name?: never }
   | { base?: never; rules: Rules; name?: string }
 );
-const defaults: Category[] = ['all' as const, ...types].map((base) => ({ id: base, base }));
+const categoryTypes = ['all', ...types] as const;
+const defaults: Category[] = categoryTypes.map((base) => ({ id: base, base }));
 const emptyRules: Rules = { types: [], tags: [], anyTag: false, either: false };
 
 function readCategories(raw: string): Category[] {
@@ -312,31 +325,106 @@ export function useHistoryCategories(items: HistoryItem[], filter: BrowseFilter)
   return { loadState, routes, index, select, pages };
 }
 
-type Drag = { from: number; dy: number; initial: number };
+type DragStage = 'start' | 'move' | 'drop' | 'cancel';
+
+/** 只在目标位置改变时让相邻行让位。拖起的行始终保留原有文字和图标配色。 */
+function CategoryRow({
+  index,
+  from,
+  last,
+  height,
+  offset,
+  target,
+  lifted,
+  children,
+}: React.PropsWithChildren<{
+  index: number;
+  from: number;
+  last: number;
+  height: number;
+  offset: SharedValue<number>;
+  target: SharedValue<number>;
+  lifted: SharedValue<boolean>;
+}>) {
+  const {
+    theme: { colors: c, isDark },
+  } = useTheme();
+  const active = from === index;
+  const motion = useAnimatedStyle(() => {
+    if (from < 0) {
+      return { transform: [{ translateY: 0 }, { scale: 1 }] };
+    }
+    if (active) {
+      return {
+        transform: [
+          { translateY: offset.value },
+          { scale: withTiming(lifted.value ? 1.022 : 1, { duration: 140 }) },
+        ],
+      };
+    }
+    let shift = 0;
+    if (index > from && index <= target.value) {
+      shift = -height;
+    } else if (index < from && index >= target.value) {
+      shift = height;
+    }
+    return { transform: [{ translateY: withTiming(shift, { duration: 140 }) }, { scale: 1 }] };
+  });
+  return (
+    <Animated.View
+      style={[
+        styles.row,
+        { height, backgroundColor: c.surface, borderColor: c.recordLine },
+        index === 0 && styles.firstRow,
+        index === last && styles.lastRow,
+        active && {
+          ...styles.raised,
+          boxShadow: [
+            {
+              offsetX: 0,
+              offsetY: 5,
+              blurRadius: 15,
+              spreadDistance: -2,
+              color: isDark ? c.backdrop : c.borderSubtle,
+            },
+            { offsetX: 0, offsetY: 1, blurRadius: 3, color: c.borderSubtle },
+          ],
+        },
+        motion,
+      ]}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
 function DragHandle({
   name,
+  index,
+  active,
   disabled,
   move,
   drag,
 }: {
   name: string;
+  index: number;
+  active: boolean;
   disabled: boolean;
   move: (delta: number) => void;
-  drag: (dy: number, stage: 'start' | 'move' | 'drop' | 'cancel') => void;
+  drag: (index: number, dy: number, stage: DragStage) => void;
 }) {
   const {
     theme: { colors: c },
   } = useTheme();
   const { t } = useTranslation();
   const pan = usePanGesture({
-    runOnJS: true,
     enabled: !disabled,
     maxPointers: 1,
     minDistance: 3,
     shouldCancelWhenOutside: false,
-    onActivate: (e) => drag(e.translationY, 'start'),
-    onUpdate: (e) => drag(e.translationY, 'move'),
-    onDeactivate: (e) => drag(e.translationY, e.canceled ? 'cancel' : 'drop'),
+    onActivate: (e) => drag(index, e.translationY, 'start'),
+    onUpdate: (e) => drag(index, e.translationY, 'move'),
+    onDeactivate: (e) => drag(index, e.translationY, e.canceled ? 'cancel' : 'drop'),
   });
   return (
     <GestureDetector gesture={pan}>
@@ -353,7 +441,7 @@ function DragHandle({
         }
         style={styles.icon}
       >
-        <Menu width={18} height={18} stroke={c.textSecondary} />
+        <Menu width={18} height={18} stroke={active ? c.recordAction : c.textSecondary} />
       </View>
     </GestureDetector>
   );
@@ -371,14 +459,19 @@ export function HistoryCategories({
   } = useTheme();
   const { fontScale } = useWindowDimensions();
   const height = Math.max(56, Math.ceil(24 * fontScale) + 20);
-  const list = useRef<ScrollViewInstance>(null);
-  const scroll = useRef({ top: 0, height: 0 });
-  const [drag, setDrag] = useState<Drag>();
-  const gesture = useRef<Drag | undefined>(undefined);
-  const updateDrag = (value?: Drag) => {
-    gesture.current = value;
-    setDrag(value);
-  };
+  const list = useAnimatedRef<ScrollViewInstance>();
+  const scroll = useScrollOffset(list);
+  const viewport = useSharedValue(0);
+  const offset = useSharedValue(0);
+  const initial = useSharedValue(0);
+  const travel = useSharedValue(0);
+  const anchor = useSharedValue(0);
+  const direction = useSharedValue(0);
+  const top = useSharedValue(0);
+  const lifted = useSharedValue(false);
+  const [from, setFrom] = useState(-1);
+  const dragging = from >= 0;
+  const target = useDerivedValue(() => from + Math.round(offset.value / height));
   const [pending, setPending] = useState<Category[]>();
   const [failed, setFailed] = useState(false);
   const rows = pending ?? categories;
@@ -397,8 +490,8 @@ export function HistoryCategories({
       setFailed(true);
     }
   };
-  usePreventRemove(!!pending, ({ data }) => {
-    if (pending && failed) {
+  usePreventRemove(dragging || !!pending, ({ data }) => {
+    if (!dragging && pending && failed) {
       confirmUnsavedChanges(
         t,
         t('history.leaveCategoryList'),
@@ -415,35 +508,90 @@ export function HistoryCategories({
     next.splice(to, 0, ...next.splice(from, 1));
     void commit(next);
   };
-  const target = (from: number, dy: number) =>
-    Math.max(0, Math.min(rows.length - 1, from + Math.round(dy / height)));
-  const to = drag ? target(drag.from, drag.dy) : -1;
-  const dragging = !!drag;
-  useEffect(() => {
-    if (!dragging) {
+  const last = rows.length - 1;
+  const displacement = (index: number) => {
+    'worklet';
+    const dy = travel.value + top.value - initial.value;
+    // 只限制继续拖出视口的位移。起始行可能只露出一部分，不能强行推回视口触发换位。
+    const rowY = index * height - top.value;
+    const minY = Math.min(0, -rowY);
+    const maxY = Math.max(0, viewport.value - rowY - height);
+    const visible = viewport.value > height ? Math.max(minY, Math.min(maxY, dy)) : dy;
+    return Math.max(-index * height, Math.min((last - index) * height, visible));
+  };
+  // 手指靠近边缘时逐渐加速，列表与拖动行在同一帧移动相同距离。
+  const autoScroll = useFrameCallback(({ timeSincePreviousFrame }) => {
+    if (!lifted.value || from < 0 || !viewport.value) {
       return;
     }
-    // 手指停在边缘也能继续拖到屏幕外的分类。
-    const timer = setInterval(() => {
-      const current = gesture.current;
-      if (!current) {
+    if (!direction.value) {
+      return;
+    }
+    // 用手势位置判断边缘，避免可视范围不足一行半时，受限的行中心永远到不了边缘。
+    const y = (from + 0.5) * height + travel.value - initial.value;
+    const edge = Math.min(64, viewport.value / 3);
+    // 从边缘往列表内部拖动时，不向反方向滚动。
+    const speed =
+      direction.value < 0 ? Math.min(0, y - edge) : Math.max(0, y - viewport.value + edge);
+    if (speed === 0) {
+      return;
+    }
+    const step =
+      Math.max(-1, Math.min(1, speed / edge)) * Math.min(32, timeSincePreviousFrame ?? 16) * 0.5;
+    // 全部隐藏时，用户可能已滚到末行下方的提示。保留该偏移，但不自动滚过最后一行。
+    const limit = Math.max(top.value, (last + 1) * height - viewport.value);
+    const next = Math.max(0, Math.min(limit, top.value + step));
+    if (next !== top.value) {
+      top.value = next;
+      offset.value = displacement(from);
+      scrollTo(list, 0, next, false);
+    }
+  }, false);
+  useEffect(() => {
+    autoScroll.setActive(dragging);
+  }, [autoScroll, dragging]);
+  const finish = ({ index, to }: { index: number; to: number }) => {
+    setFrom(-1);
+    move(index, to);
+  };
+  const drag = (index: number, distance: number, stage: DragStage) => {
+    'worklet';
+    if (stage === 'start') {
+      if (dragging || lifted.value) {
         return;
       }
-      const viewport = scroll.current;
-      const y = (current.from + 0.5) * height + current.dy - viewport.top;
-      const speed = y < 36 ? -10 : y > viewport.height - 36 ? 10 : 0;
-      const limit = rows.length * height - viewport.height;
-      const top = Math.max(0, Math.min(limit, viewport.top + speed));
-      const delta = top - viewport.top;
-      if (!delta) {
-        return;
+      anchor.value = 0;
+      direction.value = 0;
+      initial.value = scroll.value;
+      top.value = scroll.value;
+      lifted.value = true;
+      scheduleOnRN(setFrom, index);
+    }
+    if (!lifted.value) {
+      return;
+    }
+    // 记录最近一次明确的移动方向，允许在同一次拖动中反向滚动，忽略指尖抖动。
+    const delta = distance - anchor.value;
+    if (Math.abs(delta) >= 10) {
+      direction.value = Math.sign(delta);
+    }
+    if (delta * direction.value > 0) {
+      anchor.value = distance;
+    }
+    travel.value = distance;
+    const clamped = displacement(index);
+    if (stage === 'start' || stage === 'move') {
+      offset.value = clamped;
+      return;
+    }
+    lifted.value = false;
+    const to = stage === 'cancel' ? index : index + Math.round(clamped / height);
+    offset.value = withTiming((to - index) * height, { duration: 165 }, (done) => {
+      if (done) {
+        scheduleOnRN(finish, { index, to });
       }
-      viewport.top = top;
-      list.current?.scrollTo({ y: top, animated: false });
-      updateDrag({ ...current, dy: current.dy + delta });
-    }, 24);
-    return () => clearInterval(timer);
-  }, [dragging, height, rows.length]);
+    });
+  };
 
   const remove = (item: Category) => {
     Alert.alert(
@@ -462,7 +610,7 @@ export function HistoryCategories({
   return (
     <View style={styles.fill}>
       <Pressable
-        disabled={busy || failed}
+        disabled={busy || dragging || failed}
         accessibilityRole="button"
         style={styles.add}
         onPress={() => navigation.navigate('CategoryEditor')}
@@ -473,83 +621,54 @@ export function HistoryCategories({
       {failed && (
         <View style={styles.warning}>
           <Text style={[styles.label, { color: c.error }]}>{t('history.saveFailed')}</Text>
-          <Pressable accessibilityRole="button" onPress={() => pending && void commit(pending)}>
+          <Pressable
+            accessibilityRole="button"
+            disabled={busy || dragging}
+            onPress={() => pending && void commit(pending)}
+          >
             <Text style={{ color: c.recordAction }}>{t('common.retry')}</Text>
           </Pressable>
         </View>
       )}
-      <ScrollView
+      <Animated.ScrollView
         ref={list}
         scrollEnabled={!dragging}
         bounces={false}
         onLayout={(e) => {
-          scroll.current.height = e.nativeEvent.layout.height;
+          viewport.value = e.nativeEvent.layout.height;
         }}
+        contentContainerStyle={styles.listContent}
         scrollEventThrottle={16}
-        onScroll={(e) => {
-          if (!dragging) {
-            scroll.current.top = e.nativeEvent.contentOffset.y;
-          }
-        }}
       >
-        <View style={[styles.card, { backgroundColor: c.surface }]}>
+        <View style={[styles.list, { backgroundColor: c.recordLens }]}>
           {rows.map((item, index) => {
             const label = title(item);
             const Icon = item.hidden ? Square : CheckSquare;
-            const active = drag?.from === index;
-            let shift = 0;
-            if (active) {
-              shift = drag.dy;
-            } else if (drag && index > drag.from && index <= to) {
-              shift = -height;
-            } else if (drag && index < drag.from && index >= to) {
-              shift = height;
-            }
+            const active = from === index;
             return (
-              <View
+              <CategoryRow
                 key={item.id}
-                style={[
-                  styles.row,
-                  {
-                    height,
-                    transform: [{ translateY: shift }],
-                    borderColor: c.border,
-                    backgroundColor: active ? c.localActionFill : c.surface,
-                  },
-                  active && styles.raised,
-                ]}
+                index={index}
+                from={from}
+                last={last}
+                height={height}
+                offset={offset}
+                target={target}
+                lifted={lifted}
               >
                 <DragHandle
                   name={label}
-                  disabled={busy}
+                  index={index}
+                  active={active}
+                  disabled={busy || (dragging && !active)}
                   move={(delta) => move(index, index + delta)}
-                  drag={(distance, stage) => {
-                    if (stage === 'start') {
-                      updateDrag({ from: index, dy: distance, initial: scroll.current.top });
-                      return;
-                    }
-                    if (stage === 'cancel') {
-                      updateDrag();
-                      return;
-                    }
-                    const current = gesture.current;
-                    if (!current) {
-                      return;
-                    }
-                    const dy = distance + scroll.current.top - current.initial;
-                    if (stage === 'drop') {
-                      updateDrag();
-                      move(index, target(index, dy));
-                    } else {
-                      updateDrag({ ...current, dy });
-                    }
-                  }}
+                  drag={drag}
                 />
                 <Pressable
                   accessibilityRole="checkbox"
                   accessibilityLabel={label}
                   accessibilityState={{ checked: !item.hidden }}
-                  disabled={busy}
+                  disabled={busy || dragging}
                   style={styles.option}
                   onPress={() =>
                     void commit(
@@ -576,7 +695,7 @@ export function HistoryCategories({
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={t('history.editCategoryNamed', { name: label })}
-                      disabled={busy || failed}
+                      disabled={busy || dragging || failed}
                       onPress={() => navigation.navigate('CategoryEditor', { id: item.id })}
                       style={styles.icon}
                     >
@@ -585,7 +704,7 @@ export function HistoryCategories({
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={t('history.deleteCategory', { name: label })}
-                      disabled={busy}
+                      disabled={busy || dragging}
                       onPress={() => remove(item)}
                       style={styles.icon}
                     >
@@ -593,7 +712,7 @@ export function HistoryCategories({
                     </Pressable>
                   </>
                 )}
-              </View>
+              </CategoryRow>
             );
           })}
         </View>
@@ -602,7 +721,7 @@ export function HistoryCategories({
             {t('history.categoryFallback')}
           </Text>
         )}
-      </ScrollView>
+      </Animated.ScrollView>
     </View>
   );
 }
@@ -761,7 +880,11 @@ export function CategoryEditor({
   const setTags = (action: React.SetStateAction<string[]>) => {
     update((current) => ({ tags: typeof action === 'function' ? action(current.tags) : action }));
   };
-  const toggleType = (type: Kind) => {
+  const toggleType = (type: Base) => {
+    if (type === 'all') {
+      update({ types: [] });
+      return;
+    }
     update(({ types }) => ({
       types: types.includes(type) ? types.filter((value) => value !== type) : [...types, type],
     }));
@@ -812,11 +935,14 @@ export function CategoryEditor({
             />
           </View>
           <View>
-            {header(t('history.categoryTypes'), t('history.categoryTypeHint'))}
+            {header(
+              t('history.categoryTypes'),
+              hasTypes ? t('history.categoryTypeHint') : undefined
+            )}
             <View style={group}>
-              {types.map((type, index) => {
-                const selected = rules.types.includes(type);
-                const label = t(labelKeys[type]);
+              {categoryTypes.map((type, index) => {
+                const selected = type === 'all' ? !hasTypes : rules.types.includes(type);
+                const label = type === 'all' ? t('history.categoryAnyType') : t(labelKeys[type]);
                 return (
                   <Pressable
                     key={type}
@@ -829,7 +955,13 @@ export function CategoryEditor({
                       pressed && { backgroundColor: c.recordLens },
                     ]}
                   >
-                    <ClipboardTypeBadge type={type} compact tint={typeColors[type]} />
+                    {type === 'all' ? (
+                      <View style={[styles.allTypes, { backgroundColor: c.recordLens }]}>
+                        <Ionicons name="grid-outline" color={c.recordInk} size={19} />
+                      </View>
+                    ) : (
+                      <ClipboardTypeBadge type={type} compact tint={typeColors[type]} />
+                    )}
                     <View
                       style={[
                         styles.typeLabel,
@@ -912,7 +1044,9 @@ export function CategoryEditor({
   );
 }
 const styles = StyleSheet.create({
-  fill: { flex: 1, paddingHorizontal: 16 },
+  fill: { flex: 1 },
+  listContent: { paddingHorizontal: 16 },
+  list: { borderRadius: 16 },
   content: { paddingHorizontal: 18, paddingTop: 22, paddingBottom: 40 },
   sections: { gap: 22 },
   sectionTitle: {
@@ -928,6 +1062,13 @@ const styles = StyleSheet.create({
   heading: { fontSize: 15, fontWeight: '600' },
   caption: { fontSize: 13, flexShrink: 1 },
   nameInput: { paddingHorizontal: 16, minHeight: 52, borderRadius: 16, fontSize: 17 },
+  allTypes: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   typeRow: { flexDirection: 'row', alignItems: 'center', paddingStart: 15, gap: 13 },
   typeLabel: {
     flex: 1,
@@ -980,9 +1121,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 10,
     alignItems: 'center',
-    paddingHorizontal: 12,
+    paddingHorizontal: 28,
   },
   warning: {
+    paddingHorizontal: 16,
     minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
@@ -991,7 +1133,9 @@ const styles = StyleSheet.create({
   },
   card: { borderRadius: 16, overflow: 'hidden' },
   row: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth },
-  raised: { zIndex: 1 },
+  firstRow: { borderTopLeftRadius: 16, borderTopRightRadius: 16 },
+  lastRow: { borderBottomLeftRadius: 16, borderBottomRightRadius: 16, borderBottomWidth: 0 },
+  raised: { zIndex: 1, borderRadius: 13, borderBottomWidth: 0 },
   icon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   option: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 },
   label: { fontSize: 16, flexShrink: 1 },
