@@ -94,6 +94,30 @@ function CardAction({
   );
 }
 
+// 比例随外层 Pressable 的 URI 和内容哈希一起重置。
+function ClipboardThumbnail({ uri, hash }: { uri: string; hash?: string }) {
+  const [aspectRatio, setAspectRatio] = useState(1);
+
+  return (
+    <Image
+      source={{ uri, cache: 'force-cache' }}
+      style={[styles.imagePreview, { aspectRatio }]}
+      resizeMode="contain"
+      onError={(error) => {
+        console.error('[CurrentClipboardCard] Image load error:', error.nativeEvent);
+        console.error('[CurrentClipboardCard] File URI:', uri);
+        console.error('[CurrentClipboardCard] Content Hash:', hash?.substring(0, 8));
+      }}
+      onLoad={({ nativeEvent: { source } }) => {
+        const ratio = source.width / source.height;
+        if (ratio > 0 && Number.isFinite(ratio)) {
+          setAspectRatio(ratio);
+        }
+      }}
+    />
+  );
+}
+
 interface CurrentClipboardCardProps {
   record?: HistoryItem;
   onPreviewImage: (preview: ClipboardImagePreview) => void;
@@ -426,6 +450,8 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
               <Pressable
                 key={`${clipboard.fileUri}-${clipboard.localClipboardHash ?? ''}`}
                 ref={thumbnailRef}
+                style={styles.imageButton}
+                hitSlop={8}
                 accessibilityRole="button"
                 accessibilityLabel={clipboard.fileName || t('clipboard.imageFallback')}
                 accessibilityHint={t('common.view')}
@@ -441,30 +467,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
                   }
                 }}
               >
-                <Image
-                  source={{
-                    uri: clipboard.fileUri,
-                    cache: 'force-cache',
-                  }}
-                  style={styles.imagePreview}
-                  resizeMode="contain"
-                  onError={(error) => {
-                    console.error('[CurrentClipboardCard] Image load error:', error.nativeEvent);
-                    console.error('[CurrentClipboardCard] File URI:', clipboard.fileUri);
-                    console.error(
-                      '[CurrentClipboardCard] Content Hash:',
-                      clipboard.localClipboardHash?.substring(0, 8)
-                    );
-                  }}
-                  onLoad={() => {
-                    console.log(
-                      '[CurrentClipboardCard] Image loaded successfully:',
-                      clipboard.fileUri,
-                      'contentHash:',
-                      clipboard.localClipboardHash?.substring(0, 8)
-                    );
-                  }}
-                />
+                <ClipboardThumbnail uri={clipboard.fileUri} hash={clipboard.localClipboardHash} />
               </Pressable>
             ) : (
               <View>
@@ -657,9 +660,18 @@ const styles = StyleSheet.create({
   mediaPreview: {
     paddingVertical: 8,
   },
+  imageButton: {
+    // 加上上下各 8 的可点击留白，超宽图也保留至少 44 的点击高度。
+    minHeight: 28,
+    justifyContent: 'center',
+  },
   imagePreview: {
+    alignSelf: 'center',
     width: '100%',
-    height: 165,
+    minWidth: 1,
+    maxWidth: '100%',
+    minHeight: 1,
+    maxHeight: 165,
     borderRadius: 8,
   },
   mediaLabel: {
