@@ -144,6 +144,8 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
   }, [tokens, selected]);
 
   const hasSelection = selected.size > 0;
+  // 自定义主色可能接近未选中的底色。两种状态文字同色时，用文字色描边区分。
+  const selectedBorder = colors.onPrimary === colors.text ? colors.text + '80' : colors.primary;
 
   return (
     <BottomSheetOverlay
@@ -180,11 +182,14 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
             return (
               <TouchableOpacity
                 key={index}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isSelected }}
                 onPress={() => toggleToken(index)}
                 style={[
                   styles.token,
                   {
                     backgroundColor: isSelected ? colors.primary : colors.background,
+                    borderColor: isSelected ? selectedBorder : colors.transparent,
                   },
                 ]}
               >
@@ -322,8 +327,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   token: {
-    paddingHorizontal: 10,
-    paddingVertical: 7,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderWidth: 1,
     borderRadius: 10,
     margin: 3,
   },
