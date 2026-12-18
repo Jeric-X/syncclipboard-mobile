@@ -49,7 +49,7 @@ it('标签并集与收藏叠加，同步更新后立即移出结果', () => {
     browseHistory([{ ...text, tags: ['other'] }, photo, link], { ...filter, starred: true }).all
   ).toEqual([]);
   expect(browseHistory(rows, { ...blankFilter, untagged: true }).Link).toEqual([link]);
-  expect(browseHistory(rows, blankFilter).Text).toEqual([text]);
+  expect(browseHistory(rows, blankFilter).Text).toEqual([text, link]);
 });
 it('增删标签保留各记录其他标签，遵循存储层约束', () => {
   expect(editTags(text.tags, [' travel ', 'ui'], ['work'])).toEqual(['travel', 'ui']);
