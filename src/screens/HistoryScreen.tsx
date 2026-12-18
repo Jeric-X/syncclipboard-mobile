@@ -1580,22 +1580,16 @@ function HistoryMain({ navigation }: NativeStackScreenProps<HistoryStackParams, 
     }
     if (panel === 'tags') {
       return (
-        <HistorySheet
-          key={panel}
-          title={t('history.tags')}
-          scrollable={false}
+        <TagFilter
+          count={visible.length}
           close={closeSheet}
-          button={t('history.count', { count: visible.length })}
-        >
-          <TagFilter
-            untagged={filter.untagged}
-            toggleUntagged={() => patch({ untagged: !filter.untagged, tags: [] })}
-            clear={() => patch({ tags: [], untagged: false })}
-            tags={tags}
-            selected={filter.tags}
-            toggle={(name) => patch({ untagged: false, tags: toggleTag(filter.tags, name) })}
-          />
-        </HistorySheet>
+          untagged={filter.untagged}
+          toggleUntagged={() => patch({ untagged: !filter.untagged, tags: [] })}
+          clear={() => patch({ tags: [], untagged: false })}
+          tags={tags}
+          selected={filter.tags}
+          toggle={(name) => patch({ untagged: false, tags: toggleTag(filter.tags, name) })}
+        />
       );
     }
     if (panel === 'dates') {

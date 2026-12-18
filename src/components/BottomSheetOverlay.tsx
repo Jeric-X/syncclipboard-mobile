@@ -94,6 +94,8 @@ type BottomSheetOverlayProps = React.PropsWithChildren<{
   title: string;
   headerActions?: React.ReactNode;
   keyboardAware?: boolean;
+  /** 键盘接管底部安全区时，允许面板收紧输入栏下方的留白。 */
+  bottomPadding?: number;
   /** 让子面板独立处理返回键和退场，保留当前面板及其输入草稿。 */
   allowNestedSheets?: boolean;
   dismissDisabled?: boolean;
@@ -266,7 +268,10 @@ export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
           style={[
             styles.sheet,
             expandedHeight && { height: expandedHeight, maxHeight: expandedHeight },
-            { backgroundColor: theme.colors.surface, paddingBottom: Math.max(insets.bottom, 16) },
+            {
+              backgroundColor: theme.colors.surface,
+              paddingBottom: props.bottomPadding ?? Math.max(insets.bottom, 16),
+            },
             slideStyle,
           ]}
         >

@@ -27,6 +27,7 @@ import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { useMessageStore } from '@/stores/messageStore';
 import { scrolledPreviewSource } from '@/components/historyImagePreviewSource';
 import { AlbumDisplay } from '@/components/HistoryImageTile';
+import { TagFilter } from '@/components/TagFilter';
 import { HistoryDock } from '@/components/HistoryDock';
 import { blankFilter } from '@/components/historyBrowse';
 import * as BottomSheet from '@/components/BottomSheetOverlay';
@@ -357,7 +358,7 @@ function MockBottomSheetOverlay({
   ) : null;
 }
 function MockSheetScroll({ ref, ...props }: React.PropsWithChildren<{ ref?: React.Ref<object> }>) {
-  React.useImperativeHandle(ref, () => ({ scrollToEnd: jest.fn() }), []);
+  React.useImperativeHandle(ref, () => ({ scrollTo: jest.fn(), scrollToEnd: jest.fn() }), []);
   return React.createElement('SheetScroll', props);
 }
 function MockSheetList(props: FlatListProps<string[]>) {
@@ -1782,6 +1783,72 @@ it.each([
     mockHistory.items = [];
     setStarred.mockRestore();
     alert.mockRestore();
+  }
+});
+
+it('搜索时长按调整固定标签不会误选，清空搜索后保留多选和其他固定项', async () => {
+  const key = '@syncclipboard:history:pinned_tags';
+  jest
+    .mocked(AsyncStorage.getItem)
+    .mockResolvedValueOnce(JSON.stringify(['资料', '工作', '会议资料', '隐藏']));
+  jest.mocked(AsyncStorage.setItem).mockResolvedValue(undefined);
+  const toggle = jest.fn();
+  const tags = [
+    '工作',
+    '资料',
+    '项目资料',
+    '会议资料',
+    ...Array.from({ length: 9 }, (_, index) => String(index)),
+  ];
+  const screen = await render(
+    <TagFilter
+      tags={tags}
+      selected={['资料']}
+      toggle={toggle}
+      untagged={false}
+      toggleUntagged={jest.fn()}
+      clear={jest.fn()}
+      count={3}
+      close={jest.fn()}
+    />
+  );
+  try {
+    const search = screen.getByLabelText('history.tagSearch');
+    const list = hostNode(screen, 'SheetScroll');
+    await fireEvent.changeText(search, '资料');
+    expect(hostNode(screen, 'SheetScroll')).toBe(list);
+    expect(screen.queryByText('history.pinnedTags')).toBeNull();
+    const [fixed, , other] = hostNodes(screen, 'MenuView');
+    await act(async () => fixed.props.onPressAction({ nativeEvent: { event: 'later' } }));
+    expect(AsyncStorage.setItem).toHaveBeenLastCalledWith(
+      key,
+      JSON.stringify(['会议资料', '工作', '资料', '隐藏'])
+    );
+    expect(other.props.shouldOpenOnLongPress).toBe(true);
+    await act(async () => other.props.onOpenMenu());
+    await fireEvent.press(screen.getByRole('button', { name: '项目资料' }));
+    expect(toggle).not.toHaveBeenCalled();
+    await act(async () => other.props.onCloseMenu());
+    await fireEvent.press(screen.getByRole('button', { name: '项目资料' }));
+    expect(toggle).toHaveBeenCalledWith('项目资料');
+    toggle.mockClear();
+    await act(async () => other.props.onPressAction({ nativeEvent: { event: 'pin' } }));
+    expect(AsyncStorage.setItem).toHaveBeenLastCalledWith(
+      key,
+      JSON.stringify(['会议资料', '工作', '资料', '隐藏', '项目资料'])
+    );
+    await act(async () => fixed.props.onPressAction({ nativeEvent: { event: 'unpin' } }));
+    expect(AsyncStorage.setItem).toHaveBeenLastCalledWith(
+      key,
+      JSON.stringify(['会议资料', '工作', '隐藏', '项目资料'])
+    );
+    await fireEvent.press(screen.getByLabelText('common.clearSearch'));
+    expect(screen.getByText('history.pinnedTags')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: '资料', selected: true })).toBeOnTheScreen();
+    expect(toggle).not.toHaveBeenCalled();
+  } finally {
+    await screen.unmount();
+    jest.mocked(AsyncStorage.setItem).mockReset();
   }
 });
 
