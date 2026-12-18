@@ -20,8 +20,12 @@ import type { SettingsModuleProps } from './types';
 /** 应用信息、更新检查和下载操作。 */
 export const AboutSettings = ({ showMessage }: SettingsModuleProps) => {
   const { theme } = useTheme();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const versionLabel = `${t('settings.version')} ${APP_VERSION}`;
+  const privacyPolicyUrl =
+    i18n.resolvedLanguage === 'zh'
+      ? 'https://syncclipboard.top/privacy'
+      : 'https://syncclipboard.top/en/privacy';
 
   return (
     <SettingsSection title={t('settings.aboutSection')}>
@@ -30,6 +34,17 @@ export const AboutSettings = ({ showMessage }: SettingsModuleProps) => {
       ) : (
         <SettingItem label={versionLabel} />
       )}
+
+      <SettingItem
+        label={t('settings.privacyPolicy')}
+        onPress={() => {
+          void Linking.openURL(privacyPolicyUrl).catch(() =>
+            showMessage(t('history.openFailed'), 'error')
+          );
+        }}
+      >
+        <MaterialCommunityIcons name="open-in-new" size={22} color={theme.colors.textTertiary} />
+      </SettingItem>
 
       <SettingItem description={t('settings.openSource')}>
         <TouchableOpacity
