@@ -37,12 +37,20 @@ object NativeLogger {
      * 初始化 NativeLogger，需在 Application.onCreate 或模块初始化时调用。
      * 多次调用安全，仅首次生效。
      */
+    @Synchronized
     fun init(context: Context) {
         if (logDir != null) return
         preferences = context.getSharedPreferences("NativeLogger", Context.MODE_PRIVATE)
         minimumLevel = Level.entries.getOrNull(preferences.getInt(LEVEL_KEY, Level.ERROR.ordinal)) ?: Level.ERROR
-        logDir = File(context.filesDir, LOG_FOLDER).also { dir ->
+        val directory = File(context.filesDir, LOG_FOLDER).also { dir ->
             if (!dir.exists()) dir.mkdirs()
+        }
+        logDir = directory
+        systemInfo = systemInfo(context)
+        Thread.getDefaultUncaughtExceptionHandler()?.let { previous ->
+            Thread.setDefaultUncaughtExceptionHandler(
+                CrashStackHandler(directory, android.os.Process.myPid(), systemInfo, previous)
+            )
         }
         // Application.onCreate runs once per app process, before the first export.
         executor.execute {
@@ -51,7 +59,6 @@ object NativeLogger {
                 Log.w("NativeLogger", "Failed to clean abandoned log exports")
             }
         }
-        systemInfo = systemInfo(context)
         i("NativeLogger", "App started | $systemInfo")
     }
 

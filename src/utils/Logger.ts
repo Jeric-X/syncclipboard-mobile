@@ -309,7 +309,7 @@ export function cleanOldLogs(firstDay = firstLogDay()): void {
       continue;
     }
     const match = entry.name.match(/^(?:app|kotlin|swift)_(\d{4}-\d{2}-\d{2})\.txt$/);
-    const crash = entry.name.match(/^crash_(\d+)_\d+\.txt(?:\.tmp)?$/);
+    const crash = entry.name.match(/^crash_(\d+)_\d+(?:_java)?\.txt(?:\.tmp)?$/);
     const expired = crash ? Number(crash[1]) < firstDay.getTime() : match && match[1] < cutoff;
     if (expired) {
       try {

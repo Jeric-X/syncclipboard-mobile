@@ -107,18 +107,28 @@ it('跨年时按同一当地零点清理崩溃和普通日志，未完成的文�
   const old = new File(`crash_${boundary - 1}_81.txt`);
   const keep = new File(`crash_${boundary}_81.txt`);
   const pending = new File(`crash_${boundary}_99.txt.tmp`);
+  const oldStack = new File(`crash_${boundary - 1}_81_java.txt`);
+  const oldPartial = new File(`crash_${boundary - 1}_81_java.txt.tmp`);
+  const stack = new File(`crash_${boundary}_81_java.txt`);
+  const partial = new File(`crash_${boundary}_99_java.txt.tmp`);
   const app = new File('app_2026-12-30.txt');
   const swift = new File('swift_2026-12-31.txt');
   try {
     Object.assign(directory, { exists: true });
-    jest.mocked(directory.list).mockReturnValueOnce([old, keep, pending, app, swift]);
+    jest
+      .mocked(directory.list)
+      .mockReturnValueOnce([old, keep, pending, oldStack, oldPartial, stack, partial, app, swift]);
     cleanOldLogs();
+    expect(oldStack.delete).toHaveBeenCalledTimes(1);
+    expect(oldPartial.delete).toHaveBeenCalledTimes(1);
+    expect(stack.delete).not.toHaveBeenCalled();
+    expect(partial.delete).not.toHaveBeenCalled();
     expect(old.delete).toHaveBeenCalledTimes(1);
     expect(app.delete).toHaveBeenCalledTimes(1);
     expect(keep.delete).not.toHaveBeenCalled();
     expect(swift.delete).not.toHaveBeenCalled();
-    jest.mocked(directory.list).mockReturnValueOnce([keep, pending, swift]);
-    expect(getLogFileUris()).toEqual([keep.uri, swift.uri]);
+    jest.mocked(directory.list).mockReturnValueOnce([keep, pending, stack, partial, swift]);
+    expect(getLogFileUris()).toEqual([keep.uri, stack.uri, swift.uri]);
   } finally {
     Object.assign(directory, { exists: false });
     jest.useRealTimers();
