@@ -1404,7 +1404,7 @@ it('详情连续选择、取消与移除标签时保留筛选，返回详情时�
   }
 });
 
-it('首页打开标签层才加载候选，等待时可搜索，其他记录的多词标签完整添加并跟随历史更新', async () => {
+it('首页每次打开标签层读取一次候选，加载时添加的多词标签在重开后仍保留', async () => {
   const item = batchRecord('home');
   let resolve!: (items: HistoryItem[]) => void;
   mockHistoryItems.mockReturnValueOnce(
@@ -1423,44 +1423,40 @@ it('首页打开标签层才加载候选，等待时可搜索，其他记录的�
     expect(screen.getByLabelText('移除标签 old tag')).toBeOnTheScreen();
     expect(input.props.value).toBe('');
     const another = { ...batchRecord('another'), tags: ['old tag'] };
-    const removed = { ...batchRecord('removed'), tags: ['stale'] };
-    mockHistoryItems.mockResolvedValueOnce([item, another]);
-    await act(async () => {
-      mockNotify([removed], 'delete');
-      mockNotify([removed], 'update');
-    });
-    await act(async () => resolve([item, another, removed]));
-    expect(screen.queryByRole('button', { name: 'stale' })).toBeNull();
+    await act(async () => resolve([item, another]));
     expect(screen.getByRole('button', { name: 'old tag', selected: true })).toBeOnTheScreen();
-    await act(async () => mockNotify([{ ...another, starred: true }], 'update'));
+    expect(mockHistoryItems).toHaveBeenCalledTimes(1);
+    await fireEvent.press(screen.getByText('history.editTags'));
+    mockHistoryItems.mockResolvedValueOnce([item]);
+    await fireEvent.press(screen.getByRole('button', { name: 'history.editTags' }));
     expect(mockHistoryItems).toHaveBeenCalledTimes(2);
-    mockHistoryItems.mockResolvedValue([item]);
-    await act(async () => mockNotify([another], 'delete'));
-    // 单条更新可能比后提交的批量删除更晚送达。
-    await act(async () => mockNotify([another], 'update'));
     expect(screen.queryByRole('button', { name: 'old tag' })).toBeNull();
     expect(screen.getByLabelText('移除标签 old tag')).toBeOnTheScreen();
   } finally {
-    mockHistoryItems.mockResolvedValue([]);
     await screen.unmount();
   }
 });
 
-it('首页候选读取失败可在抽屉重试，保留搜索词并能匹配首屏外等价的 Unicode 标签', async () => {
+it('首页读取失败不阻止输入，重开后可搜索首屏外等价的 Unicode 标签', async () => {
   const item = batchRecord('retry');
   mockHistoryItems.mockRejectedValueOnce(new Error('read failed'));
   const screen = await render(<MetadataEditor records={[item]} close={jest.fn()} />);
   try {
     await fireEvent.press(screen.getByRole('button', { name: 'history.editTags' }));
-    const field = screen.getByLabelText('history.searchOrAddTag');
-    const query = 'café'.normalize('NFD');
-    await fireEvent.changeText(field, query);
+    expect(screen.getByText('history.loadFailed')).toBeOnTheScreen();
+    await fireEvent.changeText(screen.getByLabelText('history.searchOrAddTag'), 'draft');
+    await fireEvent.press(screen.getByText('common.add'));
+    expect(screen.getByLabelText('移除标签 draft')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByText('history.editTags'));
     mockHistoryItems.mockResolvedValueOnce([
       ...Array.from({ length: 70 }, (_, i) => ({ ...batchRecord(String(i)), tags: [String(i)] })),
       { ...item, tags: ['café'] },
     ]);
-    await fireEvent.press(screen.getByRole('button', { name: 'common.retry' }));
-    expect(field.props.value).toBe(query);
+    await fireEvent.press(screen.getByRole('button', { name: 'history.editTags' }));
+    await fireEvent.changeText(
+      screen.getByLabelText('history.searchOrAddTag'),
+      'café'.normalize('NFD')
+    );
     expect(screen.getByRole('button', { name: 'café' })).toBeOnTheScreen();
   } finally {
     await screen.unmount();

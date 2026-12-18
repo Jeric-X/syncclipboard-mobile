@@ -34,7 +34,7 @@ import {
 } from '@/services/history/historyMetadata';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { HistorySyncStatus, type HistoryItem } from '@/types/clipboard';
-import { compareHash, getProfileId, hashKey } from '@/utils/clipboard/profileId';
+import { compareHash, getProfileId } from '@/utils/clipboard/profileId';
 import { getExistingFile } from '@/utils/fileActions';
 import { formatFileSize } from '@/utils/textUtils';
 import { useSettingsStore } from '@/stores';
@@ -835,79 +835,6 @@ function SelectedTags({ selected, remove }: { selected: string[]; remove: (tag: 
   ));
 }
 
-// 首页没有实时历史列表，仅在标签抽屉打开期间订阅，忽略不涉及标签的通知。
-function useHistoryTagChoices(enabled: boolean) {
-  const [tags, setTags] = useState<string[] | null>();
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    if (!enabled) {
-      return;
-    }
-    const controller = new AbortController();
-    const byHash = new Map<string, readonly string[]>();
-    let reading = false;
-    const pending: { key: string; tags: readonly string[] }[] = [];
-    let cleared = false;
-    const needsRefresh = () =>
-      cleared || pending.some((change) => !sameTags(byHash.get(change.key) ?? [], change.tags));
-    // 单条通知可能晚于批量删除。只用通知判断是否刷新，始终以存储中的最新结果为准。
-    const refresh = async () => {
-      reading = true;
-      try {
-        do {
-          pending.length = 0;
-          cleared = false;
-          const items = await historyStorage.getAllItems(controller.signal);
-          if (controller.signal.aborted) {
-            return;
-          }
-          byHash.clear();
-          for (const item of items) {
-            if (item.tags?.length) {
-              byHash.set(hashKey(item.profileHash), item.tags);
-            }
-          }
-          // 每次读取都先展示结果，再对照新快照检查期间收到的通知。
-          setTags(Array.from(new Set(Array.from(byHash.values()).flat())).sort());
-        } while (needsRefresh());
-      } catch {
-        if (!controller.signal.aborted) {
-          historyService.removeChangeCallback(changed);
-          setTags(null);
-        }
-      } finally {
-        reading = false;
-      }
-    };
-    const changed: HistoryChangeCallback = (items, action) => {
-      cleared ||= action === 'clear';
-      for (const item of items) {
-        const removed = action === 'delete' || item.isDeleted;
-        pending.push({ key: hashKey(item.profileHash), tags: removed ? [] : (item.tags ?? []) });
-      }
-      if (reading) {
-        return;
-      }
-      if (needsRefresh()) {
-        void refresh();
-      } else {
-        pending.length = 0;
-      }
-    };
-    historyService.addChangeCallback(changed);
-    void refresh();
-    return () => {
-      controller.abort();
-      historyService.removeChangeCallback(changed);
-    };
-  }, [enabled, attempt]);
-  const retry = () => {
-    setTags(undefined);
-    setAttempt((current) => current + 1);
-  };
-  return { tags, retry, reset: () => setTags(undefined) };
-}
-
 /** 搜索词仅在确认后成为标签。两个列表独立滚动，底部输入栏只随软键盘移动。 */
 function DetailTagEditor({
   tags,
@@ -942,7 +869,27 @@ function DetailTagEditor({
     );
     return () => cancelAnimationFrame(frame);
   }, [selected.length]);
-  const { tags: loadedTags, retry, reset } = useHistoryTagChoices(visible && tags === undefined);
+  // 历史页直接使用已有列表，首页每次打开抽屉时只读一次。
+  const [loadedTags, setLoadedTags] = useState<string[] | null>();
+  useEffect(() => {
+    if (!visible || tags !== undefined) {
+      return;
+    }
+    const controller = new AbortController();
+    void historyStorage.getAllItems(controller.signal).then(
+      (items) => {
+        if (!controller.signal.aborted) {
+          setLoadedTags(Array.from(new Set(items.flatMap((item) => item.tags ?? []))).sort());
+        }
+      },
+      () => {
+        if (!controller.signal.aborted) {
+          setLoadedTags(null);
+        }
+      }
+    );
+    return () => controller.abort();
+  }, [visible, tags]);
   const candidates = tags ?? loadedTags ?? recordTags;
   const loading = tags === undefined && loadedTags === undefined;
   // 按组虚拟化，组内保留标签自然换行。筛选始终覆盖全部候选。
@@ -1030,7 +977,7 @@ function DetailTagEditor({
         }}
         onDismiss={() => {
           setQuery('');
-          reset();
+          setLoadedTags(undefined);
         }}
       >
         <BottomSheetScrollView
@@ -1060,14 +1007,9 @@ function DetailTagEditor({
           )}
           ListHeaderComponent={
             loadedTags === null ? (
-              <View style={styles.failure}>
-                <Text accessibilityRole="alert" style={[styles.reason, { color: c.error }]}>
-                  {t('history.loadFailed')}
-                </Text>
-                <Pressable accessibilityRole="button" onPress={retry} hitSlop={8}>
-                  <Text style={{ color: c.recordAction }}>{t('common.retry')}</Text>
-                </Pressable>
-              </View>
+              <Text accessibilityRole="alert" style={{ color: c.error }}>
+                {t('history.loadFailed')}
+              </Text>
             ) : undefined
           }
           ListEmptyComponent={
