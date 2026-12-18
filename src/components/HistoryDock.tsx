@@ -13,17 +13,8 @@ import {
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { MenuView } from '@react-native-menu/menu';
 import { GlassPanel, type GlassTarget } from './GlassChrome';
-import {
-  Star,
-  Search,
-  Tag,
-  Trash2,
-  CheckSquare,
-  X,
-  Square,
-  List,
-  Grid,
-} from 'react-native-feather';
+import { Search, Tag, Trash2, CheckSquare, X, Square, List, Grid } from 'react-native-feather';
+import { StarIcon } from './StarIcon';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
 import type { Route } from 'react-native-tab-view';
@@ -99,13 +90,13 @@ export function HistoryDock({
   };
   const tool = (
     label: string,
-    Icon: typeof Star,
+    Icon: typeof Search,
     press: () => void,
     active = false,
     disabled = false,
     hold?: () => void
   ) => {
-    const activeColor = Icon === Star ? c.recordFavorite : c.recordAction;
+    const activeColor = Icon === StarIcon ? c.recordFavorite : c.recordAction;
     const color = disabled
       ? c.textDisabled
       : Icon === Trash2
@@ -128,7 +119,7 @@ export function HistoryDock({
           width={21}
           height={21}
           stroke={color}
-          fill={active && Icon === Star ? color : 'none'}
+          fill={active && Icon === StarIcon ? color : 'none'}
         />
       </Pressable>
     );
@@ -204,7 +195,7 @@ export function HistoryDock({
             !counts[index]
           )}
           {tool(t('history.editTags'), Tag, batch.tags, false, !batch.count)}
-          {tool(t('history.starAction'), Star, batch.star, batch.starred, !batch.count)}
+          {tool(t('history.starAction'), StarIcon, batch.star, batch.starred, !batch.count)}
           {tool(t('common.delete'), Trash2, batch.remove, false, !batch.count)}
           {tool(t('common.cancel'), X, batch.exit)}
         </GlassPanel>
@@ -242,7 +233,7 @@ export function HistoryDock({
         </MenuView>
         {tool(
           t('history.tabStarred'),
-          Star,
+          StarIcon,
           () => patch({ starred: !filter.starred }),
           filter.starred
         )}

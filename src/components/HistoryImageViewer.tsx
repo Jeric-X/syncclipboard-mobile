@@ -15,14 +15,8 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { MenuView, type MenuAction } from '@react-native-menu/menu';
-import {
-  ChevronLeft,
-  Download,
-  Share,
-  MoreHorizontal,
-  Star,
-  DownloadCloud,
-} from 'react-native-feather';
+import { ChevronLeft, Download, Share, MoreHorizontal, DownloadCloud } from 'react-native-feather';
+import { StarIcon } from './StarIcon';
 import { EditIcon } from './EditIcon';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { useTranslation } from 'react-i18next';
@@ -437,7 +431,12 @@ export function HistoryImageViewer({
                       <GlassView colorScheme={scheme} style={[styles.actions, panel]}>
                         {available && button(t('clipboard.share'), Share, () => onShare(item))}
                         {onStar &&
-                          button(t('history.tabStarred'), Star, () => onStar(item), item.starred)}
+                          button(
+                            t('history.tabStarred'),
+                            StarIcon,
+                            () => onStar(item),
+                            item.starred
+                          )}
                         {onEdit && button(t('common.edit'), EditIcon, () => onEdit(item))}
                         {profileId && transfer && (onDownload || onUpload) ? (
                           <TransferIndicator

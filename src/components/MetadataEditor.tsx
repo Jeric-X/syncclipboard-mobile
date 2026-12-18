@@ -7,7 +7,6 @@ import {
   UIManager,
   findNodeHandle,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -29,6 +28,7 @@ import {
   InvalidHistoryMetadataError,
 } from '@/services/history/historyMetadata';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { StarIcon } from './StarIcon';
 import { HistorySyncStatus, type HistoryItem } from '@/types/clipboard';
 import { compareHash, getProfileId } from '@/utils/clipboard/profileId';
 import { getExistingFile } from '@/utils/fileActions';
@@ -208,6 +208,8 @@ function splitTags(text: string, confirm: boolean) {
   return { rest, completed: parts.filter(Boolean).map((tag) => tag.normalize('NFC')) };
 }
 
+type DetailActionId = HistoryActionId | 'star' | 'unstar';
+
 /** 仅详情检查实际文件。独立接收附件变化，保留用户正在编辑的标题和标签。 */
 function RecordInfo({
   item,
@@ -218,7 +220,7 @@ function RecordInfo({
   item: HistoryItem;
   handlers?: HistoryContentHandlers;
   disabled: boolean;
-  run: (action: HistoryActionId) => void;
+  run: (action: DetailActionId) => void;
 }) {
   const {
     theme: { colors: c },
@@ -304,7 +306,7 @@ function RecordInfo({
   };
   // 下载完成后使用新记录，失效的本地路径不能用于复制、分享或保存。
   const available = missing ? { ...record, fileUri: undefined } : record;
-  const actions = handlers
+  const contentActions = handlers
     ? historyContentActions(
         t,
         available,
@@ -318,6 +320,12 @@ function RecordInfo({
       </Text>
     );
   }
+  const favorite = {
+    id: record.starred ? 'unstar' : 'star',
+    icon: 'favorite',
+    label: t('history.tabStarred'),
+  } as const;
+  const actions = [favorite, ...contentActions];
   const statusRow = (
     <View>
       <View style={styles.recordInfo}>
@@ -368,32 +376,34 @@ function RecordInfo({
   return (
     <>
       {(!!info || !!status) && statusRow}
-      {actions.length > 0 && (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={styles.actions}
-        >
-          {actions.map(({ id, icon, label }) => (
-            <Pressable
-              key={id}
-              accessibilityRole="button"
-              accessibilityLabel={label}
-              disabled={disabled}
-              onPress={() => run(id)}
-              style={({ pressed }) => [
-                styles.action,
-                { backgroundColor: c.recordTagFill },
-                (pressed || disabled) && styles.dimmed,
-              ]}
-            >
+      <View style={styles.actions}>
+        {actions.map(({ id, icon, label }) => (
+          <Pressable
+            key={id}
+            accessibilityRole="button"
+            accessibilityLabel={label}
+            accessibilityState={icon === 'favorite' ? { selected: record.starred } : undefined}
+            disabled={disabled}
+            onPress={() => run(id)}
+            style={({ pressed }) => [
+              styles.action,
+              { backgroundColor: c.recordTagFill },
+              (pressed || disabled) && styles.dimmed,
+            ]}
+          >
+            {icon === 'favorite' ? (
+              <StarIcon
+                size={20}
+                color={record.starred ? c.recordFavorite : c.recordTag}
+                fill={record.starred ? c.recordFavorite : 'none'}
+              />
+            ) : (
               <Ionicons name={icon} size={20} color={c.recordTag} />
-              <Text style={[styles.actionLabel, { color: c.recordTag }]}>{label}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
-      )}
+            )}
+            <Text style={[styles.actionLabel, { color: c.recordTag }]}>{label}</Text>
+          </Pressable>
+        ))}
+      </View>
     </>
   );
 }
@@ -401,7 +411,7 @@ function RecordInfo({
 /** 预览与历史共用编辑器。旧服务器未提供的字段在没有编辑时不写回。 */
 export function MetadataEditor({
   records,
-  handlers,
+  handlers: contentHandlers,
   tags,
   close,
   batch = false,
@@ -418,6 +428,8 @@ export function MetadataEditor({
   } = useTheme();
   const { t } = useTranslation();
   const first = records[0];
+  // 分词仅保留在详情以外的入口。
+  const handlers = contentHandlers && { ...contentHandlers, onWordPick: undefined };
   const title = useRef(first.title ?? '');
   const [adding, setAdding] = useState(true);
   const [selected, setSelected] = useState<string[]>(batch ? [] : [...(first.tags ?? [])]);
@@ -427,7 +439,7 @@ export function MetadataEditor({
   const lastChange = useRef<{ target: number; eventCount: number } | null>(null);
   const [error, setError] = useState<{ message: string }>();
   const [busy, setBusy] = useState(false);
-  const [completion, setCompletion] = useState<{ action?: HistoryActionId }>();
+  const [completion, setCompletion] = useState<{ action?: DetailActionId }>();
   const locked = useRef(false);
   const field = [styles.input, { color: c.text, backgroundColor: c.background }];
   // 只拆分新输入，保留服务器上已有的包含空格、逗号的标签。
@@ -480,19 +492,27 @@ export function MetadataEditor({
   };
 
   // 保存和退场动画期间记录可能被清理或重新下载，只保留操作名，执行时再取附件。
-  const runAction = async (id: HistoryActionId) => {
-    if (!handlers) {
-      return;
-    }
+  const runAction = async (id: DetailActionId) => {
     try {
+      // 按点击时的目标写入，避免退场期间其他设备已同步相同操作时反向切换。
+      if (id === 'star' || id === 'unstar') {
+        const updated = await historyService.setStarred([first.profileHash], id === 'star');
+        if (!updated) {
+          throw new Error(t('history.changed'));
+        }
+        return;
+      }
+      if (!handlers) {
+        return;
+      }
       const latest = await historyService.getItem(first.profileHash);
       if (!latest || latest.isDeleted || latest.type !== first.type) {
         throw new Error(t('history.changed'));
       }
-      if (latest.hasData && id !== 'wordPick' && !getExistingFile(latest.fileUri)) {
+      if (latest.hasData && !getExistingFile(latest.fileUri)) {
         throw new Error(t('history.syncStatusNotDownloaded'));
       }
-      // 分词沿用卡片预览。链接可能在预览末尾截断，必须从原文提取。
+      // 链接可能在预览末尾截断，必须从原文提取。
       let source = latest;
       if (id === 'openLink' && latest.hasData && latest.fileUri) {
         source = { ...latest, text: await localClipboard.readTextFromFileUri(latest.fileUri) };
@@ -508,7 +528,7 @@ export function MetadataEditor({
     }
   };
 
-  const submit = async (action?: HistoryActionId) => {
+  const submit = async (action?: DetailActionId) => {
     if (locked.current || completion) {
       return;
     }
@@ -748,10 +768,9 @@ const styles = StyleSheet.create({
   option: { minHeight: 45, justifyContent: 'center' },
   optionText: { fontSize: 16 },
   strong: { fontSize: 16, fontWeight: '600' },
-  actions: { flexGrow: 1, gap: 8 },
+  actions: { flexDirection: 'row', gap: 8 },
   action: {
-    flexGrow: 1,
-    minWidth: 60,
+    flex: 1,
     paddingHorizontal: 8,
     paddingVertical: 9,
     borderRadius: 12,
@@ -759,7 +778,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 4,
   },
-  actionLabel: { fontSize: 13, fontWeight: '500' },
+  actionLabel: { fontSize: 13, fontWeight: '500', textAlign: 'center' },
   dimmed: { opacity: 0.55 },
   recordInfo: {
     flexDirection: 'row',
