@@ -45,7 +45,7 @@ import {
 import { contentExtendsUnderTabBar } from '@/navigation/TabBarSafeArea';
 import { HistoryRecordList, type HistoryListRef } from '@/components/HistoryRecordList';
 import type { NativeBottomTabNavigationProp } from '@react-navigation/bottom-tabs/unstable';
-import { useFocusEffect, useIsFocused } from '@react-navigation/native';
+import { TabActions, useFocusEffect, useIsFocused } from '@react-navigation/native';
 import {
   createNativeStackNavigator,
   type NativeStackScreenProps,
@@ -255,6 +255,14 @@ function HistoryMain({ navigation }: NativeStackScreenProps<HistoryStackParams, 
   const allowPressRef = useRef<() => boolean>(null);
   const allowPress = useCallback(() => allowPressRef.current?.() ?? true, []);
   const selectPage = useRef<(index: number) => void>(null);
+  const onSwipePastEdge = useCallback(
+    (edge: 'start' | 'end') => {
+      if (navigation.isFocused()) {
+        navigation.dispatch(TabActions.jumpTo(edge === 'start' ? 'Home' : 'Settings'));
+      }
+    },
+    [navigation]
+  );
   const closeSearch = useCallback(() => {
     Keyboard.dismiss();
     setSearchOpen(false);
@@ -1682,6 +1690,7 @@ function HistoryMain({ navigation }: NativeStackScreenProps<HistoryStackParams, 
             nativePaging={screenReaderEnabled}
             imageGrid={imageLayout === 'grid'}
             onIndexChange={setTabIndex}
+            onSwipePastEdge={onSwipePastEdge}
             initialWidth={layout.width}
           />
         </BlurTargetView>

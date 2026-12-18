@@ -2,13 +2,15 @@
  * App Navigation
  */
 
-import { useState } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { useRef, useState } from 'react';
+import { I18nManager, Platform, StyleSheet, View } from 'react-native';
 import {
   NavigationContainer,
   DefaultTheme,
   DarkTheme,
   StackActions,
+  TabActions,
+  useNavigation,
 } from '@react-navigation/native';
 import {
   createNativeBottomTabNavigator,
@@ -16,7 +18,13 @@ import {
   type NativeBottomTabNavigationOptions,
 } from '@react-navigation/bottom-tabs/unstable';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import {
+  GestureDetector,
+  Switch as GestureSwitch,
+  usePanGesture,
+} from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-screens/experimental';
+import { SettingsSwitchContext } from '@/components/settings/ThemedSwitch';
 import { TabBarSafeArea } from './TabBarSafeArea';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from 'react-i18next';
@@ -45,6 +53,47 @@ const androidTabIcons: Record<keyof Tabs, NativeBottomTabIcon> = {
   Settings: { type: 'image', source: require('../../assets/tabs/settings.png') },
 };
 const SettingsStack = createNativeStackNavigator<SettingsStackParamList>();
+
+/** 只在首页和设置根页接收朝历史页的横滑，子页保留原生返回手势。 */
+function SwipeToHistory({
+  from,
+  children,
+}: React.PropsWithChildren<{ from: 'Home' | 'Settings' }>) {
+  const navigation = useNavigation();
+  const start = useRef<{ absoluteX: number; absoluteY: number } | null>(null);
+  const direction = (from === 'Home' ? -1 : 1) * (I18nManager.isRTL ? -1 : 1);
+  const pan = usePanGesture({
+    runOnJS: true,
+    maxPointers: 1,
+    activeOffsetX: direction * 10,
+    failOffsetY: [-10, 10],
+    onTouchesDown: ({ allTouches }) => {
+      start.current = allTouches.length === 1 ? allTouches[0] : null;
+    },
+    onDeactivate: ({ canceled, absoluteX, absoluteY }) => {
+      if (canceled || !start.current) {
+        return;
+      }
+      // 原生 Pan 激活时会重置 translation，和历史分类一样从落指位置计算。
+      const distance = direction * (absoluteX - start.current.absoluteX);
+      const vertical = Math.abs(absoluteY - start.current.absoluteY);
+      if (distance < 40 || distance <= vertical * 1.25) {
+        return;
+      }
+      if (navigation.isFocused()) {
+        navigation.dispatch(TabActions.jumpTo('History'));
+      }
+    },
+  });
+
+  return (
+    <GestureDetector gesture={pan}>
+      <View style={styles.scene} collapsable={false}>
+        {children}
+      </View>
+    </GestureDetector>
+  );
+}
 
 /** iOS 26 起由系统处理滚动边缘，旧版用原生导航栏材质保证文字可读。 */
 function scrollHeaderOptions(
@@ -78,6 +127,13 @@ const SettingsStackNavigator = () => {
     >
       <SettingsStack.Screen
         name="SettingsMain"
+        layout={({ children }) => (
+          <SwipeToHistory from="Settings">
+            <SettingsSwitchContext.Provider value={GestureSwitch}>
+              {children}
+            </SettingsSwitchContext.Provider>
+          </SwipeToHistory>
+        )}
         component={SettingsScreen}
         options={{ title: t('nav.settings') }}
       />
@@ -164,12 +220,18 @@ function NativeTabs() {
       screenLayout={({ children, route }) => {
         const color = route.name === 'History' ? theme.colors.surface : theme.colors.background;
         const sceneStyle = [styles.scene, { backgroundColor: color }];
+        const content =
+          route.name === 'Home' ? (
+            <SwipeToHistory from="Home">{children}</SwipeToHistory>
+          ) : (
+            children
+          );
         return isAndroid ? (
           <SafeAreaView edges={{ bottom: true }} style={sceneStyle}>
-            {children}
+            {content}
           </SafeAreaView>
         ) : (
-          <View style={sceneStyle}>{children}</View>
+          <View style={sceneStyle}>{content}</View>
         );
       }}
       screenOptions={({ route }) => ({

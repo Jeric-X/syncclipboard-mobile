@@ -911,6 +911,48 @@ test('连续三次横滑从全部到文件，文件的两侧仍是图片和收�
   await view.unmount();
 });
 
+test('连续横滑按尚未提交的分类判断首尾，短拖和取消不切主页面', async () => {
+  const routes = [{ key: 'All' }, { key: 'Custom', custom: true }];
+  const pastEdge = jest.fn();
+  const view = await render(
+    <HistoryCategoryPager
+      navigationState={{ index: 0, routes }}
+      initialWidth={320}
+      nativePaging={false}
+      onIndexChange={jest.fn()}
+      onSwipePastEdge={pastEdge}
+      renderScene={() => null}
+    />
+  );
+  const drag = async (dx: number, cancel = false) => {
+    const gesture = hostNode(view, 'GestureDetector').props.gesture as PanGesture;
+    const pan = createGestureController(gesture);
+    const start = { id: 0, absoluteX: 160, absoluteY: 180 };
+    const end = { ...start, absoluteX: start.absoluteX + dx };
+    await act(() => {
+      pan.begin();
+      touches(gesture).down([start]);
+      pan.activate();
+      pan.update(end);
+      if (cancel) {
+        pan.cancel();
+      } else {
+        pan.end(end);
+      }
+    });
+  };
+  await drag(25);
+  await drag(80, true);
+  await drag(-80);
+  expect(pastEdge).not.toHaveBeenCalled();
+  await drag(-80);
+  expect(pastEdge.mock.calls).toEqual([['end']]);
+  await drag(80);
+  await drag(80);
+  expect(pastEdge.mock.calls).toEqual([['end'], ['start']]);
+  await view.unmount();
+});
+
 test('原生辅助滑动接管时忽略上次惯性的结束事件', async () => {
   const selected = jest.fn();
   const routes = ['All', 'Text', 'Image', 'File'].map((key) => ({ key }));

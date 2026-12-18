@@ -293,6 +293,7 @@ interface Props {
   nativePaging: boolean;
   imageGrid?: boolean;
   onIndexChange: (index: number) => void;
+  onSwipePastEdge?: (edge: 'start' | 'end') => void;
   renderScene: (scene: Scene) => React.ReactNode;
 }
 
@@ -305,6 +306,7 @@ export function HistoryCategoryPager({
   nativePaging,
   imageGrid,
   onIndexChange,
+  onSwipePastEdge,
   renderScene,
 }: Props) {
   const { theme } = useTheme();
@@ -504,9 +506,16 @@ export function HistoryCategoryPager({
         }
         const dx = e.absoluteX - finger.value.x;
         const step = Math.abs(dx) >= 40 ? -Math.sign(dx) : 0;
-        settle(page.value + step, true);
+        // 连续滑动按 UI 线程的目标页判定首尾，React 选中项可能还没更新。
+        const destination = page.value + step;
+        settle(destination, true);
         if (step !== 0) {
           scheduleOnRN(dismissKeyboard);
+          const logical = rtl ? last - destination : destination;
+          const pastEdge = logical < 0 || logical > last;
+          if (pastEdge && onSwipePastEdge) {
+            scheduleOnRN(onSwipePastEdge, logical < 0 ? 'start' : 'end');
+          }
         }
       },
       onFinalize: () => {
@@ -529,6 +538,7 @@ export function HistoryCategoryPager({
     native,
     nativePaging,
     onIndexChange,
+    onSwipePastEdge,
     page,
     rtl,
     width,
