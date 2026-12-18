@@ -1170,7 +1170,6 @@ function HistoryMain({ navigation }: NativeStackScreenProps<HistoryStackParams, 
 
   const contentHandlers = useMemo(
     () => ({
-      onWordPick: setWordPickerText,
       onOpenLink: (url: string) =>
         void Linking.openURL(url).catch(() => showMessage(t('history.openFailed'), 'error')),
       onCopy: handleItemPress,
@@ -1184,6 +1183,13 @@ function HistoryMain({ navigation }: NativeStackScreenProps<HistoryStackParams, 
   const recordActions = useCallback(
     (item: HistoryItem) => {
       const actions: MenuItemConfig[] = historyContentActions(t, item, contentHandlers);
+      if (item.type === 'Text' && item.text) {
+        actions.unshift({
+          id: 'wordPick',
+          label: t('clipboard.wordPick'),
+          onPress: () => setWordPickerText(item.text),
+        });
+      }
       if (historySyncEnabled) {
         if (!isLocalFileReady(item)) {
           actions.push({

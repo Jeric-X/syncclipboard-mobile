@@ -1873,7 +1873,7 @@ it('文字记录详情支持独立滚动长正文并编辑标题和标签', asyn
   }
 });
 
-it('详情操作等待编辑保存，失败后可改选分词且不会误分享', async () => {
+it('详情操作等待编辑保存，失败后可改选收藏且不会误分享', async () => {
   const item = createHistoryItem({
     type: 'Text',
     text: '参考 https://example.org',
@@ -1888,6 +1888,7 @@ it('详情操作等待编辑保存，失败后可改选分词且不会误分享'
     .spyOn(historyService, 'updateMetadata')
     .mockRejectedValueOnce(new Error('保存失败'))
     .mockResolvedValue(true);
+  const favorite = jest.spyOn(historyService, 'setStarred').mockResolvedValue(true);
   const share = jest
     .spyOn(Share, 'share')
     .mockResolvedValue({ action: Share.dismissedAction, activityType: undefined });
@@ -1907,18 +1908,46 @@ it('详情操作等待编辑保存，失败后可改选分词且不会误分享'
     expect(save).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByLabelText('clipboard.share'));
     expect(screen.getByText('保存失败')).toBeOnTheScreen();
-    await fireEvent.press(screen.getByLabelText('clipboard.wordPick'));
+    await fireEvent.press(screen.getByLabelText('history.star'));
     expect(save).toHaveBeenLastCalledWith('link', { title: '参考资料', tags: ['文档'] });
-    expect(screen.getByText('分词')).toBeOnTheScreen();
+    expect(favorite).toHaveBeenCalledWith(['link'], true);
     expect(share).not.toHaveBeenCalled();
   } finally {
     await screen.unmount();
     mockHistory.items = [];
     get.mockRestore();
     save.mockRestore();
+    favorite.mockRestore();
     share.mockRestore();
   }
 });
+
+it.each(['Image', 'File', 'Group'] as const)(
+  '未下载的 %s 详情按同步后的状态取消收藏',
+  async (type) => {
+    const item = createHistoryItem({
+      type,
+      text: 'attachment',
+      hasData: true,
+      profileHash: 'remote',
+      syncStatus: HistorySyncStatus.Synced,
+      timestamp: 1,
+    });
+    const favorite = jest.spyOn(historyService, 'setStarred').mockResolvedValue(true);
+    const screen = await render(
+      <MetadataEditor records={[item]} handlers={{ onShare: jest.fn() }} close={jest.fn()} />
+    );
+    try {
+      expect(screen.getByLabelText('history.star')).toBeOnTheScreen();
+      await act(async () => mockNotify([{ ...item, starred: true }], 'update'));
+      await fireEvent.press(screen.getByLabelText('history.unstar'));
+      expect(favorite).toHaveBeenCalledWith(['remote'], false);
+    } finally {
+      await screen.unmount();
+      favorite.mockRestore();
+    }
+  }
+);
 
 it('额外筛选栏的标签各自清除，分隔点不清除，右侧关闭按钮才清除整栏', async () => {
   const patch = jest.fn();
