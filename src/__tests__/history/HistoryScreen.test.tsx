@@ -103,11 +103,82 @@ let mockNotify: HistoryChangeCallback;
 const mockConvert = jest.fn();
 const mockHistoryItems = jest.fn(async (): Promise<HistoryItem[]> => []);
 
+type BackCallback = (event: { data: { action: { type: string } } }) => void;
+let mockPrevent: BackCallback | undefined;
+let mockBack: (type?: string) => void;
+function mockStack({ children }: { children: React.ReactNode }) {
+  type Entry = { name: string; params?: { id: string } };
+  type Options = { headerRight?: () => React.ReactNode };
+  const [routes, setRoutes] = React.useState<Entry[]>([{ name: 'HistoryMain' }]);
+  const [options, setOptions] = React.useState<Options>({});
+  const navigation = React.useMemo(() => {
+    const pop = () => setRoutes((current) => current.slice(0, -1));
+    return {
+      ...mockNavigation,
+      getParent: () => mockNavigation,
+      navigate: (name: string, params?: Entry['params']) =>
+        setRoutes((current) => [...current, { name, params }]),
+      setOptions,
+      dispatch: (action: { type: string }) => {
+        if (action.type === 'POP_TO_TOP') {
+          setRoutes((current) => current.slice(0, 1));
+        } else {
+          pop();
+        }
+      },
+      goBack: pop,
+    };
+  }, []);
+  mockBack = (type = 'GO_BACK') => {
+    if (mockPrevent) {
+      mockPrevent({ data: { action: { type } } });
+    } else {
+      navigation.goBack();
+    }
+  };
+  type Screen = React.ReactElement<{
+    name: string;
+    component: React.ComponentType<{ navigation: typeof navigation; route: Entry }>;
+  }>;
+  const [main, group] = React.Children.toArray(children) as React.ReactElement<{
+    children: React.ReactNode;
+  }>[];
+  const screens = [main, ...React.Children.toArray(group.props.children)] as Screen[];
+  return (
+    <>
+      {routes.map((route, index) => {
+        const Component = screens.find((screen) => screen.props.name === route.name)!.props
+          .component;
+        return (
+          <React.Fragment key={route.name}>
+            {route.name === 'CategoryEditor' && options.headerRight?.()}
+            {index === 0 || index === routes.length - 1 ? (
+              <Component navigation={navigation} route={route} />
+            ) : null}
+          </React.Fragment>
+        );
+      })}
+    </>
+  );
+}
+jest.mock('@react-navigation/native-stack', () => ({
+  createNativeStackNavigator: () => ({ Navigator: mockStack, Screen: 'Screen', Group: 'Group' }),
+}));
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => mockNavigation,
+  usePreventRemove: (enabled: boolean, callback: BackCallback) =>
+    mockPreventRemove(enabled, callback),
   useIsFocused: () => mockFocused,
   useFocusEffect: (callback: () => void) => mockFocusEffect(callback),
 }));
+function mockPreventRemove(enabled: boolean, callback: BackCallback) {
+  useEffect(() => {
+    mockPrevent = enabled ? callback : undefined;
+    return () => {
+      mockPrevent = undefined;
+    };
+  }, [enabled, callback]);
+}
 let mockFocused = true;
 function mockFocusEffect(callback: () => void) {
   useEffect(() => (mockFocused ? callback() : undefined), [callback, mockFocused]);
@@ -185,7 +256,7 @@ jest.mock('@react-native-menu/menu', () => ({ MenuView: 'MenuView' }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeScreen' }));
 jest.mock('react-native-gesture-handler', () => ({
   GestureDetector: 'GestureDetector',
-  usePanGesture: () => ({}),
+  usePanGesture: (options: unknown) => options,
 }));
 jest.mock('@/components/HistoryCategoryPager', () => ({ HistoryCategoryPager: 'CategoryPager' }));
 const mockTiming = jest.fn((value: number, _config: { duration: number }) => value);
@@ -1007,7 +1078,8 @@ it('仅当前历史图片分类播放动图，离开页面、被遮挡或打开�
   let screen!: RenderResult;
   const grid = (active = true) => {
     const pager = hostNode(screen, 'CategoryPager').props;
-    const list = pager.renderScene({ route: { key: 'Image' }, active }).props.children.props;
+    const list = pager.renderScene({ route: { key: 'Image', imageOnly: true }, active }).props
+      .children.props;
     expect(list.imageLayout).toBe('grid');
     return list.renderItem({ item: image }).props;
   };
@@ -1243,7 +1315,7 @@ it('图片分类网格三列、列表两列，各自按日期分组', async () =
   let list: RenderResult | undefined;
   try {
     const pager = hostNode(screen, 'CategoryPager').props;
-    const scene = pager.renderScene({ route: { key: 'Image' }, active: true });
+    const scene = pager.renderScene({ route: { key: 'Image', imageOnly: true }, active: true });
     list = await render(scene.props.children);
     const native = hostNode(list, 'NativeHistoryList').props;
     expect(native.stickyHeaderIndices).toEqual([0, 3]);
@@ -1934,7 +2006,7 @@ it.each(['Text', 'File', 'Group', 'Image'] as const)(
     const screen = await render(page());
     try {
       const scene = hostNode(screen, 'CategoryPager').props.renderScene({
-        route: { key: type === 'Image' ? 'Image' : 'all' },
+        route: { key: type === 'Image' ? 'Image' : 'all', imageOnly: type === 'Image' },
         active: true,
       });
       const row = scene.props.children.props.renderItem({ item }).props;
@@ -2185,8 +2257,8 @@ it('控制栏在图片分类切换列表和网格，其他分类在相同位置�
   try {
     const pager = () => hostNode(screen, 'CategoryPager').props;
     const layout = () =>
-      pager().renderScene({ route: { key: 'Image' }, active: true }).props.children.props
-        .imageLayout;
+      pager().renderScene({ route: { key: 'Image', imageOnly: true }, active: true }).props.children
+        .props.imageLayout;
     const index = pager().navigationState.routes.findIndex(
       (route: { key: string }) => route.key === 'Image'
     );
@@ -2199,7 +2271,7 @@ it('控制栏在图片分类切换列表和网格，其他分类在相同位置�
     expect(layout()).toBe('grid');
     await fireEvent.press(screen.getByLabelText('history.list'));
     expect(layout()).toBe('list');
-    const scene = pager().renderScene({ route: { key: 'Image' }, active: true });
+    const scene = pager().renderScene({ route: { key: 'Image', imageOnly: true }, active: true });
     expect(
       scene.props.children.props.renderItem({ item: mockHistory.items[0] }).props.imageLayout
     ).toBe('list');
@@ -2268,12 +2340,36 @@ describe('历史页自定义分类', () => {
       await act(async () => finish(JSON.stringify([{ base: 'all', tag: 'history.tabImage' }])));
       expect(screen.queryByText('common.save')).toBeNull();
       await selectFromDock(screen, 'categories');
-      expect(screen.getByRole('checkbox', { name: '#history.tabImage' })).toBeChecked();
-      expect(screen.getByRole('checkbox', { name: 'history.tabImage' })).toBeChecked();
+      expect(screen.getAllByRole('checkbox', { name: 'history.tabImage' })).toHaveLength(2);
     } finally {
       await screen.unmount();
       useMessageStore.getState().clearMessage();
     }
+  });
+
+  it('迁移时跳过无效旧条目，同一标签只收录一次且各分类保留独立 ID', async () => {
+    const legacy = [
+      { base: 'all', tag: '' },
+      { base: 'unknown' },
+      { id: 'all:a', base: 'all', tag: 'old' },
+      { id: 'all:b', base: 'all', tag: 'old', name: 'Work' },
+    ];
+    jest
+      .mocked(AsyncStorage.getItem)
+      .mockImplementation(async (key) =>
+        key === '@syncclipboard:history:categories' ? JSON.stringify(legacy) : null
+      );
+    mockHistory.items = [{ ...batchRecord('tagged'), tags: ['old', 'old'] } as HistoryItem];
+    const screen = await render(page());
+    const pager = hostNode(screen, 'CategoryPager').props;
+    const routes = pager.navigationState.routes.slice(5);
+    expect(routes.map((r: { key: string }) => r.key)).toEqual(['all:a', 'all:b']);
+    for (const route of routes) {
+      expect(pager.renderScene({ route, active: true }).props.children.props.data).toEqual(
+        mockHistory.items
+      );
+    }
+    await screen.unmount();
   });
 
   it('与内置分类同名的两个自定义分类按 ID 独立筛选、改名和删除', async () => {
@@ -2299,16 +2395,23 @@ describe('历史页自定义分类', () => {
       pager().renderScene({ route: current(), active: true }).props.children.props.data
     ).toEqual(mockHistory.items);
     await selectFromDock(screen, 'categories');
+    await fireEvent.press(screen.getAllByLabelText('history.editCategoryNamed')[1]);
+    await fireEvent.changeText(screen.getByLabelText('history.categoryName'), ' Projects ');
     await fireEvent.press(screen.getByText('common.save'));
-    expect(current().title).toBe('history.tabImage');
-    expect(current().key).toBe('all:second');
-    await selectFromDock(screen, 'categories');
-    await fireEvent.changeText(
-      screen.getAllByPlaceholderText('history.optionalCategoryName')[1],
-      ' Projects '
-    );
-    await fireEvent.press(screen.getAllByLabelText('history.deleteCategory')[0]);
-    await fireEvent.press(screen.getByText('common.save'));
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    try {
+      await fireEvent.press(screen.getAllByLabelText('history.deleteCategory')[0]);
+      expect(screen.getAllByLabelText('history.deleteCategory')).toHaveLength(2);
+      expect(alert.mock.lastCall?.[2]?.map((button) => button.style)).toEqual([
+        'cancel',
+        'destructive',
+      ]);
+      await act(async () => {
+        alert.mock.lastCall?.[2]?.[1].onPress?.();
+      });
+    } finally {
+      alert.mockRestore();
+    }
     expect(current()).toMatchObject({ key: 'all:second', title: 'Projects' });
     expect(pager().navigationState.routes.map((route: { key: string }) => route.key)).not.toContain(
       'Text:first'
@@ -2324,6 +2427,7 @@ describe('历史页自定义分类', () => {
     await fireEvent.press(screen.getByRole('checkbox', { name: 'history.tabImage' }));
     await fireEvent.press(screen.getByText('history.addCategory'));
     await fireEvent.press(screen.getByText('old'));
+    await fireEvent.press(screen.getByText('common.save'));
     await fireEvent.press(screen.getByText('history.addCategory'));
     await fireEvent.press(screen.getByText('history.tabImage'));
     await fireEvent.press(screen.getByText('old'));
@@ -2349,6 +2453,130 @@ describe('历史页自定义分类', () => {
     await restored.unmount();
   });
 
+  it('类型先取并集，标签再求交集，切换两组关系时保留名称、顺序和 ID', async () => {
+    const image = { ...batchRecord('a'), type: 'Image' };
+    const link = { ...batchRecord('b'), text: 'https://example.org', tags: ['old', 'new'] };
+    const other = { ...image, profileHash: 'c', tags: [] };
+    const text = batchRecord('d');
+    mockHistory.items = [image, link, other, text];
+    const screen = await render(page());
+    const pager = () => hostNode(screen, 'CategoryPager').props;
+    const last = () => pager().navigationState.routes.at(-1);
+    const result = () => pager().renderScene({ route: last(), active: true }).props.children.props;
+    const press = (name: string) => fireEvent.press(screen.getByText(name));
+    await selectFromDock(screen, 'categories');
+    await press('history.addCategory');
+    await press('history.tabImage');
+    await press('history.tabLink');
+    await press('old');
+    const generated = 'history.tabImage·history.tabLink·old';
+    expect(screen.getByPlaceholderText(generated)).toBeOnTheScreen();
+    await fireEvent.changeText(screen.getByLabelText('history.categoryName'), 'Work');
+    await press('new');
+    await press('common.save');
+    expect(last().title).toBe('Work');
+    const key = last().key;
+    expect(result().data).toEqual([link]);
+    expect(result().imageLayout).toBeUndefined();
+    await fireEvent.press(screen.getByLabelText('history.editCategoryNamed'));
+    await press('history.anyCategoryTag');
+    await press('common.save');
+    expect(result().data).toEqual([image, link]);
+    await fireEvent.press(screen.getByLabelText('history.editCategoryNamed'));
+    await fireEvent.changeText(screen.getByLabelText('history.categoryName'), '');
+    await press('new');
+    await press('history.ruleOr');
+    await press('common.save');
+    expect(last()).toMatchObject({ key, title: generated });
+    expect(result().data).toEqual([image, link, other, text]);
+    await screen.unmount();
+  });
+
+  it('返回时可取消、保存失败后可继续编辑，明确放弃才丢掉修改', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const screen = await render(page());
+    try {
+      await selectFromDock(screen, 'categories');
+      await fireEvent.press(screen.getByText('history.addCategory'));
+      const input = () => screen.getByLabelText('history.categoryName');
+      await fireEvent.changeText(input(), 'Work');
+      await fireEvent.press(screen.getByText('history.tabImage'));
+      const choose = async (label: string, type?: string) => {
+        await act(async () => mockBack(type));
+        const buttons = alert.mock.lastCall?.[2] ?? [];
+        expect(buttons.map((button) => button.text)).toEqual([
+          'history.discardChanges',
+          'common.save',
+          'common.cancel',
+        ]);
+        await act(async () => {
+          buttons.find((button) => button.text === label)?.onPress?.();
+        });
+      };
+      await choose('common.cancel');
+      expect(input().props.value).toBe('Work');
+      jest.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error('disk full'));
+      await choose('common.save');
+      expect(screen.getByText('history.saveFailed')).toBeOnTheScreen();
+      expect(input().props.value).toBe('Work');
+      await choose('history.discardChanges');
+      expect(screen.queryByText('Work')).toBeNull();
+      expect(screen.getByText('history.addCategory')).toBeOnTheScreen();
+      expect(AsyncStorage.setItem).toHaveBeenCalledTimes(1);
+      await fireEvent.press(screen.getByText('history.addCategory'));
+      await fireEvent.press(screen.getByText('history.tabImage'));
+      await choose('common.save', 'POP_TO_TOP');
+      expect(screen.queryByText('history.addCategory')).toBeNull();
+      expect(hostNode(screen, 'CategoryPager').props.navigationState.routes.at(-1).title).toBe(
+        'history.tabImage'
+      );
+      expect(AsyncStorage.setItem).toHaveBeenCalledTimes(2);
+    } finally {
+      alert.mockRestore();
+      log.mockRestore();
+      await screen.unmount();
+    }
+  });
+
+  it('拖动内置项跨过自定义分类，重开后保留顺序且当前分类不跳动', async () => {
+    const key = '@syncclipboard:history:categories';
+    jest
+      .mocked(AsyncStorage.getItem)
+      .mockImplementation(async (name) =>
+        name === key ? JSON.stringify([{ id: 'Image:a', base: 'Image', tag: 'old' }]) : null
+      );
+    const screen = await render(page());
+    const pager = () => hostNode(screen, 'CategoryPager').props;
+    await act(async () => pager().onIndexChange(3));
+    await selectFromDock(screen, 'categories');
+    const handle = () =>
+      hostNodes(screen, 'GestureDetector').filter(
+        (node) => node.props.gesture?.minDistance === 3
+      )[3].props.gesture;
+    await act(async () => handle().onActivate({ translationY: 4 }));
+    await act(async () => handle().onUpdate({ translationY: 125 }));
+    await act(async () => handle().onDeactivate({ translationY: 125, canceled: false }));
+    expect(pager().navigationState.index).toBe(5);
+    expect(pager().navigationState.routes[5].key).toBe('Image');
+    const value = jest.mocked(AsyncStorage.setItem).mock.calls.at(-1)![1];
+    await screen.unmount();
+    jest
+      .mocked(AsyncStorage.getItem)
+      .mockImplementation(async (name) => (name === key ? value : null));
+    const restored = await render(page());
+    const routes = hostNode(restored, 'CategoryPager').props.navigationState.routes;
+    expect(routes.map((r: { key: string }) => r.key)).toEqual([
+      'all',
+      'Text',
+      'Link',
+      'File',
+      'Image:a',
+      'Image',
+    ]);
+    expect(routes[4].title).toBe('history.tabImage·old');
+    await restored.unmount();
+  });
   it('保存失败保留草稿和当前页，重试后优先向右切换，末页向左切换，全部隐藏时保留入口', async () => {
     const screen = await render(page());
     const pager = () => hostNode(screen, 'CategoryPager').props;
@@ -2358,35 +2586,26 @@ describe('历史页自定义分类', () => {
     };
     const hide = (name: string) =>
       fireEvent.press(screen.getByRole('checkbox', { name: 'history.tab' + name }));
-    const save = () => fireEvent.press(screen.getByText('common.save'));
     await act(async () => pager().onIndexChange(3));
     await selectFromDock(screen, 'categories');
     await hide('Text');
-    await save();
     expect(active()).toBe('Image');
-    await selectFromDock(screen, 'categories');
-    await hide('Image');
     jest.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error('disk full'));
     const log = jest.spyOn(console, 'error').mockImplementationOnce(() => {});
     try {
-      await save();
+      await hide('Image');
       expect(screen.getByText('history.saveFailed')).toBeOnTheScreen();
       expect(active()).toBe('Image');
     } finally {
       log.mockRestore();
     }
-    await save();
+    await fireEvent.press(screen.getByText('common.retry'));
     expect(active()).toBe('File');
-    await selectFromDock(screen, 'categories');
     await hide('File');
-    await save();
     expect(active()).toBe('Link');
-    await selectFromDock(screen, 'categories');
     await hide('All');
     await hide('Link');
-    await save();
     expect(active()).toBe('all');
-    await selectFromDock(screen, 'categories');
     expect(screen.getByText('history.categoryFallback')).toBeOnTheScreen();
     await screen.unmount();
   });

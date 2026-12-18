@@ -50,7 +50,7 @@ const dismissKeyboard = () => Keyboard.dismiss();
 
 interface Scene {
   active: boolean;
-  route: Route;
+  route: Route & { imageOnly?: boolean };
 }
 
 const SceneContent = React.memo(function SceneContent({
@@ -251,7 +251,7 @@ function FloatingLabel({
 interface Props {
   allowPressRef?: React.Ref<() => boolean>;
   selectPageRef?: React.Ref<(index: number) => void>;
-  navigationState: { index: number; routes: (Route & { tag?: string; base?: string })[] };
+  navigationState: { index: number; routes: (Route & { custom?: boolean; imageOnly?: boolean })[] };
   initialWidth: number;
   nativePaging: boolean;
   imageGrid?: boolean;
@@ -278,7 +278,7 @@ export function HistoryCategoryPager({
   const [width, setWidth] = useState(initialWidth);
   // 内置页保留浏览位置。标签分类数量没有上限，只挂载当前页、滑动目标及其相邻页。
   const [visited, setVisited] = useState(() => new Set<string>());
-  const builtin = routes[index].tag ? undefined : routes[index].key;
+  const builtin = routes[index].custom ? undefined : routes[index].key;
   useEffect(() => {
     if (builtin) {
       setVisited((previous) => (previous.has(builtin) ? previous : new Set(previous).add(builtin)));
@@ -660,7 +660,7 @@ export function HistoryCategoryPager({
                   const active = index === logical;
                   const nearCurrent = Math.abs(index - logical) <= 1;
                   const nearTarget = movingTo !== null && Math.abs(movingTo - logical) <= 1;
-                  const customGrid = imageGrid && route.tag && route.base === 'Image';
+                  const customGrid = imageGrid && route.custom && route.imageOnly;
                   // 连续横滑时目标页可能已经越过实际可见页，按动画位置保留经过的页面。
                   const inView = passing !== null && Math.abs(passing - logical) <= 1;
                   const preload = nearCurrent && !customGrid;

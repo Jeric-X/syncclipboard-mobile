@@ -28,12 +28,11 @@ import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
 import type { Route } from 'react-native-tab-view';
 import { TopRightMenu, type MenuItemConfig } from './TopRightMenu';
-import { isImageCategory } from './HistoryCategories';
 import { scopes, type BrowseFilter } from './historyBrowse';
 
 interface Props {
   target?: GlassTarget;
-  routes: Route[];
+  routes: (Route & { imageOnly?: boolean })[];
   index: number;
   counts: number[];
   select: (i: number) => void;
@@ -89,7 +88,7 @@ export function HistoryDock({
   } = useTheme();
   const { t } = useTranslation();
   const input = useRef<TextInputInstance>(null);
-  const isImage = isImageCategory(routes[index].key);
+  const isImage = routes[index].imageOnly;
   const dockMenu = useMemo(() => [...menu].reverse(), [menu]);
   const native = {
     themeVariant: isDark ? ('dark' as const) : ('light' as const),

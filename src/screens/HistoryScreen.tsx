@@ -44,13 +44,20 @@ import {
 } from '@/components/NavigationOverlay';
 import { contentExtendsUnderTabBar } from '@/navigation/TabBarSafeArea';
 import { HistoryRecordList, type HistoryListRef } from '@/components/HistoryRecordList';
-import { useNavigation, useFocusEffect, useIsFocused } from '@react-navigation/native';
+import type { NativeBottomTabNavigationProp } from '@react-navigation/bottom-tabs/unstable';
+import { useFocusEffect, useIsFocused } from '@react-navigation/native';
+import {
+  createNativeStackNavigator,
+  type NativeStackScreenProps,
+} from '@react-navigation/native-stack';
 import * as DocumentPicker from 'expo-document-picker';
 import { pickClipboardImage } from '@/screens/pickClipboardImage';
 import {
   HistoryCategories,
   useHistoryCategories,
-  isImageCategory,
+  CategoryEditor,
+  CategoryProvider,
+  type HistoryStackParams,
 } from '@/components/HistoryCategories';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
@@ -149,8 +156,57 @@ function HistoryImportCard({ asset, onClose }: { asset: HistoryImport; onClose: 
   );
 }
 
+const Stack = createNativeStackNavigator<HistoryStackParams>();
+
+/** 分类管理与编辑在历史标签内逐层导航，返回后保留原来的浏览位置。 */
 export function HistoryScreen() {
-  const navigation = useNavigation();
+  const { t } = useTranslation();
+  const { theme } = useTheme();
+  return (
+    <CategoryProvider>
+      <Stack.Navigator
+        screenOptions={{
+          headerTitleAlign: 'center',
+          headerBackButtonDisplayMode: 'minimal',
+          headerShadowVisible: false,
+          headerTintColor: theme.colors.text,
+          contentStyle: { backgroundColor: theme.colors.background },
+        }}
+      >
+        <Stack.Screen
+          name="HistoryMain"
+          component={HistoryMain}
+          options={{ headerShown: false, title: t('nav.history') }}
+        />
+        <Stack.Group
+          screenLayout={({ children }) => (
+            <SafeAreaView
+              style={styles.container}
+              edges={{ left: true, right: true, bottom: contentExtendsUnderTabBar() }}
+            >
+              {children}
+            </SafeAreaView>
+          )}
+        >
+          <Stack.Screen
+            name="HistoryCategories"
+            component={HistoryCategories}
+            options={{ title: t('history.customCategories') }}
+          />
+          <Stack.Screen
+            name="CategoryEditor"
+            component={CategoryEditor}
+            options={({ route }) => ({
+              title: t(route.params ? 'history.editCategory' : 'history.addCategory'),
+            })}
+          />
+        </Stack.Group>
+      </Stack.Navigator>
+    </CategoryProvider>
+  );
+}
+
+function HistoryMain({ navigation }: NativeStackScreenProps<HistoryStackParams, 'HistoryMain'>) {
   const { theme } = useTheme();
   const { t } = useTranslation();
 
@@ -188,7 +244,7 @@ export function HistoryScreen() {
   const [keyboard, setKeyboard] = useState(false);
   const [popup, setPopup] = useState(false);
   const [panel, setPanel] = useState<
-    'tags' | 'dates' | 'more' | 'categories' | { edit: HistoryItem[]; batch?: boolean }
+    'tags' | 'dates' | 'more' | { edit: HistoryItem[]; batch?: boolean }
   >();
   const jumpRef = useRef<(day: number) => void>(null);
   const allowPressRef = useRef<() => boolean>(null);
@@ -212,13 +268,11 @@ export function HistoryScreen() {
   const onTag = useCallback((name: string) => patch({ tags: [name], untagged: false }), [patch]);
   const showDetails = useCallback((item: HistoryItem) => setPanel({ edit: [item] }), []);
   const {
-    categories,
     loadState: categoryLoadState,
     routes: tabRoutes,
     index: tabIndex,
     select: setTabIndex,
     pages: filteredItemsByTab,
-    save: saveCategories,
   } = useHistoryCategories(items, query);
   const [screenReaderEnabled, setScreenReaderEnabled] = useState(false);
   useEffect(() => {
@@ -337,16 +391,20 @@ export function HistoryScreen() {
 
   const listRef = useRef<HistoryListRef>(null);
 
-  // 已在历史记录页面时，再次点击导航栏按钮回到顶部
-  useEffect(() => {
-    const unsubscribe = (
-      navigation as { addListener: (event: string, callback: () => void) => () => void }
-    ).addListener('tabPress', () => {
+  // 原生逐页返回会提前移除分类列表。整栈返回让编辑页先确认，取消时保留两层。
+  useLayoutEffect(() => {
+    const tab = navigation.getParent<NativeBottomTabNavigationProp<{ History: undefined }>>();
+    tab.setOptions({ tabBarRepeatedPressBehavior: { popToTop: false, scrollToTop: false } });
+    return tab.addListener('tabPress', () => {
+      if (!tab.isFocused()) {
+        return;
+      }
       if (navigation.isFocused()) {
         listRef.current?.scrollToOffset({ offset: 0, animated: true });
+      } else {
+        navigation.popToTop();
       }
     });
-    return unsubscribe;
   }, [navigation]);
 
   // 全量首查和后续增量都先进入同一份数据，再在页面按条件派生各分类。
@@ -1006,7 +1064,8 @@ export function HistoryScreen() {
 
   const previewNodes = useRef(new Map<string, ViewInstance>());
   const sceneViewport = useRef<ViewInstance>(null);
-  const activeCategory = tabRoutes[tabIndex].key;
+  const activeRoute = tabRoutes[tabIndex];
+  const activeCategory = activeRoute.key;
   const visible = filteredItemsByTab[activeCategory];
   const chosen = isMultiSelectMode
     ? items.filter((item) => selectedIds.has(hashKey(item.profileHash)))
@@ -1053,18 +1112,18 @@ export function HistoryScreen() {
     }
     void apply(!allStarred);
   };
-  const activeCategoryRef = useRef(activeCategory);
+  const activeCategoryRef = useRef(activeRoute);
   useLayoutEffect(() => {
-    activeCategoryRef.current = activeCategory;
-  }, [activeCategory]);
+    activeCategoryRef.current = activeRoute;
+  }, [activeRoute]);
   const measurePreview = useCallback(
     (hash: string, offset?: number): PreviewSource | null => {
-      const category = activeCategoryRef.current;
+      const category = activeCategoryRef.current.key;
       const listRadius = showFullImage ? 11 : clipboardBadgeFrame.borderRadius;
       return measurePreviewSource(
         previewNodes.current.get(category + ':' + hashKey(hash)),
         sceneViewport.current,
-        isImageCategory(category) ? 10 : listRadius,
+        activeCategoryRef.current.imageOnly ? 10 : listRadius,
         'cover',
         offset
       );
@@ -1081,7 +1140,7 @@ export function HistoryScreen() {
   } | null>(null);
   const openGallery = useCallback(
     (item: HistoryItem, animateFromTile = true) => {
-      const category = activeCategoryRef.current;
+      const category = activeCategoryRef.current.key;
       const ids = filteredItemsByTab[category]
         .filter((image) => image.type === 'Image')
         .map((image) => hashKey(image.profileHash));
@@ -1160,14 +1219,14 @@ export function HistoryScreen() {
 
   const gridVisible = focused && !covered && !gallery && !showTransferQueue && !pendingImport;
   const renderItem = useCallback(
-    ({ item }: { item: HistoryItem }, category: string, active: boolean) => {
+    ({ item }: { item: HistoryItem }, category: string, active: boolean, imageOnly?: boolean) => {
       const key = category + ':' + hashKey(item.profileHash);
       const save = activeSaves.get(getProfileId(item.type, hashKey(item.profileHash)));
       return (
         <HistoryListItem
           filter={filter}
           playAnimations={active && gridVisible}
-          imageLayout={isImageCategory(category) ? imageLayout : undefined}
+          imageLayout={imageOnly ? imageLayout : undefined}
           allowPress={allowPress}
           onTag={onTag}
           time={item[sortField] || item.timestamp}
@@ -1332,7 +1391,7 @@ export function HistoryScreen() {
       route,
       active,
     }: Parameters<React.ComponentProps<typeof HistoryCategoryPager>['renderScene']>[0]) => {
-      if (isImageCategory(route.key) && loadingDisplaySettings) {
+      if (route.imageOnly && loadingDisplaySettings) {
         return null;
       }
       const tabItems = filteredItemsByTab[route.key] || [];
@@ -1346,7 +1405,8 @@ export function HistoryScreen() {
         syncing: active && isSyncing,
         onRefresh: historySyncEnabled ? () => handleIncrementalSync(true) : undefined,
       };
-      const renderTabItem = (info: { item: HistoryItem }) => renderItem(info, route.key, active);
+      const renderTabItem = (info: { item: HistoryItem }) =>
+        renderItem(info, route.key, active, route.imageOnly);
       return (
         <View
           ref={activeListRef ? sceneViewport : undefined}
@@ -1354,7 +1414,7 @@ export function HistoryScreen() {
           style={styles.container}
         >
           <HistoryRecordList
-            imageLayout={isImageCategory(route.key) ? imageLayout : undefined}
+            imageLayout={route.imageOnly ? imageLayout : undefined}
             bottomSpace={bottomSpace}
             jumpRef={active ? jumpRef : undefined}
             sortField={sortField}
@@ -1419,7 +1479,7 @@ export function HistoryScreen() {
             showMessage(t('history.categoryLoadFailed'), 'error');
             return;
           }
-          setPanel('categories');
+          navigation.navigate('HistoryCategories');
         },
       },
       {
@@ -1485,6 +1545,7 @@ export function HistoryScreen() {
   }, [
     enterSelection,
     categoryLoadState,
+    navigation,
     showMessage,
     isMultiSelectMode,
     t,
@@ -1511,16 +1572,6 @@ export function HistoryScreen() {
   const renderSheet = () => {
     if (!panel) {
       return null;
-    }
-    if (panel === 'categories') {
-      return (
-        <HistoryCategories
-          categories={categories}
-          tags={tags}
-          save={saveCategories}
-          close={closeSheet}
-        />
-      );
     }
     if (panel === 'tags') {
       return (
