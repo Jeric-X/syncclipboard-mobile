@@ -13,35 +13,47 @@ class MultiActivityReactHostTest {
     private val events = mutableListOf<String>()
     private val mainBack = DefaultHardwareBackBtnHandler { events.add("main") }
     private val shareBack = DefaultHardwareBackBtnHandler { events.add("share") }
-    private val active = ResumedActivities<Any>(
-        resumeHost = { _, handler -> handler?.invokeDefaultOnBackPressed() },
-        pauseHost = { events.add(if (it === main) "pause main" else "pause share") },
-        hasFocus = { it === focused }
-    )
+    private val active = ResumedActivities<Any>({ it === focused }, { events.add("pause") }) { _, back, switching ->
+        if (switching) {
+            events.add("switch")
+        }
+        back?.invokeDefaultOnBackPressed()
+    }
 
     @Test fun reactContextStillStoresTheActivityAsAWeakReference() {
         val field = ReactContext::class.java.getDeclaredField("mCurrentActivity")
         assertEquals(WeakReference::class.java, field.type)
     }
 
-    @Test fun lateSharePauseAndDestroyDoNotPauseTheResumedMainWindow() {
+    @Test fun lateSharePauseDoesNotPauseMainOrReplayResume() {
         active.resume(share, shareBack)
         active.resume(main, mainBack)
         active.leave(share)
         active.leave(share)
         active.leave(main)
-        assertEquals(listOf("share", "main", "pause main"), events)
+        assertEquals(listOf("share", "switch", "main", "pause"), events)
     }
 
-    @Test fun closingCurrentWindowRestoresPreviousBackHandlerUntilLastPause() {
-        active.resume(main, mainBack)
+    @Test fun mainResumingBehindFocusedShareWaitsUntilShareCloses() {
+        focused = share
         active.resume(share, shareBack)
+        active.resume(main, mainBack)
+        assertEquals(listOf("share"), events)
         active.leave(share)
         active.leave(main)
-        assertEquals(listOf("main", "share", "main", "pause main"), events)
+        assertEquals(listOf("share", "switch", "main", "pause"), events)
     }
 
-    @Test fun focusCanReturnToMainWithoutAnotherResumeInSplitScreen() {
+    @Test fun repeatedResumeKeepsOneEntryAndRestoresThePreviousWindow() {
+        active.resume(main, mainBack)
+        active.resume(share, shareBack)
+        active.resume(main, mainBack)
+        active.leave(main)
+        active.leave(share)
+        assertEquals(listOf("main", "switch", "share", "switch", "main", "switch", "share", "pause"), events)
+    }
+
+    @Test fun splitScreenFocusRestoresBackHandlerWithoutAnotherResume() {
         active.resume(main, mainBack)
         active.resume(share, shareBack)
         focused = main
@@ -49,24 +61,6 @@ class MultiActivityReactHostTest {
         active.focus()
         active.leave(share)
         active.leave(main)
-        assertEquals(listOf("main", "share", "main", "pause main"), events)
-    }
-
-    @Test fun adjacentWindowCanResumeWithoutTakingFocus() {
-        focused = main
-        active.resume(main, mainBack)
-        active.resume(share, shareBack)
-        active.leave(share)
-        active.leave(main)
-        assertEquals(listOf("main", "main", "pause main"), events)
-    }
-
-    @Test fun repeatedResumeChangesOrderWithoutKeepingADuplicateWindow() {
-        active.resume(main, mainBack)
-        active.resume(share, shareBack)
-        active.resume(main, mainBack)
-        active.leave(main)
-        active.leave(share)
-        assertEquals(listOf("main", "share", "main", "share", "pause share"), events)
+        assertEquals(listOf("main", "switch", "share", "switch", "main", "pause"), events)
     }
 }
