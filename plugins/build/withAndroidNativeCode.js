@@ -37,6 +37,19 @@ const withAndroidNativeCode = (config) => {
         }
         return config;
     });
-    return config;
+    // 所有 ReactActivity 共用同一个宿主，保留 Expo 原有的惰性创建过程。
+    return (0, config_plugins_1.withMainApplication)(config, (mod) => {
+        const wrapper = 'expo.modules.nativeutil.MultiActivityReactHost';
+        const { contents } = mod.modResults;
+        if (contents.includes(wrapper)) {
+            return mod;
+        }
+        const factory = /^(\s*)ExpoReactHostFactory\.getDefaultReactHost\([\s\S]*?^\1\)/m;
+        if (!factory.test(contents)) {
+            throw new Error('Cannot locate Expo ReactHost factory in MainApplication.kt');
+        }
+        mod.modResults.contents = contents.replace(factory, `$&.let { ${wrapper}(it) }`);
+        return mod;
+    });
 };
 exports.default = (0, config_plugins_1.createRunOncePlugin)(withAndroidNativeCode, 'withAndroidNativeCode', '1.0.0');
