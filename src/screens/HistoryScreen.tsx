@@ -35,12 +35,7 @@ import {
   TagButton,
   toggleTag,
 } from '@/components/MetadataEditor';
-import {
-  blankFilter,
-  browseHistory,
-  type BrowseFilter,
-  startOfDay,
-} from '@/components/historyBrowse';
+import { blankFilter, type BrowseFilter, startOfDay } from '@/components/historyBrowse';
 import { SafeAreaView } from 'react-native-screens/experimental';
 import {
   NavigationOverlay,
@@ -52,7 +47,11 @@ import { HistoryRecordList, type HistoryListRef } from '@/components/HistoryReco
 import { useNavigation, useFocusEffect, useIsFocused } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
 import { pickClipboardImage } from '@/screens/pickClipboardImage';
-import { type Route } from 'react-native-tab-view';
+import {
+  HistoryCategories,
+  useHistoryCategories,
+  isImageCategory,
+} from '@/components/HistoryCategories';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
 import { useHistoryStore } from '@/stores/historyStore';
@@ -155,16 +154,6 @@ export function HistoryScreen() {
   const { theme } = useTheme();
   const { t } = useTranslation();
 
-  const tabRoutes = useMemo<Route[]>(
-    () => [
-      { key: 'all', title: t('history.tabAll') },
-      { key: 'Text', title: t('history.tabText') },
-      { key: 'Link', title: t('history.tabLink') },
-      { key: 'Image', title: t('history.tabImage') },
-      { key: 'File', title: t('history.tabFile') },
-    ],
-    [t]
-  );
   const {
     items,
     isLoading,
@@ -199,7 +188,7 @@ export function HistoryScreen() {
   const [keyboard, setKeyboard] = useState(false);
   const [popup, setPopup] = useState(false);
   const [panel, setPanel] = useState<
-    'tags' | 'dates' | 'more' | { edit: HistoryItem[]; batch?: boolean }
+    'tags' | 'dates' | 'more' | 'categories' | { edit: HistoryItem[]; batch?: boolean }
   >();
   const jumpRef = useRef<(day: number) => void>(null);
   const allowPressRef = useRef<() => boolean>(null);
@@ -222,7 +211,15 @@ export function HistoryScreen() {
   );
   const onTag = useCallback((name: string) => patch({ tags: [name], untagged: false }), [patch]);
   const showDetails = useCallback((item: HistoryItem) => setPanel({ edit: [item] }), []);
-  const [tabIndex, setTabIndex] = useState(0);
+  const {
+    categories,
+    loadState: categoryLoadState,
+    routes: tabRoutes,
+    index: tabIndex,
+    select: setTabIndex,
+    pages: filteredItemsByTab,
+    save: saveCategories,
+  } = useHistoryCategories(items, query);
   const [screenReaderEnabled, setScreenReaderEnabled] = useState(false);
   useEffect(() => {
     let useInitial = true;
@@ -289,8 +286,9 @@ export function HistoryScreen() {
     ];
     return () => subs.forEach((sub) => sub.remove());
   }, [focused, searchOpen]);
-  const [hasOpened, setHasOpened] = useState(focused);
-  if (focused && !hasOpened) {
+  const canOpen = focused && categoryLoadState !== 'loading';
+  const [hasOpened, setHasOpened] = useState(canOpen);
+  if (canOpen && !hasOpened) {
     setHasOpened(true);
   }
 
@@ -1006,9 +1004,6 @@ export function HistoryScreen() {
     [enqueueTransfer, showMessage, t]
   );
 
-  // 客户端分类筛选
-  const filteredItemsByTab = useMemo(() => browseHistory(items, query), [items, query]);
-
   const previewNodes = useRef(new Map<string, ViewInstance>());
   const sceneViewport = useRef<ViewInstance>(null);
   const activeCategory = tabRoutes[tabIndex].key;
@@ -1069,7 +1064,7 @@ export function HistoryScreen() {
       return measurePreviewSource(
         previewNodes.current.get(category + ':' + hashKey(hash)),
         sceneViewport.current,
-        category === 'Image' ? 10 : listRadius,
+        isImageCategory(category) ? 10 : listRadius,
         'cover',
         offset
       );
@@ -1172,7 +1167,7 @@ export function HistoryScreen() {
         <HistoryListItem
           filter={filter}
           playAnimations={active && gridVisible}
-          imageLayout={category === 'Image' ? imageLayout : undefined}
+          imageLayout={isImageCategory(category) ? imageLayout : undefined}
           allowPress={allowPress}
           onTag={onTag}
           time={item[sortField] || item.timestamp}
@@ -1337,7 +1332,7 @@ export function HistoryScreen() {
       route,
       active,
     }: Parameters<React.ComponentProps<typeof HistoryCategoryPager>['renderScene']>[0]) => {
-      if (route.key === 'Image' && loadingDisplaySettings) {
+      if (isImageCategory(route.key) && loadingDisplaySettings) {
         return null;
       }
       const tabItems = filteredItemsByTab[route.key] || [];
@@ -1359,7 +1354,7 @@ export function HistoryScreen() {
           style={styles.container}
         >
           <HistoryRecordList
-            imageLayout={route.key === 'Image' ? imageLayout : undefined}
+            imageLayout={isImageCategory(route.key) ? imageLayout : undefined}
             bottomSpace={bottomSpace}
             jumpRef={active ? jumpRef : undefined}
             sortField={sortField}
@@ -1415,6 +1410,17 @@ export function HistoryScreen() {
         id: 'queue',
         label: t('transfer.title'),
         onPress: () => setShowTransferQueue(true),
+      },
+      {
+        id: 'categories',
+        label: t('history.customCategories'),
+        onPress: () => {
+          if (categoryLoadState === 'failed') {
+            showMessage(t('history.categoryLoadFailed'), 'error');
+            return;
+          }
+          setPanel('categories');
+        },
       },
       {
         id: 'showFullImage',
@@ -1478,6 +1484,8 @@ export function HistoryScreen() {
     return items;
   }, [
     enterSelection,
+    categoryLoadState,
+    showMessage,
     isMultiSelectMode,
     t,
     showFullImage,
@@ -1503,6 +1511,16 @@ export function HistoryScreen() {
   const renderSheet = () => {
     if (!panel) {
       return null;
+    }
+    if (panel === 'categories') {
+      return (
+        <HistoryCategories
+          categories={categories}
+          tags={tags}
+          save={saveCategories}
+          close={closeSheet}
+        />
+      );
     }
     if (panel === 'tags') {
       return (
@@ -1565,6 +1583,14 @@ export function HistoryScreen() {
     );
   };
   const sheet = renderSheet();
+  // 等待分类配置后再挂载列表，避免隐藏的“全部”页提前触发图片下载。
+  if (categoryLoadState === 'loading') {
+    return (
+      <View style={[styles.reorganizingContainer, { backgroundColor: theme.colors.surface }]}>
+        <ActivityIndicator accessibilityLabel={t('common.loading')} color={theme.colors.primary} />
+      </View>
+    );
+  }
   if (isReorganizing && !pendingImport) {
     return (
       <View style={[styles.reorganizingContainer, { backgroundColor: theme.colors.surface }]}>
@@ -1598,6 +1624,7 @@ export function HistoryScreen() {
             navigationState={{ index: tabIndex, routes: tabRoutes }}
             renderScene={renderScene}
             nativePaging={screenReaderEnabled}
+            imageGrid={imageLayout === 'grid'}
             onIndexChange={setTabIndex}
             initialWidth={layout.width}
           />

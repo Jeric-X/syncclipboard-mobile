@@ -28,11 +28,12 @@ import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
 import type { Route } from 'react-native-tab-view';
 import { TopRightMenu, type MenuItemConfig } from './TopRightMenu';
+import { isImageCategory } from './HistoryCategories';
 import { scopes, type BrowseFilter } from './historyBrowse';
 
 interface Props {
   target?: GlassTarget;
-  routes: Route[];
+  routes: (Route & { menuTitle?: string })[];
   index: number;
   counts: number[];
   select: (i: number) => void;
@@ -88,7 +89,7 @@ export function HistoryDock({
   } = useTheme();
   const { t } = useTranslation();
   const input = useRef<TextInputInstance>(null);
-  const isImage = routes[index].key === 'Image';
+  const isImage = isImageCategory(routes[index].key);
   const dockMenu = useMemo(() => [...menu].reverse(), [menu]);
   const native = {
     themeVariant: isDark ? ('dark' as const) : ('light' as const),
@@ -215,7 +216,7 @@ export function HistoryDock({
           style={styles.tool}
           actions={routes.map((route, i) => ({
             id: route.key,
-            title: route.title + '  ·  ' + counts[i],
+            title: (route.menuTitle ?? route.title) + '  ·  ' + counts[i],
             state: index === i ? 'on' : 'off',
           }))}
           onPressAction={({ nativeEvent }) => {
@@ -227,13 +228,14 @@ export function HistoryDock({
           {...({
             accessible: true,
             accessibilityRole: 'button',
-            accessibilityLabel: routes[index].title,
+            accessibilityLabel: routes[index].menuTitle ?? routes[index].title,
           } as const)}
         >
           <View pointerEvents="none" style={[styles.category, { backgroundColor: c.recordLens }]}>
             <Text
               numberOfLines={1}
               adjustsFontSizeToFit
+              minimumFontScale={0.8}
               style={[styles.label, { color: c.recordCategoryText }]}
             >
               {routes[index].title}
