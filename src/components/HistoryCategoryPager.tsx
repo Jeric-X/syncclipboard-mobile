@@ -121,24 +121,44 @@ function CategoryIndicator({
   const opacity = useSharedValue(0);
   const { fontScale } = useWindowDimensions();
   const available = Math.max(1, Math.min(width - 48, 390));
-  // 放不下时保留奇数个位置，让当前分类居中，到两端时停靠首尾。
-  const longest = routes.reduce((size, route) => Math.max(size, route.title?.length ?? 0), 0);
-  const preferred = Math.max(52, Math.min(116, longest * 14 + 16)) * fontScale;
-  const capacity = Math.floor(available / preferred);
-  const minimum = available >= 3 * 52 * fontScale ? 3 : 1;
-  const oddCount = capacity % 2 === 0 ? capacity - 1 : capacity;
-  const count =
-    routes.length <= capacity
-      ? routes.length
-      : Math.min(routes.length, Math.max(minimum, oddCount));
-  // 首尾停靠时可能单侧显示全部位置，额外保留两格承接快速滑动。
-  const first = Math.max(0, current - count - 2);
-  const labels = routes.slice(first, current + count + 3);
-  const slot = available / count;
-  const overflow = slot * (routes.length - count);
+  // 只测量可能进入窗口的名称，快滑时两侧各多备两项。重名分类只共享文字宽度。
+  const minimum = Math.min(available, 40 * fontScale);
+  const radius = Math.ceil(available / minimum) + 2;
+  const first = Math.max(0, current - radius);
+  const labels = routes.slice(first, current + radius + 1);
+  const titles = new Set(labels.map((route) => route.title));
+  const [measured, setMeasured] = useState(new Map<string | undefined, number>());
+  const { slots, total } = useMemo(() => {
+    const widths = routes.map(({ title }) => Math.max(minimum, measured.get(title) ?? minimum));
+    // 优先完整显示。总宽度超限时仅截短超长名称，剩余空间均分给各项。
+    const natural = widths.reduce((sum, value) => sum + value, 0);
+    const limit = natural > available ? Math.min(available, 116 * fontScale) : available;
+    const needed = widths.reduce((sum, value) => sum + Math.min(value, limit), 0);
+    const extra = Math.max(0, available - needed) / widths.length;
+    let start = 0;
+    const slots = widths.map((value) => {
+      const width = Math.min(value, limit) + extra;
+      const slot = { start, width };
+      start += width;
+      return slot;
+    });
+    return { slots, total: Math.max(available, needed) };
+  }, [available, fontScale, measured, minimum, routes]);
+  const overflow = total - available;
+  const activeSlot = useDerivedValue(() => {
+    const page = Math.max(0, Math.min(slots.length - 1, position.value));
+    const index = Math.floor(page);
+    const from = slots[index];
+    const to = slots[index + 1] ?? from;
+    const progress = page - index;
+    return {
+      start: from.start + (to.start - from.start) * progress,
+      width: from.width + (to.width - from.width) * progress,
+    };
+  });
   const shift = useDerivedValue(() => {
-    const center = (position.value + 0.5) * slot;
-    return Math.max(0, Math.min(overflow, center - available / 2));
+    const { start, width } = activeSlot.value;
+    return Math.max(0, Math.min(overflow, start + (width - available) / 2));
   });
   const direction = I18nManager.isRTL ? -1 : 1;
   useAnimatedReaction(
@@ -162,7 +182,8 @@ function CategoryIndicator({
     transform: [{ translateX: -direction * shift.value }],
   }));
   const highlight = useAnimatedStyle(() => ({
-    transform: [{ translateX: direction * position.value * slot }],
+    width: activeSlot.value.width,
+    transform: [{ translateX: direction * activeSlot.value.start }],
   }));
   return (
     <Reanimated.View
@@ -176,20 +197,34 @@ function CategoryIndicator({
       ]}
     >
       <View style={[styles.window, { width: available }]}>
-        <Reanimated.View style={[styles.track, { width: slot * routes.length }, track]}>
+        {Array.from(titles, (title) => (
+          <Text
+            key={title}
+            numberOfLines={1}
+            style={[styles.floatingLabel, styles.measure, { paddingHorizontal: 8 * fontScale }]}
+            onLayout={({ nativeEvent: { layout } }) => {
+              setMeasured((previous) => {
+                if (previous.get(title) === layout.width) {
+                  return previous;
+                }
+                return new Map(previous).set(title, layout.width);
+              });
+            }}
+          >
+            {title}
+          </Text>
+        ))}
+        <Reanimated.View style={[styles.track, { width: total }, track]}>
           <Reanimated.View
-            style={[
-              styles.highlight,
-              { width: slot, backgroundColor: c.localActionFill },
-              highlight,
-            ]}
+            style={[styles.highlight, { backgroundColor: c.localActionFill }, highlight]}
           />
-          <View style={{ width: first * slot }} />
+          <View style={{ width: slots[first]?.start ?? 0 }} />
           {labels.map((route, i) => (
             <FloatingLabel
               key={route.key}
               title={route.title}
-              width={slot}
+              start={slots[first + i].start}
+              width={slots[first + i].width}
               index={first + i}
               position={position}
               shift={shift}
@@ -206,6 +241,7 @@ function CategoryIndicator({
 function FloatingLabel({
   title,
   index,
+  start,
   width,
   position,
   shift,
@@ -217,6 +253,7 @@ function FloatingLabel({
   overflow: number;
   title?: string;
   index: number;
+  start: number;
   width: number;
   position: SharedValue<number>;
 }) {
@@ -224,7 +261,7 @@ function FloatingLabel({
     theme: { colors: c },
   } = useTheme();
   const edge = useAnimatedStyle(() => {
-    const center = (index + 0.5) * width - shift.value;
+    const center = start + width / 2 - shift.value;
     const left = center + Math.max(0, width / 2 - shift.value);
     const right = available - center + Math.max(0, width / 2 - (overflow - shift.value));
     const visibility = Math.max(0, Math.min(1, Math.min(left, right) / width));
@@ -711,6 +748,7 @@ const styles = StyleSheet.create({
     boxShadow: [{ offsetX: 0, offsetY: 3, blurRadius: 14, color: '#0000001A' }],
   },
   window: { overflow: 'hidden', borderRadius: 18 },
+  measure: { position: 'absolute', opacity: 0 },
   track: { flexDirection: 'row' },
   highlight: { position: 'absolute', start: 0, top: 0, bottom: 0, borderRadius: 18 },
   floatingLabel: {
