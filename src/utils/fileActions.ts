@@ -111,6 +111,9 @@ export async function copyFileToDirectory(
  */
 export function getMimeTypeFromUri(fileUri: string): string {
   const name = fileUri.split('?')[0].toLowerCase();
+  if (name.endsWith('.zip')) {
+    return 'application/zip';
+  }
   if (name.endsWith('.apk')) return 'application/vnd.android.package-archive';
   if (name.endsWith('.pdf')) return 'application/pdf';
   if (name.endsWith('.mp4') || name.endsWith('.mkv') || name.endsWith('.avi')) return 'video/*';

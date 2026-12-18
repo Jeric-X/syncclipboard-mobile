@@ -13,7 +13,7 @@ import { formatLifetimeRecord } from '@/services/statistics/statisticsFormatting
 import { useSettingsStore } from '@/stores';
 import { MAX_STATISTICS_RECORDS, useStatisticsStore } from '@/stores/statisticsStore';
 import { extractVerificationCode } from '@/tasks/SmsUploadTask';
-import { saveLogsToFile, setLogLevel as setLoggerLogLevel, type LogLevel } from '@/utils';
+import { exportLogs, setLogLevel as setLoggerLogLevel, type LogLevel } from '@/utils';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -70,8 +70,16 @@ export const LogsAndDebugSettings = ({ showMessage }: SettingsModuleProps) => {
   }, [config?.debugMode]);
 
   const [isExportingLogs, setIsExportingLogs] = useState<boolean>(false);
+  const [isSavingLogs, setIsSavingLogs] = useState(false);
 
   const exportLogsAbortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      exportLogsAbortControllerRef.current?.abort();
+      exportLogsAbortControllerRef.current = null;
+    };
+  }, []);
 
   // 处理切换调试模式
   const handleToggleDebugMode = async (enabled: boolean) => {
@@ -175,9 +183,8 @@ export const LogsAndDebugSettings = ({ showMessage }: SettingsModuleProps) => {
   };
 
   // 导出日志
-  const handleExportLogs = async () => {
-    if (isExportingLogs) {
-      exportLogsAbortControllerRef.current?.abort();
+  const runExport = async (action: 'save' | 'share') => {
+    if (exportLogsAbortControllerRef.current) {
       return;
     }
 
@@ -186,11 +193,14 @@ export const LogsAndDebugSettings = ({ showMessage }: SettingsModuleProps) => {
     setIsExportingLogs(true);
 
     try {
-      const result = await saveLogsToFile(abortController.signal);
-      if (result === 'saved') {
+      await exportLogs(action, abortController.signal, () => setIsSavingLogs(true));
+      if (action === 'save' && exportLogsAbortControllerRef.current) {
         showMessage(t('settings.logsSaved'), 'success');
       }
     } catch (error) {
+      if (!exportLogsAbortControllerRef.current) {
+        return;
+      }
       if (error instanceof Error && error.name === 'AbortError') {
         showMessage(t('settings.exportCanceled'), 'info');
       } else {
@@ -198,9 +208,22 @@ export const LogsAndDebugSettings = ({ showMessage }: SettingsModuleProps) => {
         showMessage(message, 'error');
       }
     } finally {
+      setIsSavingLogs(false);
       setIsExportingLogs(false);
       exportLogsAbortControllerRef.current = null;
     }
+  };
+
+  const handleExportLogs = () => {
+    if (exportLogsAbortControllerRef.current) {
+      exportLogsAbortControllerRef.current.abort();
+      return;
+    }
+    Alert.alert(t('settings.exportLogs'), t('settings.exportLogsNotice'), [
+      { text: t('common.cancel'), style: 'cancel' },
+      { text: t('common.save'), onPress: () => void runExport('save') },
+      { text: t('clipboard.share'), onPress: () => void runExport('share') },
+    ]);
   };
 
   // 设置日志等级
@@ -232,6 +255,7 @@ export const LogsAndDebugSettings = ({ showMessage }: SettingsModuleProps) => {
         <SettingAction
           label={t('settings.exportLogs')}
           buttonText={isExportingLogs ? t('common.cancel') : t('common.export')}
+          loading={isSavingLogs}
           onPress={handleExportLogs}
         />
       </SettingsSection>

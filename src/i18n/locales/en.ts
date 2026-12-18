@@ -400,6 +400,8 @@ const en: DeepString<typeof zh> = {
     logLevelWarn: 'Warning',
     logLevelError: 'Error',
     exportLogs: 'Export logs',
+    exportLogsNotice:
+      'Logs may contain clipboard content and device information. Only share them with people you trust.',
     noLogsToExport: 'No log files to export',
     logsSaved: 'Logs saved',
     exportCanceled: 'Export canceled',

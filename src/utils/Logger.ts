@@ -12,7 +12,9 @@ import {
   shareLogArchive,
 } from 'native-util';
 import * as Application from 'expo-application';
-import { saveFile } from './fileActions';
+import { copyFileToDirectory, pickSaveDirectory, shareFile } from './fileActions';
+import { nativeSleep } from 'native-timer';
+import { abortError, throwIfAborted, waitAsync } from './async';
 import i18n from '@/i18n';
 import { configService } from '@/services/ConfigService';
 
@@ -147,6 +149,7 @@ export function initLogger(config?: Partial<LogConfig>): void {
 
   logInstance.patchConsole();
   isInitialized = true;
+  resumeArchiveCleanup();
 
   // 配置导入和重置也会修改等级。仅在首次初始化时订阅。
   configService.subscribe((config, previous) => {
@@ -331,7 +334,56 @@ export function getLogFileUris(): string[] {
     .map((file) => file.uri);
 }
 
-export async function saveLogsToFile(signal?: AbortSignal): Promise<'saved' | 'shareSheetClosed'> {
+const SHARE_GRACE_MS = 5 * 60 * 1000;
+
+function removeArchive(directory: Directory): void {
+  try {
+    directory.delete();
+  } catch {
+    // 下次启动时重试。
+  }
+}
+
+function scheduleArchiveCleanup(directory: Directory, delay: number): void {
+  void nativeSleep(delay, new AbortController().signal).then(
+    () => removeArchive(directory),
+    () => setTimeout(() => removeArchive(directory), delay)
+  );
+}
+
+/** Android 接收方可能在进程重启后才读取 URI，重启后恢复剩余的清理定时器。 */
+function resumeArchiveCleanup(): void {
+  if (Platform.OS !== 'android') {
+    return;
+  }
+  try {
+    const root = new Directory(Paths.cache, 'shared-logs');
+    if (!root.exists) {
+      return;
+    }
+    for (const directory of root.list()) {
+      if (!(directory instanceof Directory)) {
+        continue;
+      }
+      const age = Date.now() - (directory.info().modificationTime ?? Date.now());
+      const delay = SHARE_GRACE_MS - Math.max(0, age);
+      if (delay > 0) {
+        scheduleArchiveCleanup(directory, delay);
+      } else {
+        removeArchive(directory);
+      }
+    }
+  } catch {
+    // 系统可随时清除缓存，启动不依赖此清理。
+  }
+}
+
+/** 用户选定导出方式后才打包，分享面板关闭不代表文件已保存。 */
+export async function exportLogs(
+  action: 'save' | 'share',
+  signal?: AbortSignal,
+  onFinalizing?: () => void
+): Promise<void> {
   if (Platform.OS !== 'android' && Platform.OS !== 'ios') {
     throw new Error('Log export requires Android or iOS');
   }
@@ -343,26 +395,46 @@ export async function saveLogsToFile(signal?: AbortSignal): Promise<'saved' | 's
   }
 
   const zipName = `logs_${formatLocalDateTime(new Date())}.zip`;
-  const directory = new Directory(Paths.cache, 'log-exports', randomUUID());
+  const androidShare = Platform.OS === 'android' && action === 'share';
+  const directory = new Directory(
+    Paths.cache,
+    androidShare ? 'shared-logs' : 'log-exports',
+    randomUUID()
+  );
   const zip = new File(directory, zipName);
   directory.create({ intermediates: true });
 
+  let sharedOnAndroid = false;
   try {
     await zipLogFiles(fileUris, zip.uri, signal);
-    if (signal?.aborted) {
-      throw Object.assign(new Error('Export canceled'), { name: 'AbortError' });
-    }
-    if (Platform.OS === 'ios') {
+    throwIfAborted(signal);
+    if (action === 'save') {
+      const destination = await pickSaveDirectory(() => undefined);
+      if (!destination) {
+        throw abortError();
+      }
+      throwIfAborted(signal);
+      // SAF 可能直接写入目标文件，开始复制后不再允许中途取消。
+      onFinalizing?.();
+      await copyFileToDirectory(zip.uri, destination, zip.name, true);
+    } else if (Platform.OS === 'ios') {
       await shareLogArchive(zip.uri);
-      return 'shareSheetClosed';
+    } else {
+      // Android 选择器可能在接收方读取前返回，Activity 重建时也可能永远不返回。
+      sharedOnAndroid = true;
+      await waitAsync(shareFile(zip.uri, zip.name), signal);
     }
-    await saveFile(zip.uri, zip.name);
-    return 'saved';
   } finally {
-    try {
-      directory.delete();
-    } catch {
-      // 临时文件由系统缓存管理。
+    if (sharedOnAndroid) {
+      try {
+        // 更新目录修改时间，让进程重启后的宽限期也从分享结束开始计算。
+        new File(directory, '.shared').create();
+      } catch {
+        // 缓存可能已被系统回收。
+      }
+      scheduleArchiveCleanup(directory, SHARE_GRACE_MS);
+    } else {
+      removeArchive(directory);
     }
   }
 }
