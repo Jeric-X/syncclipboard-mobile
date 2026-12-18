@@ -38,7 +38,6 @@ import {
 import {
   blankFilter,
   browseHistory,
-  extractLink,
   type BrowseFilter,
   startOfDay,
 } from '@/components/historyBrowse';
@@ -65,6 +64,7 @@ import { useHistoryDisplaySettings } from '@/hooks/useHistoryDisplaySettings';
 import {
   HistoryItem,
   HistorySyncStatus,
+  isLocalFileReady,
   ClipboardContent,
   createHistoryItem,
 } from '@/types/clipboard';
@@ -72,6 +72,7 @@ import { HistoryCategoryPager } from '@/components/HistoryCategoryPager';
 import { HistoryImageViewer } from '@/components/HistoryImageViewer';
 import { measurePreviewSource, type PreviewSource } from '@/components/historyImagePreviewSource';
 import { clipboardBadgeFrame } from '@/components/ClipboardBadge';
+import { historyContentActions } from '@/components/historyContentActions';
 import { HistoryListItem } from '@/components/HistoryListItem';
 import { MessageToast } from '@/components/MessageToast';
 import { type MenuItemConfig } from '@/components/TopRightMenu';
@@ -1113,59 +1114,24 @@ export function HistoryScreen() {
     [confirmDelete, showMessage, t]
   );
 
-  // 按内容生成原生菜单，行内已显示的快捷操作由列表项去重。
+  const contentHandlers = useMemo(
+    () => ({
+      onWordPick: setWordPickerText,
+      onOpenLink: (url: string) =>
+        void Linking.openURL(url).catch(() => showMessage(t('history.openFailed'), 'error')),
+      onCopy: handleItemPress,
+      onShare: handleShare,
+      onOpen: handleOpen,
+      onSave: handleSave,
+    }),
+    [showMessage, t, handleItemPress, handleShare, handleOpen, handleSave]
+  );
+
   const recordActions = useCallback(
     (item: HistoryItem) => {
-      const actions: MenuItemConfig[] = [];
-      const ready = !item.hasData || !!item.fileUri;
-      const text = item.type === 'Text';
-      const copy = text || item.type === 'Image';
-      if (text && item.text) {
-        actions.push({
-          id: 'wordPick',
-          label: t('clipboard.wordPick'),
-          onPress: () => setWordPickerText(item.text),
-        });
-        const url = extractLink(item.text);
-        if (url) {
-          actions.push({
-            id: 'openLink',
-            label: t('clipboard.openLink'),
-            onPress: () =>
-              void Linking.openURL(url).catch(() => showMessage(t('history.openFailed'), 'error')),
-          });
-        }
-      }
-      if (ready && copy) {
-        actions.push({
-          id: 'copy',
-          label: t('common.copy'),
-          onPress: () => void handleItemPress(item),
-        });
-      }
-      if (ready && item.type !== 'Group') {
-        actions.push({
-          id: 'share',
-          label: t('clipboard.share'),
-          onPress: () => void handleShare(item),
-        });
-      }
-      if (!text && item.fileUri) {
-        if (item.type === 'File') {
-          actions.push({
-            id: 'open',
-            label: t('clipboard.open'),
-            onPress: () => void handleOpen(item),
-          });
-        }
-        actions.push({
-          id: 'save',
-          label: t('clipboard.save'),
-          onPress: () => void handleSave(item),
-        });
-      }
+      const actions: MenuItemConfig[] = historyContentActions(t, item, contentHandlers);
       if (historySyncEnabled) {
-        if (!ready) {
+        if (!isLocalFileReady(item)) {
           actions.push({
             id: 'download',
             label: t('clipboard.download'),
@@ -1181,17 +1147,7 @@ export function HistoryScreen() {
       }
       return actions;
     },
-    [
-      t,
-      showMessage,
-      handleItemPress,
-      handleShare,
-      handleOpen,
-      handleSave,
-      historySyncEnabled,
-      handleUpload,
-      handleDownload,
-    ]
+    [t, contentHandlers, historySyncEnabled, handleUpload, handleDownload]
   );
 
   const galleryImages = useMemo(() => {
@@ -1591,8 +1547,11 @@ export function HistoryScreen() {
         </HistorySheet>
       );
     }
+    const first = panel.edit[0];
+    const saving = activeSaves.has(getProfileId(first.type, hashKey(first.profileHash)));
     return (
       <MetadataEditor
+        handlers={saving ? { ...contentHandlers, onSave: undefined } : contentHandlers}
         records={panel.edit}
         tags={tags}
         batch={panel.batch}

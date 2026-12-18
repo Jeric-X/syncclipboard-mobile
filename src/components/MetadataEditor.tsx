@@ -7,6 +7,7 @@ import {
   UIManager,
   findNodeHandle,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -15,6 +16,9 @@ import {
 import { BottomSheetOverlay, BottomSheetScrollView } from './BottomSheetOverlay';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
+import { localClipboard } from '@/services/clipboard/LocalClipboard';
+import { useMessageStore } from '@/stores/messageStore';
+import type { HistoryChangeCallback } from '@/storage/HistoryStorage';
 import { historyService } from '@/services/history/HistoryService';
 import {
   editTags,
@@ -41,6 +45,11 @@ import {
   TransferIndicator,
   TransferProgressButton,
 } from './TransferIndicator';
+import {
+  historyContentActions,
+  type HistoryContentHandlers,
+  type HistoryActionId,
+} from './historyContentActions';
 import { displayContent, historyTextLength } from './historyBrowse';
 
 // 退场结束后再打开详情、分词或队列，避免两个面板同时争用导航浮层。
@@ -267,7 +276,17 @@ function splitTags(text: string, confirm: boolean) {
 }
 
 /** 仅详情检查实际文件。独立接收附件变化，保留用户正在编辑的标题和标签。 */
-function RecordInfo({ item }: { item: HistoryItem }) {
+function RecordInfo({
+  item,
+  handlers,
+  disabled,
+  run,
+}: {
+  item: HistoryItem;
+  handlers?: HistoryContentHandlers;
+  disabled: boolean;
+  run: (action: HistoryActionId) => void;
+}) {
   const {
     theme: { colors: c },
   } = useTheme();
@@ -303,10 +322,14 @@ function RecordInfo({ item }: { item: HistoryItem }) {
     return () => queue.offTaskStatusChanged(changed);
   }, [enabled, profileId]);
   useEffect(() => {
-    const update = (items: HistoryItem[]) => {
+    const update: HistoryChangeCallback = (items, action) => {
+      if (action === 'clear') {
+        setRecord((current) => ({ ...current, isDeleted: true }));
+        return;
+      }
       const latest = items.findLast((entry) => compareHash(entry.profileHash, item.profileHash));
       if (latest) {
-        setRecord(latest);
+        setRecord(action === 'delete' ? { ...latest, isDeleted: true } : latest);
       }
     };
     historyService.addChangeCallback(update);
@@ -346,10 +369,23 @@ function RecordInfo({ item }: { item: HistoryItem }) {
       setStarting(false);
     }
   };
-  if (!info && !status) {
-    return null;
+  // 下载完成后使用新记录，失效的本地路径不能用于复制、分享或保存。
+  const available = missing ? { ...record, fileUri: undefined } : record;
+  const actions = handlers
+    ? historyContentActions(
+        t,
+        available,
+        missing ? { ...handlers, onOpenLink: undefined } : handlers
+      )
+    : [];
+  if (record.isDeleted) {
+    return (
+      <Text accessibilityRole="alert" style={{ color: c.error }}>
+        {t('history.changed')}
+      </Text>
+    );
   }
-  return (
+  const statusRow = (
     <View>
       <View style={styles.recordInfo}>
         {!!info && <Text style={{ color: c.recordSecondary }}>{info}</Text>}
@@ -396,16 +432,49 @@ function RecordInfo({ item }: { item: HistoryItem }) {
       )}
     </View>
   );
+  return (
+    <>
+      {(!!info || !!status) && statusRow}
+      {actions.length > 0 && (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.actions}
+        >
+          {actions.map(({ id, icon, label }) => (
+            <Pressable
+              key={id}
+              accessibilityRole="button"
+              accessibilityLabel={label}
+              disabled={disabled}
+              onPress={() => run(id)}
+              style={({ pressed }) => [
+                styles.action,
+                { backgroundColor: c.recordTagFill },
+                (pressed || disabled) && styles.dimmed,
+              ]}
+            >
+              <Ionicons name={icon} size={20} color={c.recordTag} />
+              <Text style={[styles.actionLabel, { color: c.recordTag }]}>{label}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      )}
+    </>
+  );
 }
 
 /** 预览与历史共用编辑器。旧服务器未提供的字段在没有编辑时不写回。 */
 export function MetadataEditor({
   records,
+  handlers,
   tags,
   close,
   batch = false,
 }: {
   records: HistoryItem[];
+  handlers?: HistoryContentHandlers;
   tags: readonly string[];
   close: (saved: boolean) => void;
   batch?: boolean;
@@ -423,7 +492,7 @@ export function MetadataEditor({
   const lastChange = useRef<{ target: number; eventCount: number } | null>(null);
   const [error, setError] = useState<{ message: string }>();
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [completion, setCompletion] = useState<{ action?: HistoryActionId }>();
   const locked = useRef(false);
   const field = [styles.input, { color: c.text, backgroundColor: c.background }];
   // 只拆分新输入，保留服务器上已有的包含空格、逗号的标签。
@@ -475,8 +544,37 @@ export function MetadataEditor({
     });
   };
 
-  const submit = async () => {
-    if (locked.current) {
+  // 保存和退场动画期间记录可能被清理或重新下载，只保留操作名，执行时再取附件。
+  const runAction = async (id: HistoryActionId) => {
+    if (!handlers) {
+      return;
+    }
+    try {
+      const latest = await historyService.getItem(first.profileHash);
+      if (!latest || latest.isDeleted || latest.type !== first.type) {
+        throw new Error(t('history.changed'));
+      }
+      if (latest.hasData && id !== 'wordPick' && !getExistingFile(latest.fileUri)) {
+        throw new Error(t('history.syncStatusNotDownloaded'));
+      }
+      // 分词沿用卡片预览。链接可能在预览末尾截断，必须从原文提取。
+      let source = latest;
+      if (id === 'openLink' && latest.hasData && latest.fileUri) {
+        source = { ...latest, text: await localClipboard.readTextFromFileUri(latest.fileUri) };
+      }
+      const action = historyContentActions(t, source, handlers).find((entry) => entry.id === id);
+      if (!action) {
+        throw new Error(t('history.changed'));
+      }
+      await action.onPress();
+    } catch (e) {
+      const message = e instanceof Error ? e.message : t('common.operationFailed');
+      useMessageStore.getState().showMessage(message, 'error');
+    }
+  };
+
+  const submit = async (action?: HistoryActionId) => {
+    if (locked.current || completion) {
       return;
     }
     locked.current = true;
@@ -510,7 +608,7 @@ export function MetadataEditor({
         if (!updated) {
           throw new Error(t('history.changed'));
         }
-        setSaved(true);
+        setCompletion({ action });
         return;
       }
 
@@ -519,7 +617,7 @@ export function MetadataEditor({
         tags: !sameTags(first.tags ?? [], values) ? values : undefined,
       };
       if (change.title === undefined && change.tags === undefined) {
-        setSaved(true);
+        setCompletion({ action });
         return;
       }
       const latest = await historyService.getItem(first.profileHash);
@@ -540,7 +638,7 @@ export function MetadataEditor({
           throw new Error(t('history.changed'));
         }
       }
-      setSaved(true);
+      setCompletion({ action });
     } catch (e) {
       const reason =
         e instanceof InvalidHistoryMetadataError
@@ -559,11 +657,16 @@ export function MetadataEditor({
       title={batch ? t('history.editTags') + ' · ' + records.length : t('history.details')}
       preview={batch ? undefined : displayContent(first)}
       busy={busy}
-      saved={saved}
-      close={() => close(saved)}
+      saved={!!completion}
+      close={() => {
+        close(!!completion);
+        if (completion?.action) {
+          void runAction(completion.action);
+        }
+      }}
       error={error}
-      saveOnClose={batch ? undefined : submit}
-      submit={batch ? submit : undefined}
+      saveOnClose={batch ? undefined : () => submit()}
+      submit={batch ? () => submit() : undefined}
       button={batch ? mode : undefined}
     >
       {batch ? (
@@ -585,7 +688,13 @@ export function MetadataEditor({
         </View>
       ) : (
         <>
-          <RecordInfo key={first.profileHash} item={first} />
+          <RecordInfo
+            key={first.profileHash}
+            item={first}
+            handlers={handlers}
+            disabled={busy || !!completion}
+            run={submit}
+          />
           <Text style={[styles.strong, { color: c.text }]}>{t('history.title')}</Text>
           <TextInput
             style={field}
@@ -679,6 +788,19 @@ const styles = StyleSheet.create({
   option: { minHeight: 45, justifyContent: 'center' },
   optionText: { fontSize: 16 },
   strong: { fontSize: 16, fontWeight: '600' },
+  actions: { flexGrow: 1, gap: 8 },
+  action: {
+    flexGrow: 1,
+    minWidth: 60,
+    paddingHorizontal: 8,
+    paddingVertical: 9,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  actionLabel: { fontSize: 13, fontWeight: '500' },
+  dimmed: { opacity: 0.55 },
   recordInfo: {
     flexDirection: 'row',
     justifyContent: 'space-between',
