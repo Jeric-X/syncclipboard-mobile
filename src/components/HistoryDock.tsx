@@ -273,7 +273,12 @@ export function HistoryDock({
             : tool(t('history.select'), CheckSquare, batch?.exit ?? enterSelection, !!batch)}
         </Animated.View>
         <View ref={menuRef} collapsable={false} style={styles.tool}>
-          <TopRightMenu items={dockMenu} horizontalHitSlop={0} onVisibilityChange={popup} />
+          <TopRightMenu
+            items={dockMenu}
+            keepIconMounted={Platform.OS === 'android'}
+            horizontalHitSlop={0}
+            onVisibilityChange={popup}
+          />
         </View>
       </GlassPanel>
       {search && (

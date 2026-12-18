@@ -1,5 +1,5 @@
 import { render, type RenderResult } from '@testing-library/react-native';
-import { hostNodes } from '../helpers/renderer';
+import { hostNode, hostNodes } from '../helpers/renderer';
 import {
   NavigationCoveredContext,
   NavigationOverlayActiveContext,
@@ -106,6 +106,24 @@ it.each(['页面失焦', '快捷卡片', '导航浮层'])('%s 时移除菜单锚
   expect(hostNodes(root, 'MenuView')).toHaveLength(0);
   menu.onPressAction({ nativeEvent: { event: 'upload' } });
   expect(upload).not.toHaveBeenCalled();
+});
+
+it('历史页切换时保留三点图标，返回后可操作新菜单', async () => {
+  const dock = () => (
+    <TopRightMenu keepIconMounted items={[{ id: 'upload', label: '上传', onPress: upload }]} />
+  );
+  await root.rerender(dock());
+  const icon = hostNode(root, 'MoreHorizontal');
+  mockFocused = false;
+  await root.rerender(dock());
+  expect(hostNode(root, 'MoreHorizontal')).toBe(icon);
+  mockFocused = true;
+  await root.rerender(dock());
+  expect(hostNode(root, 'MoreHorizontal')).toBe(icon);
+  const menu = root.getByLabelText('common.moreOptions').props;
+  menu.onOpenMenu();
+  menu.onPressAction({ nativeEvent: { event: 'upload' } });
+  expect(upload).toHaveBeenCalledTimes(1);
 });
 
 it('页面仍可交互时保留原生菜单，重新渲染后使用最新回调', async () => {
