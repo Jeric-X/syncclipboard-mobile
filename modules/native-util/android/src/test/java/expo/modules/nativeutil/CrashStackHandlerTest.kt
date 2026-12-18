@@ -1,14 +1,56 @@
 package expo.modules.nativeutil
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 class CrashStackHandlerTest {
     @get:Rule val folder = TemporaryFolder()
+
+    @Test fun concurrentCrashWaitsForFirstStackBeforeDelegating() {
+        val writing = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val secondStarted = CountDownLatch(1)
+        val delegated = CountDownLatch(2)
+        val earlyDelegation = CountDownLatch(1)
+        val first = object : RuntimeException() {
+            override val message: String get() {
+                writing.countDown()
+                release.await(5, TimeUnit.SECONDS)
+                return "first failure"
+            }
+        }
+        val handler = CrashStackHandler(folder.root, 123, "test") { _, _ ->
+            val published = folder.root.listFiles()!!.any {
+                it.extension == "txt" && it.readText().contains("first failure")
+            }
+            if (!published) {
+                earlyDelegation.countDown()
+            }
+            delegated.countDown()
+        }
+        thread { handler.uncaughtException(Thread.currentThread(), first) }
+        try {
+            assertTrue(writing.await(2, TimeUnit.SECONDS))
+            thread {
+                secondStarted.countDown()
+                handler.uncaughtException(Thread.currentThread(), AssertionError())
+            }
+            assertTrue(secondStarted.await(2, TimeUnit.SECONDS))
+            assertFalse(earlyDelegation.await(150, TimeUnit.MILLISECONDS))
+        } finally {
+            release.countDown()
+        }
+        assertTrue(delegated.await(2, TimeUnit.SECONDS))
+        assertEquals(1L, earlyDelegation.count)
+    }
 
     @Test fun publishesStackWithOriginalMessagesBeforeDelegation() {
         val cause = IllegalArgumentException("invalid value: 42")

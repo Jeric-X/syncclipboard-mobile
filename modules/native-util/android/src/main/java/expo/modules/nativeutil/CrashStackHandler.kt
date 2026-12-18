@@ -2,7 +2,8 @@ package expo.modules.nativeutil
 
 import java.io.File
 import java.io.Writer
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 
 private const val MAX_CAUSES = 16
 private const val MAX_FRAMES = 128
@@ -14,20 +15,26 @@ internal class CrashStackHandler(
     private val systemInfo: String,
     private val previous: Thread.UncaughtExceptionHandler
 ) : Thread.UncaughtExceptionHandler {
-    private val writing = AtomicBoolean()
+    private val writer = ReentrantLock()
 
     override fun uncaughtException(thread: Thread, error: Throwable) {
-        val acquired = writing.compareAndSet(false, true)
         try {
-            if (acquired) {
-                save(thread, error)
+            if (writer.isHeldByCurrentThread) {
+                return
+            }
+            if (writer.tryLock()) {
+                try {
+                    save(thread, error)
+                } finally {
+                    writer.unlock()
+                }
+            } else if (writer.tryLock(1, TimeUnit.SECONDS)) {
+                // 原处理器可能立即终止进程，给首个线程留出发布文件的时间。
+                writer.unlock()
             }
         } catch (_: Throwable) {
             // 空间不足、内存耗尽等情况也必须交还原始异常，避免再调用日志系统。
         } finally {
-            if (acquired) {
-                writing.set(false)
-            }
             previous.uncaughtException(thread, error)
         }
     }
