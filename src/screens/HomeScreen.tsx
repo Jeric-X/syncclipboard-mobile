@@ -638,7 +638,6 @@ export function HomeScreen() {
             <MetadataEditor
               records={[editing]}
               handlers={imagePreview}
-              tags={editing.tags ?? []}
               close={() => setEditing(undefined)}
             />
           )}

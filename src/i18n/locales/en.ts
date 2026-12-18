@@ -156,6 +156,11 @@ const en: DeepString<typeof zh> = {
     unpinTag: 'Unpin tag',
     moveTagEarlier: 'Move earlier',
     moveTagLater: 'Move later',
+    invalidTag:
+      'Use up to 32 tags per record. Each tag can have up to 64 characters and cannot contain line breaks or control characters.',
+    noTagsSelected: 'No tags selected',
+    clearSelectedTags: 'Clear all',
+    searchOrAddTag: 'Search or add tags',
     tagSearch: 'Search tags',
     loadFailed: 'Could not load history. Existing data has been preserved.',
     tabAll: 'All',
