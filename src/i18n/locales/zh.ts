@@ -498,6 +498,7 @@ const zh = {
     updateToBeta: '更新到测试版',
     updateChannel: '更新通道',
     privacyPolicy: '隐私政策',
+    privacyPolicyUrl: 'https://syncclipboard.top/privacy',
     openSource: 'SyncClipboard 是开源软件',
     cancelDownloadTitle: '取消下载',
     cancelDownloadMessage: '确定要取消下载吗？',
