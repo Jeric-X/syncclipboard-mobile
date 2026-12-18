@@ -50,7 +50,6 @@ internal class CrashStackHandler(
         }
     }
 
-    // 异常消息可能包含剪贴板内容、请求地址或凭据，只写类型和栈帧。
     private fun writeStack(out: Writer, error: Throwable) {
         var current: Throwable? = error
         val seen = mutableListOf<Throwable>()
@@ -62,16 +61,23 @@ internal class CrashStackHandler(
             if (seen.isNotEmpty()) {
                 out.append("Caused by: ")
             }
-            seen.add(current)
-            out.appendLine(current.javaClass.name)
-            val frames = current.stackTrace
+            val failure = current
+            seen.add(failure)
+            out.append(failure.javaClass.name)
+            // 自定义异常的消息读取可能再次抛错，仍需保留原始调用栈。
+            val message = runCatching { failure.message }.getOrNull()
+            if (message != null) {
+                out.append(": ").append(message)
+            }
+            out.appendLine()
+            val frames = failure.stackTrace
             for (i in 0 until minOf(frames.size, MAX_FRAMES)) {
                 out.appendLine("    at ${frames[i]}")
             }
             if (frames.size > MAX_FRAMES) {
                 out.appendLine("    ... ${frames.size - MAX_FRAMES} more")
             }
-            current = current.cause
+            current = failure.cause
         }
     }
 }
