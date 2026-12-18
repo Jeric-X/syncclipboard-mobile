@@ -31,6 +31,17 @@ export const AboutSettings = ({ showMessage }: SettingsModuleProps) => {
         <SettingItem label={versionLabel} />
       )}
 
+      <SettingItem
+        label={t('settings.privacyPolicy')}
+        onPress={() => {
+          void Linking.openURL(t('settings.privacyPolicyUrl')).catch(() =>
+            showMessage(t('history.openFailed'), 'error')
+          );
+        }}
+      >
+        <MaterialCommunityIcons name="open-in-new" size={22} color={theme.colors.textTertiary} />
+      </SettingItem>
+
       <SettingItem description={t('settings.openSource')}>
         <TouchableOpacity
           onPress={() => Linking.openURL('https://github.com/Jeric-X/syncclipboard-mobile')}

@@ -514,6 +514,8 @@ const en: DeepString<typeof zh> = {
     autoCheckUpdate: 'Auto-check for updates',
     updateToBeta: 'Update to beta',
     updateChannel: 'Update Channel',
+    privacyPolicy: 'Privacy Policy',
+    privacyPolicyUrl: 'https://syncclipboard.top/en/privacy',
     openSource: 'SyncClipboard is open source software',
     cancelDownloadTitle: 'Cancel Download',
     cancelDownloadMessage: 'Cancel the current download?',
