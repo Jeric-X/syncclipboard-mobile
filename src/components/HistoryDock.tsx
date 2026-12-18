@@ -236,7 +236,7 @@ export function HistoryDock({
               numberOfLines={1}
               adjustsFontSizeToFit
               minimumFontScale={0.8}
-              style={[styles.label, { color: c.recordCategoryText }]}
+              style={[styles.label, styles.categoryLabel, { color: c.recordCategoryText }]}
             >
               {routes[index].title}
             </Text>
@@ -346,6 +346,7 @@ const styles = StyleSheet.create({
   },
   layoutSlot: { flex: 1, height: 48 },
   tool: { flex: 1, height: 48, alignItems: 'center', justifyContent: 'center' },
+  categoryLabel: { flexShrink: 1, maxWidth: '100%' },
   category: {
     flexDirection: 'row',
     gap: 3,
