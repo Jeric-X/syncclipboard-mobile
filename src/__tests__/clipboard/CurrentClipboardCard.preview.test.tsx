@@ -65,6 +65,33 @@ it.each([false, true])('剪贴板由文本切到图片时外框明确无填充�
   expect(frame.props.propList).toContain('fill');
 });
 
+it('首页横向长图按比例收缩，同一路径换图时不沿用旧比例', async () => {
+  const card = (localClipboardHash: string) => (
+    <CurrentClipboardCard
+      clipboard={{
+        type: 'Image',
+        text: '',
+        fileUri: 'file:///image.png',
+        hasData: true,
+        localClipboardHash,
+      }}
+      onPreviewImage={jest.fn()}
+    />
+  );
+  const screen = await render(card('wide'));
+  const image = () => hostNode(screen, 'Image');
+  const load = (width: number, height: number) =>
+    fireEvent(image(), 'load', { nativeEvent: { source: { width, height } } });
+  await load(2400, 200);
+  expect(image()).toHaveStyle({ width: '100%', maxWidth: '100%', aspectRatio: 12, maxHeight: 165 });
+  expect(StyleSheet.flatten(image().props.style).height).toBeUndefined();
+
+  await screen.rerender(card('portrait'));
+  expect(image()).not.toHaveStyle({ aspectRatio: 12 });
+  await load(600, 1200);
+  expect(image()).toHaveStyle({ aspectRatio: 0.5, maxHeight: 165, alignSelf: 'center' });
+});
+
 it('limits a multiline attachment preview even when omitting an emoji leaves only 200 units', async () => {
   const text = 'a\n'.repeat(98) + 'a...';
   const screen = await render(
