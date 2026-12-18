@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   I18nManager,
+  useWindowDimensions,
   Platform,
   Text,
   Pressable,
@@ -49,7 +50,7 @@ const dismissKeyboard = () => Keyboard.dismiss();
 
 interface Scene {
   active: boolean;
-  route: Route;
+  route: Route & { imageOnly?: boolean };
 }
 
 const SceneContent = React.memo(function SceneContent({
@@ -103,11 +104,13 @@ function CategoryTab({
 /** 指示器与分页共用连续位置。松手且页面停稳后再开始计时。 */
 function CategoryIndicator({
   routes,
+  current,
   position,
   moving,
   width,
 }: {
   routes: Route[];
+  current: number;
   position: SharedValue<number>;
   moving: SharedValue<boolean>;
   width: number;
@@ -116,7 +119,47 @@ function CategoryIndicator({
     theme: { colors: c },
   } = useTheme();
   const opacity = useSharedValue(0);
-  const slot = Math.max(0, Math.min(width - 48, 390)) / routes.length;
+  const { fontScale } = useWindowDimensions();
+  const available = Math.max(1, Math.min(width - 48, 390));
+  // 只测量可能进入窗口的名称，快滑时两侧各多备两项。重名分类只共享文字宽度。
+  const minimum = Math.min(available, 40 * fontScale);
+  const radius = Math.ceil(available / minimum) + 2;
+  const first = Math.max(0, current - radius);
+  const labels = routes.slice(first, current + radius + 1);
+  const titles = new Set(labels.map((route) => route.title));
+  const [measured, setMeasured] = useState(new Map<string | undefined, number>());
+  const { slots, total } = useMemo(() => {
+    const widths = routes.map(({ title }) => Math.max(minimum, measured.get(title) ?? minimum));
+    // 优先完整显示。总宽度超限时仅截短超长名称，剩余空间均分给各项。
+    const natural = widths.reduce((sum, value) => sum + value, 0);
+    const limit = natural > available ? Math.min(available, 116 * fontScale) : available;
+    const needed = widths.reduce((sum, value) => sum + Math.min(value, limit), 0);
+    const extra = Math.max(0, available - needed) / widths.length;
+    let start = 0;
+    const slots = widths.map((value) => {
+      const width = Math.min(value, limit) + extra;
+      const slot = { start, width };
+      start += width;
+      return slot;
+    });
+    return { slots, total: Math.max(available, needed) };
+  }, [available, fontScale, measured, minimum, routes]);
+  const overflow = total - available;
+  const activeSlot = useDerivedValue(() => {
+    const page = Math.max(0, Math.min(slots.length - 1, position.value));
+    const index = Math.floor(page);
+    const from = slots[index];
+    const to = slots[index + 1] ?? from;
+    const progress = page - index;
+    return {
+      start: from.start + (to.start - from.start) * progress,
+      width: from.width + (to.width - from.width) * progress,
+    };
+  });
+  const shift = useDerivedValue(() => {
+    const { start, width } = activeSlot.value;
+    return Math.max(0, Math.min(overflow, start + (width - available) / 2));
+  });
   const direction = I18nManager.isRTL ? -1 : 1;
   useAnimatedReaction(
     () => ({ active: moving.value, index: Math.round(position.value) }),
@@ -135,8 +178,12 @@ function CategoryIndicator({
     }
   );
   const fade = useAnimatedStyle(() => ({ opacity: opacity.value }));
+  const track = useAnimatedStyle(() => ({
+    transform: [{ translateX: -direction * shift.value }],
+  }));
   const highlight = useAnimatedStyle(() => ({
-    transform: [{ translateX: direction * position.value * slot }],
+    width: activeSlot.value.width,
+    transform: [{ translateX: direction * activeSlot.value.start }],
   }));
   return (
     <Reanimated.View
@@ -149,18 +196,44 @@ function CategoryIndicator({
         fade,
       ]}
     >
-      <Reanimated.View
-        style={[styles.highlight, { width: slot, backgroundColor: c.localActionFill }, highlight]}
-      />
-      {routes.map((route, i) => (
-        <FloatingLabel
-          key={route.key}
-          title={route.title}
-          width={slot}
-          index={i}
-          position={position}
-        />
-      ))}
+      <View style={[styles.window, { width: available }]}>
+        {Array.from(titles, (title) => (
+          <Text
+            key={title}
+            numberOfLines={1}
+            style={[styles.floatingLabel, styles.measure, { paddingHorizontal: 8 * fontScale }]}
+            onLayout={({ nativeEvent: { layout } }) => {
+              setMeasured((previous) => {
+                if (previous.get(title) === layout.width) {
+                  return previous;
+                }
+                return new Map(previous).set(title, layout.width);
+              });
+            }}
+          >
+            {title}
+          </Text>
+        ))}
+        <Reanimated.View style={[styles.track, { width: total }, track]}>
+          <Reanimated.View
+            style={[styles.highlight, { backgroundColor: c.localActionFill }, highlight]}
+          />
+          <View style={{ width: slots[first]?.start ?? 0 }} />
+          {labels.map((route, i) => (
+            <FloatingLabel
+              key={route.key}
+              title={route.title}
+              start={slots[first + i].start}
+              width={slots[first + i].width}
+              index={first + i}
+              position={position}
+              shift={shift}
+              available={available}
+              overflow={overflow}
+            />
+          ))}
+        </Reanimated.View>
+      </View>
     </Reanimated.View>
   );
 }
@@ -168,46 +241,57 @@ function CategoryIndicator({
 function FloatingLabel({
   title,
   index,
+  start,
   width,
   position,
+  shift,
+  available,
+  overflow,
 }: {
+  shift: SharedValue<number>;
+  available: number;
+  overflow: number;
   title?: string;
   index: number;
+  start: number;
   width: number;
   position: SharedValue<number>;
 }) {
   const {
     theme: { colors: c },
   } = useTheme();
+  const edge = useAnimatedStyle(() => {
+    const center = start + width / 2 - shift.value;
+    const left = center + Math.max(0, width / 2 - shift.value);
+    const right = available - center + Math.max(0, width / 2 - (overflow - shift.value));
+    const visibility = Math.max(0, Math.min(1, Math.min(left, right) / width));
+    return { opacity: Math.max(visibility, 1 - Math.abs(position.value - index)) };
+  });
   const selected = useAnimatedStyle(() => ({
     opacity: Math.max(0, 1 - Math.abs(position.value - index)),
   }));
   return (
-    <View style={{ width }}>
-      <Text
-        numberOfLines={1}
-        adjustsFontSizeToFit
-        style={[styles.floatingLabel, { color: c.recordInk }]}
-      >
+    <Reanimated.View style={[{ width }, edge]}>
+      <Text numberOfLines={1} style={[styles.floatingLabel, { color: c.recordInk }]}>
         {title}
       </Text>
       <Reanimated.Text
         numberOfLines={1}
-        adjustsFontSizeToFit
         style={[styles.floatingLabel, styles.selectedLabel, { color: c.localActionText }, selected]}
       >
         {title}
       </Reanimated.Text>
-    </View>
+    </Reanimated.View>
   );
 }
 
 interface Props {
   allowPressRef?: React.Ref<() => boolean>;
   selectPageRef?: React.Ref<(index: number) => void>;
-  navigationState: { index: number; routes: Route[] };
+  navigationState: { index: number; routes: (Route & { custom?: boolean; imageOnly?: boolean })[] };
   initialWidth: number;
   nativePaging: boolean;
+  imageGrid?: boolean;
   onIndexChange: (index: number) => void;
   renderScene: (scene: Scene) => React.ReactNode;
 }
@@ -219,6 +303,7 @@ export function HistoryCategoryPager({
   allowPressRef,
   initialWidth,
   nativePaging,
+  imageGrid,
   onIndexChange,
   renderScene,
 }: Props) {
@@ -228,15 +313,14 @@ export function HistoryCategoryPager({
   const last = routes.length - 1;
   const physicalIndex = (logical: number) => (rtl ? last - logical : logical);
   const [width, setWidth] = useState(initialWidth);
-  const [visited, setVisited] = useState(() => new Set<number>([index]));
+  // 内置页保留浏览位置。标签分类数量没有上限，只挂载当前页、滑动目标及其相邻页。
+  const [visited, setVisited] = useState(() => new Set<string>());
+  const builtin = routes[index].custom ? undefined : routes[index].key;
   useEffect(() => {
-    setVisited((previous) => {
-      if (previous.has(index)) {
-        return previous;
-      }
-      return new Set(previous).add(index);
-    });
-  }, [index]);
+    if (builtin) {
+      setVisited((previous) => (previous.has(builtin) ? previous : new Set(previous).add(builtin)));
+    }
+  }, [builtin]);
   const native = useAnimatedRef<ScrollViewInstance>();
   const physical = physicalIndex(index);
   // 所有触摸分类共用同一个目标页。即使 React 还在渲染上一页，连续滑动也从最新目标接续。
@@ -263,6 +347,16 @@ export function HistoryCategoryPager({
   }));
   const nativeDragging = useSharedValue(false);
   const indicating = useDerivedValue(() => nativeDragging.value || animatedX.value >= 0);
+  // 自定义图片网格只在切页期间预加载相邻页，停稳后释放离屏网格。
+  const [passing, setPassing] = useState<number | null>(null);
+  useAnimatedReaction(
+    () => (indicating.value ? Math.round(position.value) : null),
+    (next, previous) => {
+      if (next !== previous) {
+        scheduleOnRN(setPassing, next);
+      }
+    }
+  );
   const generation = useSharedValue(0);
   const dragOrigin = useSharedValue<number | null>(null);
   const finger = useSharedValue<{ x: number; y: number } | null>(null);
@@ -284,13 +378,6 @@ export function HistoryCategoryPager({
         return;
       }
       setMovingTo(logical);
-      setVisited((previous) => {
-        const next = new Set(previous);
-        for (let i = Math.max(0, logical - 1); i <= Math.min(last, logical + 1); i++) {
-          next.add(i);
-        }
-        return next.size === previous.size ? previous : next;
-      });
     };
     const commit = (id: number, logical: number) => {
       if (generation.value !== id) {
@@ -468,6 +555,18 @@ export function HistoryCategoryPager({
   );
   const contentWidth = useRef(0);
   const nativePhase = useRef<'idle' | 'dragging' | 'coasting'>('idle');
+  const routeKeys = useMemo(() => JSON.stringify(routes.map((route) => route.key)), [routes]);
+  const priorKeys = useRef(routeKeys);
+  useLayoutEffect(() => {
+    if (priorKeys.current === routeKeys) {
+      return;
+    }
+    // 配置变化时重定位到按标识保留的分类，复用尚未离开的列表及滚动位置。
+    priorKeys.current = routeKeys;
+    nativePhase.current = 'idle';
+    nativeDragging.value = false;
+    scheduleOnUI(settle, physical, false);
+  }, [routeKeys, physical, nativeDragging, settle]);
   const previousNativePaging = useRef(nativePaging);
   useLayoutEffect(() => {
     if (previousNativePaging.current === nativePaging) {
@@ -596,6 +695,14 @@ export function HistoryCategoryPager({
                 {orderedRoutes.map((route, page) => {
                   const logical = physicalIndex(page);
                   const active = index === logical;
+                  const nearCurrent = Math.abs(index - logical) <= 1;
+                  const nearTarget = movingTo !== null && Math.abs(movingTo - logical) <= 1;
+                  const customGrid = imageGrid && route.custom && route.imageOnly;
+                  // 连续横滑时目标页可能已经越过实际可见页，按动画位置保留经过的页面。
+                  const inView = passing !== null && Math.abs(passing - logical) <= 1;
+                  const preload = nearCurrent && !customGrid;
+                  const mounted =
+                    active || preload || inView || nearTarget || visited.has(route.key);
                   return (
                     <View
                       key={route.key}
@@ -604,7 +711,7 @@ export function HistoryCategoryPager({
                       accessibilityElementsHidden={!active}
                       importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
                     >
-                      {(visited.has(logical) || Math.abs(index - logical) <= 1) && (
+                      {mounted && (
                         <SceneContent route={route} active={active} renderScene={renderScene} />
                       )}
                     </View>
@@ -616,7 +723,13 @@ export function HistoryCategoryPager({
         </View>
       </GestureDetector>
       {!!selectPageRef && (
-        <CategoryIndicator routes={routes} position={position} moving={indicating} width={width} />
+        <CategoryIndicator
+          routes={routes}
+          current={passing ?? index}
+          position={position}
+          moving={indicating}
+          width={width}
+        />
       )}
     </View>
   );
@@ -634,7 +747,10 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     boxShadow: [{ offsetX: 0, offsetY: 3, blurRadius: 14, color: '#0000001A' }],
   },
-  highlight: { position: 'absolute', start: 5, top: 5, bottom: 5, borderRadius: 18 },
+  window: { overflow: 'hidden', borderRadius: 18 },
+  measure: { position: 'absolute', opacity: 0 },
+  track: { flexDirection: 'row' },
+  highlight: { position: 'absolute', start: 0, top: 0, bottom: 0, borderRadius: 18 },
   floatingLabel: {
     textAlign: 'center',
     fontSize: 14,

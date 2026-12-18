@@ -32,7 +32,7 @@ import { scopes, type BrowseFilter } from './historyBrowse';
 
 interface Props {
   target?: GlassTarget;
-  routes: Route[];
+  routes: (Route & { imageOnly?: boolean })[];
   index: number;
   counts: number[];
   select: (i: number) => void;
@@ -88,7 +88,7 @@ export function HistoryDock({
   } = useTheme();
   const { t } = useTranslation();
   const input = useRef<TextInputInstance>(null);
-  const isImage = routes[index].key === 'Image';
+  const isImage = routes[index].imageOnly;
   const dockMenu = useMemo(() => [...menu].reverse(), [menu]);
   const native = {
     themeVariant: isDark ? ('dark' as const) : ('light' as const),
@@ -233,8 +233,8 @@ export function HistoryDock({
           <View pointerEvents="none" style={[styles.category, { backgroundColor: c.recordLens }]}>
             <Text
               numberOfLines={1}
-              adjustsFontSizeToFit
-              style={[styles.label, { color: c.recordCategoryText }]}
+              ellipsizeMode="tail"
+              style={[styles.label, styles.categoryLabel, { color: c.recordCategoryText }]}
             >
               {routes[index].title}
             </Text>
@@ -344,6 +344,7 @@ const styles = StyleSheet.create({
   },
   layoutSlot: { flex: 1, height: 48 },
   tool: { flex: 1, height: 48, alignItems: 'center', justifyContent: 'center' },
+  categoryLabel: { flexShrink: 1, maxWidth: '100%' },
   category: {
     flexDirection: 'row',
     gap: 3,
