@@ -1,12 +1,13 @@
+import { MessageToast } from '@/components/MessageToast';
 import { SettingItem } from '@/components/settings';
+import { useMessageToast } from '@/hooks/useMessageToast';
 import { useTheme } from '@/hooks/useTheme';
 import { getWidgetAppearance, setWidgetStyle, type WidgetAppearance } from 'native-util';
 import { Image, useImage } from 'expo-image';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Alert, FlatList, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { CheckCircle, ChevronRight } from 'react-native-feather';
-import { create } from 'zustand';
 
 const styles = [
   'classic',
@@ -76,15 +77,6 @@ function Preview({ appearance, id, singles = false }: PreviewProps) {
   return <View style={layout.dual}>{image(false)}</View>;
 }
 
-// 两个页面共享写入状态，保存完成前返回或重新进入也能看到同一次选择。
-const useSelection = create<{
-  saved: WidgetStyle | null;
-  pending: WidgetStyle | null;
-}>(() => ({
-  saved: null,
-  pending: null,
-}));
-
 /** 外观设置中的小组件入口只展示已保存的样式。 */
 export function WidgetStyleSetting({
   onPress,
@@ -97,8 +89,7 @@ export function WidgetStyleSetting({
     theme: { colors },
   } = useTheme();
   const { t } = useTranslation();
-  const [initial] = useState(() => getStyle(getWidgetAppearance()));
-  const current = useSelection((state) => state.saved) ?? initial;
+  const current = getStyle(getWidgetAppearance());
 
   return (
     <SettingItem
@@ -115,91 +106,83 @@ export function WidgetStyleSetting({
   );
 }
 
-/** 点选即更新预览并保存，出错时以原生端实际保存的样式为准。 */
+/** 点选即更新预览并保存，失败时用设置页的横幅提示。 */
 export function WidgetStyleScreen() {
   const {
     theme: { colors },
   } = useTheme();
   const { t } = useTranslation();
-  const [appearance] = useState(getWidgetAppearance);
-  const { saved, pending } = useSelection();
-  const current = pending ?? saved ?? getStyle(appearance);
+  const { message, showMessage, handleMessageShown } = useMessageToast();
+  const [appearance, setAppearance] = useState(getWidgetAppearance);
+  const current = getStyle(appearance);
   const name = (id: WidgetStyle) => t(`settings.widgetStyles.${id}`);
 
   const select = async (style: WidgetStyle) => {
-    // 允许再次点选当前样式，重试之前未能完成的桌面刷新。
-    if (useSelection.getState().pending) {
+    if (style === current) {
       return;
     }
-    useSelection.setState({ pending: style });
+    setAppearance({ ...appearance, style });
     try {
       await setWidgetStyle(style);
-      useSelection.setState({ saved: style, pending: null });
     } catch (error) {
-      // 原生端可能已写入样式，随后通知桌面刷新时才出错。
-      try {
-        useSelection.setState({
-          saved: getStyle(getWidgetAppearance()),
-          pending: null,
-        });
-      } catch {
-        useSelection.setState({ pending: null });
-      }
-      Alert.alert(t('common.setFailed'), error instanceof Error ? error.message : String(error));
+      const reason = error instanceof Error ? error.message : String(error);
+      showMessage(`${t('common.setFailed')} ${reason}`, 'error');
     }
   };
 
   return (
-    <FlatList
-      style={layout.list}
-      contentInsetAdjustmentBehavior="automatic"
-      data={styles}
-      numColumns={2}
-      initialNumToRender={4}
-      windowSize={3}
-      keyExtractor={(item) => item}
-      extraData={current}
-      contentContainerStyle={layout.content}
-      columnWrapperStyle={layout.row}
-      ListHeaderComponent={
-        <View style={layout.header}>
-          <Preview key={current} id={current} appearance={appearance} singles />
-          <Text style={[layout.hint, { color: colors.textSecondary }]}>
-            {t('settings.widgetStyleHint')}
-          </Text>
-        </View>
-      }
-      renderItem={({ item }) => {
-        const selected = item === current;
-        return (
-          <Pressable
-            disabled={pending !== null}
-            accessibilityRole="radio"
-            accessibilityState={{ checked: selected }}
-            accessibilityLabel={name(item)}
-            onPress={() => void select(item)}
-            style={[
-              layout.card,
-              {
-                backgroundColor: colors.surface,
-                borderColor: selected ? colors.primary : colors.divider,
-              },
-            ]}
-          >
-            <Preview id={item} appearance={appearance} />
-            <View style={layout.caption}>
-              <Text
-                numberOfLines={1}
-                style={[layout.title, { color: selected ? colors.primary : colors.text }]}
-              >
-                {name(item)}
-              </Text>
-              {selected && <CheckCircle width={16} height={16} color={colors.primary} />}
-            </View>
-          </Pressable>
-        );
-      }}
-    />
+    <>
+      <FlatList
+        style={layout.list}
+        contentInsetAdjustmentBehavior="automatic"
+        data={styles}
+        numColumns={2}
+        initialNumToRender={4}
+        windowSize={3}
+        keyExtractor={(item) => item}
+        extraData={current}
+        contentContainerStyle={layout.content}
+        columnWrapperStyle={layout.row}
+        ListHeaderComponent={
+          <View style={layout.header}>
+            <Preview key={current} id={current} appearance={appearance} singles />
+            <Text style={[layout.hint, { color: colors.textSecondary }]}>
+              {t('settings.widgetStyleHint')}
+            </Text>
+          </View>
+        }
+        renderItem={({ item }) => {
+          const selected = item === current;
+          return (
+            <Pressable
+              accessibilityRole="radio"
+              accessibilityState={{ checked: selected }}
+              accessibilityLabel={name(item)}
+              onPress={() => void select(item)}
+              style={[
+                layout.card,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: selected ? colors.primary : colors.divider,
+                },
+              ]}
+            >
+              <Preview id={item} appearance={appearance} />
+              <View style={layout.caption}>
+                <Text
+                  numberOfLines={1}
+                  style={[layout.title, { color: selected ? colors.primary : colors.text }]}
+                >
+                  {name(item)}
+                </Text>
+                {selected && <CheckCircle width={16} height={16} color={colors.primary} />}
+              </View>
+            </Pressable>
+          );
+        }}
+      />
+      <MessageToast message={message} onMessageShown={handleMessageShown} />
+    </>
   );
 }
 
