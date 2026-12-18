@@ -3,7 +3,14 @@ import { Paths, Directory, File } from 'expo-file-system';
 import { writeAsStringAsync } from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
 import { randomUUID } from 'expo-crypto';
-import { setNativeLogLevel, flushNativeLogs, zipLogFiles, shareLogArchive } from 'native-util';
+import {
+  setNativeLogLevel,
+  collectCrashLogs,
+  markLogsCleared,
+  flushNativeLogs,
+  zipLogFiles,
+  shareLogArchive,
+} from 'native-util';
 import * as Application from 'expo-application';
 import { saveFile } from './fileActions';
 import i18n from '@/i18n';
@@ -148,7 +155,9 @@ export function initLogger(config?: Partial<LogConfig>): void {
     }
   });
 
-  cleanOldLogs();
+  const firstDay = firstLogDay();
+  cleanOldLogs(firstDay);
+  collectCrashLogs(firstDay.getTime());
   if (!config?.level) {
     loadConfiguredLogLevel();
   } else {
@@ -254,11 +263,16 @@ export function calculateLogSize(): number {
 
 export function clearLogs(): void {
   flushNativeLogs();
+  const marked = markLogsCleared();
   if (LOG_DIR.exists) {
     const files = LOG_DIR.list();
     for (const entry of files) {
       try {
         if (entry instanceof File) {
+          // MetricKit 可随时投递，原生队列已同步标记并删除此前的崩溃文件。
+          if (Platform.OS === 'ios' && entry.name.startsWith('crash_')) {
+            continue;
+          }
           entry.delete();
         }
       } catch {
@@ -266,23 +280,35 @@ export function clearLogs(): void {
       }
     }
   }
+  // 磁盘已满时，先释放日志占用的空间再重试写入清空标记。
+  if (!marked && !markLogsCleared()) {
+    throw new Error('Failed to persist log clear marker');
+  }
 }
 
-export function cleanOldLogs(): void {
+function firstLogDay(): Date {
+  const firstDay = new Date();
+  firstDay.setDate(firstDay.getDate() - MAX_LOG_DAYS + 1);
+  firstDay.setHours(0, 0, 0, 0);
+  return firstDay;
+}
+
+/** 按本地日期保留今天和前两天，系统退出记录使用相同的时间边界。 */
+export function cleanOldLogs(firstDay = firstLogDay()): void {
   if (!LOG_DIR.exists) {
     return;
   }
 
-  const cutoffDate = new Date();
-  cutoffDate.setDate(cutoffDate.getDate() - MAX_LOG_DAYS);
-  const cutoff = formatLocalDate(cutoffDate);
+  const cutoff = formatLocalDate(firstDay);
 
   for (const entry of LOG_DIR.list()) {
     if (!(entry instanceof File)) {
       continue;
     }
     const match = entry.name.match(/^(?:app|kotlin|swift)_(\d{4}-\d{2}-\d{2})\.txt$/);
-    if (match && match[1] <= cutoff) {
+    const crash = entry.name.match(/^crash_(\d+)_\d+\.txt(?:\.tmp)?$/);
+    const expired = crash ? Number(crash[1]) < firstDay.getTime() : match && match[1] < cutoff;
+    if (expired) {
       try {
         entry.delete();
       } catch {
