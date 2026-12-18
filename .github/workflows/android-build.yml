@@ -49,6 +49,13 @@ jobs:
       - name: Build Release APK
         run: cd android && ./gradlew assembleRelease
 
+      - name: Upload R8 mapping
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-r8-mapping
+          path: android/app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: error
+
       - name: Get version name
         id: version
         run: |
