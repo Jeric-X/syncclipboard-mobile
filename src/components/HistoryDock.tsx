@@ -33,7 +33,7 @@ import { scopes, type BrowseFilter } from './historyBrowse';
 
 interface Props {
   target?: GlassTarget;
-  routes: (Route & { menuTitle?: string })[];
+  routes: Route[];
   index: number;
   counts: number[];
   select: (i: number) => void;
@@ -216,7 +216,7 @@ export function HistoryDock({
           style={styles.tool}
           actions={routes.map((route, i) => ({
             id: route.key,
-            title: (route.menuTitle ?? route.title) + '  ·  ' + counts[i],
+            title: route.title + '  ·  ' + counts[i],
             state: index === i ? 'on' : 'off',
           }))}
           onPressAction={({ nativeEvent }) => {
@@ -228,7 +228,7 @@ export function HistoryDock({
           {...({
             accessible: true,
             accessibilityRole: 'button',
-            accessibilityLabel: routes[index].menuTitle ?? routes[index].title,
+            accessibilityLabel: routes[index].title,
           } as const)}
         >
           <View pointerEvents="none" style={[styles.category, { backgroundColor: c.recordLens }]}>

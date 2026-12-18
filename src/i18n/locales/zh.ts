@@ -164,7 +164,7 @@ const zh = {
     noAvailableTags: '没有可添加的标签',
     categoryLoadFailed: '分类设置读取失败，无法编辑。',
     categoryName: '{{condition}} 的分类名称',
-    optionalCategoryName: '自定义名称，可留空',
+    optionalCategoryName: '自定义名称',
     categoryFallback: '未勾选任何分类时，历史页显示全部记录。',
     tabAll: '全部',
     tabText: '文本',

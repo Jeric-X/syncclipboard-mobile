@@ -58,11 +58,6 @@ const labelKeys = {
   File: 'history.tabFile',
 } as const;
 
-function categoryDescription(name: string | undefined, condition: string) {
-  const custom = name?.trim();
-  return custom ? custom + ' · ' + condition : condition;
-}
-
 function useCategoryTitles() {
   const { t } = useTranslation();
   return useCallback(
@@ -142,16 +137,7 @@ export function useHistoryCategories(items: HistoryItem[], filter: BrowseFilter)
     if (!visible.length) {
       visible.push(defaults[0]);
     }
-    return visible.map((item) => {
-      const label = title(item);
-      const condition = title({ base: item.base, tag: item.tag });
-      return {
-        ...item,
-        key: item.id,
-        title: label,
-        menuTitle: categoryDescription(item.name, condition),
-      };
-    });
+    return visible.map((item) => ({ ...item, key: item.id, title: title(item) }));
   }, [categories, title]);
   const index = Math.max(
     0,
@@ -215,7 +201,8 @@ export function HistoryCategories({
     const Icon = item.hidden ? Square : CheckSquare;
     const key = item.id;
     const condition = title({ base: item.base, tag: item.tag });
-    const description = categoryDescription(item.name, condition);
+    const name = item.name?.trim();
+    const label = name ? name + ' · ' + condition : condition;
     const update = (change: Pick<Category, 'name' | 'hidden'>) => {
       setError(undefined);
       setDraft((current) =>
@@ -227,7 +214,7 @@ export function HistoryCategories({
         <View style={styles.row}>
           <Pressable
             accessibilityRole="checkbox"
-            accessibilityLabel={description}
+            accessibilityLabel={label}
             accessibilityState={{ checked: !item.hidden }}
             disabled={busy}
             style={styles.option}
@@ -239,7 +226,7 @@ export function HistoryCategories({
           {!!item.tag && (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={t('history.deleteCategory', { name: description })}
+              accessibilityLabel={t('history.deleteCategory', { name: label })}
               disabled={busy}
               style={styles.delete}
               onPress={() => {
