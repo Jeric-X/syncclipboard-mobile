@@ -384,6 +384,7 @@ const zh = {
     logLevelWarn: '警告',
     logLevelError: '错误',
     exportLogs: '导出日志',
+    exportLogsNotice: '日志可能包含剪贴板内容和设备信息，请仅分享给可信任的人。',
     noLogsToExport: '没有可导出的日志文件',
     logsSaved: '日志已保存',
     exportCanceled: '已取消导出',
