@@ -41,9 +41,9 @@ interface DownloadProgress {
 export interface ClipboardImagePreview {
   content: ClipboardContent;
   thumbnail: ViewInstance;
-  onSave: () => void;
-  onShare: () => void;
-  onCopy?: () => void;
+  onSave: (content: ClipboardContent) => void;
+  onShare: (content: ClipboardContent) => void;
+  onCopy?: (content: ClipboardContent) => void;
 }
 
 /** 按操作是否需要与同步服务器交互配色，与内容来自哪张卡片无关。 */
@@ -153,13 +153,12 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   }, [clipboard?.type, clipboard?.text]);
 
   // 分享内容
-  const handleShare = async () => {
-    if (!clipboard) return;
+  const handleShare = async (content: ClipboardContent) => {
     try {
-      if (clipboard.type === 'Text' && !isTextInvalid(clipboard.text)) {
-        await Share.share({ message: clipboard.text });
-      } else if (clipboard.fileUri) {
-        await shareFile(clipboard.fileUri, clipboard.fileName);
+      if (content.type === 'Text' && !isTextInvalid(content.text)) {
+        await Share.share({ message: content.text });
+      } else if (content.fileUri) {
+        await shareFile(content.fileUri, content.fileName);
       }
     } catch (error) {
       console.error('[CurrentClipboardCard] Failed to share:', error);
@@ -328,13 +327,15 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
     isSaving && saveProgress != null && saveProgress.totalBytes > 0 && saveProgress.progress >= 0;
 
   // 保存文件到用户选择的目录（图片类型保存到相册）
-  const handleSaveFile = async () => {
-    if (!clipboard || !clipboard.fileUri) return;
+  const handleSaveFile = async (content: ClipboardContent) => {
+    if (!content.fileUri) {
+      return;
+    }
     try {
       // 图片类型直接保存到相册
-      if (clipboard.type === 'Image') {
+      if (content.type === 'Image') {
         setIsSaving(true);
-        await saveToGallery(clipboard.fileUri);
+        await saveToGallery(content.fileUri);
         showMessage(t('clipboard.savedToGallery'), 'success');
         return;
       }
@@ -353,7 +354,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
       setIsSaving(true);
       setSaveProgress(null);
 
-      await saveContentDataToDirectory(clipboard, directoryUri, abortController.signal, (info) =>
+      await saveContentDataToDirectory(content, directoryUri, abortController.signal, (info) =>
         setSaveProgress(info)
       );
       showMessage(t('clipboard.savedToDevice'), 'success');
@@ -435,7 +436,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
                       thumbnail: thumbnailRef.current,
                       onSave: handleSaveFile,
                       onShare: handleShare,
-                      onCopy: canCopy && onCopy ? () => onCopy(clipboard) : undefined,
+                      onCopy: canCopy ? onCopy : undefined,
                     });
                   }
                 }}
@@ -537,14 +538,16 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
                   : t('clipboard.save')
             }
             progress={showSaveProgress ? saveProgress.progress : undefined}
-            onPress={isSaving && canCancelSave ? handleCancelSave : handleSaveFile}
+            onPress={isSaving && canCancelSave ? handleCancelSave : () => handleSaveFile(clipboard)}
             disabled={isSaving && !canCancelSave}
           />
         )}
         {canCopy && onCopy && (
           <CardAction label={t('common.copy')} onPress={() => onCopy(clipboard)} />
         )}
-        {canShowShareButton && <CardAction label={t('clipboard.share')} onPress={handleShare} />}
+        {canShowShareButton && (
+          <CardAction label={t('clipboard.share')} onPress={() => handleShare(clipboard)} />
+        )}
         {showActionButton && onAction && (
           <CardAction
             remote

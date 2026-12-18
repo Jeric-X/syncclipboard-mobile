@@ -1544,6 +1544,49 @@ it('文字记录详情支持独立滚动长正文并编辑标题和标签', asyn
   }
 });
 
+it('详情操作等待编辑保存，失败后可改选分词且不会误分享', async () => {
+  const item = createHistoryItem({
+    type: 'Text',
+    text: '参考 https://example.org',
+    profileHash: 'link',
+    timestamp: 1,
+    hasData: false,
+  });
+  mockHistory.items = [item];
+  mockSettings.config.needsHistoryReorganize = false;
+  const get = jest.spyOn(historyService, 'getItem').mockResolvedValue(item);
+  const save = jest
+    .spyOn(historyService, 'updateMetadata')
+    .mockRejectedValueOnce(new Error('保存失败'))
+    .mockResolvedValue(true);
+  const share = jest
+    .spyOn(Share, 'share')
+    .mockResolvedValue({ action: Share.dismissedAction, activityType: undefined });
+  const screen = await render(page());
+  try {
+    const scene = hostNode(screen, 'CategoryPager').props.renderScene({
+      route: { key: 'all' },
+      active: true,
+    });
+    const row = scene.props.children.props.renderItem({ item }).props;
+    await act(async () => row.onPress(item));
+    await fireEvent.changeText(screen.getByPlaceholderText('history.title'), '参考资料');
+    await fireEvent.changeText(screen.getByPlaceholderText('history.newTag'), '文档');
+    await fireEvent.press(screen.getByLabelText('clipboard.share'));
+    expect(screen.getByText('保存失败')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByLabelText('clipboard.wordPick'));
+    expect(save).toHaveBeenLastCalledWith('link', { title: '参考资料', tags: ['文档'] });
+    expect(screen.getByText('分词')).toBeOnTheScreen();
+    expect(share).not.toHaveBeenCalled();
+  } finally {
+    await screen.unmount();
+    mockHistory.items = [];
+    get.mockRestore();
+    save.mockRestore();
+    share.mockRestore();
+  }
+});
+
 it('额外筛选栏的标签各自清除，分隔点不清除，右侧关闭按钮才清除整栏', async () => {
   const patch = jest.fn();
   const screen = await render(
@@ -1709,12 +1752,24 @@ it('附件详情核对本地文件，跟踪下载进度与完成事件，保留�
     fileUri: 'file:///missing',
     timestamp: 1,
   });
+  const get = jest
+    .spyOn(historyService, 'getItem')
+    .mockResolvedValue({ ...item, fileUri: 'file:///local' });
+  const handlers = { onShare: jest.fn(), onSave: jest.fn() };
   const page = (batch = false) => (
-    <MetadataEditor records={[item]} tags={[]} close={jest.fn()} batch={batch} />
+    <MetadataEditor
+      key={String(batch)}
+      records={[item]}
+      handlers={handlers}
+      tags={[]}
+      close={jest.fn()}
+      batch={batch}
+    />
   );
   const screen = await render(page());
   try {
     expect(screen.getByText('history.attachment · 2.0 KB')).toBeOnTheScreen();
+    expect(screen.queryByLabelText('clipboard.save')).toBeNull();
     expect(screen.getByText('history.syncStatusNotDownloaded')).toBeOnTheScreen();
     expect(screen.queryByLabelText('clipboard.download')).toBeNull();
     mockSettings.config = transferConfig;
@@ -1751,12 +1806,84 @@ it('附件详情核对本地文件，跟踪下载进度与完成事件，保留�
     expect(screen.getByText('history.syncStatusSynced')).toBeOnTheScreen();
     expect(screen.queryByText(/history.syncStatusNotDownloaded/)).toBeNull();
     expect(screen.getByPlaceholderText('history.title')).toBe(title);
+    await fireEvent.changeText(title, '');
+    await fireEvent.press(screen.getByLabelText('clipboard.save'));
+    expect(handlers.onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ fileUri: 'file:///local' })
+    );
     await screen.rerender(page(true));
     expect(screen.queryByText('history.syncStatusSynced')).toBeNull();
   } finally {
     await screen.unmount();
+    get.mockRestore();
   }
 });
+
+it('详情退场后重新核对记录，打开完整网址并阻止分享已删除的内容', async () => {
+  const item = createHistoryItem({
+    type: 'Text',
+    text: '参考 https://example.org/doc...',
+    hasData: true,
+    fileUri: 'file:///local',
+    profileHash: 'url',
+    timestamp: 1,
+  });
+  const get = jest
+    .spyOn(historyService, 'getItem')
+    .mockResolvedValueOnce(item)
+    .mockResolvedValueOnce(null);
+  const handlers = { onShare: jest.fn(), onOpenLink: jest.fn() };
+  const detail = (key: number) => (
+    <MetadataEditor key={key} records={[item]} tags={[]} handlers={handlers} close={jest.fn()} />
+  );
+  const screen = await render(detail(1));
+  try {
+    jest
+      .mocked(localClipboard.readTextFromFileUri)
+      .mockResolvedValueOnce('参考 https://example.org/docs/intro 更多内容');
+    await fireEvent.press(screen.getByLabelText('clipboard.openLink'));
+    expect(handlers.onOpenLink).toHaveBeenCalledWith('https://example.org/docs/intro');
+    await screen.rerender(detail(2));
+    await fireEvent.press(screen.getByLabelText('clipboard.share'));
+    expect(handlers.onShare).not.toHaveBeenCalled();
+    expect(useMessageStore.getState().message?.text).toBe('history.changed');
+  } finally {
+    await screen.unmount();
+    get.mockRestore();
+    useMessageStore.getState().clearMessage();
+  }
+});
+
+it.each(['delete', 'clear'] as const)(
+  '详情收到 %s 后不能继续操作已被清理的附件',
+  async (action) => {
+    const item = createHistoryItem({
+      type: 'Image',
+      text: 'photo.png',
+      hasData: true,
+      fileUri: 'file:///local',
+      profileHash: 'photo',
+      timestamp: 1,
+    });
+    const screen = await render(
+      <MetadataEditor
+        records={[item]}
+        tags={[]}
+        handlers={{ onShare: jest.fn() }}
+        close={jest.fn()}
+      />
+    );
+    try {
+      await act(async () => mockNotify([{ ...item, profileHash: 'other' }], 'delete'));
+      expect(screen.getByLabelText('clipboard.share')).toBeOnTheScreen();
+      await act(async () => mockNotify(action === 'clear' ? [] : [item], action));
+      expect(screen.queryByLabelText('clipboard.share')).toBeNull();
+      expect(screen.getByText('history.changed')).toBeOnTheScreen();
+    } finally {
+      await screen.unmount();
+    }
+  }
+);
 
 it('文本详情显示完整字符数，长文本缺少长度时按预览计数', async () => {
   const item = createHistoryItem({

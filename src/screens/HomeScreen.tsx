@@ -34,7 +34,7 @@ import type { HistoryChangeCallback } from '@/storage/HistoryStorage';
 import { ClipboardContent, type HistoryItem } from '@/types/clipboard';
 import { HistoryImageViewer } from '@/components/HistoryImageViewer';
 import { measurePreviewSource } from '@/components/historyImagePreviewSource';
-import { clipboardContentToItem } from '@/utils/clipboard/convert';
+import { clipboardContentToItem, historyItemToContent } from '@/utils/clipboard/convert';
 import {
   CurrentClipboardCard,
   type ClipboardImagePreview,
@@ -176,13 +176,18 @@ export function HomeScreen() {
       const height = source.y + source.height - headerInset;
       return height > 0 ? { ...source, y: headerInset, height } : null;
     };
+    // 预览保留原始剪贴板数据，详情则使用下载或更新后的历史附件。
+    const sourceContent = (item: HistoryItem) =>
+      item === image ? content : historyItemToContent(item);
     setImagePreview({
       session: ++previewSession.current,
       images: [image],
       initialHash: image.profileHash,
       initialSource: measureSource(),
       measureSource,
-      ...actions,
+      onSave: (item) => actions.onSave(sourceContent(item)),
+      onShare: (item) => actions.onShare(sourceContent(item)),
+      onCopy: actions.onCopy ? (item) => actions.onCopy?.(sourceContent(item)) : undefined,
     });
   };
 
@@ -632,6 +637,7 @@ export function HomeScreen() {
           {editing && (
             <MetadataEditor
               records={[editing]}
+              handlers={imagePreview}
               tags={editing.tags ?? []}
               close={() => setEditing(undefined)}
             />
