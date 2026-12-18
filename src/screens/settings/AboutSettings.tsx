@@ -5,7 +5,7 @@ import {
   SettingsSection,
   SettingSwitch,
 } from '@/components/settings';
-import { APP_VERSION } from '@/constants';
+import { APP_VERSION, ENABLE_BUILTIN_UPDATE } from '@/constants';
 import { useTheme } from '@/hooks/useTheme';
 import { useUpdateDialog } from '@/hooks/useUpdateDialog';
 import { updateService } from '@/services/update';
@@ -20,7 +20,33 @@ import type { SettingsModuleProps } from './types';
 /** 应用信息、更新检查和下载操作。 */
 export const AboutSettings = ({ showMessage }: SettingsModuleProps) => {
   const { theme } = useTheme();
+  const { t } = useTranslation();
+  const versionLabel = `${t('settings.version')} ${APP_VERSION}`;
 
+  return (
+    <SettingsSection title={t('settings.aboutSection')}>
+      {ENABLE_BUILTIN_UPDATE ? (
+        <UpdateSettings versionLabel={versionLabel} showMessage={showMessage} />
+      ) : (
+        <SettingItem label={versionLabel} />
+      )}
+
+      <SettingItem description={t('settings.openSource')}>
+        <TouchableOpacity
+          onPress={() => Linking.openURL('https://github.com/Jeric-X/syncclipboard-mobile')}
+          hitSlop={{ top: 10, right: 10, bottom: 10, left: 10 }}
+        >
+          <MaterialCommunityIcons name="github" size={24} color={theme.colors.textTertiary} />
+        </TouchableOpacity>
+      </SettingItem>
+    </SettingsSection>
+  );
+};
+
+const UpdateSettings = ({
+  versionLabel,
+  showMessage,
+}: SettingsModuleProps & { versionLabel: string }) => {
   const { t } = useTranslation();
 
   const { config, setAutoCheckUpdate, setUpdateToBeta, setUpdateChannel } = useSettingsStore();
@@ -45,8 +71,6 @@ export const AboutSettings = ({ showMessage }: SettingsModuleProps) => {
     isDownloading,
     downloadProgress,
   } = useUpdateServiceStore();
-
-  const appVersion = APP_VERSION;
 
   // 当配置中的autoCheckUpdate值变化时，更新本地状态
   useEffect(() => {
@@ -155,9 +179,9 @@ export const AboutSettings = ({ showMessage }: SettingsModuleProps) => {
       : t('settings.downloadingUpdate', { percent: Math.round(downloadProgress * 100) });
 
   return (
-    <SettingsSection title={t('settings.aboutSection')}>
+    <>
       <SettingAction
-        label={`${t('settings.version')} ${appVersion}`}
+        label={versionLabel}
         buttonText={
           isCheckingUpdate
             ? t('settings.checkingUpdate')
@@ -202,15 +226,6 @@ export const AboutSettings = ({ showMessage }: SettingsModuleProps) => {
         value={localUpdateChannel}
         onChange={(value) => handleToggleUpdateChannel(value)}
       />
-
-      <SettingItem description={t('settings.openSource')}>
-        <TouchableOpacity
-          onPress={() => Linking.openURL('https://github.com/Jeric-X/syncclipboard-mobile')}
-          hitSlop={{ top: 10, right: 10, bottom: 10, left: 10 }}
-        >
-          <MaterialCommunityIcons name="github" size={24} color={theme.colors.textTertiary} />
-        </TouchableOpacity>
-      </SettingItem>
-    </SettingsSection>
+    </>
   );
 };

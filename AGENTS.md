@@ -229,6 +229,8 @@ export async function xxxLogic(input: InputType, deps: XxxDeps): Promise<OutputT
 
 ## Code Style and Conventions
 
+- **Tests for removed features** When removing a feature, delete only the positive tests that verify that feature works. Do not add tests that assert the feature has been removed. If only the entry points are disabled, keep the positive tests.
+
 - **Test placement** applies to new tests and existing tests you edit. Move misplaced tests to the correct directory in the same change.
 
   - Keep tests for native code inside the owning native module. Use `modules/<module>/android/src/test/` for Android unit tests, `modules/<module>/android/src/androidTest/` for instrumented tests, and `modules/<module>/ios/Tests/` for iOS tests.

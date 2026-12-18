@@ -4,6 +4,7 @@ import {
   SettingsSection,
   SettingSwitch,
 } from '@/components/settings';
+import { ENABLE_BUILTIN_UPDATE } from '@/constants';
 import { useStatisticsRecords } from '@/hooks/useStatisticsRecords';
 import { useSyncedState } from '@/hooks/useSyncedState';
 import { useTheme } from '@/hooks/useTheme';
@@ -280,7 +281,7 @@ export const LogsAndDebugSettings = ({ showMessage }: SettingsModuleProps) => {
           />
         )}
 
-        {localDebugModeEnabled && (
+        {localDebugModeEnabled && ENABLE_BUILTIN_UPDATE && (
           <SettingSwitch
             label={t('settings.debugUpdateCheckNoLimit')}
             description={t('settings.debugUpdateCheckNoLimitDesc')}
