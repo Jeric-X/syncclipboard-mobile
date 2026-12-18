@@ -70,6 +70,7 @@ function tokenPositions(tokens: string[]): Array<[number, number]> {
 export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComplete }) => {
   const { theme } = useTheme();
   const { t } = useTranslation();
+  const [visible, setVisible] = useState(true);
   const [splitAll, setSplitAll] = useState(false);
   const androidThumbColor = splitAll ? theme.colors.controlAccent : theme.colors.surface;
   const tokens = useMemo(
@@ -151,9 +152,12 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
 
   return (
     <BottomSheetOverlay
-      inline
+      expanded
+      visible={visible}
+      onRequestClose={() => setVisible(false)}
       title={t('wordPicker.title')}
       onDismiss={onComplete}
+      onReplaced={onComplete}
       headerActions={
         <View style={styles.headerRight}>
           <Text style={[styles.splitAllLabel, { color: theme.colors.textSecondary }]}>

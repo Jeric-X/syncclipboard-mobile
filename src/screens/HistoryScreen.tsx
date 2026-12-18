@@ -48,7 +48,7 @@ import {
   NavigationCoveredContext,
   NavigationOverlayActiveContext,
 } from '@/components/NavigationOverlay';
-import { TabBarSafeArea, contentExtendsUnderTabBar } from '@/navigation/TabBarSafeArea';
+import { contentExtendsUnderTabBar } from '@/navigation/TabBarSafeArea';
 import { HistoryRecordList, type HistoryListRef } from '@/components/HistoryRecordList';
 import { useNavigation, useFocusEffect, useIsFocused } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
@@ -258,8 +258,6 @@ export function HistoryScreen() {
   const closeImport = useCallback(() => setPendingImport(null), []);
   const [isReorganizing, setIsReorganizing] = useState(false);
   const [wordPickerText, setWordPickerText] = useState<string | null>(null);
-  // 保持回调稳定，避免上层菜单打开时分词面板重新注册返回监听。
-  const closeWordPicker = useCallback(() => setWordPickerText(null), []);
 
   // 不同历史记录可以同时保存，同一记录用控制器区分每次保存。
   interface ActiveSaveState {
@@ -573,11 +571,7 @@ export function HistoryScreen() {
   // 切页或被浮层覆盖时保留多选，让当前可交互的界面处理返回键。
   const overlayActive = React.useContext(NavigationOverlayActiveContext);
   const handlesBack =
-    Platform.OS === 'android' &&
-    (isMultiSelectMode || searchOpen) &&
-    !covered &&
-    !overlayActive &&
-    !wordPickerText;
+    Platform.OS === 'android' && (isMultiSelectMode || searchOpen) && !covered && !overlayActive;
   useFocusEffect(
     useCallback(() => {
       if (!handlesBack) {
@@ -1380,7 +1374,6 @@ export function HistoryScreen() {
   }, [tabRoutes, tabIndex, filteredItemsByTab]);
 
   // 渲染每个 Tab 的内容
-  const insetForControls = !wordPickerText && !keyboard;
   const glassSource = useRef<ViewInstance>(null);
   const [bottomSpace, setBottomSpace] = useState(66);
   const renderScene = useCallback(
@@ -1663,7 +1656,7 @@ export function HistoryScreen() {
               top: false,
               left: false,
               right: false,
-              bottom: insetForControls && contentExtendsUnderTabBar(),
+              bottom: !keyboard && contentExtendsUnderTabBar(),
             }}
           >
             <HistoryDock
@@ -1759,9 +1752,7 @@ export function HistoryScreen() {
 
         {/* 分词选择页面 */}
         {wordPickerText && (
-          <TabBarSafeArea style={StyleSheet.absoluteFill}>
-            <WordPickerScreen text={wordPickerText} onComplete={closeWordPicker} />
-          </TabBarSafeArea>
+          <WordPickerScreen text={wordPickerText} onComplete={() => setWordPickerText(null)} />
         )}
       </SafeAreaView>
     </KeyboardAvoidingView>

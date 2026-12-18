@@ -10,6 +10,7 @@ import {
 } from 'react-native-gesture-handler';
 import { createGestureController } from 'react-native-gesture-handler/jest-utils';
 import { useScrollOffset } from 'react-native-reanimated';
+import { NavigationOverlayHost } from '@/components/NavigationOverlay';
 import { WordPickerScreen } from '@/screens/WordPickerScreen';
 
 jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } }) }));
@@ -26,6 +27,14 @@ jest.mock('react-native/Libraries/Components/Touchable/TouchableOpacity', () => 
 jest.mock('react-native-feather', () => ({ X: 'X' }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 34 }) }));
 
+function renderPicker(onComplete: () => void) {
+  return render(
+    <NavigationOverlayHost>
+      <WordPickerScreen text="短文本" onComplete={onComplete} />
+    </NavigationOverlayHost>
+  );
+}
+
 it.each(['android', 'ios'] as const)(
   '%s 分词面板和遮罩沿用进退场时长，连续关闭仅在退场完成后通知一次',
   async (os) => {
@@ -37,7 +46,7 @@ it.each(['android', 'ios'] as const)(
     let screen!: RenderResult;
 
     try {
-      screen = await render(<WordPickerScreen text="短文本" onComplete={onComplete} />);
+      screen = await renderPicker(onComplete);
       expect(screen.getByText('wordPicker.title')).toBeOnTheScreen();
       const sheet = hostNodes(screen, 'AnimatedSheetView').find((node) => !!node.props.onLayout)!;
       await fireEvent.layout(sheet, { height: 500 });
@@ -73,7 +82,7 @@ it.each(['android', 'ios'] as const)(
 
 it('分词和预览各自判断起始位置，滚回顶部不误关，另一处可直接下拉收起', async () => {
   const onComplete = jest.fn();
-  const screen = await render(<WordPickerScreen text="短文本" onComplete={onComplete} />);
+  const screen = await renderPicker(onComplete);
   const fail = jest.spyOn(GestureStateManager, 'fail').mockImplementation(() => {});
   try {
     const sheet = hostNodes(screen, 'AnimatedSheetView').find((node) => !!node.props.onLayout)!;
