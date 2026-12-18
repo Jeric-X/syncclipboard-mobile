@@ -14,12 +14,17 @@ import kotlin.concurrent.thread
 class CrashStackHandlerTest {
     @get:Rule val folder = TemporaryFolder()
 
-    @Test fun concurrentCrashWaitsForFirstStackBeforeDelegating() {
+    @Test fun concurrentCrashWaitsForFirstStackBeforeDelegating() = verifyConcurrentCrash(false)
+
+    @Test fun interruptedCrashWaitsAndRestoresInterruptBeforeDelegating() = verifyConcurrentCrash(true)
+
+    private fun verifyConcurrentCrash(interrupted: Boolean) {
         val writing = CountDownLatch(1)
         val release = CountDownLatch(1)
         val secondStarted = CountDownLatch(1)
         val delegated = CountDownLatch(2)
         val earlyDelegation = CountDownLatch(1)
+        var interruptedAtDelegation: Boolean? = null
         val first = object : RuntimeException() {
             override val message: String get() {
                 writing.countDown()
@@ -27,7 +32,10 @@ class CrashStackHandlerTest {
                 return "first failure"
             }
         }
-        val handler = CrashStackHandler(folder.root, 123, "test") { _, _ ->
+        val handler = CrashStackHandler(folder.root, 123, "test") { worker, error ->
+            if (error !== first) {
+                interruptedAtDelegation = worker.isInterrupted
+            }
             val published = folder.root.listFiles()!!.any {
                 it.extension == "txt" && it.readText().contains("first failure")
             }
@@ -40,6 +48,9 @@ class CrashStackHandlerTest {
         try {
             assertTrue(writing.await(2, TimeUnit.SECONDS))
             thread {
+                if (interrupted) {
+                    Thread.currentThread().interrupt()
+                }
                 secondStarted.countDown()
                 handler.uncaughtException(Thread.currentThread(), AssertionError())
             }
@@ -49,6 +60,7 @@ class CrashStackHandlerTest {
             release.countDown()
         }
         assertTrue(delegated.await(2, TimeUnit.SECONDS))
+        assertEquals(interrupted, interruptedAtDelegation)
         assertEquals(1L, earlyDelegation.count)
     }
 

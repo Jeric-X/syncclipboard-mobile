@@ -28,14 +28,37 @@ internal class CrashStackHandler(
                 } finally {
                     writer.unlock()
                 }
-            } else if (writer.tryLock(1, TimeUnit.SECONDS)) {
-                // 原处理器可能立即终止进程，给首个线程留出发布文件的时间。
-                writer.unlock()
+            } else {
+                awaitFirstStack()
             }
         } catch (_: Throwable) {
             // 空间不足、内存耗尽等情况也必须交还原始异常，避免再调用日志系统。
         } finally {
             previous.uncaughtException(thread, error)
+        }
+    }
+
+    // 原处理器可能立即终止进程。中断不能跳过等待，也不能延长一秒的总期限。
+    private fun awaitFirstStack() {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
+        var interrupted = false
+        try {
+            var remaining = deadline - System.nanoTime()
+            while (remaining > 0) {
+                try {
+                    if (writer.tryLock(remaining, TimeUnit.NANOSECONDS)) {
+                        writer.unlock()
+                    }
+                    return
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                    remaining = deadline - System.nanoTime()
+                }
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt()
+            }
         }
     }
 
