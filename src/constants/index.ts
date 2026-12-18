@@ -8,8 +8,7 @@ import { Platform } from 'react-native';
 export const APP_NAME = 'SyncClipboard';
 export const APP_VERSION = Application.nativeApplicationVersion ?? '1.0.0';
 
-// 仅 Android 开放内置更新入口，iOS 保留更新实现。
-export const ENABLE_BUILTIN_UPDATE = Platform.OS === 'android';
+export const ENABLE_BUILTIN_UPDATE = Platform.OS === 'android' || Platform.OS === 'ios';
 
 // API Endpoints
 export const API_ENDPOINTS = {
