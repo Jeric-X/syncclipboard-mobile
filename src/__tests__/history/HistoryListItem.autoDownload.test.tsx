@@ -323,10 +323,66 @@ it.each([
     expect(screen.getByText('13:08 · ' + detail)).toBeOnTheScreen();
   }
   expect(screen.getByText('工作')).toBeOnTheScreen();
-  expect(screen.getByText('+1')).toBeOnTheScreen();
+  expect(screen.getByText('周报')).toBeOnTheScreen();
   await screen.rerender(row());
   expect(screen.queryByText('工作')).toBeNull();
   expect(screen.getByText('13:08 · ' + detail)).toBeOnTheScreen();
+});
+
+it('标签按行宽收放，计数跨位数时留足间距，全部刚好放下时不预留计数', async () => {
+  const tags = Array.from({ length: 12 }, (_, i) => '标签' + i);
+  const item = createHistoryItem({
+    type: 'Text',
+    text: 'example',
+    profileHash: 'tags',
+    timestamp: 1,
+    hasData: false,
+    tags,
+  });
+  const onTag = jest.fn();
+  const row = (query: string) => (
+    <HistoryListItem
+      item={item}
+      onTag={onTag}
+      filter={{ query, scope: 'tags', tags: [], untagged: false, starred: false }}
+      onCopy={jest.fn()}
+      onShare={jest.fn()}
+      menuItems={[]}
+    />
+  );
+  const screen = await render(row(''));
+  const measure = async (width: number) => {
+    const [line, ...chips] = hostNodes(screen, 'View').filter((node) => node.props.onLayout);
+    await fireEvent.layout(line, { width });
+    await fireEvent.layout(screen.getByText('+1', { includeHiddenElements: true }), { width: 24 });
+    await fireEvent.layout(screen.getByText('+10', { includeHiddenElements: true }), { width: 32 });
+    // 3 倍屏上前两个标签合计 60，原生浮点回传后略大于 60。
+    const widths = [28.66666603088379, 31.333335876464844];
+    for (const [index, chip] of chips.entries()) {
+      await fireEvent.layout(chip, { width: widths[index] ?? 30 });
+    }
+    return line;
+  };
+  const line = await measure(104);
+  expect(screen.getByText('+10')).toBeOnTheScreen();
+  expect(screen.queryByText(tags[2])).toBeNull();
+  await fireEvent.layout(line, { width: 103 });
+  expect(screen.getByText('+11')).toBeOnTheScreen();
+  await fireEvent.layout(line, { width: 60 });
+  expect(screen.getByText('+11')).toBeOnTheScreen();
+  await fireEvent.press(screen.getByText(tags[0]));
+  expect(onTag).toHaveBeenCalledWith(tags[0]);
+  await fireEvent.layout(line, { width: 132 });
+  expect(screen.getByText('+9')).toBeOnTheScreen();
+  await fireEvent.layout(line, { width: 426 });
+  expect(screen.getByText(tags[11])).toBeOnTheScreen();
+  expect(screen.queryByText(/^\+\d+$/)).toBeNull();
+
+  await screen.rerender(row(tags[11]));
+  await measure(104);
+  expect(screen.getByText(tags[11])).toBeOnTheScreen();
+  expect(screen.queryByText(tags[1])).toBeNull();
+  expect(screen.getByText('+10')).toBeOnTheScreen();
 });
 
 it.each([
