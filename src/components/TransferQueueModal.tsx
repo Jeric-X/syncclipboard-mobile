@@ -16,7 +16,6 @@ interface TransferQueueModalProps {
 
 const statusColors: Record<string, string> = {
   pending: '#FFA726',
-  running: '#2196F3',
   completed: '#4CAF50',
   failed: '#F44336',
   cancelled: '#9E9E9E',
@@ -110,7 +109,10 @@ export const TransferQueueModal: React.FC<TransferQueueModalProps> = ({
 
   const renderTask = ({ item: task }: { item: TransferTask }) => {
     const displayText = task.displayName || task.profileId.slice(0, 8);
-    const statusColor = statusColors[task.status] || theme.colors.textSecondary;
+    const statusColor =
+      task.status === 'running'
+        ? theme.colors.recordAction
+        : statusColors[task.status] || theme.colors.textSecondary;
 
     return (
       <View
@@ -122,9 +124,9 @@ export const TransferQueueModal: React.FC<TransferQueueModalProps> = ({
         <View style={styles.taskHeader}>
           <View style={[styles.taskTypeIcon, { backgroundColor: theme.colors.primary }]}>
             {task.type === 'upload' ? (
-              <Upload width={20} height={20} strokeWidth={2.5} color={theme.colors.white} />
+              <Upload width={20} height={20} strokeWidth={2.5} color={theme.colors.onPrimary} />
             ) : (
-              <Download width={20} height={20} strokeWidth={2.5} color={theme.colors.white} />
+              <Download width={20} height={20} strokeWidth={2.5} color={theme.colors.onPrimary} />
             )}
           </View>
           <View style={styles.taskInfo}>
@@ -179,14 +181,14 @@ export const TransferQueueModal: React.FC<TransferQueueModalProps> = ({
             <View
               style={[
                 styles.progressFill,
-                { backgroundColor: theme.colors.primary, width: `${task.progress}%` },
+                { backgroundColor: theme.colors.controlAccent, width: `${task.progress}%` },
               ]}
             />
           </View>
         )}
         {visible && task.status === 'running' && task.progress < 0 && (
           <IndeterminateTransferProgress
-            color={theme.colors.primary}
+            color={theme.colors.controlAccent}
             trackColor={theme.colors.border}
             label={t('transfer.unknownTotalSize')}
           />

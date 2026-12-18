@@ -88,6 +88,8 @@ it('一级页面只挂载常用模块，入口位于服务器之后并跳转到�
   for (const [, name] of details) {
     expect(hostNodes(root, name)).toHaveLength(0);
   }
+  hostNode(root, 'AppearanceSettings').props.onColorThemes();
+  expect(navigate).toHaveBeenLastCalledWith('ColorThemes');
   const [sync, autoSwitch, ...otherEntries] = hostNodes(root, 'SettingItem');
   expect(autoSwitch.props.label).toBe('networkAutoSwitch.title');
   const entries = [sync, ...otherEntries];

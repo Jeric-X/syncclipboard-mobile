@@ -3,6 +3,7 @@
  * 导出主题配置、类型和工具函数
  */
 
+import { accentPalette, type Accent, type AccentOverrides } from './accent';
 import { lightColors, darkColors, type ColorScheme } from './colors';
 
 export type ThemeMode = 'light' | 'dark' | 'auto';
@@ -16,12 +17,18 @@ export interface Theme {
 /**
  * 创建主题对象
  */
-export const createTheme = (mode: ThemeMode, systemColorScheme: 'light' | 'dark'): Theme => {
+export const createTheme = (
+  mode: ThemeMode,
+  systemColorScheme: 'light' | 'dark',
+  accent: Accent = 'blue',
+  overrides: AccentOverrides = {}
+): Theme => {
   const isDark = mode === 'auto' ? systemColorScheme === 'dark' : mode === 'dark';
 
+  const appearance = isDark ? 'dark' : 'light';
   return {
     mode,
-    colors: isDark ? darkColors : lightColors,
+    colors: accentPalette(accent, appearance, overrides[appearance]),
     isDark,
   };
 };

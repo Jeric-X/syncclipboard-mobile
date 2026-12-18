@@ -1,6 +1,6 @@
 import { compareHash } from '@/utils/clipboard/profileId';
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Pressable, Platform, Text, StatusBar, StyleSheet, View } from 'react-native';
 import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
   clamp,
@@ -12,8 +12,19 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
+import { MenuView, type MenuAction } from '@react-native-menu/menu';
+import {
+  ChevronLeft,
+  Download,
+  Share,
+  MoreHorizontal,
+  Star,
+  DownloadCloud,
+} from 'react-native-feather';
+import { EditIcon } from './EditIcon';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { useTranslation } from 'react-i18next';
 import { nearestQuarterTurn, imageQuarterTurn } from './historyImageRotation';
 import { hasImageAttachment } from './HistoryImageTile';
@@ -24,19 +35,20 @@ import {
   type PreviewOffset,
   type PreviewSource,
 } from './historyImagePreviewSource';
-import { NavigationOverlay } from './NavigationOverlay';
-import { StarIcon } from './StarIcon';
+import { NavigationOverlay, NavigationOverlayHost } from './NavigationOverlay';
 import { MessageToast } from './MessageToast';
 import { useTheme } from '@/hooks/useTheme';
 import { darkColors } from '@/theme/colors';
 import { useMessageStore } from '@/stores/messageStore';
 import { useTransferQueueStore } from '@/stores/transferQueueStore';
 import { getHistoryTransferQueue } from '@/services/history/HistoryTransferQueue';
-import { formatFileSize, getProfileId } from '@/utils';
+import { TransferIndicator, currentTransfer, recordSummaryLabel } from './TransferIndicator';
+import { getProfileId } from '@/utils';
 import { HistorySyncStatus, type HistoryItem } from '@/types/clipboard';
 
 type ItemAction = (item: HistoryItem) => void;
 interface Props {
+  children?: React.ReactNode;
   images: HistoryItem[];
   initialHash: string;
   initialSource: PreviewSource | null;
@@ -45,6 +57,7 @@ interface Props {
   onClose: () => void;
   onDelete?: ItemAction;
   onStar?: ItemAction;
+  onEdit?: ItemAction;
   onSave: ItemAction;
   onShare: ItemAction;
   onCopy?: ItemAction;
@@ -52,35 +65,9 @@ interface Props {
   onDownload?: ItemAction;
 }
 
-function ImageDownloadProgress({ profileId }: { profileId: string }) {
-  const { t } = useTranslation();
-  const { theme } = useTheme();
-  const progress = useTransferQueueStore((state) => {
-    const task = state.tasks.find(
-      (entry) =>
-        compareHash(entry.profileId, profileId) &&
-        entry.type === 'download' &&
-        entry.status === 'running'
-    );
-    if (!task) {
-      return null;
-    }
-    return task.progress >= 0
-      ? `${Math.round(task.progress)}%`
-      : formatFileSize(task.bytesTransferred);
-  });
-  if (progress === null) {
-    return null;
-  }
-  return (
-    <Text style={[styles.downloadProgress, { color: theme.colors.textSecondary }]}>
-      {t('history.downloadingProgress', { progress })}
-    </Text>
-  );
-}
-
 /** 当前历史分类中的图片浏览器。底栏操作始终作用于当前可见图片。 */
 export function HistoryImageViewer({
+  children,
   images,
   initialHash,
   initialSource,
@@ -89,6 +76,7 @@ export function HistoryImageViewer({
   onClose,
   onDelete,
   onStar,
+  onEdit,
   onSave,
   onShare,
   onCopy,
@@ -182,8 +170,13 @@ export function HistoryImageViewer({
     }
   );
   const insets = useSafeAreaInsets();
-  const { theme } = useTheme();
-  const backgroundColor = controlsVisible ? theme.colors.background : darkColors.background;
+  const {
+    theme: { colors, isDark },
+  } = useTheme();
+  const scheme = isDark ? 'dark' : 'light';
+  const themedBackground = isDark ? colors.surface : colors.background;
+  const backgroundColor = controlsVisible ? themedBackground : darkColors.background;
+  const android = Platform.OS === 'android';
   const { t } = useTranslation();
   const { message, clearMessage } = useMessageStore();
   const [missingImages, setMissingImages] = useState(() => new Set<HistoryItem>());
@@ -233,14 +226,8 @@ export function HistoryImageViewer({
     });
   };
   const profileId = item && getProfileId(item.type, item.profileHash);
-  const transferType = useTransferQueueStore(
-    (state) =>
-      state.tasks.find(
-        (task) =>
-          compareHash(task.profileId, profileId) &&
-          (task.status === 'running' || task.status === 'pending')
-      )?.type
-  );
+  const tasks = useTransferQueueStore((state) => state.tasks);
+  const transfer = currentTransfer(tasks, profileId);
   const attemptedDownload = useRef<string | null>(null);
   useEffect(() => {
     if (!compareHash(attemptedDownload.current, profileId)) {
@@ -268,7 +255,7 @@ export function HistoryImageViewer({
   }, [item, profileId, canDownload, onDownload]);
   const button = (
     label: string,
-    icon: React.ComponentProps<typeof Ionicons>['name'] | React.ReactElement,
+    Icon: typeof EditIcon,
     press: () => void,
     selected?: boolean,
     disabled = false
@@ -278,187 +265,286 @@ export function HistoryImageViewer({
       accessibilityLabel={label}
       accessibilityState={{ selected, disabled }}
       disabled={disabled}
-      onPress={press}
-      style={[styles.button, disabled && styles.disabledButton]}
+      onPress={() => {
+        if (isCurrentPageSettled()) {
+          press();
+        }
+      }}
+      style={({ pressed }) => [styles.button, (pressed || disabled) && styles.disabledButton]}
     >
-      {typeof icon === 'string' ? (
-        <Ionicons name={icon} size={24} color={theme.colors.primary} />
-      ) : (
-        icon
-      )}
+      <Icon
+        width={21}
+        height={21}
+        stroke={selected ? colors.recordFavorite : colors.recordInk}
+        fill={selected ? colors.recordFavorite : 'none'}
+      />
     </Pressable>
   );
+  const options: MenuAction[] = [];
+  if (available && onCopy) {
+    options.push({ id: 'copy', title: t('common.copy') });
+  }
+  if (available && onUpload && !transfer && item.syncStatus !== HistorySyncStatus.Synced) {
+    options.push({ id: 'upload', title: t('clipboard.upload') });
+  }
+  if (onDelete) {
+    options.push({ id: 'delete', title: t('common.delete'), attributes: { destructive: true } });
+  }
+  const glass = !android && isLiquidGlassAvailable();
+  const material = { backgroundColor: colors.recordGlass };
+  const panel = glass || android ? null : material;
+  const syncStatus = onUpload || onDownload ? item?.syncStatus : undefined;
+  const position = [
+    images.length > 1 ? activeIndex + 1 + ' / ' + images.length : '',
+    recordSummaryLabel(t, syncStatus, !!item?.hasData && !available, transfer),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const label = item?.title || item?.text || item?.dataName || t('common.typeImage');
 
   return (
     <NavigationOverlay
       onRequestClose={closePreview}
       allowBackgroundInteraction={phase === 'closing'}
     >
-      <GestureHandlerRootView
-        pointerEvents={phase === 'open' ? 'auto' : 'none'}
-        onAccessibilityEscape={closePreview}
-        style={styles.screen}
-      >
-        {phase !== 'closing' && (
-          <StatusBar
-            hidden={!controlsVisible}
-            barStyle={theme.isDark ? 'light-content' : 'dark-content'}
-          />
-        )}
-        <Animated.View
-          pointerEvents="none"
-          style={[StyleSheet.absoluteFill, { backgroundColor }, fadeStyle]}
-        />
-        <View
-          style={styles.screen}
-          onLayout={({ nativeEvent: { layout } }) =>
-            setViewport({ width: layout.width, height: layout.height })
-          }
-        >
-          {width > 0 && pageHeight > 0 && (
-            <GestureDetector gesture={pageGestures.pager}>
-              <Animated.FlatList
-                style={pageStyle}
-                onScroll={trackPageScroll}
-                scrollEventThrottle={16}
-                ref={list}
-                contentInsetAdjustmentBehavior="never"
-                automaticallyAdjustContentInsets={false}
-                key={width}
-                data={images}
-                horizontal
-                pagingEnabled
-                directionalLockEnabled
-                showsHorizontalScrollIndicator={false}
-                initialScrollIndex={Math.max(0, activeIndex)}
-                initialNumToRender={1}
-                windowSize={3}
-                keyExtractor={(image) => image.profileHash}
-                getItemLayout={(_, index) => ({ length: width, offset: width * index, index })}
-                onContentSizeChange={onContentSizeChange}
-                renderItem={({ item: image, index }) => (
-                  <HistoryImagePage
-                    gestures={pageGestures}
-                    item={image}
-                    width={width}
-                    height={pageHeight}
-                    dismissY={dismissY}
-                    progress={progress}
-                    source={source}
-                    onClose={closePreview}
-                    turns={turns}
-                    thumbnailTurns={thumbnailTurns}
-                    pageIndex={index}
-                    onToggleControls={toggleControls}
-                    onError={(failed) => {
-                      if (!hasImageAttachment(failed)) {
-                        setMissingImages((previous) => new Set(previous).add(failed));
-                      }
-                    }}
-                  />
-                )}
+      {/* 详情面板覆盖当前预览，关闭时保留当前页和缩放位置。 */}
+      <SafeAreaInsetsContext.Provider value={insets}>
+        <NavigationOverlayHost>
+          <GestureHandlerRootView
+            pointerEvents={phase === 'open' ? 'auto' : 'none'}
+            onAccessibilityEscape={closePreview}
+            style={styles.screen}
+          >
+            {phase !== 'closing' && (
+              <StatusBar
+                hidden={!controlsVisible}
+                barStyle={isDark ? 'light-content' : 'dark-content'}
               />
-            </GestureDetector>
-          )}
-        </View>
-        {controlsVisible && (
-          <>
+            )}
             <Animated.View
               pointerEvents="none"
-              style={[styles.statusBackdrop, { height: insets.top, backgroundColor }, fadeStyle]}
+              style={[StyleSheet.absoluteFill, { backgroundColor }, fadeStyle]}
             />
-            <Animated.View pointerEvents="box-none" style={[styles.bottomOverlay, fadeStyle]}>
-              <MessageToast message={message} onMessageShown={clearMessage} />
-              <View
-                style={[
-                  styles.toolbar,
-                  {
-                    backgroundColor: theme.colors.surface,
-                    borderColor: theme.colors.divider,
-                    paddingBottom: insets.bottom,
-                  },
-                ]}
-              >
-                {button(t('common.close'), 'arrow-back', closePreview)}
-                {item && (
-                  <ScrollView
+            <View
+              style={styles.screen}
+              onLayout={({ nativeEvent: { layout } }) =>
+                setViewport({ width: layout.width, height: layout.height })
+              }
+            >
+              {width > 0 && pageHeight > 0 && (
+                <GestureDetector gesture={pageGestures.pager}>
+                  <Animated.FlatList
+                    style={pageStyle}
+                    onScroll={trackPageScroll}
+                    scrollEventThrottle={16}
+                    ref={list}
+                    contentInsetAdjustmentBehavior="never"
+                    automaticallyAdjustContentInsets={false}
+                    key={width}
+                    data={images}
                     horizontal
+                    pagingEnabled
+                    directionalLockEnabled
                     showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.actions}
+                    initialScrollIndex={Math.max(0, activeIndex)}
+                    initialNumToRender={1}
+                    windowSize={3}
+                    keyExtractor={(image) => image.profileHash}
+                    getItemLayout={(_, index) => ({ length: width, offset: width * index, index })}
+                    onContentSizeChange={onContentSizeChange}
+                    renderItem={({ item: image, index }) => (
+                      <HistoryImagePage
+                        gestures={pageGestures}
+                        item={image}
+                        width={width}
+                        height={pageHeight}
+                        dismissY={dismissY}
+                        progress={progress}
+                        source={source}
+                        onClose={closePreview}
+                        turns={turns}
+                        thumbnailTurns={thumbnailTurns}
+                        pageIndex={index}
+                        onToggleControls={toggleControls}
+                        onError={(failed) => {
+                          if (!hasImageAttachment(failed)) {
+                            setMissingImages((previous) => new Set(previous).add(failed));
+                          }
+                        }}
+                      />
+                    )}
+                  />
+                </GestureDetector>
+              )}
+            </View>
+            {controlsVisible && (
+              <>
+                <Animated.View
+                  pointerEvents="none"
+                  style={[
+                    styles.statusBackdrop,
+                    {
+                      paddingTop: insets.top + 5,
+                      paddingLeft: insets.left + 20,
+                      paddingRight: insets.right + 20,
+                    },
+                    fadeStyle,
+                  ]}
+                >
+                  <Svg style={StyleSheet.absoluteFill} width="100%" height="100%">
+                    <Defs>
+                      <LinearGradient id="shade" x1="0" y1="0" x2="0" y2="100%">
+                        <Stop offset="0" stopColor={backgroundColor} stopOpacity={0.94} />
+                        <Stop offset="0.67" stopColor={backgroundColor} stopOpacity={0.74} />
+                        <Stop offset="1" stopColor={backgroundColor} stopOpacity={0} />
+                      </LinearGradient>
+                    </Defs>
+                    <Rect width="100%" height="100%" fill="url(#shade)" />
+                  </Svg>
+                  <Text style={[styles.name, { color: colors.recordInk }]} numberOfLines={1}>
+                    {label}
+                  </Text>
+                  {!!position && (
+                    <Text style={[styles.position, { color: colors.recordSecondary }]}>
+                      {position}
+                    </Text>
+                  )}
+                </Animated.View>
+                <Animated.View pointerEvents="box-none" style={[styles.bottomOverlay, fadeStyle]}>
+                  <MessageToast message={message} onMessageShown={clearMessage} />
+                  <View
+                    style={[
+                      styles.toolbar,
+                      android && material,
+                      {
+                        paddingLeft: insets.left + 14,
+                        paddingRight: insets.right + 14,
+                        paddingBottom: insets.bottom + 8,
+                      },
+                    ]}
                   >
-                    {onDelete && button(t('common.delete'), 'trash-outline', deleteVisibleImage)}
-                    {onStar &&
-                      button(
-                        t('history.tabStarred'),
-                        <StarIcon size={24} color={theme.colors.primary} filled={!!item.starred} />,
-                        () => onStar(item),
-                        item.starred
-                      )}
-                    {profileId && transferType && (onDownload || onUpload) ? (
-                      <>
-                        {transferType === 'download' && (
-                          <ImageDownloadProgress profileId={profileId} />
-                        )}
-                        {button(
-                          t(
-                            transferType === 'upload'
-                              ? 'history.cancelUpload'
-                              : 'history.cancelDownload'
-                          ),
-                          'close-circle-outline',
-                          () => getHistoryTransferQueue().cancelTask(profileId, transferType)
-                        )}
-                      </>
-                    ) : (
-                      <>
-                        {available &&
-                          onUpload &&
-                          item.syncStatus !== 1 &&
-                          button(t('clipboard.upload'), 'cloud-upload-outline', () =>
-                            onUpload(item)
-                          )}
-                        {canDownload &&
+                    <GlassView colorScheme={scheme} style={[styles.back, panel]}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={t('common.close')}
+                        style={styles.back}
+                        onPress={closePreview}
+                      >
+                        <ChevronLeft stroke={colors.recordInk} width={25} height={25} />
+                      </Pressable>
+                    </GlassView>
+                    {item && (
+                      <GlassView colorScheme={scheme} style={[styles.actions, panel]}>
+                        {available && button(t('clipboard.share'), Share, () => onShare(item))}
+                        {onStar &&
+                          button(t('history.tabStarred'), Star, () => onStar(item), item.starred)}
+                        {onEdit && button(t('common.edit'), EditIcon, () => onEdit(item))}
+                        {profileId && transfer && (onDownload || onUpload) ? (
+                          <TransferIndicator
+                            task={transfer}
+                            onCancel={() =>
+                              getHistoryTransferQueue().cancelTask(profileId, transfer.type)
+                            }
+                          />
+                        ) : available ? (
+                          button(t('clipboard.save'), Download, saveImage, undefined, saveDisabled)
+                        ) : (
+                          canDownload &&
                           onDownload &&
-                          button(t('clipboard.download'), 'cloud-download-outline', () =>
-                            onDownload(item)
-                          )}
-                      </>
-                    )}
-                    {available && (
-                      <>
-                        {button(
-                          t('clipboard.save'),
-                          'download-outline',
-                          saveImage,
-                          undefined,
-                          saveDisabled
+                          button(t('clipboard.download'), DownloadCloud, () => onDownload(item))
                         )}
-                        {button(t('clipboard.share'), 'share-outline', () => onShare(item))}
-                        {onCopy && button(t('common.copy'), 'copy-outline', () => onCopy(item))}
-                      </>
+                        {!!options.length && (
+                          <MenuView
+                            key={item.profileHash}
+                            actions={options}
+                            themeVariant={scheme}
+                            {...({
+                              accessible: true,
+                              accessibilityRole: 'button',
+                              accessibilityLabel: t('common.moreOptions'),
+                            } as const)}
+                            onPressAction={({ nativeEvent }) => {
+                              if (!isCurrentPageSettled()) {
+                                return;
+                              }
+                              switch (nativeEvent.event) {
+                                case 'delete':
+                                  deleteVisibleImage();
+                                  break;
+                                case 'copy':
+                                  onCopy?.(item);
+                                  break;
+                                case 'upload':
+                                  onUpload?.(item);
+                                  break;
+                              }
+                            }}
+                          >
+                            <View pointerEvents="none" style={styles.more}>
+                              <MoreHorizontal stroke={colors.recordInk} width={23} height={23} />
+                            </View>
+                          </MenuView>
+                        )}
+                      </GlassView>
                     )}
-                  </ScrollView>
-                )}
-              </View>
-            </Animated.View>
-          </>
-        )}
-      </GestureHandlerRootView>
+                  </View>
+                </Animated.View>
+              </>
+            )}
+          </GestureHandlerRootView>
+          {children}
+        </NavigationOverlayHost>
+      </SafeAreaInsetsContext.Provider>
     </NavigationOverlay>
   );
 }
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  statusBackdrop: { position: 'absolute', top: 0, left: 0, right: 0 },
+  statusBackdrop: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    alignItems: 'center',
+    paddingBottom: 28,
+    gap: 4,
+  },
+  name: { fontSize: 16, fontWeight: '600' },
+  position: { fontSize: 12, fontVariant: ['tabular-nums'] },
   bottomOverlay: { position: 'absolute', bottom: 0, left: 0, right: 0 },
   toolbar: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 8,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 8,
+    justifyContent: 'center',
+    gap: 12,
   },
-  actions: { flexGrow: 1, justifyContent: 'flex-end' },
-  downloadProgress: { alignSelf: 'center', fontSize: 14, fontVariant: ['tabular-nums'] },
-  disabledButton: { opacity: 0.5 },
-  button: { minWidth: 48, height: 52, alignItems: 'center', justifyContent: 'center' },
+  back: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  actions: {
+    flexDirection: 'row',
+    flexShrink: 1,
+    alignItems: 'center',
+    justifyContent: 'space-evenly',
+    height: 52,
+    paddingHorizontal: 4,
+    borderRadius: Platform.OS === 'android' ? 0 : 26,
+    overflow: 'hidden',
+  },
+  button: {
+    width: 56,
+    minWidth: 44,
+    flexShrink: 1,
+    height: 50,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  more: { width: 45, height: 50, alignItems: 'center', justifyContent: 'center' },
+  disabledButton: { opacity: 0.45 },
 });

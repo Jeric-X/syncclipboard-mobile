@@ -2,6 +2,8 @@ import { act, render, type RenderResult } from '@testing-library/react-native';
 import { hostNode } from '../helpers/renderer';
 import { nativeCalculateFileHash, nativeCopyFile } from 'native-util';
 import type { QuickLoadingPageProps } from '@/components/QuickLoadingPage';
+import { createHistoryItem } from '@/types/clipboard';
+import { useLocalClipboardStore } from '@/stores/localClipboardStore';
 import { HomeScreen } from '@/screens/HomeScreen';
 import { setRemoteClipboard } from '@/services/sync/ClipboardSyncActions';
 import { historyService } from '@/services/history/HistoryService';
@@ -31,11 +33,16 @@ jest.mock('@/serviceState/ClipboardSyncState', () => ({
 }));
 jest.mock('@/components/CurrentClipboardCard', () => ({ CurrentClipboardCard: 'Card' }));
 jest.mock('@/components/HistoryImageViewer', () => ({}));
+jest.mock('@/components/MetadataEditor', () => ({ MetadataEditor: 'MetadataEditor' }));
 jest.mock('@/components/historyImagePreviewSource', () => ({}));
 jest.mock('@/components/MessageToast', () => ({ MessageToast: 'Toast' }));
 jest.mock('@/components/TopRightMenu', () => ({ TopRightMenu: 'Menu' }));
 jest.mock('@/screens/WordPickerScreen', () => ({}));
 jest.mock('@/components/QuickLoadingPage', () => ({ QuickLoadingPage: 'LoadingPage' }));
+jest.mock('@/components/BottomSheetOverlay', () => ({
+  BottomSheetOverlay: 'Sheet',
+  BottomSheetScrollView: 'SheetScroll',
+}));
 jest.mock('@/components/NavigationOverlay', () => ({
   NavigationCoveredContext: jest.requireActual('react').createContext(false),
   NavigationOverlay: 'Overlay',
@@ -120,6 +127,28 @@ afterEach(async () => {
   await root.unmount();
   jest.restoreAllMocks();
   sqlite.raw.close();
+});
+
+it('首页取同一批通知中最后一个匹配的记录，忽略其他剪贴板内容', async () => {
+  const content = {
+    type: 'Text' as const,
+    text: 'body',
+    profileHash: 'test',
+    timestamp: 1,
+    hasData: false,
+  };
+  const first = createHistoryItem({ ...content, title: 'work' });
+  const latest = { ...first, tags: ['important'] };
+  const listen = jest.spyOn(historyService, 'addChangeCallback');
+  jest.spyOn(historyService, 'getItem').mockResolvedValue(null);
+  try {
+    await act(async () => useLocalClipboardStore.getState().setCurrentContentDisplay(content));
+    const notify = listen.mock.lastCall![0];
+    await act(async () => notify([first, latest, { ...first, profileHash: 'other' }], 'update'));
+    expect(hostNode(root, 'Card').props.record).toEqual(latest);
+  } finally {
+    await act(async () => useLocalClipboardStore.setState({ currentContent: null }));
+  }
 });
 
 async function pick(index = 1) {

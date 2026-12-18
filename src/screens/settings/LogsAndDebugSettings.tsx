@@ -339,7 +339,7 @@ export const LogsAndDebugSettings = ({ showMessage }: SettingsModuleProps) => {
                 style={[styles.smsTestModalButton, { backgroundColor: theme.colors.primary }]}
                 onPress={handleTestSmsCode}
               >
-                <Text style={[styles.smsTestModalButtonText, { color: theme.colors.white }]}>
+                <Text style={[styles.smsTestModalButtonText, { color: theme.colors.onPrimary }]}>
                   {t('common.test')}
                 </Text>
               </TouchableOpacity>
@@ -408,7 +408,7 @@ export const LogsAndDebugSettings = ({ showMessage }: SettingsModuleProps) => {
                 style={[styles.smsTestModalButton, { backgroundColor: theme.colors.primary }]}
                 onPress={handleCopyStatistics}
               >
-                <Text style={[styles.smsTestModalButtonText, { color: theme.colors.white }]}>
+                <Text style={[styles.smsTestModalButtonText, { color: theme.colors.onPrimary }]}>
                   {t('common.copy')}
                 </Text>
               </TouchableOpacity>

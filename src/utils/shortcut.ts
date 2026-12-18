@@ -3,30 +3,31 @@ import {
   requestPinDownloadShortcut,
   requestPinUploadShortcut,
   isShortcutModuleAvailable,
+  type ShortcutColors,
 } from 'shortcut';
 
 export const shortcut = {
-  addDownloadShortcut(): Promise<boolean> {
+  addDownloadShortcut(colors: ShortcutColors): Promise<boolean> {
     if (Platform.OS !== 'android') {
       return Promise.reject(new Error('Home-screen shortcuts are only supported on Android'));
     }
     if (!isShortcutModuleAvailable) {
       return Promise.reject(new Error('ShortcutModule is not available'));
     }
-    return requestPinDownloadShortcut().catch((error) => {
+    return requestPinDownloadShortcut(colors).catch((error) => {
       console.error('ShortcutModule addDownloadShortcut error:', error);
       throw error;
     });
   },
 
-  addUploadShortcut(): Promise<boolean> {
+  addUploadShortcut(colors: ShortcutColors): Promise<boolean> {
     if (Platform.OS !== 'android') {
       return Promise.reject(new Error('Home-screen shortcuts are only supported on Android'));
     }
     if (!isShortcutModuleAvailable) {
       return Promise.reject(new Error('ShortcutModule is not available'));
     }
-    return requestPinUploadShortcut().catch((error) => {
+    return requestPinUploadShortcut(colors).catch((error) => {
       console.error('ShortcutModule addUploadShortcut error:', error);
       throw error;
     });

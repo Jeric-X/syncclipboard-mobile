@@ -85,7 +85,6 @@ export default function App() {
 
   useEffect(() => {
     initLogger();
-    setDynamicShortcuts();
   }, []);
 
   useEffect(() => {
@@ -279,6 +278,7 @@ export default function App() {
       <ThemeProvider>
         <I18nProvider>
           <ThemedStatusBar />
+          {Platform.OS === 'android' && <AndroidShortcuts />}
           <HomeNavigation mode={appMode} covered={!!card} />
           {card?.kind === 'share' && (
             <View style={StyleSheet.absoluteFill}>
@@ -313,6 +313,19 @@ function HomeNavigation({ mode, covered }: { mode: AppMode; covered: boolean }) 
       <AppNavigator />
     </NavigationOverlayHost>
   );
+}
+
+function AndroidShortcuts() {
+  const { appearanceLoaded, theme } = useTheme();
+  const { primary, onPrimary } = theme.colors;
+  useEffect(() => {
+    if (appearanceLoaded) {
+      setDynamicShortcuts({ primary, onPrimary }).catch((error) => {
+        console.warn('Failed to update Android shortcuts:', error);
+      });
+    }
+  }, [appearanceLoaded, primary, onPrimary]);
+  return null;
 }
 
 function ThemedStatusBar() {

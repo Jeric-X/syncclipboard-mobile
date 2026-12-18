@@ -232,7 +232,7 @@ export const CurrentNetworkScreen = () => {
                   : requestPermission
             }
           >
-            <Text style={[styles.primaryButtonText, { color: theme.colors.white }]}>
+            <Text style={[styles.primaryButtonText, { color: theme.colors.onPrimary }]}>
               {!locationServicesEnabled
                 ? t('networkAutoSwitch.openLocationSettings')
                 : openAppSettings

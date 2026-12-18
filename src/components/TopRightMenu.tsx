@@ -3,7 +3,7 @@ import { useIsFocused } from '@react-navigation/native';
 import { I18nManager, StyleSheet, View } from 'react-native';
 import { MenuView, type MenuAction, type NativeActionEvent } from '@react-native-menu/menu';
 import { useTranslation } from 'react-i18next';
-import { MoreVertical } from 'react-native-feather';
+import { MoreHorizontal } from 'react-native-feather';
 import { useTheme } from '@/hooks/useTheme';
 import { NavigationCoveredContext, NavigationOverlayActiveContext } from './NavigationOverlay';
 
@@ -21,6 +21,8 @@ export interface MenuItemConfig {
 interface TopRightMenuProps {
   items: MenuItemConfig[];
   horizontalHitSlop?: number;
+  keepIconMounted?: boolean;
+  onVisibilityChange?: (visible: boolean) => void;
 }
 
 function toAction(item: MenuItemConfig): MenuAction {
@@ -44,21 +46,41 @@ export function TopRightMenu(props: TopRightMenuProps) {
   const covered = useContext(NavigationCoveredContext);
   const overlayActive = useContext(NavigationOverlayActiveContext);
 
-  // 通知栏或回桌面时交给系统管理。保留锚点，确保返回后仍可操作原生子菜单。
-  // 页面切换或被应用内浮层覆盖时则移除锚点，避免触发底层页面的操作。
-  if (!focused || covered || overlayActive) {
-    return null;
+  // 页面失焦或被浮层覆盖时卸载原生菜单，避免旧菜单继续触发操作。
+  let button = null;
+  if (focused && !covered && !overlayActive) {
+    // 原生弹窗展示打开时的快照。仅菜单内容变化时重建，避免显示过期的同步状态。
+    const actions = props.items.map(toAction);
+    button = <MenuButton key={JSON.stringify(actions)} {...props} actions={actions} />;
   }
-  // 原生弹窗展示打开时的快照。仅菜单内容变化时重建，避免显示过期的同步状态。
-  const actions = props.items.map(toAction);
-  const menuKey = JSON.stringify(actions);
-  return <MenuButton key={menuKey} {...props} actions={actions} />;
+
+  if (!props.keepIconMounted) {
+    return button;
+  }
+  // Android 切页动画早于焦点通知，图标独立于原生菜单，避免切回来时短暂留白。
+  return (
+    <View pointerEvents="box-none">
+      <MenuIcon />
+      {button}
+    </View>
+  );
+}
+
+function MenuIcon() {
+  const { theme } = useTheme();
+  return (
+    <View style={styles.headerButton} pointerEvents="none">
+      <MoreHorizontal stroke={theme.colors.textSecondary} width={23} height={23} />
+    </View>
+  );
 }
 
 function MenuButton({
   items,
   actions,
   horizontalHitSlop = 10,
+  keepIconMounted,
+  onVisibilityChange,
 }: TopRightMenuProps & { actions: MenuAction[] }) {
   const { theme } = useTheme();
   const { t } = useTranslation();
@@ -67,8 +89,9 @@ function MenuButton({
     selected.current = false;
     return () => {
       selected.current = true;
+      onVisibilityChange?.(false);
     };
-  }, []);
+  }, [onVisibilityChange]);
 
   const selectItem = ({ nativeEvent }: NativeActionEvent) => {
     if (selected.current) {
@@ -91,19 +114,21 @@ function MenuButton({
 
   return (
     <MenuView
+      style={keepIconMounted ? StyleSheet.absoluteFill : undefined}
+      preferredMenuElementOrder={onVisibilityChange ? 'fixed' : undefined}
       actions={actions}
       onOpenMenu={() => {
         selected.current = false;
+        onVisibilityChange?.(true);
       }}
+      onCloseMenu={() => onVisibilityChange?.(false)}
       onPressAction={selectItem}
       themeVariant={theme.isDark ? 'dark' : 'light'}
       isAnchoredToRight={!I18nManager.isRTL}
       hitSlop={{ top: 10, right: horizontalHitSlop, bottom: 10, left: horizontalHitSlop }}
       {...accessibility}
     >
-      <View style={styles.headerButton} pointerEvents="none">
-        <MoreVertical color={theme.colors.text} width={24} height={24} />
-      </View>
+      {!keepIconMounted && <MenuIcon />}
     </MenuView>
   );
 }

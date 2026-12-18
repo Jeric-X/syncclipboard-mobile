@@ -11,7 +11,6 @@ jest.mock('react-native-feather', () => ({
   Plus: 'Plus',
   ChevronUp: 'ChevronUp',
   ChevronDown: 'ChevronDown',
-  Edit3: 'Edit3',
   Trash2: 'Trash2',
 }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));

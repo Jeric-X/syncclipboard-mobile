@@ -31,6 +31,7 @@ import { useTranslation } from 'react-i18next';
 import { hasUnsupportedWebDAVPath } from '@/api/clients/WebDAVClient';
 import { ServerConfig } from '@/types/api';
 import { createClientFromConfig } from '@/services';
+import { confirmUnsavedChanges } from './confirmUnsavedChanges';
 import { configService } from '@/services/ConfigService';
 import {
   validateServerConnectionTestFields,
@@ -173,14 +174,12 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
     if (saving.current) {
       return;
     }
-    Alert.alert(t('networkAutoSwitch.unsavedTitle'), t('networkAutoSwitch.unsavedMessage'), [
-      { text: t('server.keepEditing'), style: 'cancel' },
-      {
-        text: t('networkAutoSwitch.discard'),
-        style: 'destructive',
-        onPress: () => navigation.dispatch(data.action),
-      },
-    ]);
+    confirmUnsavedChanges(
+      t,
+      t('server.leaveWarning'),
+      () => navigation.dispatch(data.action),
+      () => void saveRef.current()
+    );
   });
 
   // 等原生栈解除返回拦截后再离开，避免保存成功时再次询问。
@@ -443,17 +442,6 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
   });
   useLayoutEffect(() => {
     navigation.setOptions({
-      headerLeft: () => (
-        <TouchableOpacity
-          accessibilityRole="button"
-          style={styles.headerButton}
-          onPress={navigation.goBack}
-        >
-          <Text style={[styles.headerButtonText, { color: theme.colors.primary }]}>
-            {t('common.cancel')}
-          </Text>
-        </TouchableOpacity>
-      ),
       headerRight: () => (
         <TouchableOpacity
           accessibilityRole="button"
@@ -521,7 +509,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
               </View>
               {type === 'syncclipboard' && (
                 <View style={[styles.checkmark, { backgroundColor: theme.colors.primary }]}>
-                  <Text style={[styles.checkmarkIcon, { color: theme.colors.white }]}>✓</Text>
+                  <Text style={[styles.checkmarkIcon, { color: theme.colors.onPrimary }]}>✓</Text>
                 </View>
               )}
             </TouchableOpacity>
@@ -545,7 +533,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
               </View>
               {type === 'webdav' && (
                 <View style={[styles.checkmark, { backgroundColor: theme.colors.primary }]}>
-                  <Text style={[styles.checkmarkIcon, { color: theme.colors.white }]}>✓</Text>
+                  <Text style={[styles.checkmarkIcon, { color: theme.colors.onPrimary }]}>✓</Text>
                 </View>
               )}
             </TouchableOpacity>
@@ -568,7 +556,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
               </View>
               {type === 's3' && (
                 <View style={[styles.checkmark, { backgroundColor: theme.colors.primary }]}>
-                  <Text style={[styles.checkmarkIcon, { color: theme.colors.white }]}>✓</Text>
+                  <Text style={[styles.checkmarkIcon, { color: theme.colors.onPrimary }]}>✓</Text>
                 </View>
               )}
             </TouchableOpacity>

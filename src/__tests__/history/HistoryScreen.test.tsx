@@ -7,12 +7,17 @@ import {
 } from '@testing-library/react-native';
 import { hostNode, hostNodes } from '../helpers/renderer';
 import React, { useEffect } from 'react';
-import { Alert, AppState, BackHandler, Platform, Text } from 'react-native';
+import { Alert, UIManager, AppState, BackHandler, Platform, Share, Text } from 'react-native';
 import { NavigationOverlay, NavigationOverlayHost } from '@/components/NavigationOverlay';
 import * as DocumentPicker from 'expo-document-picker';
 import { pickClipboardImage } from '@/screens/pickClipboardImage';
+import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { useMessageStore } from '@/stores/messageStore';
 import { scrolledPreviewSource } from '@/components/historyImagePreviewSource';
+import { AlbumDisplay } from '@/components/HistoryImageTile';
+import { HistoryDock } from '@/components/HistoryDock';
+import { blankFilter } from '@/components/historyBrowse';
+import { MetadataEditor } from '@/components/MetadataEditor';
 import { HistoryScreen } from '@/screens/HistoryScreen';
 import { historyService } from '@/services/history/HistoryService';
 import { pickSaveDirectory } from '@/utils/fileActions';
@@ -20,7 +25,7 @@ import {
   contentFromCopiedFile,
   saveContentDataToDirectory,
 } from '@/utils/clipboard/clipboardContentUtils';
-import { createHistoryItem } from '@/types/clipboard';
+import { createHistoryItem, HistorySyncStatus } from '@/types/clipboard';
 import type { ProgressInfo } from '@/types/progress';
 import type { AppConfig } from '@/types/storage';
 import type { HistoryChangeCallback } from '@/storage/HistoryStorage';
@@ -30,7 +35,17 @@ const mockEnsureCurrentServer = jest.fn(async () => {});
 jest.mock('@/services/NetworkAutoSwitchService', () => ({
   networkAutoSwitchService: { selectServerForCurrentNetworkOnce: () => mockEnsureCurrentServer() },
 }));
-const mockTranslate = (key: string) => key;
+const mockTranslate = (key: string, values?: { count?: number }) =>
+  key === 'history.characters' ? values?.count + ' 个字符' : key;
+let mockTaskChanged: (task: unknown) => void;
+const mockQueue = {
+  getProfileTask: jest.fn(),
+  onTaskStatusChanged: (changed: (task: unknown) => void) => {
+    mockTaskChanged = changed;
+  },
+  offTaskStatusChanged: jest.fn(),
+  cancelTask: jest.fn(),
+};
 const mockSubscribeQueue = jest.fn(() => () => {});
 const mockHistory = {
   items: [] as { type: string; profileHash: string }[],
@@ -59,6 +74,7 @@ jest.mock('@/services/ConfigService', () => ({
   },
 }));
 const mockSync = {
+  enqueueTransfer: jest.fn().mockResolvedValue(true),
   waitUntilReady: jest.fn(async () => true),
   syncIncremental: jest.fn(async () => {}),
   getReorganizeAbortController: () => mockController,
@@ -81,7 +97,15 @@ function mockFocusEffect(callback: () => void) {
 }
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: mockTranslate }) }));
 jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } }) }));
-jest.mock('@/hooks/useHistoryDisplaySettings', () => ({ useHistoryDisplaySettings: () => ({}) }));
+jest.mock('@/hooks/useHistoryDisplaySettings', () => {
+  const { useState } = jest.requireActual<typeof React>('react');
+  return {
+    useHistoryDisplaySettings: () => {
+      const [imageLayout, setImageLayout] = useState('grid');
+      return { imageLayout, setImageLayout };
+    },
+  };
+});
 jest.mock('@/stores/historyStore', () => ({
   useHistoryStore: Object.assign(() => mockHistory, { getState: () => mockHistory }),
 }));
@@ -102,11 +126,18 @@ jest.mock('@/storage', () => ({
 jest.mock('@/services/history/HistorySyncService', () => ({
   getHistorySyncService: () => mockSync,
 }));
-jest.mock('@/services/history/HistoryTransferQueue', () => ({}));
+jest.mock('@/services/history/HistoryTransferQueue', () => ({
+  getHistoryTransferQueue: () => mockQueue,
+}));
 jest.mock('@/utils/index', () => ({ formatFileSize: (bytes: number) => bytes + ' B' }));
-jest.mock('@/services/clipboard/LocalClipboard', () => ({}));
+jest.mock('@/services/clipboard/LocalClipboard', () => ({
+  localClipboard: { readTextFromFileUri: jest.fn() },
+}));
 jest.mock('@/components/ClipboardTypeIcon', () => ({ ClipboardTypeIcon: 'Icon' }));
-jest.mock('@/utils/fileActions', () => ({ pickSaveDirectory: jest.fn() }));
+jest.mock('@/utils/fileActions', () => ({
+  pickSaveDirectory: jest.fn(),
+  getExistingFile: (uri?: string) => (uri === 'file:///local' ? { uri } : undefined),
+}));
 jest.mock('@/utils/fileStorage', () => ({}));
 jest.mock('@/utils/clipboard/clipboardContentUtils', () => ({
   saveContentDataToDirectory: jest.fn(),
@@ -123,15 +154,36 @@ jest.mock('@/components/QuickLoadingPage', () => {
       createElement('LoadingPage', props, <QuickLoadingPage {...props} />),
   };
 });
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  __esModule: true,
+  default: { getItem: jest.fn(), setItem: jest.fn() },
+}));
+jest.mock('expo-glass-effect', () => ({
+  GlassView: 'GlassView',
+  isLiquidGlassAvailable: () => false,
+}));
+jest.mock('@react-native-menu/menu', () => ({ MenuView: 'MenuView' }));
+jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeScreen' }));
+jest.mock('react-native-gesture-handler', () => ({
+  GestureDetector: 'GestureDetector',
+  usePanGesture: () => ({}),
+}));
 jest.mock('@/components/HistoryCategoryPager', () => ({ HistoryCategoryPager: 'CategoryPager' }));
 const mockTiming = jest.fn((value: number, _config: { duration: number }) => value);
 const mockDelay = jest.fn((_ms: number, value: number) => value);
 function mockSharedValue(value: number) {
   return React.useRef({ value }).current;
 }
+const mockVisibility = jest.fn();
+jest.mock('react-native-worklets', () => ({
+  scheduleOnRN: (callback: (visible: boolean) => void, visible: boolean) => callback(visible),
+}));
 jest.mock('react-native-reanimated', () => ({
+  useAnimatedReaction: (read: () => boolean, apply: (visible: boolean, prev: boolean) => void) =>
+    mockVisibility(read, apply),
   __esModule: true,
   default: { View: 'AnimatedHistoryCell' },
+  FadeIn: { duration: () => ({}) },
   useReducedMotion: () => false,
   useAnimatedRef: () => mockAnimatedRef,
   useScrollOffset: () => mockSharedValue(0),
@@ -151,29 +203,59 @@ const mockAnimatedRef = Object.assign(
 let mockListRef: object;
 type MockListProps = {
   ref?: React.Ref<object>;
-  data: ({ profileHash: string } | null)[];
+  data: { profileHash?: string; key?: string }[];
   CellRendererComponent: React.ComponentType<{ index: number; style: { top: number } }>;
 };
 function MockList(props: MockListProps) {
   React.useImperativeHandle(props.ref, () => mockListRef);
   const Cell = props.CellRendererComponent;
   const cells = props.data.map((row, index) => (
-    <Cell key={row?.profileHash ?? 'padding'} index={index} style={{ top: index * 80 }} />
+    <Cell key={row.profileHash ?? row.key} index={index} style={{ top: index * 80 }} />
   ));
   return React.createElement('NativeHistoryList', { ...props, ref: undefined }, cells);
 }
 jest.mock('@shopify/flash-list', () => ({ FlashList: (props: MockListProps) => MockList(props) }));
 jest.mock('@expo/vector-icons/Ionicons', () => 'Ionicons');
+jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
 jest.mock('expo-document-picker', () => ({ getDocumentAsync: jest.fn() }));
 jest.mock('@/screens/pickClipboardImage', () => ({ pickClipboardImage: jest.fn() }));
 jest.mock('expo-image-picker', () => ({}));
 jest.mock('expo-file-system/legacy', () => ({}));
-jest.mock('@/components/HistoryImageTile', () => ({ HistoryImageTile: 'TransitionTile' }));
+function MockBottomSheetOverlay({
+  onRequestClose,
+  title,
+  children,
+  visible,
+  onDismiss,
+}: {
+  onRequestClose: () => void;
+  title: string;
+  children: React.ReactNode;
+  visible: boolean;
+  onDismiss: () => void;
+}) {
+  React.useEffect(() => {
+    if (!visible) {
+      onDismiss();
+    }
+  }, [visible, onDismiss]);
+  return visible ? (
+    <>
+      <Text onPress={onRequestClose} testID="closeSheet">
+        {title}
+      </Text>
+      {children}
+    </>
+  ) : null;
+}
+jest.mock('@/components/BottomSheetOverlay', () => ({
+  BottomSheetOverlay: MockBottomSheetOverlay,
+  BottomSheetScrollView: 'SheetScroll',
+}));
 jest.mock('@/components/HistoryImageViewer', () => ({ HistoryImageViewer: 'ImagePreview' }));
 jest.mock('react-native-screens/experimental', () => ({ SafeAreaView: 'NativeSafeArea' }));
-jest.mock('@/components/HistoryImageGrid', () => ({}));
 jest.mock('@/components/HistoryListItem', () => ({ HistoryListItem: 'HistoryRow' }));
-jest.mock('@/components/TransferQueueModal', () => ({ TransferQueueModal: () => null }));
+jest.mock('@/components/TransferQueueModal', () => ({ TransferQueueModal: 'TransferSheet' }));
 jest.mock('@/components/MessageToast', () => ({ MessageToast: () => null }));
 jest.mock('@/screens/WordPickerScreen', () => ({ WordPickerScreen: 'WordPicker' }));
 
@@ -245,11 +327,15 @@ it.each(['addFile', 'addImage'] as const)(
 
     try {
       screen = await render(page());
-      const header = mockNavigation.setOptions.mock.calls.at(-1)![0].headerRight();
-      const items = header.props.children.at(-1).props.items;
-      const pick = items.find(
-        (entry: { label: string }) => entry.label === 'history.' + action
-      ).onPress;
+      const menu = () =>
+        hostNodes(screen, 'MenuView').find((node) =>
+          node.props.actions.some((entry: { id: string }) => entry.id === action)
+        )!;
+      const pick = () => {
+        menu().props.onOpenMenu();
+        menu().props.onPressAction({ nativeEvent: { event: action } });
+        menu().props.onCloseMenu();
+      };
       await act(async () => {
         await Promise.all([pick(), pick()]);
       });
@@ -329,7 +415,11 @@ it.each([
     try {
       screen = await render(page());
       expect(handlers.size).toBe(0);
-      await act(async () => row().onLongPress(item));
+      expect(row().menuItems.map((choice: { id: string }) => choice.id)).toContain('select');
+      await selectFromDock(screen);
+      expect(mockHistory.selectedIds.size).toBe(0);
+      expect(row().isSelected).toBe(false);
+      await act(async () => row().onPress(item));
       expect(handlers.size).toBe(1);
 
       if (overlay === 'picker') {
@@ -535,7 +625,6 @@ it.each(['success', 'failure', 'cancel', 'unmount'])(
       mockNotify([], 'delete');
       expect(listener).toHaveBeenCalledWith([], 'delete');
       expect(mockHistory.handleStorageChange).not.toHaveBeenCalled();
-      expect(hostNodes(screen, 'TextInput')).toHaveLength(0);
       expect(mockConvert).toHaveBeenCalledWith(mockSync.getReorganizeAbortController()?.signal);
       if (outcome === 'unmount') {
         const controller = mockSync.getReorganizeAbortController();
@@ -562,7 +651,7 @@ it.each(['success', 'failure', 'cancel', 'unmount'])(
         expect(mockCompleteReorganization).toHaveBeenCalledWith(mockConvert.mock.calls[0][0]);
       }
       expect(mockHistory.refresh).toHaveBeenCalledTimes(1);
-      expect(hostNodes(screen, 'TextInput')).toHaveLength(1);
+      expect(hostNodes(screen, 'CategoryPager')).toHaveLength(1);
       mockNotify([], 'delete');
       expect(mockHistory.handleStorageChange).toHaveBeenCalledTimes(1);
       expect(mockSync.getReorganizeAbortController()).toBeNull();
@@ -780,6 +869,43 @@ it('新增记录由列表保持浏览位置，只有再次点击历史标签才�
   }
 });
 
+it('分享长文本时读取完整附件，附件不可读时提示分享失败', async () => {
+  const item = {
+    type: 'Text',
+    profileHash: 'long',
+    text: '预览',
+    hasData: true,
+    fileUri: 'file:///text.txt',
+  };
+  mockHistory.items = [item];
+  mockSettings.config.needsHistoryReorganize = false;
+  const share = jest
+    .spyOn(Share, 'share')
+    .mockResolvedValue({ action: Share.sharedAction, activityType: undefined });
+  const read = jest.mocked(localClipboard.readTextFromFileUri);
+  const screen = await render(page());
+  try {
+    const scene = hostNode(screen, 'CategoryPager').props.renderScene({
+      route: { key: 'all' },
+      active: true,
+    });
+    const row = scene.props.children.props.renderItem({ item });
+    read.mockResolvedValueOnce('预览和后续正文').mockRejectedValueOnce(new Error('missing'));
+    await act(async () => row.props.onShare(item));
+    expect(share).toHaveBeenCalledWith(expect.objectContaining({ message: '预览和后续正文' }));
+    await act(async () => row.props.onShare(item));
+    expect(useMessageStore.getState().message).toEqual({
+      text: 'history.shareFailed',
+      type: 'error',
+    });
+    expect(share).toHaveBeenCalledTimes(1);
+  } finally {
+    await screen.unmount();
+    share.mockRestore();
+    useMessageStore.getState().clearMessage();
+  }
+});
+
 it.each(['ios', 'android'] as const)(
   '%s 历史列表和图片网格可滚到底栏下，多选操作留在栏上方',
   async (os) => {
@@ -798,18 +924,28 @@ it.each(['ios', 'android'] as const)(
       hostNodes(screen, 'NativeSafeArea').filter((view) => view.props.edges.bottom);
     try {
       screen = await render(page());
-      expect(bottomInsets()).toHaveLength(0);
+      expect(bottomInsets()).toHaveLength(os === 'ios' ? 1 : 0);
+      const controls = hostNodes(screen, 'View').find(
+        (view) => view.props.onLayout && view.props.style?.bottom === 0
+      );
+      expect(controls).toBeDefined();
+      const height = os === 'ios' ? 149.5 : 66;
+      await act(async () => controls!.props.onLayout({ nativeEvent: { layout: { height } } }));
       for (const key of ['all', 'Image']) {
-        expect(list(key).contentInsetAdjustmentBehavior).toBe(
-          os === 'ios' ? 'automatic' : undefined
-        );
+        expect(list(key).bottomSpace).toBe(Math.ceil(height));
+        expect(list(key).contentInsetAdjustmentBehavior).toBeUndefined();
       }
       const expected = os === 'ios' ? 1 : 0;
       await act(async () => showMessage('测试提示'));
+      const toast = hostNodes(screen, 'View').find(
+        (view) =>
+          view.props.pointerEvents === 'none' && view.props.style?.[1]?.bottom === Math.ceil(height)
+      );
+      expect(toast).toBeDefined();
       expect(bottomInsets()).toHaveLength(expected);
       await act(async () => clearMessage());
-      expect(bottomInsets()).toHaveLength(0);
-      await act(async () => list('all').renderItem({ item }).props.onLongPress(item));
+      expect(bottomInsets()).toHaveLength(os === 'ios' ? 1 : 0);
+      await selectFromDock(screen);
       expect(bottomInsets()).toHaveLength(expected);
       expect(list('Image').contentInsetAdjustmentBehavior).toBeUndefined();
       await act(async () => list('all').renderItem({ item }).props.onWordPick('分词'));
@@ -817,7 +953,7 @@ it.each(['ios', 'android'] as const)(
       const rightInsets = hostNodes(screen, 'NativeSafeArea').filter(
         (view) => view.props.edges.right
       );
-      expect(rightInsets).toHaveLength(expected);
+      expect(rightInsets).toHaveLength(1);
     } finally {
       await screen?.unmount();
       mockHistory.items = [];
@@ -835,7 +971,9 @@ it('仅当前历史图片分类播放动图，离开页面、被遮挡或打开�
   let screen!: RenderResult;
   const grid = (active = true) => {
     const pager = hostNode(screen, 'CategoryPager').props;
-    return pager.renderScene({ route: { key: 'Image' }, active }).props.children.props;
+    const list = pager.renderScene({ route: { key: 'Image' }, active }).props.children.props;
+    expect(list.imageLayout).toBe('grid');
+    return list.renderItem({ item: image }).props;
   };
   try {
     screen = await render(page());
@@ -849,7 +987,7 @@ it('仅当前历史图片分类播放动图，离开页面、被遮挡或打开�
     expect(grid().playAnimations).toBe(false);
     await screen.rerender(page());
     expect(grid().playAnimations).toBe(true);
-    await act(async () => grid().onPressItem(image, false));
+    await act(async () => grid().onPreviewImage(image));
     expect(grid().playAnimations).toBe(false);
     await act(async () => hostNode(screen, 'ImagePreview').props.onClose());
     expect(grid().playAnimations).toBe(true);
@@ -875,7 +1013,7 @@ it('图片分类立即显示新增图片并保留滚动位置', async () => {
       return pager.renderScene({ route, active: true }).props.children.props;
     };
     const scrollToOffset = jest.fn();
-    currentGrid().activeListRef.current = { scrollToOffset };
+    currentGrid().ref({ scrollToOffset });
     mockHistory.items = [newer, older];
     mockHistory.lastAddedTimestamp++;
     await screen.rerender(<HistoryScreen />);
@@ -981,4 +1119,715 @@ describe('文件组保存进度', () => {
     expect(row(a).saveProgress.progress).toBe(0.1);
     await act(async () => retry.finish());
   });
+});
+
+it('底栏菜单可在没有任务时打开传输队列，筛选与切换分类不会发起新的同步', async () => {
+  mockSettings.config.needsHistoryReorganize = false;
+  const screen = await render(page());
+  try {
+    const queueMenu = hostNodes(screen, 'MenuView').find((node) =>
+      node.props.actions.some((a: { id: string }) => a.id === 'queue')
+    )!;
+    expect(hostNode(screen, 'TransferSheet').props.visible).toBe(false);
+    await act(async () => {
+      queueMenu.props.onOpenMenu();
+      queueMenu.props.onPressAction({ nativeEvent: { event: 'queue' } });
+      queueMenu.props.onCloseMenu();
+    });
+    expect(hostNode(screen, 'TransferSheet').props.visible).toBe(true);
+    await act(async () => hostNode(screen, 'TransferSheet').props.onClose());
+    const before = mockSync.syncIncremental.mock.calls.length;
+    await act(async () => hostNode(screen, 'CategoryPager').props.onIndexChange(1));
+    await fireEvent.press(screen.getByLabelText('history.tabStarred'));
+    expect(mockSync.syncIncremental).toHaveBeenCalledTimes(before);
+  } finally {
+    await screen.unmount();
+  }
+});
+it('大图中翻页后编辑当前图片，只提交改动字段并保留预览', async () => {
+  const first = createHistoryItem({
+    type: 'Image',
+    profileHash: 'first',
+    text: 'a.png',
+    timestamp: 1,
+    hasData: true,
+  });
+  const next = { ...first, profileHash: 'next', text: 'b.png', title: 'Before' };
+  mockHistory.items = [first, next];
+  mockSettings.config.needsHistoryReorganize = false;
+  const get = jest.spyOn(historyService, 'getItem').mockResolvedValue(next);
+  const save = jest.spyOn(historyService, 'updateMetadata').mockResolvedValue(true);
+  const screen = await render(page());
+  try {
+    const pager = hostNode(screen, 'CategoryPager').props;
+    const scene = pager.renderScene({ route: { key: 'all' }, active: true });
+    await act(async () =>
+      scene.props.children.props.renderItem({ item: first }).props.onPreviewImage(first)
+    );
+    const preview = hostNode(screen, 'ImagePreview').props;
+    await act(async () => preview.onEdit(next));
+    expect(screen.getByDisplayValue('Before')).toBeOnTheScreen();
+    await fireEvent.changeText(
+      screen.getByPlaceholderText('history.title'),
+      ' \uFEFF\u0085After　\uFEFF'
+    );
+    await fireEvent.press(screen.getByTestId('closeSheet'));
+    expect(save).toHaveBeenCalledWith('next', { title: 'After' });
+    expect(hostNode(screen, 'ImagePreview').props.initialHash).toBe('first');
+  } finally {
+    await screen.unmount();
+    get.mockRestore();
+    save.mockRestore();
+    mockHistory.items = [];
+  }
+});
+
+function MeasurePhoto() {
+  const { imageHeight } = React.useContext(AlbumDisplay);
+  React.useLayoutEffect(() => {
+    imageHeight!.value = 100;
+  }, [imageHeight]);
+  return null;
+}
+
+it('图片分类网格三列、列表两列，各自按日期分组', async () => {
+  const images = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((profileHash, index) =>
+    createHistoryItem({
+      type: 'Image',
+      text: profileHash + '.png',
+      profileHash,
+      hasData: true,
+      timestamp: new Date(2026, 11, index === 7 ? 15 : 16, 12 - index).getTime(),
+    })
+  );
+  mockHistory.items = images;
+  mockSettings.config.needsHistoryReorganize = false;
+  mockListRef = { getNativeScrollRef: () => ({}), getAbsoluteLastScrollOffset: () => 0 };
+  const screen = await render(page());
+  let list: RenderResult | undefined;
+  try {
+    const pager = hostNode(screen, 'CategoryPager').props;
+    const scene = pager.renderScene({ route: { key: 'Image' }, active: true });
+    list = await render(scene.props.children);
+    const native = hostNode(list, 'NativeHistoryList').props;
+    expect(native.stickyHeaderIndices).toEqual([0, 3]);
+    expect(native.contentContainerStyle.paddingBottom).toBe(
+      scene.props.children.props.bottomSpace + 10
+    );
+    expect(native.automaticallyAdjustsScrollIndicatorInsets).toBe(false);
+    const header = (target: string) =>
+      native.renderItem({ item: native.data[0], index: 0, target });
+    const day = Object.assign({}, ...header('Cell').props.style);
+    const sticky = Object.assign({}, ...header('StickyHeader').props.style);
+    expect(sticky.marginEnd).toBeGreaterThan(0);
+    expect(sticky.marginEnd + sticky.paddingEnd).toBe(day.paddingEnd);
+    await list.rerender(
+      React.cloneElement(scene.props.children, { bottomSpace: 221, imageLayout: 'list' })
+    );
+    const updated = hostNode(list, 'NativeHistoryList').props;
+    expect(updated.data).toBe(native.data);
+    const photoWidth = (props: typeof native) => {
+      const block = props.renderItem({ item: props.data[1], index: 1, target: 'Cell' });
+      return block.props.children[0].props.style.width;
+    };
+    const block = updated.renderItem({ item: updated.data[1], index: 1, target: 'Cell' });
+    const first = block.props.children[0];
+    const last = block.props.children[4];
+    const { viewport } = first.props;
+    updated.onLayout({ nativeEvent: { layout: { height: 500 } } });
+    const cellStyle = { top: 80 };
+    const cell = await render(
+      <updated.CellRendererComponent index={1} style={cellStyle}>
+        {React.cloneElement(first, {}, <MeasurePhoto />)}
+        {React.cloneElement(last, {}, <MeasurePhoto />)}
+      </updated.CellRendererComponent>
+    );
+    try {
+      const frames = hostNodes(cell, 'View').filter((node) => node.props.onLayout);
+      const [readFirst, readLast] = mockVisibility.mock.calls.slice(-2).map(([read]) => read);
+      frames[0].props.onLayout({ nativeEvent: { layout: { y: 0 } } });
+      frames[1].props.onLayout({ nativeEvent: { layout: { y: 300 } } });
+      expect([readFirst(), readLast()]).toEqual([true, true]);
+      viewport.offset.value = 160;
+      expect([readFirst(), readLast()]).toEqual([false, true]);
+      viewport.offset.value = 470;
+      expect([readFirst(), readLast()]).toEqual([false, false]);
+    } finally {
+      await cell.unmount();
+    }
+    expect(parseFloat(photoWidth(native))).toBeCloseTo(100 / 3);
+    expect(photoWidth(updated)).toBe('50%');
+    expect(updated.contentContainerStyle.paddingBottom).toBe(231);
+    expect(updated.scrollIndicatorInsets.bottom).toBe(221);
+    expect(native.data).toMatchObject([
+      { count: 7 },
+      { photos: images.slice(0, 6) },
+      { photos: [images[6]] },
+      { count: 1 },
+      { photos: [images[7]] },
+    ]);
+  } finally {
+    await list?.unmount();
+    await screen.unmount();
+    mockHistory.items = [];
+  }
+});
+
+it.each([false, true])('标签输入即时分隔、确认、去重与移除，批量模式 %s', async (batch) => {
+  const item = createHistoryItem({
+    type: 'Text',
+    text: 'example',
+    profileHash: 'tokens',
+    hasData: false,
+    timestamp: 1,
+    tags: ['old tag'],
+  });
+  const get = jest.spyOn(historyService, 'getItem').mockResolvedValue(item);
+  const save = jest.spyOn(historyService, 'updateMetadata').mockResolvedValue(true);
+  const edit = jest.spyOn(historyService, 'editTags').mockResolvedValue(true);
+  const screen = await render(
+    <MetadataEditor records={[item]} tags={['old tag', 'other']} close={jest.fn()} batch={batch} />
+  );
+  try {
+    const field = screen.getByLabelText('history.tags');
+    await fireEvent.changeText(field, '工作，旅行,  工作\u3000x\u00a0\t\ny');
+    expect(screen.getByDisplayValue('y')).toBeOnTheScreen();
+    expect(screen.getAllByText('工作')).toHaveLength(1);
+    await fireEvent(field, 'submitEditing');
+    expect(screen.getByText('y')).toBeOnTheScreen();
+    expect(field.props.value).toBe('');
+    await fireEvent.press(screen.getByText('x'));
+    await fireEvent.changeText(field, '末尾');
+    if (batch) {
+      await fireEvent.press(screen.getAllByText('history.append').at(-1)!);
+    } else {
+      await fireEvent.press(screen.getByTestId('closeSheet'));
+    }
+    if (batch) {
+      expect(edit).toHaveBeenCalledWith(['tokens'], ['工作', '旅行', 'y', '末尾'].sort(), []);
+    } else {
+      expect(save).toHaveBeenCalledWith('tokens', {
+        tags: ['old tag', '工作', '旅行', 'y', '末尾'].sort(),
+      });
+    }
+  } finally {
+    edit.mockRestore();
+    await screen.unmount();
+    get.mockRestore();
+    save.mockRestore();
+  }
+});
+
+function batchRecord(profileHash: string, starred = false) {
+  return createHistoryItem({
+    type: 'Text',
+    text: 'example',
+    profileHash,
+    hasData: false,
+    timestamp: 1,
+    starred,
+    tags: ['old'],
+  });
+}
+
+it.each([true, false])(
+  '多条记录提交标签前需要确认，取消后保留草稿，添加模式 %s',
+  async (adding) => {
+    const records = [batchRecord('a'), batchRecord('b')];
+    const save = jest.spyOn(historyService, 'editTags').mockResolvedValue(true);
+    const close = jest.fn();
+    const action = adding ? 'history.append' : 'history.remove';
+    const alert = jest
+      .spyOn(Alert, 'alert')
+      .mockImplementationOnce((_title, _message, buttons) => {
+        buttons?.find((button) => button.style === 'cancel')?.onPress?.();
+      })
+      .mockImplementationOnce((_title, _message, buttons) => {
+        buttons?.find((button) => button.text === action)?.onPress?.();
+      });
+    const screen = await render(<MetadataEditor records={records} tags={[]} close={close} batch />);
+    try {
+      if (adding) {
+        await fireEvent.changeText(screen.getByLabelText('history.tags'), 'new');
+      } else {
+        await fireEvent.press(screen.getByText(action));
+        await fireEvent.press(screen.getByText('old'));
+      }
+      const submit = () => fireEvent.press(screen.getAllByText(action).at(-1)!);
+      await submit();
+      expect(alert.mock.lastCall?.[1]).toBe(
+        adding ? 'history.confirmAppendTags' : 'history.confirmRemoveTags'
+      );
+      expect(save).not.toHaveBeenCalled();
+      expect(close).not.toHaveBeenCalled();
+      await submit();
+      expect(alert).toHaveBeenCalledTimes(2);
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(save).toHaveBeenCalledWith(['a', 'b'], adding ? ['new'] : [], adding ? [] : ['old']);
+      expect(close).toHaveBeenCalledWith(true);
+    } finally {
+      await screen.unmount();
+      save.mockRestore();
+      alert.mockRestore();
+    }
+  }
+);
+
+it('批量移除可选超过 32 个标签，分别校验每条记录的结果', async () => {
+  const labels = Array.from({ length: 33 }, (_, index) => 'tag-' + index);
+  const records = [
+    { ...batchRecord('a'), tags: labels.slice(0, 17) },
+    { ...batchRecord('b'), tags: [...labels.slice(17), 'keep'] },
+  ];
+  const save = jest.spyOn(historyService, 'editTags').mockResolvedValue(true);
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
+    buttons?.find((button) => button.text === 'history.remove')?.onPress?.();
+  });
+  const screen = await render(
+    <MetadataEditor records={records} tags={[]} close={jest.fn()} batch />
+  );
+  try {
+    await fireEvent.press(screen.getByText('history.remove'));
+    for (const label of labels) {
+      await fireEvent.press(screen.getByText(label));
+    }
+    await fireEvent.press(screen.getAllByText('history.remove').at(-1)!);
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith(['a', 'b'], [], labels);
+  } finally {
+    await screen.unmount();
+    save.mockRestore();
+    alert.mockRestore();
+  }
+});
+
+it.each([
+  { states: [false], action: 'history.starAll' },
+  { states: [false, false], action: 'history.starAll' },
+  { states: [true, true], action: 'history.unstarAll' },
+  { states: [false, true], action: 'history.starAll' },
+  { states: [false, true], action: 'history.unstarAll' },
+])('切换收藏 $states 时仅多条记录需要确认 $action', async ({ states, action }) => {
+  const records = states.map((starred, i) => batchRecord(i === 0 ? 'a' : 'b', starred));
+  mockHistory.items = records;
+  mockSettings.config.needsHistoryReorganize = false;
+  const setStarred = jest.spyOn(historyService, 'setStarred').mockResolvedValue(true);
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const screen = await render(page());
+  try {
+    await fireEvent.press(screen.getByLabelText('history.select'));
+    records.forEach((record) => mockHistory.toggleSelection(record.profileHash));
+    await screen.rerender(page());
+    await fireEvent.press(screen.getByLabelText('history.starAction'));
+    if (states.length > 1) {
+      expect(setStarred).not.toHaveBeenCalled();
+      expect(alert).toHaveBeenCalledTimes(1);
+      const buttons = alert.mock.lastCall?.[2];
+      expect(buttons).toContainEqual(expect.objectContaining({ style: 'cancel' }));
+      const confirm = buttons?.find((button) => button.text === action);
+      await act(async () => confirm?.onPress?.());
+    } else {
+      expect(alert).not.toHaveBeenCalled();
+    }
+    expect(setStarred).toHaveBeenCalledTimes(1);
+    expect(setStarred).toHaveBeenCalledWith(
+      records.map((record) => record.profileHash),
+      action === 'history.starAll'
+    );
+  } finally {
+    await screen.unmount();
+    mockHistory.clearSelection();
+    mockHistory.items = [];
+    setStarred.mockRestore();
+    alert.mockRestore();
+  }
+});
+
+async function selectFromDock(screen: RenderResult) {
+  const menu = hostNodes(screen, 'MenuView').find((node) =>
+    node.props.actions.some((choice: { id: string }) => choice.id === 'select')
+  )!;
+  await act(async () => {
+    menu.props.onOpenMenu();
+    menu.props.onPressAction({ nativeEvent: { event: 'select' } });
+    menu.props.onCloseMenu();
+  });
+}
+
+it('Android 连续输入时保留后续字符，分隔后立即保存也会拆分末尾的标签', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  jest.useFakeTimers();
+  const command = jest.spyOn(UIManager, 'dispatchViewManagerCommand').mockImplementation(() => {});
+  const item = createHistoryItem({
+    type: 'Text',
+    text: 'test',
+    profileHash: 'fast',
+    timestamp: 1,
+    hasData: false,
+  });
+  const get = jest.spyOn(historyService, 'getItem').mockResolvedValue(item);
+  const save = jest.spyOn(historyService, 'updateMetadata').mockResolvedValue(true);
+  const screen = await render(<MetadataEditor records={[item]} tags={[]} close={jest.fn()} />);
+  try {
+    const field = screen.getByLabelText('history.tags');
+    async function type(text: string, eventCount: number) {
+      await fireEvent(field, 'change', { nativeEvent: { target: 12, text, eventCount } });
+      await fireEvent.changeText(field, text);
+    }
+    await type('alpha,b', 7);
+    await type('alpha,beta,gamma', 16);
+    expect(field.props.value).toBeUndefined();
+    expect(command).not.toHaveBeenCalled();
+    await act(async () => {
+      jest.advanceTimersByTime(150);
+    });
+    expect(command).toHaveBeenLastCalledWith(12, 'setTextAndSelection', [16, 'gamma', 5, 5]);
+    await type('gamma1', 17);
+    expect(command).toHaveBeenCalledTimes(1);
+    await type('gamma1，delta omega', 30);
+    expect(command).toHaveBeenCalledTimes(1);
+    await fireEvent.press(screen.getByTestId('closeSheet'));
+    expect(save).toHaveBeenCalledWith('fast', {
+      tags: ['alpha', 'beta', 'delta', 'gamma1', 'omega'],
+    });
+  } finally {
+    await screen.unmount();
+    get.mockRestore();
+    save.mockRestore();
+    command.mockRestore();
+    jest.useRealTimers();
+    platform.restore();
+  }
+});
+
+it('文字记录详情支持独立滚动长正文并编辑标题和标签', async () => {
+  const item = createHistoryItem({
+    type: 'Text',
+    profileHash: 'note',
+    text: 'sample note\n'.repeat(50).trim(),
+    timestamp: 1,
+    hasData: false,
+  });
+  mockHistory.items = [item];
+  mockSettings.config.needsHistoryReorganize = false;
+  const screen = await render(page());
+  try {
+    const scene = hostNode(screen, 'CategoryPager').props.renderScene({
+      route: { key: 'all' },
+      active: true,
+    });
+    const row = scene.props.children.props.renderItem({ item }).props;
+    await act(async () => row.onPress(item));
+    expect(screen.getByText('history.details')).toBeOnTheScreen();
+    const [preview, fields] = hostNodes(screen, 'SheetScroll');
+    expect(preview.props.style.maxHeight).toBeGreaterThan(0);
+    expect(preview.props.nestedScrollEnabled).toBe(true);
+    expect(preview.props.children.props.children).toBe(item.text);
+    expect(preview.props.children.props.selectable).toBe(true);
+    expect(fields).toBeDefined();
+    expect(screen.getByPlaceholderText('history.title')).toBeOnTheScreen();
+    expect(screen.getByPlaceholderText('history.newTag')).toBeOnTheScreen();
+  } finally {
+    await screen.unmount();
+    mockHistory.items = [];
+  }
+});
+
+it('额外筛选栏的标签各自清除，分隔点不清除，右侧关闭按钮才清除整栏', async () => {
+  const patch = jest.fn();
+  const screen = await render(
+    <HistoryDock
+      enterSelection={jest.fn()}
+      imageLayout={{ grid: true, toggle: jest.fn() }}
+      routes={[{ key: 'all', title: 'all' }]}
+      index={0}
+      counts={[1]}
+      select={jest.fn()}
+      filter={{ ...blankFilter, tags: ['工作', '旅行'] }}
+      patch={patch}
+      search={false}
+      toggleSearch={jest.fn()}
+      closeSearch={jest.fn()}
+      menu={[]}
+      menuRef={{ current: null }}
+      popup={jest.fn()}
+      tags={jest.fn()}
+      more={jest.fn()}
+    />
+  );
+  await fireEvent.press(screen.getAllByText('·')[0]);
+  expect(patch).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByText('工作'));
+  expect(patch).toHaveBeenLastCalledWith({ tags: ['旅行'] });
+  await fireEvent.press(screen.getByLabelText('history.clearFilters'));
+  expect(patch).toHaveBeenLastCalledWith({ tags: [], untagged: false });
+});
+
+it('详情未修改时直接收起，写入失败时保留草稿并允许重试', async () => {
+  const item = createHistoryItem({
+    type: 'Text',
+    text: 'body',
+    profileHash: 'autosave',
+    timestamp: 1,
+    hasData: false,
+  });
+  const get = jest.spyOn(historyService, 'getItem').mockResolvedValue(item);
+  const save = jest
+    .spyOn(historyService, 'updateMetadata')
+    .mockRejectedValueOnce(new Error('storage failed'))
+    .mockResolvedValue(true);
+  const close = jest.fn();
+  const screen = await render(<MetadataEditor records={[item]} tags={[]} close={close} />);
+  try {
+    await fireEvent.press(screen.getByTestId('closeSheet'));
+    expect(close).toHaveBeenCalledTimes(1);
+    await screen.rerender(
+      <MetadataEditor
+        key="spaces"
+        records={[{ ...item, title: 'prior' }]}
+        tags={[]}
+        close={close}
+      />
+    );
+    await fireEvent.changeText(screen.getByPlaceholderText('history.title'), ' \uFEFF\u0085　');
+    await fireEvent.press(screen.getByTestId('closeSheet'));
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(get).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    close.mockClear();
+    const legacy = { ...item, title: '\uFEFFprior' };
+    await screen.rerender(
+      <MetadataEditor key="untouched" records={[legacy]} tags={[]} close={close} />
+    );
+    await fireEvent.press(screen.getByTestId('closeSheet'));
+    expect(save).not.toHaveBeenCalled();
+    close.mockClear();
+    await screen.rerender(<MetadataEditor key="second" records={[item]} tags={[]} close={close} />);
+    await fireEvent.changeText(screen.getByPlaceholderText('history.title'), 'notes');
+    await fireEvent.press(screen.getByTestId('closeSheet'));
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.getByText('storage failed')).toBeOnTheScreen();
+    expect(screen.getByDisplayValue('notes')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByTestId('closeSheet'));
+    expect(save).toHaveBeenLastCalledWith('autosave', { title: 'notes' });
+    expect(close).toHaveBeenCalledTimes(1);
+  } finally {
+    await screen.unmount();
+    get.mockRestore();
+    save.mockRestore();
+  }
+});
+
+it.each(['Text', 'File', 'Group', 'Image'] as const)(
+  '长按 %s 可直接打开对应记录详情，不进入大图预览',
+  async (type) => {
+    const item = createHistoryItem({
+      type,
+      text: 'record',
+      title: '测试标题',
+      profileHash: 'target',
+      timestamp: 1,
+      hasData: type !== 'Text',
+    });
+    mockHistory.items = [{ ...item, profileHash: 'first', title: '另一条记录' }, item];
+    mockSettings.config.needsHistoryReorganize = false;
+    const screen = await render(page());
+    try {
+      const scene = hostNode(screen, 'CategoryPager').props.renderScene({
+        route: { key: type === 'Image' ? 'Image' : 'all' },
+        active: true,
+      });
+      const row = scene.props.children.props.renderItem({ item }).props;
+      const details = row.menuItems.find((action: { id: string }) => action.id === 'details');
+      expect(details.label).toBe('history.openDetails');
+      await act(async () => details.onPress());
+      expect(screen.getByText('history.details')).toBeOnTheScreen();
+      expect(screen.getByDisplayValue('测试标题')).toBeOnTheScreen();
+      expect(hostNodes(screen, 'ImagePreview')).toHaveLength(0);
+    } finally {
+      await screen.unmount();
+      mockHistory.items = [];
+    }
+  }
+);
+
+it('长按菜单的选择进入多选并只勾选长按的记录', async () => {
+  const item = createHistoryItem({
+    type: 'Text',
+    text: 'hello',
+    profileHash: 'A',
+    timestamp: 1,
+    hasData: false,
+  });
+  mockHistory.items = [item, { ...item, profileHash: 'B' }];
+  mockSettings.config.needsHistoryReorganize = false;
+  const screen = await render(page());
+  const row = () => {
+    const pager = hostNode(screen, 'CategoryPager').props;
+    const scene = pager.renderScene({ route: { key: 'all' }, active: true });
+    return scene.props.children.props.renderItem({ item }).props;
+  };
+  try {
+    const select = row().menuItems.find((action: { id: string }) => action.id === 'select');
+    await act(async () => select.onPress());
+    expect(row().isMultiSelectMode).toBe(true);
+    expect(row().isSelected).toBe(true);
+    expect(mockHistory.selectedIds.size).toBe(1);
+    expect(row().menuItems).toEqual([]);
+  } finally {
+    await screen.unmount();
+    mockHistory.clearSelection();
+    mockHistory.items = [];
+  }
+});
+
+const transferConfig = {
+  servers: [{ type: 'syncclipboard' as const, id: 'a', url: 'https://a' }],
+  activeServerIndex: 0,
+  enableHistorySync: true,
+};
+
+it('附件详情核对本地文件，跟踪下载进度与完成事件，保留正在编辑的标题', async () => {
+  const item = createHistoryItem({
+    type: 'File',
+    text: 'report.pdf',
+    hasData: true,
+    size: 2048,
+    profileHash: 'attachment',
+    syncStatus: HistorySyncStatus.Synced,
+    fileUri: 'file:///missing',
+    timestamp: 1,
+  });
+  const page = (batch = false) => (
+    <MetadataEditor records={[item]} tags={[]} close={jest.fn()} batch={batch} />
+  );
+  const screen = await render(page());
+  try {
+    expect(screen.getByText('history.attachment · 2.0 KB')).toBeOnTheScreen();
+    expect(screen.getByText('history.syncStatusNotDownloaded')).toBeOnTheScreen();
+    expect(screen.queryByLabelText('clipboard.download')).toBeNull();
+    mockSettings.config = transferConfig;
+    await screen.rerender(page());
+    expect(
+      screen.getByText('history.syncStatusSynced · history.syncStatusNotDownloaded')
+    ).toBeOnTheScreen();
+    await fireEvent.press(screen.getByLabelText('clipboard.download'));
+    expect(mockSync.enqueueTransfer).toHaveBeenCalledWith('download', item);
+    const title = screen.getByPlaceholderText('history.title');
+    await fireEvent.changeText(title, 'draft');
+    const task = {
+      profileId: 'File-ATTACHMENT',
+      type: 'download',
+      status: 'pending',
+      progress: 42,
+      bytesTransferred: 860,
+    };
+    await act(async () => mockTaskChanged(task));
+    expect(screen.getByText('transfer.statusPending')).toBeOnTheScreen();
+    task.status = 'running';
+    await act(async () => mockTaskChanged(task));
+    expect(screen.getByText('42%')).toBeOnTheScreen();
+    expect(screen.queryByLabelText('clipboard.download')).toBeNull();
+    await fireEvent.press(screen.getByLabelText('history.cancelDownload'));
+    expect(mockQueue.cancelTask).toHaveBeenCalledWith('File-attachment', 'download');
+    await act(async () => mockTaskChanged({ ...task, status: 'completed' }));
+    await act(async () =>
+      mockNotify(
+        [item, { ...item, fileUri: 'file:///local' }, { ...item, profileHash: 'other' }],
+        'update'
+      )
+    );
+    expect(screen.getByText('history.syncStatusSynced')).toBeOnTheScreen();
+    expect(screen.queryByText(/history.syncStatusNotDownloaded/)).toBeNull();
+    expect(screen.getByPlaceholderText('history.title')).toBe(title);
+    await screen.rerender(page(true));
+    expect(screen.queryByText('history.syncStatusSynced')).toBeNull();
+  } finally {
+    await screen.unmount();
+  }
+});
+
+it('文本详情显示完整字符数，长文本缺少长度时按预览计数', async () => {
+  const item = createHistoryItem({
+    type: 'Text',
+    text: '预览😊',
+    profileHash: 'long-text',
+    timestamp: 1,
+    hasData: true,
+    size: 2000,
+  });
+  const screen = await render(<MetadataEditor records={[item]} tags={[]} close={jest.fn()} />);
+  try {
+    expect(screen.getByText('2000 个字符')).toBeOnTheScreen();
+    await act(async () => mockNotify([{ ...item, size: undefined }], 'update'));
+    expect(screen.getByText('3 个字符')).toBeOnTheScreen();
+  } finally {
+    await screen.unmount();
+  }
+});
+
+it('仅本地文字可从详情上传，禁用同步、已同步或待同步时隐藏上传', async () => {
+  const item = createHistoryItem({
+    type: 'Text',
+    text: 'body',
+    profileHash: 'a',
+    timestamp: 1,
+    hasData: false,
+  });
+  const page = () => <MetadataEditor records={[item]} tags={[]} close={jest.fn()} />;
+  const screen = await render(page());
+  try {
+    expect(screen.getByText('4 个字符')).toBeOnTheScreen();
+    expect(screen.queryByText('history.syncStatusLocalOnly')).toBeNull();
+    expect(screen.queryByLabelText('clipboard.upload')).toBeNull();
+    mockSettings.config = transferConfig;
+    await screen.rerender(page());
+    expect(screen.getByText('history.syncStatusLocalOnly')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByLabelText('clipboard.upload'));
+    expect(mockSync.enqueueTransfer).toHaveBeenCalledWith('upload', item);
+    for (const syncStatus of [HistorySyncStatus.Synced, HistorySyncStatus.NeedSync]) {
+      await act(async () => mockNotify([{ ...item, syncStatus }], 'update'));
+      expect(screen.queryByLabelText('clipboard.upload')).toBeNull();
+    }
+  } finally {
+    await screen.unmount();
+  }
+});
+
+it('控制栏在图片分类切换列表和网格，其他分类在相同位置切换多选模式', async () => {
+  mockSettings.config.needsHistoryReorganize = false;
+  mockHistory.items = [{ type: 'Image', profileHash: 'image' }];
+  const screen = await render(page());
+  try {
+    const pager = () => hostNode(screen, 'CategoryPager').props;
+    const layout = () =>
+      pager().renderScene({ route: { key: 'Image' }, active: true }).props.children.props
+        .imageLayout;
+    const index = pager().navigationState.routes.findIndex(
+      (route: { key: string }) => route.key === 'Image'
+    );
+    const selection = () => screen.getByLabelText('history.select');
+    await fireEvent.press(selection());
+    expect(selection()).toBeSelected();
+    expect(screen.getByLabelText('common.selectAll')).toBeOnTheScreen();
+    expect(mockHistory.selectedIds.size).toBe(0);
+    await act(async () => pager().onIndexChange(index));
+    expect(layout()).toBe('grid');
+    await fireEvent.press(screen.getByLabelText('history.list'));
+    expect(layout()).toBe('list');
+    const scene = pager().renderScene({ route: { key: 'Image' }, active: true });
+    expect(
+      scene.props.children.props.renderItem({ item: mockHistory.items[0] }).props.imageLayout
+    ).toBe('list');
+    await fireEvent.press(screen.getByLabelText('history.grid'));
+    expect(layout()).toBe('grid');
+    await act(async () => pager().onIndexChange(0));
+    expect(selection()).toBeSelected();
+    await fireEvent.press(selection());
+    expect(selection()).not.toBeSelected();
+    expect(screen.queryByLabelText('common.selectAll')).toBeNull();
+  } finally {
+    await screen.unmount();
+    mockHistory.items = [];
+  }
 });

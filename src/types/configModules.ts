@@ -31,9 +31,10 @@ export const CONFIG_MODULE_FIELDS = {
   clipboard: ['enableClipboardOverlay', 'enableShizukuClipboard', 'enableSmsForwarding'],
   history: [
     'maxHistoryItems',
+    'protectTaggedRecords',
+    'protectTitledRecords',
     'enableHistorySync',
     'historyImageAutoDownload',
-    'showImageCopyButton',
   ],
   updates: ['autoCheckUpdate', 'lastUpdateCheckDate', 'updateToBeta', 'updateChannel'],
   debug: [

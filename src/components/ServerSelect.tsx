@@ -154,7 +154,7 @@ export const ServerSelect = ({
                     },
                   ]}
                 >
-                  {selected && <Check color={theme.colors.white} width={15} height={15} />}
+                  {selected && <Check color={theme.colors.onPrimary} width={15} height={15} />}
                 </View>
               </TouchableOpacity>
             );

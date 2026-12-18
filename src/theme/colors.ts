@@ -3,9 +3,11 @@
  * 包含亮色和暗色两种模式的颜色配置
  */
 
-export const lightColors = {
+const lightBase = {
   // 主色调
   primary: '#007AFF',
+  controlAccent: '#007AFF',
+  onPrimary: '#FFFFFF',
   primaryLight: '#4DA2FF',
   primaryDark: '#0051D5',
 
@@ -23,6 +25,19 @@ export const lightColors = {
   // 背景色
   background: '#F2F2F7',
   surface: '#FFFFFF',
+  recordInk: '#17191E',
+  recordSecondary: '#626671',
+  recordLine: '#E9EBEF',
+  recordImageFavorite: '#FFFFFF',
+  localActionText: '#FFFFFF',
+  recordTag: '#0768D6',
+  recordTagFill: '#EAF3FF',
+  recordHighlight: '#FFE6A4',
+  recordLink: '#7550C8',
+  recordImage: '#148177',
+  recordFile: '#CC5935',
+  recordLens: '#48566317',
+  recordGlass: '#F4F6FAF5',
   card: '#FFFFFF',
 
   // 文本色
@@ -48,6 +63,7 @@ export const lightColors = {
   disabled: '#E5E5EA',
 
   // 消息提示色（Material Design 风格）
+  messageInfo: '#007AFF',
   messageSuccess: '#4CAF50',
   messageError: '#F44336',
 
@@ -71,9 +87,11 @@ export const lightColors = {
   errorText: '#333',
 };
 
-export const darkColors = {
+const darkBase = {
   // 主色调
   primary: '#0A84FF',
+  controlAccent: '#0A84FF',
+  onPrimary: '#FFFFFF',
   primaryLight: '#409CFF',
   primaryDark: '#006CE0',
 
@@ -91,6 +109,19 @@ export const darkColors = {
   // 背景色
   background: '#000000',
   surface: '#1C1C1E',
+  recordInk: '#F5F5F7',
+  recordSecondary: '#AAAEB8',
+  recordLine: '#35353B',
+  recordImageFavorite: '#FFFFFF',
+  localActionText: '#FFFFFF',
+  recordTag: '#68B0FF',
+  recordTagFill: '#172F4A',
+  recordHighlight: '#725014',
+  recordLink: '#B496FF',
+  recordImage: '#61D2BF',
+  recordFile: '#FF916E',
+  recordLens: '#FFFFFF22',
+  recordGlass: '#24262EF5',
   card: '#2C2C2E',
 
   // 文本色
@@ -116,6 +147,7 @@ export const darkColors = {
   disabled: '#3A3A3C',
 
   // 消息提示色（Material Design 风格）
+  messageInfo: '#007AFF',
   messageSuccess: '#4CAF50',
   messageError: '#F44336',
 
@@ -139,4 +171,38 @@ export const darkColors = {
   errorText: '#333',
 };
 
+/** 明暗模式共用的基础样式，主题单独设置操作按钮和记录强调色。 */
+export const baseColors = { light: lightBase, dark: darkBase };
+
+/** 默认蓝色沿用 ios-dev 原有的系统色，首页同步操作使用卡片底色和主色描边。 */
+function classicBlue(base: typeof lightBase) {
+  const { primary } = base;
+  return {
+    ...base,
+    localActionFill: primary,
+    remoteActionFill: base.surface,
+    remoteActionText: primary,
+    recordInk: base.text,
+    recordLine: base.divider,
+    recordAction: primary,
+    recordFavorite: primary,
+    recordCategoryText: primary,
+    recordText: primary,
+    recordLink: primary,
+    recordImage: primary,
+    recordFile: primary,
+  };
+}
+
+export const lightColors = classicBlue(lightBase);
+export const darkColors = classicBlue(darkBase);
 export type ColorScheme = typeof lightColors;
+
+/** 次要按钮与卡片同色时使用文字色描边，预览与实际按钮共用。 */
+export function secondaryButtonStyle(colors: ColorScheme) {
+  const backgroundColor = colors.remoteActionFill;
+  if (backgroundColor.toUpperCase() === colors.surface.toUpperCase()) {
+    return { backgroundColor, borderWidth: 1, borderColor: colors.remoteActionText };
+  }
+  return { backgroundColor };
+}

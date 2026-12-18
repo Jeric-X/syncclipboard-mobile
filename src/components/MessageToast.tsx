@@ -54,7 +54,7 @@ export function MessageToast({ message, onMessageShown }: MessageToastProps) {
         styles.messageContainer,
         message.type === 'success' && { backgroundColor: theme.colors.messageSuccess },
         message.type === 'error' && { backgroundColor: theme.colors.messageError },
-        message.type === 'info' && { backgroundColor: theme.colors.primary },
+        message.type === 'info' && { backgroundColor: theme.colors.messageInfo },
         { opacity: fadeAnim },
       ]}
     >

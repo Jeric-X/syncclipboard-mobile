@@ -22,10 +22,12 @@ it.each([
     const { result, unmount } = await renderHook(useHistoryDisplaySettings);
     const settings = result.current;
     expect(settings.imageGridColumns).toBe(columns);
+    expect(settings.imageLayout).toBe('grid');
     await act(async () => {
       await Promise.all([
         settings.setImageGridColumns(2),
         settings.setShowHistoryDebugInfo(true),
+        settings.setImageLayout('list'),
         settings.setImageGridColumns(5),
       ]);
     });
@@ -34,8 +36,22 @@ it.each([
     expect(restored.result.current).toMatchObject({
       isLoading: false,
       imageGridColumns: 5,
+      imageLayout: 'list',
       showFullImage,
       showHistoryDebugInfo: true,
     });
   }
 );
+
+it('重新打开历史记录时恢复最后选择的图片布局', async () => {
+  await AsyncStorage.setItem(
+    STORAGE_KEYS.HISTORY_DISPLAY_SETTINGS,
+    JSON.stringify({ imageLayout: 'list' })
+  );
+  const first = await renderHook(useHistoryDisplaySettings);
+  expect(first.result.current.imageLayout).toBe('list');
+  await act(async () => first.result.current.setImageLayout('grid'));
+  await first.unmount();
+  const next = await renderHook(useHistoryDisplaySettings);
+  expect(next.result.current.imageLayout).toBe('grid');
+});

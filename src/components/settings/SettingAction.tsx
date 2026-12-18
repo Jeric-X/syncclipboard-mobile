@@ -49,9 +49,9 @@ export const SettingAction: React.FC<SettingActionProps> = ({
       case 'primary':
       default:
         return {
-          background: theme.colors.primary,
-          text: theme.colors.white,
-          borderColor: theme.colors.primary,
+          background: theme.colors.localActionFill,
+          text: theme.colors.localActionText,
+          borderColor: theme.colors.localActionFill,
         };
     }
   };

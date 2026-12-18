@@ -26,12 +26,19 @@ import { SettingsScreen } from '@/screens/settings/SettingsScreen';
 import { NetworkAutoSwitchScreen } from '@/screens/settings/NetworkAutoSwitchScreen';
 import { ServerEditorScreen } from '@/screens/settings/ServerEditorScreen';
 import { NetworkRuleEditorScreen } from '@/screens/settings/NetworkRuleEditorScreen';
+import { ColorThemesScreen } from '@/screens/settings/ColorThemesScreen';
+import { AccentPickerScreen } from '@/screens/settings/AccentPicker';
 import { CurrentNetworkScreen } from '@/screens/settings/CurrentNetworkScreen';
 import type { SettingsStackParamList } from './types';
 
 type Tabs = { Home: undefined; History: undefined; Settings: undefined };
-// 从 Ionicons 导出的 24 pt 透明图标，由原生标签栏按选中状态着色。
-const tabIcons: Record<keyof Tabs, NativeBottomTabIcon> = {
+const iosTabIcons: Record<keyof Tabs, NativeBottomTabIcon> = {
+  Home: { type: 'sfSymbol', name: 'house' },
+  History: { type: 'sfSymbol', name: 'clock.arrow.circlepath' },
+  Settings: { type: 'sfSymbol', name: 'gearshape' },
+};
+// Android 原生标签栏按选中状态给透明图标着色。
+const androidTabIcons: Record<keyof Tabs, NativeBottomTabIcon> = {
   Home: { type: 'image', source: require('../../assets/tabs/home.png') },
   History: { type: 'image', source: require('../../assets/tabs/time.png') },
   Settings: { type: 'image', source: require('../../assets/tabs/settings.png') },
@@ -99,6 +106,20 @@ const SettingsStackNavigator = () => {
           })}
         />
         <SettingsStack.Screen
+          name="ColorThemes"
+          component={ColorThemesScreen}
+          options={{ title: t('settings.accent') }}
+        />
+        <SettingsStack.Screen
+          name="CustomAccent"
+          component={AccentPickerScreen}
+          options={({ route }) => ({
+            title: t(
+              route.params.kind === 'edit' ? 'settings.templates.edit' : 'settings.templates.new'
+            ),
+          })}
+        />
+        <SettingsStack.Screen
           name="CurrentNetwork"
           component={CurrentNetworkScreen}
           options={{ title: t('networkAutoSwitch.currentNetwork') }}
@@ -132,18 +153,19 @@ function NativeTabs() {
         overrideScrollViewContentInsetAdjustmentBehavior: false,
       };
 
-  const sceneStyle = [styles.scene, { backgroundColor: theme.colors.background }];
   return (
     <NativeTab.Navigator
-      screenLayout={({ children }) =>
-        isAndroid ? (
+      screenLayout={({ children, route }) => {
+        const color = route.name === 'History' ? theme.colors.surface : theme.colors.background;
+        const sceneStyle = [styles.scene, { backgroundColor: color }];
+        return isAndroid ? (
           <SafeAreaView edges={{ bottom: true }} style={sceneStyle}>
             {children}
           </SafeAreaView>
         ) : (
           <View style={sceneStyle}>{children}</View>
-        )
-      }
+        );
+      }}
       screenOptions={({ route }) => ({
         ...platformOptions,
         // 原生切页先于 JS 渲染，预渲染未选中的页面以免首次切换闪白。
@@ -152,7 +174,7 @@ function NativeTabs() {
         headerShadowVisible: false,
         headerTintColor: theme.colors.text,
         tabBarActiveTintColor: theme.colors.tabBarActive,
-        tabBarIcon: tabIcons[route.name],
+        tabBarIcon: isAndroid ? androidTabIcons[route.name] : iosTabIcons[route.name],
       })}
     >
       <NativeTab.Screen
@@ -163,7 +185,11 @@ function NativeTabs() {
       <NativeTab.Screen
         name="History"
         component={HistoryScreen}
-        options={{ title: t('nav.history') }}
+        options={{
+          title: t('nav.history'),
+          headerShown: false,
+          tabBarStyle: isAndroid ? { backgroundColor: theme.colors.surface } : undefined,
+        }}
       />
       <NativeTab.Screen
         name="Settings"

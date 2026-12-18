@@ -13,7 +13,7 @@ export const ThemedSwitch: React.FC<ThemedSwitchProps> = ({ value = false, ...pr
     <Switch
       {...props}
       value={value}
-      trackColor={{ false: theme.colors.divider, true: theme.colors.primary }}
+      trackColor={{ false: theme.colors.divider, true: theme.colors.controlAccent }}
       thumbColor={Platform.OS === 'android' ? androidThumbColor : undefined}
     />
   );

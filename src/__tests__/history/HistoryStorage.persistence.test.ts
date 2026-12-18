@@ -306,6 +306,38 @@ test('调高保留上限尚在保存时，整理等待提交并按新上限保�
   expect(await restart().getCount()).toBe(12);
 });
 
+test('按数量清理时分别保护带标签和带标题的记录，设置变更后按最新规则清理', async () => {
+  const storage = new HistoryStorage(new HistoryDatabase(async () => connection));
+  const local = (hash: string, timestamp: number) => ({
+    ...item(hash),
+    timestamp,
+    syncStatus: HistorySyncStatus.LocalOnly,
+  });
+  await storage.addItems([
+    { ...local('both', 1), title: '标题', tags: ['工作'] },
+    { ...local('tagged', 2), tags: ['工作'] },
+    { ...local('titled', 3), title: '标题' },
+    local('older', 4),
+    local('newer', 5),
+  ]);
+  await expect(storage.cleanupByCount(1)).resolves.toBe(1);
+  await expect(storage.getItem('older')).resolves.toBeNull();
+  const config = await configService.getConfig();
+  const read = jest.spyOn(configService, 'getConfig');
+  read.mockResolvedValue({ ...config, protectTaggedRecords: false, protectTitledRecords: true });
+  await expect(storage.cleanupByCount(1)).resolves.toBe(1);
+  await expect(storage.getItem('tagged')).resolves.toBeNull();
+  read.mockResolvedValue({ ...config, protectTaggedRecords: true, protectTitledRecords: false });
+  await expect(storage.cleanupByCount(1)).resolves.toBe(1);
+  await expect(storage.getItem('titled')).resolves.toBeNull();
+  await expect(storage.getItem('both')).resolves.toMatchObject({ title: '标题', tags: ['工作'] });
+  read.mockResolvedValue({ ...config, protectTaggedRecords: false, protectTitledRecords: false });
+  await expect(storage.cleanupByCount(1)).resolves.toBe(1);
+  await expect(restart().getAllItemsIncludingDeleted()).resolves.toMatchObject([
+    { profileHash: 'newer' },
+  ]);
+});
+
 test('整理跳过已同步的软删除记录，保留收藏并清理未下载和超限记录', async () => {
   const storage = restart();
   const records = Array.from({ length: 12 }, (_, i) => ({ ...item(String(i)), timestamp: i + 1 }));
@@ -729,6 +761,67 @@ test('附件移动失败后重启只保留原有历史', async () => {
   expect(await restored.getItem('old')).toMatchObject({ text: 'old' });
 });
 
+test('并发设置相同的收藏目标只写入一次，取消收藏也不会反转或重复递增版本', async () => {
+  const storage = restart();
+  await storage.addItem(item('target'));
+  await Promise.all([storage.setStarred(['target'], true), storage.setStarred(['target'], true)]);
+  expect(await restart().getItem('target')).toMatchObject({
+    starred: true,
+    version: 1,
+    syncStatus: HistorySyncStatus.NeedSync,
+  });
+  await storage.setStarred(['target'], false);
+  await storage.setStarred(['target'], false);
+  expect(await restart().getItem('target')).toMatchObject({ starred: false, version: 2 });
+});
+
+test('设置收藏保留仅本地状态，跳过已删除和不存在的记录', async () => {
+  const storage = restart();
+  await storage.addItem({ ...item('local'), syncStatus: HistorySyncStatus.LocalOnly });
+  await storage.setStarred(['local'], true);
+  expect(await storage.getItem('local')).toMatchObject({
+    starred: true,
+    syncStatus: HistorySyncStatus.LocalOnly,
+  });
+  await storage.softDeleteItem('local');
+  const deleted = await storage.getItem('local');
+  await storage.setStarred(['local'], false);
+  expect(await storage.getItem('local')).toEqual(deleted);
+  await expect(storage.setStarred(['missing'], true)).resolves.toBe(false);
+});
+
+test('批量修改在整批校验完成后只写盘一次，只通知变化的记录', async () => {
+  const storage = restart();
+  await storage.addItems([item('a'), { ...item('b'), tags: ['keep'], starred: true }]);
+  const notify = jest.fn();
+  storage.setOnChangeCallback(notify);
+  const save = jest.spyOn(HistoryDatabase.prototype, 'save');
+  try {
+    const hashes = ['a', 'b'];
+    const tags = Array.from({ length: 32 }, (_, i) => String(i));
+    await expect(storage.editTags(hashes, tags, [])).rejects.toThrow();
+    expect((await storage.getItem('a'))?.version).toBe(0);
+    await storage.editTags(hashes, ['new'], []);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ profileHash: 'a', tags: ['new'] }),
+        expect.objectContaining({ profileHash: 'b', tags: ['keep', 'new'] }),
+      ]),
+      'update'
+    );
+    await storage.setStarred(hashes, true);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(notify).toHaveBeenLastCalledWith(
+      [expect.objectContaining({ profileHash: 'a', starred: true })],
+      'update'
+    );
+    expect(await restart().getItem('b')).toMatchObject({ tags: ['keep', 'new'], version: 1 });
+  } finally {
+    save.mockRestore();
+  }
+});
+
 test('标题和标签在一次事务中规范化并递增版本，重启后区分未知与清空', async () => {
   const storage = restart();
   const original = await storage.addItem(item('note'));
@@ -747,6 +840,8 @@ test('标题和标签在一次事务中规范化并递增版本，重启后区�
   };
   expect(await restart().getItem('note')).toMatchObject(expected);
   await expect(storage.updateMetadata('note', expected)).resolves.toBe(false);
+  await expect(storage.updateMetadata('note', { title: '\u0085\uFEFF　' })).resolves.toBe(false);
+  expect(await storage.getItem('note')).toMatchObject(expected);
   await storage.updateMetadata('note', { title: '', tags: [] });
   expect(await restart().getItem('note')).toMatchObject({ title: '', tags: [], version: 2 });
 });

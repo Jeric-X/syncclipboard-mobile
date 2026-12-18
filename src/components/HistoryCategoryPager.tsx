@@ -1,13 +1,4 @@
-import React, {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   I18nManager,
   Platform,
@@ -23,10 +14,7 @@ import {
   GestureDetector,
   State,
   GestureStateManager,
-  useSimultaneousGestures,
   usePanGesture,
-  type ComposedGesture,
-  type PanGesture,
   type PanGestureConfig,
 } from 'react-native-gesture-handler';
 import Reanimated, {
@@ -40,62 +28,24 @@ import Reanimated, {
   useAnimatedStyle,
   useScrollOffset,
   useSharedValue,
+  withDelay,
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 import type { Route } from 'react-native-tab-view';
 import { useTheme } from '@/hooks/useTheme';
-import { historyDragAxis } from './useHistoryGridTouch';
+
+function historyDragAxis(dx: number, dy: number): 'none' | 'vertical' | 'horizontal' {
+  'worklet';
+  const x = Math.abs(dx);
+  const y = Math.abs(dy);
+  if (x > 10 && x > y * 1.25) {
+    return 'horizontal';
+  }
+  return y > 10 ? 'vertical' : 'none';
+}
 
 const dismissKeyboard = () => Keyboard.dismiss();
-
-interface CategorySwipe {
-  nativePaging: boolean;
-  pan: PanGesture;
-  block: () => void;
-  canPressImage: () => boolean;
-}
-const SwipeContext = createContext<CategorySwipe | null>(null);
-export const useCategorySwipe = () => useContext(SwipeContext);
-
-type AttachGesture = (gesture: ComposedGesture) => () => void;
-const ImageGestureContext = createContext<AttachGesture | null>(null);
-
-/** 将图片手势绑定到固定的分页视口，让第二指落在露出的邻页时也能接管。 */
-export function useImagePageGesture(gesture: ComposedGesture) {
-  const attach = useContext(ImageGestureContext);
-  useLayoutEffect(() => attach?.(gesture), [attach, gesture]);
-}
-
-function PageViewport({
-  children,
-  pan,
-  imageActive,
-}: {
-  children: React.ReactNode;
-  pan: PanGesture;
-  imageActive: boolean;
-}) {
-  const [imageGesture, setImageGesture] = useState<ComposedGesture>();
-  // 分类手势始终在同一检测器上，切页或切换读屏时只更新参与组合的图片手势。
-  const gestures = useSimultaneousGestures(
-    pan,
-    ...(imageActive && imageGesture ? [imageGesture] : [])
-  );
-  const attach = useCallback<AttachGesture>((gesture) => {
-    setImageGesture(gesture);
-    return () => setImageGesture((current) => (current === gesture ? undefined : current));
-  }, []);
-  return (
-    <ImageGestureContext.Provider value={attach}>
-      <GestureDetector gesture={gestures}>
-        <View style={styles.pager} collapsable={false}>
-          {children}
-        </View>
-      </GestureDetector>
-    </ImageGestureContext.Provider>
-  );
-}
 
 interface Scene {
   active: boolean;
@@ -150,7 +100,111 @@ function CategoryTab({
   );
 }
 
+/** 指示器与分页共用连续位置。松手且页面停稳后再开始计时。 */
+function CategoryIndicator({
+  routes,
+  position,
+  moving,
+  width,
+}: {
+  routes: Route[];
+  position: SharedValue<number>;
+  moving: SharedValue<boolean>;
+  width: number;
+}) {
+  const {
+    theme: { colors: c },
+  } = useTheme();
+  const opacity = useSharedValue(0);
+  const slot = Math.max(0, Math.min(width - 48, 390)) / routes.length;
+  const direction = I18nManager.isRTL ? -1 : 1;
+  useAnimatedReaction(
+    () => ({ active: moving.value, index: Math.round(position.value) }),
+    (current, previous) => {
+      if (!previous) {
+        return;
+      }
+      if (current.active === previous.active && current.index === previous.index) {
+        return;
+      }
+      cancelAnimation(opacity);
+      opacity.value = 1;
+      if (!current.active) {
+        opacity.value = withDelay(500, withTiming(0, { duration: 130 }));
+      }
+    }
+  );
+  const fade = useAnimatedStyle(() => ({ opacity: opacity.value }));
+  const highlight = useAnimatedStyle(() => ({
+    transform: [{ translateX: direction * position.value * slot }],
+  }));
+  return (
+    <Reanimated.View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={[
+        styles.floating,
+        { backgroundColor: c.surface + 'EE', borderColor: c.border + '99' },
+        fade,
+      ]}
+    >
+      <Reanimated.View
+        style={[styles.highlight, { width: slot, backgroundColor: c.localActionFill }, highlight]}
+      />
+      {routes.map((route, i) => (
+        <FloatingLabel
+          key={route.key}
+          title={route.title}
+          width={slot}
+          index={i}
+          position={position}
+        />
+      ))}
+    </Reanimated.View>
+  );
+}
+
+function FloatingLabel({
+  title,
+  index,
+  width,
+  position,
+}: {
+  title?: string;
+  index: number;
+  width: number;
+  position: SharedValue<number>;
+}) {
+  const {
+    theme: { colors: c },
+  } = useTheme();
+  const selected = useAnimatedStyle(() => ({
+    opacity: Math.max(0, 1 - Math.abs(position.value - index)),
+  }));
+  return (
+    <View style={{ width }}>
+      <Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        style={[styles.floatingLabel, { color: c.recordInk }]}
+      >
+        {title}
+      </Text>
+      <Reanimated.Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        style={[styles.floatingLabel, styles.selectedLabel, { color: c.localActionText }, selected]}
+      >
+        {title}
+      </Reanimated.Text>
+    </View>
+  );
+}
+
 interface Props {
+  allowPressRef?: React.Ref<() => boolean>;
+  selectPageRef?: React.Ref<(index: number) => void>;
   navigationState: { index: number; routes: Route[] };
   initialWidth: number;
   nativePaging: boolean;
@@ -161,6 +215,8 @@ interface Props {
 /** 分类、横条和页面共用同一个位置；读屏开启时使用原生分页。 */
 export function HistoryCategoryPager({
   navigationState,
+  selectPageRef,
+  allowPressRef,
   initialWidth,
   nativePaging,
   onIndexChange,
@@ -206,6 +262,7 @@ export function HistoryCategoryPager({
     transform: [{ translateX: nativePaging ? 0 : -offset.value }],
   }));
   const nativeDragging = useSharedValue(false);
+  const indicating = useDerivedValue(() => nativeDragging.value || animatedX.value >= 0);
   const generation = useSharedValue(0);
   const dragOrigin = useSharedValue<number | null>(null);
   const finger = useSharedValue<{ x: number; y: number } | null>(null);
@@ -221,8 +278,7 @@ export function HistoryCategoryPager({
       }
     }
   );
-  const imagePage = physicalIndex(routes.findIndex((route) => route.key === 'Image'));
-  const { block, canPressImage, settle, panConfig } = useMemo(() => {
+  const { settle, panConfig } = useMemo(() => {
     const prepare = (id: number, logical: number) => {
       if (generation.value !== id) {
         return;
@@ -316,8 +372,7 @@ export function HistoryCategoryPager({
         );
         if (axis.value === 'horizontal' && event.state !== State.ACTIVE) {
           GestureStateManager.activate(event.handlerTag);
-        } else if (axis.value === 'vertical' && page.value !== imagePage) {
-          // 图片页仍需等待第二指，其他页可直接让原生列表接管。
+        } else if (axis.value === 'vertical') {
           GestureStateManager.fail(event.handlerTag);
         }
       },
@@ -375,11 +430,7 @@ export function HistoryCategoryPager({
         finger.value = null;
       },
     };
-    const canPressImage = () => {
-      'worklet';
-      return page.value === imagePage && animatedX.value < 0 && dragOrigin.value === null;
-    };
-    return { block, canPressImage, settle, panConfig };
+    return { settle, panConfig };
   }, [
     animatedX,
     axis,
@@ -387,7 +438,6 @@ export function HistoryCategoryPager({
     dragOrigin,
     finger,
     generation,
-    imagePage,
     last,
     native,
     nativePaging,
@@ -397,10 +447,6 @@ export function HistoryCategoryPager({
     width,
   ]);
   const pan = usePanGesture(panConfig);
-  const controls = useMemo(
-    () => ({ pan, block, canPressImage, nativePaging }),
-    [pan, block, canPressImage, nativePaging]
-  );
   // 读屏的原生滚动操作可能只产生位置更新，没有手指拖动或惯性结束事件。
   useAnimatedReaction(
     () => ({ x: nativePaging ? nativeOffset.value : -1, width }),
@@ -456,41 +502,48 @@ export function HistoryCategoryPager({
   };
   // iOS 切换读屏时若同时扩宽内容，原生滚动区可能仍按单页宽度把偏移归零。
   const viewportWidth = Platform.OS === 'ios' || nativePaging ? width * tabCount : width;
+  const selectPage = (logical: number) => {
+    if (nativePaging) {
+      nativePhase.current = 'idle';
+      nativeDragging.value = false;
+    }
+    scheduleOnUI(settle, physicalIndex(logical), Math.abs(logical - index) <= 1);
+  };
+  React.useImperativeHandle(selectPageRef, () => selectPage);
+  // 滑动时列表项与手指一起移动，原生 Pressable 仍可能在松手时命中原记录。
+  React.useImperativeHandle(
+    allowPressRef,
+    () => () => nativePaging || axis.value !== 'horizontal',
+    [axis, nativePaging]
+  );
   const orderedRoutes = rtl ? [...routes].reverse() : routes;
   return (
     <View style={styles.pager} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
-      <View role="tablist" style={[styles.tabBar, { backgroundColor: theme.colors.surface }]}>
-        {routes.map((route, logical) => (
-          <CategoryTab
-            key={route.key}
-            route={route}
-            index={logical}
-            selected={index === logical}
-            position={position}
-            onPress={() => {
-              Keyboard.dismiss();
-              if (nativePaging) {
-                nativePhase.current = 'idle';
-                nativeDragging.value = false;
-              }
-              scheduleOnUI(settle, physicalIndex(logical), Math.abs(logical - index) <= 1);
-            }}
-          />
-        ))}
-        <Reanimated.View
-          pointerEvents="none"
-          style={[styles.indicatorTab, { width: width / tabCount }, indicatorStyle]}
-        >
-          <View style={[styles.tabIndicator, { backgroundColor: theme.colors.primary }]} />
-        </Reanimated.View>
-      </View>
-      <SwipeContext.Provider value={controls}>
-        <PageViewport
-          pan={pan}
-          imageActive={
-            !nativePaging && routes[index]?.key === 'Image' && (!moving || movingTo === index)
-          }
-        >
+      {!selectPageRef && (
+        <View role="tablist" style={[styles.tabBar, { backgroundColor: theme.colors.surface }]}>
+          {routes.map((route, logical) => (
+            <CategoryTab
+              key={route.key}
+              route={route}
+              index={logical}
+              selected={index === logical}
+              position={position}
+              onPress={() => {
+                Keyboard.dismiss();
+                selectPage(logical);
+              }}
+            />
+          ))}
+          <Reanimated.View
+            pointerEvents="none"
+            style={[styles.indicatorTab, { width: width / tabCount }, indicatorStyle]}
+          >
+            <View style={[styles.tabIndicator, { backgroundColor: theme.colors.primary }]} />
+          </Reanimated.View>
+        </View>
+      )}
+      <GestureDetector gesture={pan}>
+        <View style={styles.pager} collapsable={false}>
           <ScrollView
             ref={native}
             style={styles.pages}
@@ -560,14 +613,35 @@ export function HistoryCategoryPager({
               </Reanimated.View>
             </View>
           </ScrollView>
-        </PageViewport>
-      </SwipeContext.Provider>
+        </View>
+      </GestureDetector>
+      {!!selectPageRef && (
+        <CategoryIndicator routes={routes} position={position} moving={indicating} width={width} />
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   pager: { flex: 1 },
+  floating: {
+    position: 'absolute',
+    alignSelf: 'center',
+    top: 40,
+    flexDirection: 'row',
+    borderRadius: 24,
+    padding: 5,
+    borderWidth: StyleSheet.hairlineWidth,
+    boxShadow: [{ offsetX: 0, offsetY: 3, blurRadius: 14, color: '#0000001A' }],
+  },
+  highlight: { position: 'absolute', start: 5, top: 5, bottom: 5, borderRadius: 18 },
+  floatingLabel: {
+    textAlign: 'center',
+    fontSize: 14,
+    fontWeight: '600',
+    lineHeight: 34,
+    paddingHorizontal: 3,
+  },
   // 指示条只在分类栏内置顶，避免穿透分词等页面浮层。
   tabBar: { flexDirection: 'row', isolation: 'isolate' },
   tab: { flex: 1, minHeight: 48, padding: 10, alignItems: 'center', justifyContent: 'center' },

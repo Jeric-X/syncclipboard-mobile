@@ -109,8 +109,11 @@ export const SettingsScreen = ({ navigation, route }: Props) => {
                 </SettingItem>
               ))}
             </SettingsSection>
-            <ShortcutSettings showMessage={showMessage} />
-            <AppearanceSettings showMessage={showMessage} />
+            {Platform.OS === 'android' && <ShortcutSettings showMessage={showMessage} />}
+            <AppearanceSettings
+              showMessage={showMessage}
+              onColorThemes={() => navigation.navigate('ColorThemes')}
+            />
             <AboutSettings showMessage={showMessage} />
           </>
         )}

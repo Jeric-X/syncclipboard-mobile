@@ -35,6 +35,21 @@ function normalizeName(value: string, limit: number): string {
   return name;
 }
 
+/** 只处理本地输入。保留未触碰的旧标题，只有明确清空输入框才提交空字符串。 */
+export function normalizeTitleEdit(input: string | undefined, original?: string) {
+  if (input === undefined || input === (original ?? '')) {
+    return undefined;
+  }
+  if (input === '') {
+    return '';
+  }
+  const title = normalizeName(
+    input.replace(/^[\p{White_Space}\uFEFF]+|[\p{White_Space}\uFEFF]+$/gu, ''),
+    256
+  );
+  return title && title !== original ? title : undefined;
+}
+
 /** 旧服务器的 null 和缺失字段都不代表清空。 */
 export function normalizeHistoryMetadata(input: {
   title?: string | null;
@@ -56,6 +71,16 @@ export function normalizeHistoryMetadata(input: {
     metadata.tags = tags;
   }
   return metadata;
+}
+
+/** 只写入用户改动的字段；批量操作始终保留各条记录原有的其他标签。 */
+export function editTags(
+  existing: readonly string[] | undefined,
+  add: readonly string[],
+  remove: readonly string[]
+) {
+  const retained = (existing ?? []).filter((tag) => !remove.includes(tag));
+  return normalizeHistoryMetadata({ tags: [...retained, ...add] }).tags!;
 }
 
 /** 已规范化的标签按序比较，保留未知与空集合的区别。 */

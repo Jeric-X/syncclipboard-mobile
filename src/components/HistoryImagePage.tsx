@@ -492,7 +492,6 @@ export function HistoryImagePage({
             {height > 0 && (!uri || pixels !== undefined || Platform.OS === 'android') && (
               <HistoryImage
                 item={item}
-                fullSize
                 onError={onError}
                 measureBeforeDisplay={
                   uri && !pixels ? (size) => setMeasurement({ uri, size }) : undefined

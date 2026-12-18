@@ -10,27 +10,46 @@ import {
   type ViewInstance,
   Text,
   StyleSheet,
-  TextInput,
+  KeyboardAvoidingView,
+  Keyboard,
+  Linking,
   TouchableOpacity,
   Alert,
   Share,
-  Animated,
-  Easing,
   ActivityIndicator,
   AccessibilityInfo,
   Platform,
   useWindowDimensions,
   BackHandler,
 } from 'react-native';
-import { RefreshCw, List } from 'react-native-feather';
-import Ionicons from '@expo/vector-icons/Ionicons';
+
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { localClipboard } from '@/services/clipboard/LocalClipboard';
+import { BlurTargetView } from 'expo-blur';
+import { TagFilter } from '@/components/TagFilter';
+import { HistoryDock } from '@/components/HistoryDock';
+import {
+  HistorySheet,
+  HistoryOption,
+  MetadataEditor,
+  TagButton,
+  toggleTag,
+} from '@/components/MetadataEditor';
+import {
+  blankFilter,
+  browseHistory,
+  extractLink,
+  type BrowseFilter,
+  startOfDay,
+} from '@/components/historyBrowse';
+import { SafeAreaView } from 'react-native-screens/experimental';
 import {
   NavigationOverlay,
   NavigationCoveredContext,
   NavigationOverlayActiveContext,
 } from '@/components/NavigationOverlay';
 import { TabBarSafeArea, contentExtendsUnderTabBar } from '@/navigation/TabBarSafeArea';
-import { HistoryRecordList } from '@/components/HistoryRecordList';
+import { HistoryRecordList, type HistoryListRef } from '@/components/HistoryRecordList';
 import { useNavigation, useFocusEffect, useIsFocused } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
 import { pickClipboardImage } from '@/screens/pickClipboardImage';
@@ -43,21 +62,22 @@ import { configService } from '@/services/ConfigService';
 import { historyStorage } from '@/storage';
 import { useTransferQueueStore } from '@/stores/transferQueueStore';
 import { useHistoryDisplaySettings } from '@/hooks/useHistoryDisplaySettings';
-import { HistoryItem, ClipboardContent, createHistoryItem } from '@/types/clipboard';
-import { HistoryFilter } from '@/types/storage';
+import {
+  HistoryItem,
+  HistorySyncStatus,
+  ClipboardContent,
+  createHistoryItem,
+} from '@/types/clipboard';
 import { HistoryCategoryPager } from '@/components/HistoryCategoryPager';
-import { HistoryImageTile } from '@/components/HistoryImageTile';
 import { HistoryImageViewer } from '@/components/HistoryImageViewer';
 import { measurePreviewSource, type PreviewSource } from '@/components/historyImagePreviewSource';
-import { HistoryImageGrid, type HistoryGridScrollRef } from '@/components/HistoryImageGrid';
+import { clipboardBadgeFrame } from '@/components/ClipboardBadge';
 import { HistoryListItem } from '@/components/HistoryListItem';
 import { MessageToast } from '@/components/MessageToast';
-import { headerMenuOptions } from '@/navigation/headerMenuOptions';
-import { TopRightMenu, type MenuItemConfig } from '@/components/TopRightMenu';
+import { type MenuItemConfig } from '@/components/TopRightMenu';
 import { TransferQueueModal } from '@/components/TransferQueueModal';
 import { WordPickerScreen } from '@/screens/WordPickerScreen';
 import { openFile, shareFile, saveToGallery, pickSaveDirectory } from '@/utils/fileActions';
-import { isTextInvalid } from '@/utils/index';
 import {
   contentFromCopiedFile,
   saveContentDataToDirectory,
@@ -129,9 +149,6 @@ function HistoryImportCard({ asset, onClose }: { asset: HistoryImport; onClose: 
   );
 }
 
-// 队列的横向点击范围只延伸到菜单边界，避免两个按钮争抢角标上的点击。
-const HEADER_ACTION_GAP = 4;
-
 export function HistoryScreen() {
   const navigation = useNavigation();
   const { theme } = useTheme();
@@ -141,9 +158,9 @@ export function HistoryScreen() {
     () => [
       { key: 'all', title: t('history.tabAll') },
       { key: 'Text', title: t('history.tabText') },
+      { key: 'Link', title: t('history.tabLink') },
       { key: 'Image', title: t('history.tabImage') },
       { key: 'File', title: t('history.tabFile') },
-      { key: 'starred', title: t('history.tabStarred') },
     ],
     [t]
   );
@@ -166,17 +183,44 @@ export function HistoryScreen() {
   const { config } = useSettingsStore();
 
   const {
+    imageLayout,
+    setImageLayout,
     showFullImage,
     setShowFullImage,
     showHistoryDebugInfo,
     setShowHistoryDebugInfo,
-    imageGridColumns,
-    setImageGridColumns,
     isLoading: loadingDisplaySettings,
   } = useHistoryDisplaySettings();
   const layout = useWindowDimensions();
 
-  const [searchText, setSearchText] = useState('');
+  const [filter, setFilter] = useState(blankFilter);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [keyboard, setKeyboard] = useState(false);
+  const [popup, setPopup] = useState(false);
+  const [panel, setPanel] = useState<
+    'tags' | 'dates' | 'more' | { edit: HistoryItem[]; batch?: boolean }
+  >();
+  const jumpRef = useRef<(day: number) => void>(null);
+  const allowPressRef = useRef<() => boolean>(null);
+  const allowPress = useCallback(() => allowPressRef.current?.() ?? true, []);
+  const selectPage = useRef<(index: number) => void>(null);
+  const closeSearch = useCallback(() => {
+    Keyboard.dismiss();
+    setSearchOpen(false);
+    setFilter((prev) => ({ ...prev, query: '', scope: 'any' }));
+  }, []);
+  const searchText = filter.query;
+  const query = React.useDeferredValue(filter);
+  const tags = useMemo(
+    () => Array.from(new Set(items.flatMap((item) => item.tags ?? []))).sort(),
+    [items]
+  );
+  const patch = useCallback(
+    (next: Partial<BrowseFilter>) => setFilter((prev) => ({ ...prev, ...next })),
+    []
+  );
+  const onTag = useCallback((name: string) => patch({ tags: [name], untagged: false }), [patch]);
+  const showDetails = useCallback((item: HistoryItem) => setPanel({ edit: [item] }), []);
   const [tabIndex, setTabIndex] = useState(0);
   const [screenReaderEnabled, setScreenReaderEnabled] = useState(false);
   useEffect(() => {
@@ -200,10 +244,10 @@ export function HistoryScreen() {
   const { message, showMessage, clearMessage } = useMessageStore();
   const { setError } = useErrorStore();
   const isDebugMode = config?.debugMode ?? false;
-  const queueButton = useRef<ViewInstance>(null);
+  const menuButton = useRef<ViewInstance>(null);
   const restoreQueueFocus = useCallback(() => {
-    // 队列按钮消失后，由系统决定读屏焦点。
-    const target = queueButton.current;
+    // 队列关闭后恢复到底部菜单。
+    const target = menuButton.current;
     if (target && navigation.isFocused()) {
       AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
     }
@@ -224,18 +268,28 @@ export function HistoryScreen() {
   }
   const [activeSaves, setActiveSaves] = useState(() => new Map<string, ActiveSaveState>());
 
-  const {
-    hasTasks,
-    pendingCount,
-    activeCount,
-    subscribe: subscribeTransferQueue,
-  } = useTransferQueueStore();
+  const { subscribe: subscribeTransferQueue } = useTransferQueueStore();
 
   const historySyncEnabled = useMemo(() => isHistorySyncEnabled(config), [config]);
 
   const covered = React.useContext(NavigationCoveredContext);
   const focused = useIsFocused();
   // 原生标签页可以预渲染。首次进入才启动历史查询和订阅，之后切页保留列表状态。
+  useEffect(() => {
+    if (!searchOpen || !focused) {
+      setKeyboard(false);
+      return;
+    }
+    const show = () => setKeyboard((Keyboard.metrics()?.height ?? 0) > 0);
+    const hide = () => setKeyboard(false);
+    const subs = [
+      Keyboard.addListener('keyboardWillShow', (e) => setKeyboard(e.endCoordinates.height > 0)),
+      Keyboard.addListener('keyboardDidShow', show),
+      Keyboard.addListener('keyboardWillHide', hide),
+      Keyboard.addListener('keyboardDidHide', hide),
+    ];
+    return () => subs.forEach((sub) => sub.remove());
+  }, [focused, searchOpen]);
   const [hasOpened, setHasOpened] = useState(focused);
   if (focused && !hasOpened) {
     setHasOpened(true);
@@ -251,7 +305,6 @@ export function HistoryScreen() {
     }
     const loadSortSetting = async () => {
       try {
-        const AsyncStorage = require('@react-native-async-storage/async-storage').default;
         const savedSort = await AsyncStorage.getItem('@syncclipboard:history:sort_field');
         if (savedSort === 'timestamp' || savedSort === 'lastAccessed') {
           setSortField(savedSort);
@@ -276,7 +329,6 @@ export function HistoryScreen() {
       setSortField(field);
       setSort({ field, order: 'desc' });
       try {
-        const AsyncStorage = require('@react-native-async-storage/async-storage').default;
         await AsyncStorage.setItem('@syncclipboard:history:sort_field', field);
       } catch (error) {
         console.warn('[HistoryScreen] Failed to save sort setting:', error);
@@ -286,7 +338,7 @@ export function HistoryScreen() {
     [setSort, loadItems]
   );
 
-  const listRef = useRef<HistoryGridScrollRef>(null);
+  const listRef = useRef<HistoryListRef>(null);
 
   // 已在历史记录页面时，再次点击导航栏按钮回到顶部
   useEffect(() => {
@@ -300,19 +352,14 @@ export function HistoryScreen() {
     return unsubscribe;
   }, [navigation]);
 
-  // 搜索防抖（含初始加载）— 仅按关键词搜索，分类筛选由 TabView 在客户端完成
+  // 全量首查和后续增量都先进入同一份数据，再在页面按条件派生各分类。
   useEffect(() => {
     if (!hasOpened || isReorganizing) {
       return;
     }
-
-    const timer = setTimeout(() => {
-      const filter: HistoryFilter | undefined = searchText ? { keyword: searchText } : undefined;
-      searchItems(filter);
-    }, 300);
-
+    const timer = setTimeout(() => void searchItems(), 300);
     return () => clearTimeout(timer);
-  }, [hasOpened, searchText, searchItems, isReorganizing]);
+  }, [hasOpened, searchItems, isReorganizing]);
 
   const pageReorganization = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -328,9 +375,6 @@ export function HistoryScreen() {
   }, [hasOpened, handleStorageChange]);
 
   // 排序数据（排序已在 store 层面完成，这里直接返回）
-  const sortedItems = useMemo(() => {
-    return items;
-  }, [items]);
 
   // ClipboardItem 转换为 ClipboardContent 后调用公共复制函数
   const copyItemWithSync = useCallback(async (item: HistoryItem) => {
@@ -345,7 +389,6 @@ export function HistoryScreen() {
       localClipboardHash: item.localClipboardHash,
       hasData: item.hasData,
     };
-    const { localClipboard } = await import('@/services');
     await localClipboard.setClipboardContent(content);
     // 更新 lastAccessed，使按访问时间排序时记录移到顶部
     historyStorage.updateLastAccessed(item.profileHash);
@@ -376,9 +419,21 @@ export function HistoryScreen() {
   const handleShare = useCallback(
     async (item: HistoryItem) => {
       try {
-        if (item.type === 'Text' && !isTextInvalid(item.text)) {
+        if (item.type === 'Text') {
+          let message = item.text;
+          if (item.hasData) {
+            if (!item.fileUri) {
+              showMessage(t('history.shareFailed'), 'error');
+              return;
+            }
+            message = await localClipboard.readTextFromFileUri(item.fileUri);
+          }
+          if (!message) {
+            showMessage(t('history.shareFailed'), 'error');
+            return;
+          }
           await Share.share({
-            message: item.text,
+            message,
             title: t('history.shareTextTitle'),
           });
         } else if (item.fileUri) {
@@ -490,18 +545,17 @@ export function HistoryScreen() {
     [toggleStar, showMessage]
   );
 
-  // 长按进入多选模式
-  const handleItemLongPress = useCallback(
-    (item: HistoryItem) => {
-      if (!isMultiSelectMode) {
-        setIsMultiSelectMode(true);
-        clearSelection();
+  const enterSelection = useCallback(
+    (item?: HistoryItem) => {
+      Keyboard.dismiss();
+      clearSelection();
+      if (item) {
+        toggleSelection(hashKey(item.profileHash));
       }
-      toggleSelection(hashKey(item.profileHash));
+      setIsMultiSelectMode(true);
     },
-    [isMultiSelectMode, clearSelection, toggleSelection]
+    [clearSelection, toggleSelection]
   );
-
   // 多选模式下点击 item 切换选中
   const handleMultiSelectPress = useCallback(
     (item: HistoryItem) => {
@@ -519,7 +573,11 @@ export function HistoryScreen() {
   // 切页或被浮层覆盖时保留多选，让当前可交互的界面处理返回键。
   const overlayActive = React.useContext(NavigationOverlayActiveContext);
   const handlesBack =
-    Platform.OS === 'android' && isMultiSelectMode && !covered && !overlayActive && !wordPickerText;
+    Platform.OS === 'android' &&
+    (isMultiSelectMode || searchOpen) &&
+    !covered &&
+    !overlayActive &&
+    !wordPickerText;
   useFocusEffect(
     useCallback(() => {
       if (!handlesBack) {
@@ -527,19 +585,26 @@ export function HistoryScreen() {
       }
 
       const handler = BackHandler.addEventListener('hardwareBackPress', () => {
-        exitMultiSelectMode();
+        if (searchOpen) {
+          closeSearch();
+        } else {
+          exitMultiSelectMode();
+        }
         return true;
       });
       return () => handler.remove();
-    }, [handlesBack, exitMultiSelectMode])
+    }, [handlesBack, exitMultiSelectMode, searchOpen, closeSearch])
   );
 
-  const confirmDelete = (count: number, onConfirm: () => Promise<void>) => {
-    Alert.alert(t('history.confirmDeleteTitle'), t('history.confirmDeleteMessage', { count }), [
-      { text: t('common.cancel'), style: 'cancel' },
-      { text: t('common.delete'), style: 'destructive', onPress: onConfirm },
-    ]);
-  };
+  const confirmDelete = useCallback(
+    (count: number, onConfirm: () => Promise<void>) => {
+      Alert.alert(t('history.confirmDeleteTitle'), t('history.confirmDeleteMessage', { count }), [
+        { text: t('common.cancel'), style: 'cancel' },
+        { text: t('common.delete'), style: 'destructive', onPress: onConfirm },
+      ]);
+    },
+    [t]
+  );
 
   // 批量删除
   const handleBatchDelete = () => {
@@ -548,7 +613,11 @@ export function HistoryScreen() {
     }
     confirmDelete(selectedIds.size, async () => {
       await deleteSelected();
-      setIsMultiSelectMode(false);
+      if (useHistoryStore.getState().error) {
+        showMessage(t('common.operationFailed'), 'error');
+        return;
+      }
+      exitMultiSelectMode();
     });
   };
 
@@ -649,35 +718,6 @@ export function HistoryScreen() {
   const [focusSyncing, setFocusSyncing] = useState(false);
   const isSyncing = manualSyncing || focusSyncing;
   const [isRefreshing, setIsRefreshing] = useState(false);
-
-  // 同步动画
-  const syncRotation = useRef(new Animated.Value(0)).current;
-  const syncAnimationRef = useRef<Animated.CompositeAnimation | null>(null);
-
-  useEffect(() => {
-    if (isSyncing) {
-      syncRotation.setValue(0);
-      const animation = Animated.loop(
-        Animated.timing(syncRotation, {
-          toValue: 1,
-          duration: 1000,
-          easing: Easing.linear,
-          useNativeDriver: true,
-        })
-      );
-      animation.start();
-      syncAnimationRef.current = animation;
-    } else {
-      syncAnimationRef.current?.stop();
-      syncAnimationRef.current = null;
-      syncRotation.setValue(0);
-    }
-  }, [isSyncing, syncRotation]);
-
-  const syncRotationInterpolate = syncRotation.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0deg', '360deg'],
-  });
 
   const handleResyncHistory = useCallback(async () => {
     if (isSyncing) return;
@@ -928,11 +968,7 @@ export function HistoryScreen() {
     // no-op: 已移除分页，所有数据一次性加载
   }, []);
 
-  const handleClearSearch = useCallback(() => {
-    setSearchText('');
-  }, []);
-
-  // 切换完整图片显示
+  // 切换列表内联图片预览
   const handleToggleFullImage = useCallback(async () => {
     await setShowFullImage(!showFullImage);
   }, [showFullImage, setShowFullImage]);
@@ -976,41 +1012,82 @@ export function HistoryScreen() {
   );
 
   // 客户端分类筛选
-  const filteredItemsByTab = useMemo(() => {
-    const result: Record<string, HistoryItem[]> = {
-      all: sortedItems,
-      Text: sortedItems.filter((item) => item.type === 'Text'),
-      Image: sortedItems.filter((item) => item.type === 'Image'),
-      File: sortedItems.filter((item) => item.type === 'File' || item.type === 'Group'),
-      starred: sortedItems.filter((item) => item.starred),
-    };
-    return result;
-  }, [sortedItems]);
+  const filteredItemsByTab = useMemo(() => browseHistory(items, query), [items, query]);
 
   const previewNodes = useRef(new Map<string, ViewInstance>());
   const sceneViewport = useRef<ViewInstance>(null);
   const activeCategory = tabRoutes[tabIndex].key;
+  const visible = filteredItemsByTab[activeCategory];
+  const chosen = isMultiSelectMode
+    ? items.filter((item) => selectedIds.has(hashKey(item.profileHash)))
+    : [];
+  const visibleSelection = isMultiSelectMode
+    ? visible.filter((item) => selectedIds.has(hashKey(item.profileHash)))
+    : [];
+  const allSelected = visible.length > 0 && visibleSelection.length === visible.length;
+  const allStarred = chosen.length > 0 && chosen.every((item) => item.starred);
+  const batchStar = () => {
+    const apply = async (value: boolean) => {
+      try {
+        const updated = await historyService.setStarred(
+          chosen.map((item) => item.profileHash),
+          value
+        );
+        if (!updated) {
+          showMessage(t('history.changed'), 'error');
+          return;
+        }
+        exitMultiSelectMode();
+      } catch {
+        showMessage(t('common.operationFailed'), 'error');
+      }
+    };
+    if (!allStarred && chosen.some((item) => item.starred)) {
+      Alert.alert(t('history.starAction'), t('history.selectedCount', { count: chosen.length }), [
+        { text: t('history.starAll'), onPress: () => apply(true) },
+        { text: t('history.unstarAll'), onPress: () => apply(false) },
+        { text: t('common.cancel'), style: 'cancel' },
+      ]);
+      return;
+    }
+    if (chosen.length > 1) {
+      const message = allStarred ? 'history.confirmUnstarAll' : 'history.confirmStarAll';
+      Alert.alert(t('history.starAction'), t(message, { count: chosen.length }), [
+        { text: t('common.cancel'), style: 'cancel' },
+        {
+          text: t(allStarred ? 'history.unstarAll' : 'history.starAll'),
+          onPress: () => apply(!allStarred),
+        },
+      ]);
+      return;
+    }
+    void apply(!allStarred);
+  };
   const activeCategoryRef = useRef(activeCategory);
   useLayoutEffect(() => {
     activeCategoryRef.current = activeCategory;
   }, [activeCategory]);
-  const measurePreview = useCallback((hash: string, offset?: number): PreviewSource | null => {
-    const category = activeCategoryRef.current;
-    return measurePreviewSource(
-      previewNodes.current.get(category + ':' + hashKey(hash)),
-      sceneViewport.current,
-      category === 'Image' ? 4 : 8,
-      'cover',
-      offset
-    );
-  }, []);
+  const measurePreview = useCallback(
+    (hash: string, offset?: number): PreviewSource | null => {
+      const category = activeCategoryRef.current;
+      const listRadius = showFullImage ? 11 : clipboardBadgeFrame.borderRadius;
+      return measurePreviewSource(
+        previewNodes.current.get(category + ':' + hashKey(hash)),
+        sceneViewport.current,
+        category === 'Image' ? 10 : listRadius,
+        'cover',
+        offset
+      );
+    },
+    [showFullImage]
+  );
   const gallerySession = useRef(0);
   const [gallery, setGallery] = useState<{
     session: number;
     ids: string[];
     initialHash: string;
     source: PreviewSource | null;
-    previewOffset?: HistoryGridScrollRef['previewOffset'];
+    previewOffset?: HistoryListRef['previewOffset'];
   } | null>(null);
   const openGallery = useCallback(
     (item: HistoryItem, animateFromTile = true) => {
@@ -1029,49 +1106,126 @@ export function HistoryScreen() {
     [filteredItemsByTab, measurePreview]
   );
 
-  const handlePreviewDelete = (item: HistoryItem) => {
-    confirmDelete(1, async () => {
-      try {
-        await historyService.deleteItemWithTransfers(item);
-      } catch {
-        showMessage(t('common.operationFailed'), 'error');
+  const handlePreviewDelete = useCallback(
+    (item: HistoryItem) => {
+      confirmDelete(1, async () => {
+        try {
+          await historyService.deleteItemWithTransfers(item);
+        } catch {
+          showMessage(t('common.operationFailed'), 'error');
+        }
+      });
+    },
+    [confirmDelete, showMessage, t]
+  );
+
+  // 按内容生成原生菜单，行内已显示的快捷操作由列表项去重。
+  const recordActions = useCallback(
+    (item: HistoryItem) => {
+      const actions: MenuItemConfig[] = [];
+      const ready = !item.hasData || !!item.fileUri;
+      const text = item.type === 'Text';
+      const copy = text || item.type === 'Image';
+      if (text && item.text) {
+        actions.push({
+          id: 'wordPick',
+          label: t('clipboard.wordPick'),
+          onPress: () => setWordPickerText(item.text),
+        });
+        const url = extractLink(item.text);
+        if (url) {
+          actions.push({
+            id: 'openLink',
+            label: t('clipboard.openLink'),
+            onPress: () =>
+              void Linking.openURL(url).catch(() => showMessage(t('history.openFailed'), 'error')),
+          });
+        }
       }
-    });
-  };
+      if (ready && copy) {
+        actions.push({
+          id: 'copy',
+          label: t('common.copy'),
+          onPress: () => void handleItemPress(item),
+        });
+      }
+      if (ready && item.type !== 'Group') {
+        actions.push({
+          id: 'share',
+          label: t('clipboard.share'),
+          onPress: () => void handleShare(item),
+        });
+      }
+      if (!text && item.fileUri) {
+        if (item.type === 'File') {
+          actions.push({
+            id: 'open',
+            label: t('clipboard.open'),
+            onPress: () => void handleOpen(item),
+          });
+        }
+        actions.push({
+          id: 'save',
+          label: t('clipboard.save'),
+          onPress: () => void handleSave(item),
+        });
+      }
+      if (historySyncEnabled) {
+        if (!ready) {
+          actions.push({
+            id: 'download',
+            label: t('clipboard.download'),
+            onPress: () => void handleDownload(item),
+          });
+        } else if (item.syncStatus !== HistorySyncStatus.Synced) {
+          actions.push({
+            id: 'upload',
+            label: t('clipboard.upload'),
+            onPress: () => void handleUpload(item),
+          });
+        }
+      }
+      return actions;
+    },
+    [
+      t,
+      showMessage,
+      handleItemPress,
+      handleShare,
+      handleOpen,
+      handleSave,
+      historySyncEnabled,
+      handleUpload,
+      handleDownload,
+    ]
+  );
 
   const galleryImages = useMemo(() => {
     if (!gallery) {
       return [];
     }
-    const current = new Map(sortedItems.map((item) => [hashKey(item.profileHash), item]));
+    const current = new Map(items.map((item) => [hashKey(item.profileHash), item]));
     return gallery.ids.map((id) => current.get(id)).filter((item): item is HistoryItem => !!item);
-  }, [gallery, sortedItems]);
+  }, [gallery, items]);
   useEffect(() => {
     if (gallery && galleryImages.length === 0) {
       setGallery(null);
     }
   }, [gallery, galleryImages.length]);
 
+  const gridVisible = focused && !covered && !gallery && !showTransferQueue && !pendingImport;
   const renderItem = useCallback(
-    (
-      { item, transitionOnly }: { item: HistoryItem; transitionOnly?: boolean },
-      category: string,
-      active: boolean
-    ) => {
-      if (transitionOnly) {
-        return (
-          <HistoryImageTile
-            item={item}
-            selecting={isMultiSelectMode}
-            selected={selectedIds.has(hashKey(item.profileHash))}
-          />
-        );
-      }
+    ({ item }: { item: HistoryItem }, category: string, active: boolean) => {
       const key = category + ':' + hashKey(item.profileHash);
       const save = activeSaves.get(getProfileId(item.type, hashKey(item.profileHash)));
       return (
         <HistoryListItem
-          thumbnail={category === 'Image'}
+          filter={filter}
+          playAnimations={active && gridVisible}
+          imageLayout={category === 'Image' ? imageLayout : undefined}
+          allowPress={allowPress}
+          onTag={onTag}
+          time={item[sortField] || item.timestamp}
           previewRef={(node) => {
             if (node) {
               previewNodes.current.set(key, node);
@@ -1087,12 +1241,32 @@ export function HistoryScreen() {
           onCopy={handleItemPress}
           onShare={handleShare}
           onSave={handleSave}
-          onOpen={handleOpen}
-          onLongPress={handleItemLongPress}
-          onPress={handleMultiSelectPress}
-          onToggleStar={handleToggleStar}
+          menuItems={
+            isMultiSelectMode
+              ? []
+              : [
+                  {
+                    id: 'star',
+                    label: item.starred ? t('history.unstar') : t('history.tabStarred'),
+                    onPress: () => void handleToggleStar(item),
+                  },
+                  { id: 'select', label: t('history.select'), onPress: () => enterSelection(item) },
+                  {
+                    id: 'details',
+                    label: t('history.openDetails'),
+                    onPress: () => showDetails(item),
+                  },
+                  ...recordActions(item),
+                  {
+                    id: 'delete',
+                    label: t('common.delete'),
+                    destructive: true,
+                    onPress: () => handlePreviewDelete(item),
+                  },
+                ]
+          }
+          onPress={isMultiSelectMode ? handleMultiSelectPress : showDetails}
           onDownload={historySyncEnabled ? handleDownload : undefined}
-          onUpload={historySyncEnabled ? handleUpload : undefined}
           onWordPick={setWordPickerText}
           showFullImage={showFullImage}
           showDebugInfo={isDebugMode && showHistoryDebugInfo}
@@ -1100,7 +1274,6 @@ export function HistoryScreen() {
           enableHistorySync={historySyncEnabled}
           isMultiSelectMode={isMultiSelectMode}
           isSelected={selectedIds.has(hashKey(item.profileHash))}
-          showImageCopyButton={config?.showImageCopyButton ?? false}
           saveProgress={save?.progress}
           onCancelSave={save ? () => save.abortController.abort() : undefined}
         />
@@ -1108,29 +1281,37 @@ export function HistoryScreen() {
     },
     [
       openGallery,
+      gridVisible,
+      filter,
+      imageLayout,
+      sortField,
+      onTag,
+      allowPress,
+      showDetails,
       handleItemPress,
       handleShare,
       handleSave,
-      handleOpen,
-      handleItemLongPress,
-      handleMultiSelectPress,
       handleToggleStar,
+      handlePreviewDelete,
+      t,
+      recordActions,
+      enterSelection,
+      handleMultiSelectPress,
       handleDownload,
-      handleUpload,
       showFullImage,
       isDebugMode,
       showHistoryDebugInfo,
       historySyncEnabled,
       isMultiSelectMode,
       selectedIds,
-      config?.showImageCopyButton,
       activeSaves,
     ]
   );
 
   // 渲染空状态
+  const filtered = !!searchText || filter.starred || filter.untagged || !!filter.tags.length;
   const renderEmptyComponent = useCallback(() => {
-    if (isLoading) {
+    if (isLoading || (isSyncing && !historyError)) {
       return (
         <View style={styles.emptyContainer}>
           <ActivityIndicator color={theme.colors.primary} />
@@ -1157,19 +1338,23 @@ export function HistoryScreen() {
     }
     return (
       <View style={styles.emptyContainer}>
-        <Text style={styles.emptyIcon}>📋</Text>
         <Text style={[styles.emptyTitle, { color: theme.colors.text }]}>{t('history.empty')}</Text>
         <Text style={[styles.emptyDescription, { color: theme.colors.textSecondary }]}>
-          {searchText ? t('history.notFound') : t('history.emptyHint')}
+          {filtered ? t('history.notFound') : t('history.emptyHint')}
         </Text>
+        {filtered && (
+          <TagButton name={t('history.clearFilters')} press={() => setFilter(blankFilter)} />
+        )}
       </View>
     );
-  }, [theme, searchText, t, isLoading, historyError, loadItems]);
+  }, [theme, filtered, t, isLoading, isSyncing, historyError, loadItems]);
 
   // 全选当前分类的项目
   const handleSelectAllInCurrentTab = useCallback(() => {
     const currentTabKey = tabRoutes[tabIndex]?.key;
-    if (!currentTabKey) return;
+    if (!currentTabKey) {
+      return;
+    }
 
     const currentTabItems = filteredItemsByTab[currentTabKey] || [];
     const currentTabIds = currentTabItems.map((item) => hashKey(item.profileHash));
@@ -1182,7 +1367,9 @@ export function HistoryScreen() {
   // 取消全选当前分类的项目（保留其他分类的选中状态）
   const handleClearSelectionInCurrentTab = useCallback(() => {
     const currentTabKey = tabRoutes[tabIndex]?.key;
-    if (!currentTabKey) return;
+    if (!currentTabKey) {
+      return;
+    }
 
     const currentTabItems = filteredItemsByTab[currentTabKey] || [];
     const currentTabIds = currentTabItems.map((item) => hashKey(item.profileHash));
@@ -1193,9 +1380,9 @@ export function HistoryScreen() {
   }, [tabRoutes, tabIndex, filteredItemsByTab]);
 
   // 渲染每个 Tab 的内容
-  const insetForControls = !wordPickerText && (isMultiSelectMode || (!!message && !gallery));
-  const insetForList = contentExtendsUnderTabBar() && !insetForControls;
-  const gridVisible = focused && !covered && !gallery && !showTransferQueue && !pendingImport;
+  const insetForControls = !wordPickerText && !keyboard;
+  const glassSource = useRef<ViewInstance>(null);
+  const [bottomSpace, setBottomSpace] = useState(66);
   const renderScene = useCallback(
     ({
       route,
@@ -1208,64 +1395,55 @@ export function HistoryScreen() {
       const activeListRef = active ? listRef : undefined;
       const sharedProps = {
         data: tabItems,
-        // 由滚动视图按实际可见区域避让原生底栏，让内容可以从底栏下方经过。
-        contentInsetAdjustmentBehavior: insetForList ? ('automatic' as const) : undefined,
         onEndReached: active ? handleEndReached : undefined,
         onEndReachedThreshold: 0.5,
         ListEmptyComponent: renderEmptyComponent,
         refreshing: isRefreshing,
+        syncing: active && isSyncing,
         onRefresh: historySyncEnabled ? () => handleIncrementalSync(true) : undefined,
       };
-      const renderTabItem = (info: { item: HistoryItem; transitionOnly?: boolean }) =>
-        renderItem(info, route.key, active);
+      const renderTabItem = (info: { item: HistoryItem }) => renderItem(info, route.key, active);
       return (
         <View
           ref={activeListRef ? sceneViewport : undefined}
           collapsable={false}
           style={styles.container}
         >
-          {route.key === 'Image' ? (
-            <HistoryImageGrid
-              playAnimations={active && gridVisible}
-              onPressItem={isMultiSelectMode ? handleMultiSelectPress : openGallery}
-              onLongPressItem={handleItemLongPress}
-              initialColumns={imageGridColumns}
-              onColumnsChange={setImageGridColumns}
-              {...sharedProps}
-              activeListRef={activeListRef}
-              renderItem={renderTabItem}
-            />
-          ) : (
-            <HistoryRecordList
-              {...sharedProps}
-              ref={
-                activeListRef
-                  ? (list) => {
-                      activeListRef.current = list;
-                    }
-                  : undefined
+          <HistoryRecordList
+            imageLayout={route.key === 'Image' ? imageLayout : undefined}
+            bottomSpace={bottomSpace}
+            jumpRef={active ? jumpRef : undefined}
+            sortField={sortField}
+            onDate={() => {
+              if (allowPress()) {
+                setPanel('dates');
               }
-              renderItem={renderTabItem}
-            />
-          )}
+            }}
+            {...sharedProps}
+            ref={
+              activeListRef
+                ? (list) => {
+                    activeListRef.current = list;
+                  }
+                : undefined
+            }
+            renderItem={renderTabItem}
+          />
         </View>
       );
     },
     [
-      gridVisible,
-      insetForList,
-      isMultiSelectMode,
-      handleMultiSelectPress,
-      openGallery,
-      handleItemLongPress,
-      imageGridColumns,
-      setImageGridColumns,
+      bottomSpace,
+      allowPress,
+      imageLayout,
+      sortField,
       loadingDisplaySettings,
       filteredItemsByTab,
       renderItem,
       handleEndReached,
       renderEmptyComponent,
       isRefreshing,
+      isSyncing,
       historySyncEnabled,
       handleIncrementalSync,
     ]
@@ -1283,6 +1461,11 @@ export function HistoryScreen() {
         id: 'addFile',
         label: t('history.addFile'),
         onPress: handleImportFile,
+      },
+      {
+        id: 'queue',
+        label: t('transfer.title'),
+        onPress: () => setShowTransferQueue(true),
       },
       {
         id: 'showFullImage',
@@ -1310,6 +1493,9 @@ export function HistoryScreen() {
       },
     ];
 
+    if (!isMultiSelectMode) {
+      items.unshift({ id: 'select', label: t('history.select'), onPress: () => enterSelection() });
+    }
     if (historySyncEnabled) {
       items.push({
         id: 'resync',
@@ -1342,6 +1528,9 @@ export function HistoryScreen() {
 
     return items;
   }, [
+    enterSelection,
+    isMultiSelectMode,
+    t,
     showFullImage,
     sortField,
     isDebugMode,
@@ -1358,61 +1547,75 @@ export function HistoryScreen() {
     handleClearAll,
   ]);
 
-  // 设置标题栏菜单按钮
-  useLayoutEffect(() => {
-    if (isReorganizing) {
-      navigation.setOptions(headerMenuOptions(null));
-      return;
+  const closeSheet = () => setPanel(undefined);
+  const option = (label: string, action: () => void, danger = false) => (
+    <HistoryOption key={label} label={label} action={action} danger={danger} />
+  );
+  const renderSheet = () => {
+    if (!panel) {
+      return null;
     }
-
-    navigation.setOptions(
-      headerMenuOptions(
-        <View style={styles.headerRightContainer}>
-          {isSyncing && (
-            <Animated.View
-              style={[styles.syncIndicator, { transform: [{ rotate: syncRotationInterpolate }] }]}
-            >
-              <RefreshCw width={18} height={18} color={theme.colors.primary} />
-            </Animated.View>
+    if (panel === 'tags') {
+      return (
+        <HistorySheet
+          key={panel}
+          title={t('history.tags')}
+          scrollable={false}
+          close={closeSheet}
+          button={t('history.count', { count: visible.length })}
+        >
+          <TagFilter
+            untagged={filter.untagged}
+            toggleUntagged={() => patch({ untagged: !filter.untagged, tags: [] })}
+            clear={() => patch({ tags: [], untagged: false })}
+            tags={tags}
+            selected={filter.tags}
+            toggle={(name) => patch({ untagged: false, tags: toggleTag(filter.tags, name) })}
+          />
+        </HistorySheet>
+      );
+    }
+    if (panel === 'dates') {
+      const dayList = Array.from(
+        new Set(visible.map((item) => startOfDay(item[sortField] || item.timestamp)))
+      );
+      return (
+        <HistorySheet key={panel} title={t('history.date')} close={closeSheet}>
+          {dayList.map((day) =>
+            option(new Date(day).toLocaleDateString(), () => jumpRef.current?.(day))
           )}
-          {hasTasks && (
-            <TouchableOpacity
-              ref={queueButton}
-              accessibilityRole="button"
-              accessibilityLabel={t('transfer.title')}
-              accessibilityValue={{ text: String(activeCount + pendingCount) }}
-              style={styles.queueButton}
-              onPress={() => setShowTransferQueue(true)}
-              hitSlop={{ top: 10, right: HEADER_ACTION_GAP, bottom: 10, left: HEADER_ACTION_GAP }}
-            >
-              <List width={20} height={20} color={theme.colors.primary} />
-              <View style={[styles.queueBadge, { backgroundColor: theme.colors.primary }]}>
-                <Text style={[styles.queueBadgeText, { color: theme.colors.white }]}>
-                  {activeCount + pendingCount}
-                </Text>
-              </View>
-            </TouchableOpacity>
-          )}
-          <TopRightMenu items={menuItems} horizontalHitSlop={hasTasks ? 0 : undefined} />
-        </View>
-      )
+        </HistorySheet>
+      );
+    }
+    if (panel === 'more') {
+      return (
+        <HistorySheet key={panel} title={t('common.moreOptions')} close={closeSheet}>
+          {menuItems
+            .filter(
+              (item) => item.id !== 'select' && item.onPress && !item.disabled && !item.destructive
+            )
+            .map((item) => option(item.label, () => item.onPress?.()))}
+        </HistorySheet>
+      );
+    }
+    return (
+      <MetadataEditor
+        records={panel.edit}
+        tags={tags}
+        batch={panel.batch}
+        close={(saved) => {
+          closeSheet();
+          if (saved && panel.batch) {
+            exitMultiSelectMode();
+          }
+        }}
+      />
     );
-  }, [
-    navigation,
-    theme.colors.primary,
-    menuItems,
-    isSyncing,
-    syncRotationInterpolate,
-    hasTasks,
-    activeCount,
-    pendingCount,
-    isReorganizing,
-    t,
-  ]);
-
+  };
+  const sheet = renderSheet();
   if (isReorganizing && !pendingImport) {
     return (
-      <View style={[styles.reorganizingContainer, { backgroundColor: theme.colors.background }]}>
+      <View style={[styles.reorganizingContainer, { backgroundColor: theme.colors.surface }]}>
         <ActivityIndicator size="large" color={theme.colors.primary} />
         <Text style={[styles.reorganizingText, { color: theme.colors.text }]}>
           {t('history.reorganizing')}
@@ -1422,173 +1625,146 @@ export function HistoryScreen() {
   }
 
   return (
-    <TabBarSafeArea
-      right
-      bottom={insetForControls}
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
+    <KeyboardAvoidingView
+      style={styles.container}
+      enabled={searchOpen && focused && !panel}
+      behavior="padding"
     >
-      {/* 搜索栏 */}
-      <View style={[styles.searchContainer, { backgroundColor: theme.colors.surface }]}>
-        <TextInput
-          style={[
-            styles.searchInput,
-            {
-              backgroundColor: theme.colors.background,
-              color: theme.colors.text,
-              borderColor: theme.colors.border,
-            },
-          ]}
-          placeholder={t('history.searchPlaceholder')}
-          placeholderTextColor={theme.colors.textSecondary}
-          value={searchText}
-          onChangeText={setSearchText}
-          clearButtonMode="while-editing"
-        />
-        <TouchableOpacity
-          style={styles.clearSearchButton}
-          onPress={handleClearSearch}
-          disabled={!searchText}
-        >
-          <Text
-            style={[
-              styles.clearSearchButtonText,
-              {
-                color: searchText ? theme.colors.primary : theme.colors.textTertiary,
-              },
-            ]}
-          >
-            {t('common.clearSearch')}
-          </Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* 分类 TabView */}
-      <HistoryCategoryPager
-        navigationState={{ index: tabIndex, routes: tabRoutes }}
-        renderScene={renderScene}
-        nativePaging={screenReaderEnabled}
-        onIndexChange={setTabIndex}
-        initialWidth={layout.width}
-      />
-
-      {/* 多选操作栏 */}
-      {isMultiSelectMode && (
+      <SafeAreaView
+        style={[styles.container, { backgroundColor: theme.colors.surface }]}
+        edges={{
+          top: true,
+          left: true,
+          right: true,
+          bottom: false,
+        }}
+      >
+        <BlurTargetView ref={glassSource} style={styles.container} collapsable={false}>
+          <HistoryCategoryPager
+            allowPressRef={allowPressRef}
+            selectPageRef={selectPage}
+            navigationState={{ index: tabIndex, routes: tabRoutes }}
+            renderScene={renderScene}
+            nativePaging={screenReaderEnabled}
+            onIndexChange={setTabIndex}
+            initialWidth={layout.width}
+          />
+        </BlurTargetView>
+        {/* SafeAreaView 用外边距避让 iOS 导航栏，测量外层才能包含这段高度。 */}
         <View
-          style={[
-            styles.multiSelectBar,
-            { backgroundColor: theme.colors.surface, borderTopColor: theme.colors.border },
-          ]}
+          style={styles.controls}
+          pointerEvents="box-none"
+          onLayout={({ nativeEvent }) => setBottomSpace(Math.ceil(nativeEvent.layout.height))}
         >
-          <Text style={[styles.multiSelectCount, { color: theme.colors.text }]}>
-            {t('history.selectedCount', { count: selectedIds.size })}
-          </Text>
-          <TouchableOpacity onPress={exitMultiSelectMode} style={styles.multiSelectButton}>
-            <Ionicons name="close" size={22} color={theme.colors.text} />
-            <Text style={[styles.multiSelectButtonText, { color: theme.colors.text }]}>
-              {t('common.cancel')}
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => {
-              const currentTabKey = tabRoutes[tabIndex]?.key;
-              const currentTabItems = currentTabKey ? filteredItemsByTab[currentTabKey] || [] : [];
-              const isAllSelected =
-                currentTabItems.length > 0 &&
-                currentTabItems.every((item) => selectedIds.has(hashKey(item.profileHash)));
-
-              if (isAllSelected) {
-                handleClearSelectionInCurrentTab();
-              } else {
-                handleSelectAllInCurrentTab();
-              }
+          <SafeAreaView
+            style={styles.dockArea}
+            pointerEvents="box-none"
+            edges={{
+              top: false,
+              left: false,
+              right: false,
+              bottom: insetForControls && contentExtendsUnderTabBar(),
             }}
-            style={styles.multiSelectButton}
           >
-            <Ionicons
-              name={(() => {
-                const currentTabKey = tabRoutes[tabIndex]?.key;
-                const currentTabItems = currentTabKey
-                  ? filteredItemsByTab[currentTabKey] || []
-                  : [];
-                return currentTabItems.length > 0 &&
-                  currentTabItems.every((item) => selectedIds.has(hashKey(item.profileHash)))
-                  ? 'checkbox'
-                  : 'checkbox-outline';
-              })()}
-              size={22}
-              color={theme.colors.primary}
-            />
-            <Text style={[styles.multiSelectButtonText, { color: theme.colors.primary }]}>
-              {t('common.selectAll')}
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={handleBatchDelete}
-            style={styles.multiSelectButton}
-            disabled={selectedIds.size === 0}
-          >
-            <Ionicons
-              name="trash-outline"
-              size={22}
-              color={
-                selectedIds.size > 0 ? theme.colors.error || '#F44336' : theme.colors.textTertiary
+            <HistoryDock
+              target={glassSource}
+              routes={tabRoutes}
+              index={tabIndex}
+              enterSelection={() => enterSelection()}
+              imageLayout={{
+                grid: imageLayout === 'grid',
+                toggle: () => void setImageLayout(imageLayout === 'grid' ? 'list' : 'grid'),
+              }}
+              counts={tabRoutes.map((route) => filteredItemsByTab[route.key].length)}
+              select={(index) => selectPage.current?.(index)}
+              filter={filter}
+              patch={patch}
+              search={searchOpen}
+              toggleSearch={setSearchOpen}
+              closeSearch={closeSearch}
+              menu={menuItems}
+              menuRef={menuButton}
+              popup={setPopup}
+              tags={() => setPanel('tags')}
+              more={() => setPanel('more')}
+              batch={
+                isMultiSelectMode
+                  ? {
+                      count: chosen.length,
+                      hidden: chosen.length - visibleSelection.length,
+                      all: allSelected,
+                      starred: allStarred,
+                      selectAll: allSelected
+                        ? handleClearSelectionInCurrentTab
+                        : handleSelectAllInCurrentTab,
+                      unselectHidden: () =>
+                        useHistoryStore.setState({
+                          selectedIds: new Set(
+                            visibleSelection.map((item) => hashKey(item.profileHash))
+                          ),
+                        }),
+                      star: batchStar,
+                      tags: () => setPanel({ edit: chosen, batch: true }),
+                      remove: handleBatchDelete,
+                      exit: exitMultiSelectMode,
+                    }
+                  : undefined
               }
             />
-            <Text
-              style={[
-                styles.multiSelectButtonText,
-                {
-                  color:
-                    selectedIds.size > 0
-                      ? theme.colors.error || '#F44336'
-                      : theme.colors.textTertiary,
-                },
-              ]}
-            >
-              {t('common.delete')}
-            </Text>
-          </TouchableOpacity>
+          </SafeAreaView>
         </View>
-      )}
-
-      {/* 传输队列弹窗 */}
-      <TransferQueueModal
-        visible={showTransferQueue}
-        onClose={() => setShowTransferQueue(false)}
-        onRestoreAccessibilityFocus={restoreQueueFocus}
-      />
-
-      {/* 消息提示 */}
-      {gallery ? (
-        <HistoryImageViewer
-          key={gallery.session}
-          images={galleryImages}
-          initialHash={gallery.initialHash}
-          initialSource={gallery.source}
-          measureSource={measurePreview}
-          previewOffset={gallery.previewOffset}
-          onClose={() => setGallery((current) => (current === gallery ? null : current))}
-          onDelete={handlePreviewDelete}
-          onStar={handleToggleStar}
-          onSave={handleSave}
-          onShare={handleShare}
-          onCopy={config?.showImageCopyButton ? handleItemPress : undefined}
-          onUpload={historySyncEnabled ? handleUpload : undefined}
-          onDownload={historySyncEnabled ? handleDownload : undefined}
+        {popup && (
+          <View
+            style={StyleSheet.absoluteFill}
+            onStartShouldSetResponder={() => true}
+            accessible={false}
+          />
+        )}
+        {!gallery && sheet}
+        {/* 传输队列弹窗 */}
+        <TransferQueueModal
+          visible={showTransferQueue}
+          onClose={() => setShowTransferQueue(false)}
+          onRestoreAccessibilityFocus={restoreQueueFocus}
         />
-      ) : (
-        <MessageToast message={message} onMessageShown={clearMessage} />
-      )}
 
-      {pendingImport && <HistoryImportCard asset={pendingImport} onClose={closeImport} />}
+        {/* 消息提示 */}
+        {gallery ? (
+          <HistoryImageViewer
+            key={gallery.session}
+            images={galleryImages}
+            initialHash={gallery.initialHash}
+            initialSource={gallery.source}
+            measureSource={measurePreview}
+            previewOffset={gallery.previewOffset}
+            onClose={() => setGallery((current) => (current === gallery ? null : current))}
+            onEdit={showDetails}
+            onDelete={handlePreviewDelete}
+            onStar={handleToggleStar}
+            onSave={handleSave}
+            onShare={handleShare}
+            onCopy={handleItemPress}
+            onUpload={historySyncEnabled ? handleUpload : undefined}
+            onDownload={historySyncEnabled ? handleDownload : undefined}
+          >
+            {sheet}
+          </HistoryImageViewer>
+        ) : (
+          <View pointerEvents="none" style={[styles.controls, { bottom: bottomSpace }]}>
+            <MessageToast message={message} onMessageShown={clearMessage} />
+          </View>
+        )}
 
-      {/* 分词选择页面 */}
-      {wordPickerText && (
-        <TabBarSafeArea style={StyleSheet.absoluteFill}>
-          <WordPickerScreen text={wordPickerText} onComplete={closeWordPicker} />
-        </TabBarSafeArea>
-      )}
-    </TabBarSafeArea>
+        {pendingImport && <HistoryImportCard asset={pendingImport} onClose={closeImport} />}
+
+        {/* 分词选择页面 */}
+        {wordPickerText && (
+          <TabBarSafeArea style={StyleSheet.absoluteFill}>
+            <WordPickerScreen text={wordPickerText} onComplete={closeWordPicker} />
+          </TabBarSafeArea>
+        )}
+      </SafeAreaView>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -1605,81 +1781,15 @@ const styles = StyleSheet.create({
     marginTop: 16,
     fontSize: 16,
   },
-  headerRightContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: HEADER_ACTION_GAP,
-  },
-  syncIndicator: {
-    width: 28,
-    height: 28,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  queueButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    height: 40,
-    paddingStart: 6,
-  },
-  queueBadge: {
-    // 角标参与按钮布局，只与图标重叠，避免 Android 裁切超出按钮的部分。
-    alignSelf: 'flex-start',
-    marginStart: -6,
-    minWidth: 16,
-    minHeight: 16,
-    borderRadius: 8,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 4,
-  },
-  queueBadgeText: {
-    fontSize: 10,
-    fontWeight: '600',
-  },
-  searchContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    paddingTop: 0,
-    gap: 8,
-  },
-  searchInput: {
-    flex: 1,
-    height: 40,
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    fontSize: 15,
-    borderWidth: 1,
-  },
-  clearSearchButton: {
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-  },
-  clearSearchButtonText: {
-    fontSize: 14,
-    fontWeight: '500',
-  },
-  tab: {
-    width: 'auto',
-    paddingHorizontal: 16,
-  },
-  tabLabel: {
-    fontSize: 14,
-    fontWeight: '500',
-    textTransform: 'none',
-  },
+  dockArea: { flex: 0 },
+  controls: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   emptyContainer: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 80,
   },
-  emptyIcon: {
-    fontSize: 64,
-    marginBottom: 16,
-  },
+
   emptyTitle: {
     fontSize: 18,
     fontWeight: '600',
@@ -1688,30 +1798,5 @@ const styles = StyleSheet.create({
   emptyDescription: {
     fontSize: 15,
     textAlign: 'center',
-  },
-  // 多选操作栏样式
-  multiSelectBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  multiSelectButton: {
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-  },
-  multiSelectButtonText: {
-    fontSize: 11,
-    marginTop: 2,
-  },
-  multiSelectCount: {
-    flex: 1,
-    fontSize: 14,
-    fontWeight: '500',
-    textAlign: 'left',
-    paddingLeft: 8,
   },
 });

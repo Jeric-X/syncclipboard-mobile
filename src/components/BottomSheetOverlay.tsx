@@ -8,6 +8,7 @@ import {
   type ScrollViewInstance,
   type ScrollViewProps,
   Keyboard,
+  KeyboardAvoidingView,
   Platform,
   Pressable,
   StyleSheet,
@@ -99,6 +100,12 @@ type BottomSheetOverlayProps = React.PropsWithChildren<
   SheetPresentation & {
     title: string;
     headerActions?: React.ReactNode;
+    keyboardAware?: boolean;
+    dismissDisabled?: boolean;
+    /** 内容区有二维拖动控件时，只允许从顶部拖动面板。 */
+    dragFromHeaderOnly?: boolean;
+    /** 下滑关闭被校验或写入错误阻止时，恢复面板原位。 */
+    restoreKey?: object;
   }
 >;
 
@@ -139,11 +146,13 @@ export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
       return;
     }
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      setInlineOpen(false);
+      if (!props.dismissDisabled) {
+        setInlineOpen(false);
+      }
       return true;
     });
     return () => subscription.remove();
-  }, [inline, mounted]);
+  }, [inline, mounted, props.dismissDisabled]);
 
   const ready = sheetHeight > 0;
   useLayoutEffect(() => {
@@ -202,9 +211,12 @@ export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
     return () => {
       current = false;
     };
-  }, [mounted, visible, slide, backdrop, ready, scrolling, dragStart, motion]);
+  }, [mounted, visible, slide, backdrop, ready, scrolling, dragStart, motion, props.restoreKey]);
 
   const requestClose = () => {
+    if (props.dismissDisabled) {
+      return;
+    }
     if (inline) {
       setInlineOpen(false);
     } else if (visible) {
@@ -212,7 +224,8 @@ export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
     }
   };
   const pan = usePanGesture({
-    enabled: visible && ready,
+    enabled: visible && ready && !props.dismissDisabled,
+    hitSlop: props.dragFromHeaderOnly ? { top: 0, height: 72 } : undefined,
     maxPointers: 1,
     activeOffsetY: 8,
     failOffsetY: -6,
@@ -293,6 +306,7 @@ export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
                   ? styles.closeTextButton
                   : [styles.closeButton, { backgroundColor: theme.colors.background }]
               }
+              disabled={props.dismissDisabled}
               onPress={requestClose}
             >
               {inline ? (
@@ -319,7 +333,13 @@ export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
       onRequestClose={requestClose}
       onRestoreAccessibilityFocus={props.onRestoreAccessibilityFocus}
     >
-      {content}
+      {props.keyboardAware ? (
+        <KeyboardAvoidingView style={styles.container} behavior="padding">
+          {content}
+        </KeyboardAvoidingView>
+      ) : (
+        content
+      )}
     </NavigationOverlay>
   );
 }
