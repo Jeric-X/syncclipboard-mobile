@@ -607,21 +607,26 @@ export function MetadataEditor({
           onPress={() => tagInput.current?.focus()}
         >
           {selected.map((tag) => (
-            <Pressable
-              key={tag}
-              accessibilityRole="button"
-              accessibilityLabel={t('history.removeTag', { tag })}
-              style={[styles.token, { backgroundColor: c.recordTagFill }]}
-              onPress={() => setSelected((current) => current.filter((value) => value !== tag))}
-            >
+            <View key={tag} style={[styles.token, { backgroundColor: c.recordTagFill }]}>
               <Text style={[styles.tokenLabel, { color: c.recordTag }]}>{tag}</Text>
-              <Text style={[styles.cross, { color: c.recordTag }]}>×</Text>
-            </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t('history.removeTag', { tag })}
+                hitSlop={5}
+                onPress={() => setSelected((current) => current.filter((value) => value !== tag))}
+              >
+                <Text style={[styles.cross, { color: c.recordTag }]}>×</Text>
+              </Pressable>
+            </View>
           ))}
           <TextInput
             editable={!busy}
             ref={tagInput}
-            style={[styles.draft, { color: c.text }]}
+            style={[
+              styles.draft,
+              selected.length > 0 && !pending && styles.emptyDraft,
+              { color: c.text },
+            ]}
             accessibilityLabel={t('history.tags')}
             value={Platform.OS === 'android' ? undefined : pending}
             onChange={({ nativeEvent }) => {
@@ -659,6 +664,9 @@ export function MetadataEditor({
     </HistorySheet>
   );
 }
+
+const tagFieldPadding = 9;
+const tagGap = 6;
 const styles = StyleSheet.create({
   failure: {
     flexDirection: 'row',
@@ -702,11 +710,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 6,
+    gap: tagGap,
     minHeight: 46,
     borderRadius: 12,
     paddingVertical: 6,
-    paddingHorizontal: 9,
+    paddingHorizontal: tagFieldPadding,
   },
   token: {
     flexDirection: 'row',
@@ -728,6 +736,13 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     paddingHorizontal: 4,
     fontSize: 16,
+  },
+  // 最后一个标签占满整行时，空输入框用行尾内边距容纳间距和光标。
+  emptyDraft: {
+    minWidth: 0,
+    flexBasis: tagFieldPadding - tagGap,
+    marginEnd: -tagFieldPadding,
+    paddingHorizontal: 0,
   },
   input: { paddingHorizontal: 13, minHeight: 45, borderRadius: 12, fontSize: 16 },
   save: {

@@ -35,8 +35,12 @@ const mockEnsureCurrentServer = jest.fn(async () => {});
 jest.mock('@/services/NetworkAutoSwitchService', () => ({
   networkAutoSwitchService: { selectServerForCurrentNetworkOnce: () => mockEnsureCurrentServer() },
 }));
-const mockTranslate = (key: string, values?: { count?: number }) =>
-  key === 'history.characters' ? values?.count + ' 个字符' : key;
+const mockTranslate = (key: string, values?: { count?: number; tag?: string }) => {
+  if (key === 'history.removeTag') {
+    return '移除标签 ' + values?.tag;
+  }
+  return key === 'history.characters' ? values?.count + ' 个字符' : key;
+};
 let mockTaskChanged: (task: unknown) => void;
 const mockQueue = {
   getProfileTask: jest.fn(),
@@ -1302,6 +1306,8 @@ it.each([false, true])('标签输入即时分隔、确认、去重与移除，�
     expect(screen.getByText('y')).toBeOnTheScreen();
     expect(field.props.value).toBe('');
     await fireEvent.press(screen.getByText('x'));
+    expect(screen.getByText('x')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('button', { name: '移除标签 x' }));
     await fireEvent.changeText(field, '末尾');
     if (batch) {
       await fireEvent.press(screen.getAllByText('history.append').at(-1)!);
