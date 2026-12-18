@@ -34,10 +34,10 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { X } from 'react-native-feather';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
-import { NavigationOverlay } from './NavigationOverlay';
+import { NavigationOverlay, NavigationOverlayHost } from './NavigationOverlay';
 
 const SheetScrollContext = React.createContext<{
   pan: PanGesture;
@@ -89,11 +89,13 @@ type BottomSheetOverlayProps = React.PropsWithChildren<{
   /** 仍打开时被另一个导航浮层替换，不会经过正常退场。 */
   onReplaced?: () => void;
   onRestoreAccessibilityFocus?: () => void;
-  /** 固定占满面板可用高度，避免内容变化时滚动区伸缩。 */
-  expanded?: boolean;
+  /** 固定面板高度，true 使用默认的 75%，也可指定可用高度的百分比。 */
+  expanded?: boolean | `${number}%`;
   title: string;
   headerActions?: React.ReactNode;
   keyboardAware?: boolean;
+  /** 让子面板独立处理返回键和退场，保留当前面板及其输入草稿。 */
+  allowNestedSheets?: boolean;
   dismissDisabled?: boolean;
   /** 内容区有二维拖动控件时，只允许从顶部拖动面板。 */
   dragFromHeaderOnly?: boolean;
@@ -245,6 +247,7 @@ export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
     return null;
   }
 
+  const expandedHeight = props.expanded === true ? '75%' : props.expanded;
   const content = (
     <View
       pointerEvents={visible ? 'auto' : 'box-only'}
@@ -262,7 +265,7 @@ export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
           onLayout={(event) => setSheetHeight(event.nativeEvent.layout.height)}
           style={[
             styles.sheet,
-            props.expanded && styles.expandedSheet,
+            expandedHeight && { height: expandedHeight, maxHeight: expandedHeight },
             { backgroundColor: theme.colors.surface, paddingBottom: Math.max(insets.bottom, 16) },
             slideStyle,
           ]}
@@ -288,18 +291,26 @@ export function BottomSheetOverlay(props: BottomSheetOverlayProps) {
       </GestureDetector>
     </View>
   );
+  const body = props.keyboardAware ? (
+    <KeyboardAvoidingView style={styles.container} behavior="padding">
+      {content}
+    </KeyboardAvoidingView>
+  ) : (
+    content
+  );
   return (
     <NavigationOverlay
       onRequestClose={requestClose}
       onDismiss={visible ? props.onReplaced : undefined}
       onRestoreAccessibilityFocus={props.onRestoreAccessibilityFocus}
     >
-      {props.keyboardAware ? (
-        <KeyboardAvoidingView style={styles.container} behavior="padding">
-          {content}
-        </KeyboardAvoidingView>
+      {/* 导航浮层挂载在页面的安全区外，子抽屉沿用来源页面的边距。 */}
+      {props.allowNestedSheets ? (
+        <SafeAreaInsetsContext.Provider value={insets}>
+          <NavigationOverlayHost>{body}</NavigationOverlayHost>
+        </SafeAreaInsetsContext.Provider>
       ) : (
-        content
+        body
       )}
     </NavigationOverlay>
   );
@@ -313,7 +324,6 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 24,
     paddingTop: 8,
   },
-  expandedSheet: { height: '75%' },
   handle: { width: 38, height: 4, borderRadius: 2, alignSelf: 'center', marginVertical: 4 },
   header: {
     minHeight: 60,

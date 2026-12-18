@@ -7,7 +7,17 @@ import {
 } from '@testing-library/react-native';
 import { hostNode, hostNodes } from '../helpers/renderer';
 import React, { useEffect } from 'react';
-import { Alert, UIManager, AppState, BackHandler, Platform, Share, Text } from 'react-native';
+import {
+  FlatList,
+  type FlatListProps,
+  Alert,
+  UIManager,
+  AppState,
+  BackHandler,
+  Platform,
+  Share,
+  Text,
+} from 'react-native';
 import { NavigationOverlay, NavigationOverlayHost } from '@/components/NavigationOverlay';
 import * as DocumentPicker from 'expo-document-picker';
 import { pickClipboardImage } from '@/screens/pickClipboardImage';
@@ -17,6 +27,7 @@ import { scrolledPreviewSource } from '@/components/historyImagePreviewSource';
 import { AlbumDisplay } from '@/components/HistoryImageTile';
 import { HistoryDock } from '@/components/HistoryDock';
 import { blankFilter } from '@/components/historyBrowse';
+import * as BottomSheet from '@/components/BottomSheetOverlay';
 import { MetadataEditor } from '@/components/MetadataEditor';
 import { HistoryScreen } from '@/screens/HistoryScreen';
 import { historyService } from '@/services/history/HistoryService';
@@ -25,7 +36,7 @@ import {
   contentFromCopiedFile,
   saveContentDataToDirectory,
 } from '@/utils/clipboard/clipboardContentUtils';
-import { createHistoryItem, HistorySyncStatus } from '@/types/clipboard';
+import { createHistoryItem, HistorySyncStatus, type HistoryItem } from '@/types/clipboard';
 import type { ProgressInfo } from '@/types/progress';
 import type { AppConfig } from '@/types/storage';
 import type { HistoryChangeCallback } from '@/storage/HistoryStorage';
@@ -89,6 +100,7 @@ const mockSync = {
 let mockController: AbortController | null;
 let mockNotify: HistoryChangeCallback;
 const mockConvert = jest.fn();
+const mockHistoryItems = jest.fn(async (): Promise<HistoryItem[]> => []);
 
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => mockNavigation,
@@ -121,6 +133,7 @@ jest.mock('@/stores/transferQueueStore', () => ({
 }));
 jest.mock('@/storage', () => ({
   historyStorage: {
+    getAllItems: () => mockHistoryItems(),
     setOnChangeCallback: (callback: HistoryChangeCallback) => {
       mockNotify = callback;
     },
@@ -228,12 +241,14 @@ jest.mock('expo-file-system/legacy', () => ({}));
 function MockBottomSheetOverlay({
   onRequestClose,
   title,
+  headerActions,
   children,
   visible,
   onDismiss,
 }: {
   onRequestClose: () => void;
   title: string;
+  headerActions?: React.ReactNode;
   children: React.ReactNode;
   visible: boolean;
   onDismiss: () => void;
@@ -248,13 +263,23 @@ function MockBottomSheetOverlay({
       <Text onPress={onRequestClose} testID="closeSheet">
         {title}
       </Text>
+      {headerActions}
       {children}
     </>
   ) : null;
 }
+function MockSheetScroll({ ref, ...props }: React.PropsWithChildren<{ ref?: React.Ref<object> }>) {
+  React.useImperativeHandle(ref, () => ({ scrollToEnd: jest.fn() }), []);
+  return React.createElement('SheetScroll', props);
+}
+function MockSheetList(props: FlatListProps<string[]>) {
+  return <FlatList {...props} />;
+}
 jest.mock('@/components/BottomSheetOverlay', () => ({
+  __esModule: true,
   BottomSheetOverlay: MockBottomSheetOverlay,
-  BottomSheetScrollView: 'SheetScroll',
+  BottomSheetScrollView: MockSheetScroll,
+  BottomSheetFlatList: MockSheetList,
 }));
 jest.mock('@/components/HistoryImageViewer', () => ({ HistoryImageViewer: 'ImagePreview' }));
 jest.mock('react-native-screens/experimental', () => ({ SafeAreaView: 'NativeSafeArea' }));
@@ -1282,7 +1307,233 @@ it('图片分类网格三列、列表两列，各自按日期分组', async () =
   }
 });
 
-it.each([false, true])('标签输入即时分隔、确认、去重与移除，批量模式 %s', async (batch) => {
+it('Android 快捷卡片退出后返回键先关闭标签抽屉，再退出历史详情', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  const handlers = new Set<Parameters<typeof BackHandler.addEventListener>[1]>();
+  const back = jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_, handler) => {
+    handlers.add(handler);
+    return { remove: () => handlers.delete(handler) };
+  });
+  const pressBack = () =>
+    [...handlers].reverse().some((handler) => handler({ type: 'hardwareBackPress', timeStamp: 0 }));
+  // 保留真实的嵌套浮层和详情保存路径，仅略去动画与手势。
+  const sheet = jest
+    .spyOn(BottomSheet, 'BottomSheetOverlay')
+    .mockImplementation(({ visible, children, allowNestedSheets, onRequestClose }) =>
+      visible ? (
+        <NavigationOverlay onRequestClose={onRequestClose}>
+          {allowNestedSheets ? <NavigationOverlayHost>{children}</NavigationOverlayHost> : children}
+        </NavigationOverlay>
+      ) : null
+    );
+  const item = batchRecord('back');
+  const get = jest.spyOn(historyService, 'getItem').mockResolvedValue(item);
+  const save = jest.spyOn(historyService, 'updateMetadata').mockResolvedValue(true);
+  const details = (covered: boolean) => (
+    <NavigationOverlayHost covered={covered}>
+      <MetadataEditor records={[item]} tags={['old', 'other']} close={jest.fn()} />
+    </NavigationOverlayHost>
+  );
+  const screen = await render(details(false));
+  try {
+    await fireEvent.press(screen.getByRole('button', { name: 'history.editTags' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'other' }));
+    await screen.rerender(details(true));
+    expect(pressBack()).toBe(false);
+    await screen.rerender(details(false));
+    await act(async () => {
+      expect(pressBack()).toBe(true);
+    });
+    expect(screen.queryByLabelText('history.searchOrAddTag')).toBeNull();
+    expect(screen.getByPlaceholderText('history.title')).toBeOnTheScreen();
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => {
+      expect(pressBack()).toBe(true);
+    });
+    expect(save).toHaveBeenCalledWith('back', { tags: ['old', 'other'] });
+  } finally {
+    await screen.unmount();
+    save.mockRestore();
+    get.mockRestore();
+    sheet.mockRestore();
+    back.mockRestore();
+    platform.restore();
+  }
+});
+
+it('详情连续选择、取消与移除标签时保留筛选，返回详情时不保存未确认的搜索词', async () => {
+  const item = batchRecord('details');
+  const tags = ['old', 'other', 'old tag', 'hidden'];
+  const get = jest.spyOn(historyService, 'getItem').mockResolvedValue(item);
+  const save = jest.spyOn(historyService, 'updateMetadata').mockResolvedValue(true);
+  const screen = await render(<MetadataEditor records={[item]} tags={tags} close={jest.fn()} />);
+  try {
+    await fireEvent.press(screen.getByRole('button', { name: 'history.editTags' }));
+    const input = screen.getByPlaceholderText('history.searchOrAddTag');
+    await fireEvent.changeText(input, 'o');
+    const choice = (name: string, selected: boolean) =>
+      screen.getByRole('button', { name, selected });
+    await fireEvent.press(choice('other', false));
+    expect(choice('other', true)).toBeOnTheScreen();
+    expect(input.props.value).toBe('o');
+    expect(screen.queryByRole('button', { name: 'hidden' })).toBeNull();
+    await fireEvent.press(choice('old', true));
+    expect(choice('old', false)).toBeOnTheScreen();
+    expect(input.props.value).toBe('o');
+    await fireEvent.press(screen.getByRole('button', { name: '移除标签 other' }));
+    expect(input.props.value).toBe('o');
+    await fireEvent.press(choice('other', false));
+    await fireEvent.changeText(input, 'old tag');
+    await fireEvent.press(screen.getByText('common.add'));
+    expect(input.props.value).toBe('');
+    expect(choice('hidden', false)).toBeOnTheScreen();
+    expect(mockHistoryItems).not.toHaveBeenCalled();
+    await fireEvent.changeText(input, '未确认 搜索');
+    await fireEvent.press(screen.getByText('history.editTags'));
+    expect(save).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole('button', { name: 'history.editTags' }));
+    expect(screen.getByPlaceholderText('history.searchOrAddTag').props.value).toBe('');
+    expect(choice('old tag', true)).toBeOnTheScreen();
+    await fireEvent.press(screen.getByText('history.editTags'));
+    await fireEvent.press(screen.getByText('history.details'));
+    expect(save).toHaveBeenCalledWith('details', { tags: ['old tag', 'other'] });
+  } finally {
+    await screen.unmount();
+    get.mockRestore();
+    save.mockRestore();
+  }
+});
+
+it('首页打开标签层才加载候选，等待时可搜索，其他记录的多词标签完整添加并跟随历史更新', async () => {
+  const item = batchRecord('home');
+  let resolve!: (items: HistoryItem[]) => void;
+  mockHistoryItems.mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done;
+    })
+  );
+  const screen = await render(<MetadataEditor records={[item]} close={jest.fn()} />);
+  try {
+    expect(mockHistoryItems).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole('button', { name: 'history.editTags' }));
+    const input = screen.getByPlaceholderText('history.searchOrAddTag');
+    await fireEvent.changeText(input, 'old tag');
+    expect(input.props.value).toBe('old tag');
+    await fireEvent.press(screen.getByText('common.add'));
+    expect(screen.getByLabelText('移除标签 old tag')).toBeOnTheScreen();
+    expect(input.props.value).toBe('');
+    const another = { ...batchRecord('another'), tags: ['old tag'] };
+    const removed = { ...batchRecord('removed'), tags: ['stale'] };
+    await act(async () => mockNotify([removed], 'delete'));
+    await act(async () => resolve([item, another, removed]));
+    expect(screen.queryByRole('button', { name: 'stale' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'old tag', selected: true })).toBeOnTheScreen();
+    await act(async () => mockNotify([another], 'delete'));
+    expect(mockHistoryItems).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'old tag' })).toBeNull();
+    expect(screen.getByLabelText('移除标签 old tag')).toBeOnTheScreen();
+  } finally {
+    await screen.unmount();
+  }
+});
+
+it('首页候选读取失败可在抽屉重试，保留搜索词并能匹配首屏外等价的 Unicode 标签', async () => {
+  const item = batchRecord('retry');
+  mockHistoryItems.mockRejectedValueOnce(new Error('read failed'));
+  const screen = await render(<MetadataEditor records={[item]} close={jest.fn()} />);
+  try {
+    await fireEvent.press(screen.getByRole('button', { name: 'history.editTags' }));
+    const field = screen.getByLabelText('history.searchOrAddTag');
+    const query = 'café'.normalize('NFD');
+    await fireEvent.changeText(field, query);
+    mockHistoryItems.mockResolvedValueOnce([
+      ...Array.from({ length: 70 }, (_, i) => ({ ...batchRecord(String(i)), tags: [String(i)] })),
+      { ...item, tags: ['café'] },
+    ]);
+    await fireEvent.press(screen.getByRole('button', { name: 'common.retry' }));
+    expect(field.props.value).toBe(query);
+    expect(screen.getByRole('button', { name: 'café' })).toBeOnTheScreen();
+  } finally {
+    await screen.unmount();
+  }
+});
+
+it('搜索中清除全部也会移除被筛掉的已选标签，退出详情才保存空列表', async () => {
+  const item = { ...batchRecord('clear'), tags: ['alpha', 'beta'] };
+  const get = jest.spyOn(historyService, 'getItem').mockResolvedValue(item);
+  const save = jest.spyOn(historyService, 'updateMetadata').mockResolvedValue(true);
+  const screen = await render(
+    <MetadataEditor records={[item]} tags={item.tags} close={jest.fn()} />
+  );
+  try {
+    await fireEvent.press(screen.getByRole('button', { name: 'history.editTags' }));
+    await fireEvent.changeText(screen.getByPlaceholderText('history.searchOrAddTag'), 'alp');
+    const clear = screen.getByRole('button', { name: 'history.clearSelectedTags' });
+    await fireEvent.press(clear);
+    expect(clear).toBeDisabled();
+    expect(screen.getByDisplayValue('alp')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'alpha', selected: false })).toBeOnTheScreen();
+    await fireEvent.press(screen.getByText('history.editTags'));
+    expect(save).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByText('history.details'));
+    expect(save).toHaveBeenCalledWith('clear', { tags: [] });
+  } finally {
+    await screen.unmount();
+    get.mockRestore();
+    save.mockRestore();
+  }
+});
+
+it('详情添加只修剪首尾空白，保留标签内的空格与中英文逗号，回车确认同名标签不重复', async () => {
+  const item = batchRecord('single');
+  const get = jest.spyOn(historyService, 'getItem').mockResolvedValue(item);
+  const save = jest.spyOn(historyService, 'updateMetadata').mockResolvedValue(true);
+  const screen = await render(<MetadataEditor records={[item]} tags={[]} close={jest.fn()} />);
+  try {
+    await fireEvent.press(screen.getByRole('button', { name: 'history.editTags' }));
+    const field = screen.getByLabelText('history.searchOrAddTag');
+    const name = '工作，旅行,  café';
+    await fireEvent.changeText(field, '\u200B');
+    expect(screen.getByRole('button', { name: 'common.add' })).toBeDisabled();
+    await fireEvent.changeText(field, '  ' + name + '\u200B　');
+    await fireEvent.press(screen.getByText('common.add'));
+    expect(screen.getByLabelText('移除标签 ' + name)).toBeOnTheScreen();
+    await fireEvent.changeText(field, name);
+    await fireEvent(field, 'submitEditing', { nativeEvent: { text: name.normalize('NFD') } });
+    expect(field.props.value).toBe('');
+    expect(screen.getAllByLabelText('移除标签 ' + name)).toHaveLength(1);
+    await fireEvent.press(screen.getByText('history.editTags'));
+    await fireEvent.press(screen.getByTestId('closeSheet'));
+    expect(save).toHaveBeenCalledWith('single', { tags: ['old', name] });
+  } finally {
+    await screen.unmount();
+    get.mockRestore();
+    save.mockRestore();
+  }
+});
+
+it('详情粘贴无法保存的控制字符时保留原文供修正', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const screen = await render(
+    <MetadataEditor records={[batchRecord('paste')]} tags={[]} close={jest.fn()} />
+  );
+  try {
+    await fireEvent.press(screen.getByRole('button', { name: 'history.editTags' }));
+    const input = screen.getByLabelText('history.searchOrAddTag');
+    await fireEvent.changeText(input, 'one\ttwo');
+    await fireEvent.press(screen.getByText('common.add'));
+    expect(alert).toHaveBeenCalledWith('history.editTags', 'history.invalidTag');
+    expect(input.props.value).toBe('one\ttwo');
+    await fireEvent.changeText(input, 'one two');
+    await fireEvent.press(screen.getByText('common.add'));
+    expect(screen.getByLabelText('移除标签 one two')).toBeOnTheScreen();
+  } finally {
+    await screen.unmount();
+    alert.mockRestore();
+  }
+});
+
+it('批量编辑标签时即时分隔、确认、去重与移除', async () => {
   const item = createHistoryItem({
     type: 'Text',
     text: 'example',
@@ -1291,11 +1542,9 @@ it.each([false, true])('标签输入即时分隔、确认、去重与移除，�
     timestamp: 1,
     tags: ['old tag'],
   });
-  const get = jest.spyOn(historyService, 'getItem').mockResolvedValue(item);
-  const save = jest.spyOn(historyService, 'updateMetadata').mockResolvedValue(true);
   const edit = jest.spyOn(historyService, 'editTags').mockResolvedValue(true);
   const screen = await render(
-    <MetadataEditor records={[item]} tags={['old tag', 'other']} close={jest.fn()} batch={batch} />
+    <MetadataEditor records={[item]} tags={['old tag', 'other']} close={jest.fn()} batch />
   );
   try {
     const field = screen.getByLabelText('history.tags');
@@ -1309,23 +1558,11 @@ it.each([false, true])('标签输入即时分隔、确认、去重与移除，�
     expect(screen.getByText('x')).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole('button', { name: '移除标签 x' }));
     await fireEvent.changeText(field, '末尾');
-    if (batch) {
-      await fireEvent.press(screen.getAllByText('history.append').at(-1)!);
-    } else {
-      await fireEvent.press(screen.getByTestId('closeSheet'));
-    }
-    if (batch) {
-      expect(edit).toHaveBeenCalledWith(['tokens'], ['工作', '旅行', 'y', '末尾'].sort(), []);
-    } else {
-      expect(save).toHaveBeenCalledWith('tokens', {
-        tags: ['old tag', '工作', '旅行', 'y', '末尾'].sort(),
-      });
-    }
+    await fireEvent.press(screen.getAllByText('history.append').at(-1)!);
+    expect(edit).toHaveBeenCalledWith(['tokens'], ['工作', '旅行', 'y', '末尾'].sort(), []);
   } finally {
     edit.mockRestore();
     await screen.unmount();
-    get.mockRestore();
-    save.mockRestore();
   }
 });
 
@@ -1465,7 +1702,7 @@ async function selectFromDock(screen: RenderResult) {
   });
 }
 
-it('Android 连续输入时保留后续字符，分隔后立即保存也会拆分末尾的标签', async () => {
+it('Android 批量添加标签时保留连续输入的字符，立即保存也会拆分末尾的标签', async () => {
   const platform = jest.replaceProperty(Platform, 'OS', 'android');
   jest.useFakeTimers();
   const command = jest.spyOn(UIManager, 'dispatchViewManagerCommand').mockImplementation(() => {});
@@ -1476,9 +1713,10 @@ it('Android 连续输入时保留后续字符，分隔后立即保存也会拆�
     timestamp: 1,
     hasData: false,
   });
-  const get = jest.spyOn(historyService, 'getItem').mockResolvedValue(item);
-  const save = jest.spyOn(historyService, 'updateMetadata').mockResolvedValue(true);
-  const screen = await render(<MetadataEditor records={[item]} tags={[]} close={jest.fn()} />);
+  const save = jest.spyOn(historyService, 'editTags').mockResolvedValue(true);
+  const screen = await render(
+    <MetadataEditor records={[item]} tags={[]} close={jest.fn()} batch />
+  );
   try {
     const field = screen.getByLabelText('history.tags');
     async function type(text: string, eventCount: number) {
@@ -1497,13 +1735,10 @@ it('Android 连续输入时保留后续字符，分隔后立即保存也会拆�
     expect(command).toHaveBeenCalledTimes(1);
     await type('gamma1，delta omega', 30);
     expect(command).toHaveBeenCalledTimes(1);
-    await fireEvent.press(screen.getByTestId('closeSheet'));
-    expect(save).toHaveBeenCalledWith('fast', {
-      tags: ['alpha', 'beta', 'delta', 'gamma1', 'omega'],
-    });
+    await fireEvent.press(screen.getAllByText('history.append').at(-1)!);
+    expect(save).toHaveBeenCalledWith(['fast'], ['alpha', 'beta', 'delta', 'gamma1', 'omega'], []);
   } finally {
     await screen.unmount();
-    get.mockRestore();
     save.mockRestore();
     command.mockRestore();
     jest.useRealTimers();
@@ -1537,7 +1772,7 @@ it('文字记录详情支持独立滚动长正文并编辑标题和标签', asyn
     expect(preview.props.children.props.selectable).toBe(true);
     expect(fields).toBeDefined();
     expect(screen.getByPlaceholderText('history.title')).toBeOnTheScreen();
-    expect(screen.getByPlaceholderText('history.newTag')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'history.editTags' })).toBeOnTheScreen();
   } finally {
     await screen.unmount();
     mockHistory.items = [];
@@ -1571,7 +1806,11 @@ it('详情操作等待编辑保存，失败后可改选分词且不会误分享'
     const row = scene.props.children.props.renderItem({ item }).props;
     await act(async () => row.onPress(item));
     await fireEvent.changeText(screen.getByPlaceholderText('history.title'), '参考资料');
-    await fireEvent.changeText(screen.getByPlaceholderText('history.newTag'), '文档');
+    await fireEvent.press(screen.getByRole('button', { name: 'history.editTags' }));
+    await fireEvent.changeText(screen.getByPlaceholderText('history.searchOrAddTag'), '文档');
+    await fireEvent.press(screen.getByText('common.add'));
+    await fireEvent.press(screen.getByText('history.editTags'));
+    expect(save).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByLabelText('clipboard.share'));
     expect(screen.getByText('保存失败')).toBeOnTheScreen();
     await fireEvent.press(screen.getByLabelText('clipboard.wordPick'));

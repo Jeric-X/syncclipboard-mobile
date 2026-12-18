@@ -16,6 +16,9 @@ export const NavigationCoveredContext = createContext(false);
 /** 业务浮层接管返回键时，底层页面暂停监听，页面同步仍按原有焦点规则执行。 */
 export const NavigationOverlayActiveContext = createContext(false);
 
+// 仅最外层注册系统返回键，逐层转交给最上面的浮层，避免快捷卡片退出时改变监听顺序。
+const NestedBackContext = createContext<React.RefObject<(() => void) | null> | null>(null);
+
 const NavigationOverlayContext = createContext<React.Dispatch<
   React.SetStateAction<Layer | null>
 > | null>(null);
@@ -28,6 +31,8 @@ export function NavigationOverlayHost({
   const [layer, setLayer] = useState<Layer | null>(null);
   const active = !!layer && !layer.allowBackgroundInteraction && !covered;
   const navigationHidden = active || covered;
+  const parentBack = useContext(NestedBackContext);
+  const childBack = useRef<(() => void) | null>(null);
   const back = useRef(layer?.onRequestClose);
   const previousLayer = useRef<Layer | null>(null);
   useLayoutEffect(() => {
@@ -67,14 +72,23 @@ export function NavigationOverlayHost({
     back.current = layer?.onRequestClose;
   }, [layer]);
   useLayoutEffect(() => {
-    if (active && Platform.OS === 'android') {
-      const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-        back.current?.();
-        return true;
-      });
-      return () => subscription.remove();
+    if (!active || Platform.OS !== 'android') {
+      return;
     }
-  }, [active]);
+    const handleBack = () => {
+      const close = childBack.current ?? back.current;
+      close?.();
+      return true;
+    };
+    if (parentBack) {
+      parentBack.current = handleBack;
+      return () => {
+        parentBack.current = null;
+      };
+    }
+    const subscription = BackHandler.addEventListener('hardwareBackPress', handleBack);
+    return () => subscription.remove();
+  }, [active, parentBack]);
   return (
     <NavigationOverlayContext.Provider value={setLayer}>
       <View style={styles.fill}>
@@ -100,7 +114,9 @@ export function NavigationOverlayHost({
             importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
             onAccessibilityEscape={layer.onRequestClose}
           >
-            {layer.children}
+            <NestedBackContext.Provider value={childBack}>
+              {layer.children}
+            </NestedBackContext.Provider>
           </View>
         )}
       </View>
