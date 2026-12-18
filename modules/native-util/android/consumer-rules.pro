@@ -2,3 +2,8 @@
 -keepclassmembers class expo.modules.sharing.SharingModule {
     expo.modules.kotlin.Promise pendingPromise;
 }
+
+# MultiActivityReactHost switches windows without replaying ReactContext.onHostResume.
+-keepclassmembers class com.facebook.react.bridge.ReactContext {
+    java.lang.ref.WeakReference mCurrentActivity;
+}

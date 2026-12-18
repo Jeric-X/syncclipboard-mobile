@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import com.facebook.react.ReactActivity
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
@@ -106,8 +107,12 @@ class NativeUtilModule : Module() {
         }
 
         Function("moveTaskToBack") {
-            appContext.currentActivity?.moveTaskToBack(true) ?: false
-            true
+            // 首页深链任务完成时，当前窗口可能已切换到分享或快捷操作。
+            val activity = appContext.currentActivity as? ReactActivity ?: return@Function false
+            if (activity.reactActivityDelegate.mainComponentName != "main") {
+                return@Function false
+            }
+            activity.moveTaskToBack(true)
         }
 
         Function("getCurrentNetworkInfo") {

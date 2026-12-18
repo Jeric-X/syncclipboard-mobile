@@ -1,4 +1,9 @@
-import { ConfigPlugin, withAppBuildGradle, createRunOncePlugin } from 'expo/config-plugins';
+import {
+  ConfigPlugin,
+  withAppBuildGradle,
+  withMainApplication,
+  createRunOncePlugin,
+} from 'expo/config-plugins';
 
 /**
  * Configures gradle to include native Android code from src/android directory
@@ -43,7 +48,21 @@ const withAndroidNativeCode: ConfigPlugin = (config) => {
     return config;
   });
 
-  return config;
+  // 所有 ReactActivity 共用同一个宿主，保留 Expo 原有的惰性创建过程。
+  return withMainApplication(config, (mod) => {
+    const wrapper = 'expo.modules.nativeutil.MultiActivityReactHost';
+    const { contents } = mod.modResults;
+    if (contents.includes(wrapper)) {
+      return mod;
+    }
+
+    const factory = /^(\s*)ExpoReactHostFactory\.getDefaultReactHost\([\s\S]*?^\1\)/m;
+    if (!factory.test(contents)) {
+      throw new Error('Cannot locate Expo ReactHost factory in MainApplication.kt');
+    }
+    mod.modResults.contents = contents.replace(factory, `$&.let { ${wrapper}(it) }`);
+    return mod;
+  });
 };
 
 export default createRunOncePlugin(withAndroidNativeCode, 'withAndroidNativeCode', '1.0.0');
