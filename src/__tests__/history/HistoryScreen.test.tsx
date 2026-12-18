@@ -35,7 +35,8 @@ const mockEnsureCurrentServer = jest.fn(async () => {});
 jest.mock('@/services/NetworkAutoSwitchService', () => ({
   networkAutoSwitchService: { selectServerForCurrentNetworkOnce: () => mockEnsureCurrentServer() },
 }));
-const mockTranslate = (key: string) => key;
+const mockTranslate = (key: string, values?: { count?: number }) =>
+  key === 'history.characters' ? values?.count + ' 个字符' : key;
 let mockTaskChanged: (task: unknown) => void;
 const mockQueue = {
   getProfileTask: jest.fn(),
@@ -1746,6 +1747,25 @@ it('附件详情核对本地文件，跟踪下载进度与完成事件，保留�
   }
 });
 
+it('文本详情显示完整字符数，长文本缺少长度时按预览计数', async () => {
+  const item = createHistoryItem({
+    type: 'Text',
+    text: '预览😊',
+    profileHash: 'long-text',
+    timestamp: 1,
+    hasData: true,
+    size: 2000,
+  });
+  const screen = await render(<MetadataEditor records={[item]} tags={[]} close={jest.fn()} />);
+  try {
+    expect(screen.getByText('2000 个字符')).toBeOnTheScreen();
+    await act(async () => mockNotify([{ ...item, size: undefined }], 'update'));
+    expect(screen.getByText('3 个字符')).toBeOnTheScreen();
+  } finally {
+    await screen.unmount();
+  }
+});
+
 it('仅本地文字可从详情上传，禁用同步、已同步或待同步时隐藏上传', async () => {
   const item = createHistoryItem({
     type: 'Text',
@@ -1757,6 +1777,7 @@ it('仅本地文字可从详情上传，禁用同步、已同步或待同步时�
   const page = () => <MetadataEditor records={[item]} tags={[]} close={jest.fn()} />;
   const screen = await render(page());
   try {
+    expect(screen.getByText('4 个字符')).toBeOnTheScreen();
     expect(screen.queryByText('history.syncStatusLocalOnly')).toBeNull();
     expect(screen.queryByLabelText('clipboard.upload')).toBeNull();
     mockSettings.config = transferConfig;

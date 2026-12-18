@@ -24,7 +24,7 @@ import {
   transferLabel,
   TransferProgressButton,
 } from './TransferIndicator';
-import { displayContent, isLink, type BrowseFilter } from './historyBrowse';
+import { displayContent, historyTextLength, isLink, type BrowseFilter } from './historyBrowse';
 import { Ionicons } from '@expo/vector-icons';
 import { AlbumThumbnail, hasImageAttachment } from './HistoryImageTile';
 import { StarIcon } from './StarIcon';
@@ -330,18 +330,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
         return value.trim().split(/[/?#]/, 3)[2]?.split('@').pop() || t('history.tabLink');
       }
       if (item.type === 'Text') {
-        if (item.hasData && item.size != null && item.size > 0) {
-          return t('history.characters', { count: item.size });
-        }
-        // 按 Unicode 码点计数，避免把代理对拆成两个字符。
-        let count = value.length;
-        for (let i = 0; i < value.length; i++) {
-          if ((value.codePointAt(i) ?? 0) > 0xffff) {
-            count--;
-            i++;
-          }
-        }
-        return t('history.characters', { count });
+        return t('history.characters', { count: historyTextLength(item) });
       }
       const ext = /\.([a-z0-9]{1,8})$/i.exec(value)?.[1].toUpperCase();
       const type =

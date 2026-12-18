@@ -27,6 +27,23 @@ export function isLink(item: Pick<HistoryItem, 'type' | 'text'>) {
 export function displayContent(item: HistoryItem) {
   return item.type === 'Text' ? item.text : item.text || item.dataName || '';
 }
+
+/** 长文本优先使用记录中的全文长度，否则按可用文本的 Unicode 码点计数。 */
+export function historyTextLength(item: HistoryItem): number {
+  if (item.hasData && item.size != null && item.size > 0) {
+    return item.size;
+  }
+  const text = item.text ?? '';
+  let count = text.length;
+  for (let i = 0; i < text.length; i++) {
+    if ((text.codePointAt(i) ?? 0) > 0xffff) {
+      count--;
+      i++;
+    }
+  }
+  return count;
+}
+
 export function startOfDay(timestamp: number) {
   const d = new Date(timestamp);
   return d.setHours(0, 0, 0, 0);

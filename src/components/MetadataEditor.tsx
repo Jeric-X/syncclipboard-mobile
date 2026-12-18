@@ -41,7 +41,7 @@ import {
   TransferIndicator,
   TransferProgressButton,
 } from './TransferIndicator';
-import { displayContent } from './historyBrowse';
+import { displayContent, historyTextLength } from './historyBrowse';
 
 // 退场结束后再打开详情、分词或队列，避免两个面板同时争用导航浮层。
 const CloseContext = React.createContext<((next?: () => void) => void) | null>(null);
@@ -316,7 +316,15 @@ function RecordInfo({ item }: { item: HistoryItem }) {
   const active = enabled ? task : undefined;
   const ProgressButton = active?.type === 'download' ? TransferProgressButton : TransferIndicator;
   const status = recordStatusLabel(t, enabled ? record.syncStatus : undefined, missing && !active);
-  const size = record.size != null && record.size >= 0 ? ' · ' + formatFileSize(record.size) : '';
+  let info = '';
+  if (record.type === 'Text') {
+    info = t('history.characters', { count: historyTextLength(record) });
+  } else if (record.hasData) {
+    info = t('history.attachment');
+    if (record.size != null && record.size >= 0) {
+      info += ' · ' + formatFileSize(record.size);
+    }
+  }
   const showAction = enabled && (missing || record.syncStatus === HistorySyncStatus.LocalOnly);
   const start = async () => {
     if (starting || active || !showAction) {
@@ -338,18 +346,13 @@ function RecordInfo({ item }: { item: HistoryItem }) {
       setStarting(false);
     }
   };
-  if (!record.hasData && !status) {
+  if (!info && !status) {
     return null;
   }
   return (
     <View>
       <View style={styles.recordInfo}>
-        {record.hasData && (
-          <Text style={{ color: c.recordSecondary }}>
-            {t('history.attachment')}
-            {size}
-          </Text>
-        )}
+        {!!info && <Text style={{ color: c.recordSecondary }}>{info}</Text>}
         <View style={styles.transferStatus}>
           {!!status && (
             <Text style={[styles.statusText, { color: c.recordSecondary }]}>{status}</Text>
