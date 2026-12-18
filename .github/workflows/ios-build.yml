@@ -19,6 +19,9 @@ jobs:
           check-latest: true
           cache: npm
 
+      - name: Test crash log storage
+        run: swift test --package-path modules/native-util --scratch-path "$RUNNER_TEMP/crash-log-tests"
+
       - name: Install dependencies (Node ${{ steps.node.outputs.node-version }})
         run: npm ci
       - run: npm run prebuild:ios -- --no-install
@@ -31,6 +34,13 @@ jobs:
           xcodebuild -workspace ios/SyncClipboard.xcworkspace \
             -scheme SyncClipboard -configuration Release -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/SyncClipboard.xcarchive" CODE_SIGNING_ALLOWED=NO archive
+
+      - name: Upload iOS debug symbols
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-dsyms
+          path: ${{ runner.temp }}/SyncClipboard.xcarchive/dSYMs/
+          if-no-files-found: error
 
       - name: Package app and share extension
         working-directory: ${{ runner.temp }}
