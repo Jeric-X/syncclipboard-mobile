@@ -358,11 +358,11 @@ function MockBottomSheetOverlay({
   ) : null;
 }
 function MockSheetScroll({ ref, ...props }: React.PropsWithChildren<{ ref?: React.Ref<object> }>) {
-  React.useImperativeHandle(ref, () => ({ scrollTo: jest.fn(), scrollToEnd: jest.fn() }), []);
+  React.useImperativeHandle(ref, () => ({ scrollToEnd: jest.fn() }), []);
   return React.createElement('SheetScroll', props);
 }
 function MockSheetList(props: FlatListProps<string[]>) {
-  return <FlatList {...props} />;
+  return <FlatList testID="SheetList" {...props} />;
 }
 jest.mock('@/components/BottomSheetOverlay', () => ({
   __esModule: true,
@@ -1798,7 +1798,7 @@ it('搜索时长按调整固定标签不会误选，清空搜索后保留多选�
     '资料',
     '项目资料',
     '会议资料',
-    ...Array.from({ length: 9 }, (_, index) => String(index)),
+    ...Array.from({ length: 200 }, (_, index) => '额外' + index),
   ];
   const screen = await render(
     <TagFilter
@@ -1814,9 +1814,10 @@ it('搜索时长按调整固定标签不会误选，清空搜索后保留多选�
   );
   try {
     const search = screen.getByLabelText('history.tagSearch');
-    const list = hostNode(screen, 'SheetScroll');
+    const list = screen.getByTestId('SheetList');
+    expect(hostNodes(screen, 'MenuView').length).toBeLessThan(tags.length);
     await fireEvent.changeText(search, '资料');
-    expect(hostNode(screen, 'SheetScroll')).toBe(list);
+    expect(screen.getByTestId('SheetList')).toBe(list);
     expect(screen.queryByText('history.pinnedTags')).toBeNull();
     const [fixed, , other] = hostNodes(screen, 'MenuView');
     await act(async () => fixed.props.onPressAction({ nativeEvent: { event: 'later' } }));

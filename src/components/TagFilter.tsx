@@ -3,7 +3,7 @@ import {
   Keyboard,
   Platform,
   Pressable,
-  type ScrollViewInstance,
+  type FlatList,
   StyleSheet,
   Text,
   TextInput,
@@ -17,10 +17,44 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
 import { groupFilterTags, placePinnedTag } from './historyBrowse';
-import { BottomSheetOverlay, BottomSheetScrollView } from './BottomSheetOverlay';
+import { BottomSheetOverlay, BottomSheetFlatList } from './BottomSheetOverlay';
 
 const storageKey = '@syncclipboard:history:pinned_tags';
 type Move = (name: string, action: 'pin' | 'unpin' | 'swap', neighbor?: string) => void;
+
+type TagGroup = {
+  key: string;
+  title?: 'history.pinnedTags' | 'history.otherTags';
+  untagged: boolean;
+  names: string[];
+};
+
+/** 组内自然换行，限制一次挂载的原生菜单数量。搜索时两类标签连续排列。 */
+function tagGroups(pinned: string[], rest: string[], searching: boolean) {
+  const groups: TagGroup[] = [];
+  const grouped = !searching && pinned.length > 0;
+  const append = (names: string[], fixed: boolean) => {
+    // 未搜索时即使所有标签都已固定，也为“无标签”保留普通分组。
+    const length = searching ? names.length : Math.max(1, names.length);
+    for (let start = 0; start < length; start += 16) {
+      const first = start === 0;
+      const group: TagGroup = {
+        key: (fixed ? 'pinned-' : 'tags-') + start,
+        untagged: first && !searching && !fixed,
+        names: names.slice(start, start + 16),
+      };
+      if (first && grouped) {
+        group.title = fixed ? 'history.pinnedTags' : 'history.otherTags';
+      }
+      groups.push(group);
+    }
+  };
+  if (grouped) {
+    append(pinned, true);
+  }
+  append(searching ? [...pinned, ...rest] : rest, false);
+  return groups;
+}
 
 function FilterChip({
   name,
@@ -135,10 +169,10 @@ export function TagFilter({
     theme: { colors: c },
   } = useTheme();
   const [search, setSearch] = useState('');
-  const list = useRef<ScrollViewInstance>(null);
+  const list = useRef<FlatList<TagGroup>>(null);
   const updateSearch = (value: string) => {
     setSearch(value);
-    list.current?.scrollTo({ y: 0, animated: false });
+    list.current?.scrollToOffset({ offset: 0, animated: false });
   };
   const [order, setOrder] = useState<readonly string[]>([]);
   const [visible, setVisible] = useState(true);
@@ -146,7 +180,8 @@ export function TagFilter({
   const changed = useRef(false);
   const { pinned, rest } = groupFilterTags(tags, selected, order, search);
   const searching = !!search.trim();
-  const grouped = !searching && pinned.length > 0;
+  const groups = tagGroups(pinned, rest, searching);
+  const positions = new Map(pinned.map((name, index) => [name, index]));
   const hasSelection = untagged || selected.length > 0;
   const matches = t('history.matches', { count });
 
@@ -232,7 +267,6 @@ export function TagFilter({
     setVisible(false);
   };
   const showSearch = tags.length > 10 || !!search || keyboard;
-  const noResults = searching && !pinned.length && !rest.length;
   return (
     <BottomSheetOverlay
       keyboardAware
@@ -244,40 +278,44 @@ export function TagFilter({
       title={keyboard ? matches : t('history.tagFilter')}
       headerActions={keyboard ? clearButton : undefined}
     >
-      <BottomSheetScrollView
+      <BottomSheetFlatList
         ref={list}
         keyboardShouldPersistTaps="handled"
         alwaysBounceVertical={false}
         style={styles.list}
         contentContainerStyle={styles.content}
-      >
-        {grouped && (
-          <>
-            <View style={styles.heading}>
-              <HugeiconsIcon icon={PinIcon} size={15} color={c.recordSecondary} />
-              <Text style={[styles.title, { color: c.recordSecondary }]}>
-                {t('history.pinnedTags')}
-              </Text>
+        data={groups}
+        initialNumToRender={2}
+        maxToRenderPerBatch={2}
+        windowSize={3}
+        renderItem={({ item, index }) => (
+          <View style={[styles.group, index === 0 && styles.firstGroup]}>
+            {item.title && (
+              <View style={[styles.heading, item.untagged && styles.other]}>
+                {!item.untagged && (
+                  <HugeiconsIcon icon={PinIcon} size={15} color={c.recordSecondary} />
+                )}
+                <Text style={[styles.title, { color: c.recordSecondary }]}>{t(item.title)}</Text>
+              </View>
+            )}
+            <View style={styles.wrap}>
+              {item.untagged && (
+                <FilterChip
+                  name={t('history.untagged')}
+                  selected={untagged}
+                  toggle={toggleUntagged}
+                />
+              )}
+              {item.names.map((name) => chip(name, positions.get(name) ?? -1))}
             </View>
-            <View style={styles.wrap}>{pinned.map(chip)}</View>
-            <Text style={[styles.title, styles.other, { color: c.recordSecondary }]}>
-              {t('history.otherTags')}
-            </Text>
-          </>
+          </View>
         )}
-        <View style={styles.wrap}>
-          {!searching && (
-            <FilterChip name={t('history.untagged')} selected={untagged} toggle={toggleUntagged} />
-          )}
-          {searching && pinned.map(chip)}
-          {rest.map((name) => chip(name, -1))}
-          {noResults && (
-            <Text style={[styles.hint, { color: c.recordSecondary }]}>
-              {t('history.noMatchingTags')}
-            </Text>
-          )}
-        </View>
-      </BottomSheetScrollView>
+        ListEmptyComponent={
+          <Text style={[styles.hint, { color: c.recordSecondary }]}>
+            {t('history.noMatchingTags')}
+          </Text>
+        }
+      />
       {showSearch && (
         <View style={[styles.search, { backgroundColor: c.background }]}>
           <Search width={18} height={18} color={c.recordSecondary} />
@@ -329,9 +367,12 @@ export function TagFilter({
 }
 
 const styles = StyleSheet.create({
-  list: { flexGrow: 0 },
-  content: { paddingHorizontal: 20, paddingTop: 6, paddingBottom: 16, gap: 10 },
-  heading: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  list: { flexGrow: 0, marginBottom: 6 },
+  content: { paddingHorizontal: 20 },
+  // 把间距计入单元格高度，避免虚拟列表的可视范围边界落在两个单元格之间。
+  group: { paddingBottom: 10 },
+  firstGroup: { paddingTop: 6 },
+  heading: { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 10 },
   title: { fontSize: 13, fontWeight: '600' },
   other: { marginTop: 6 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },
