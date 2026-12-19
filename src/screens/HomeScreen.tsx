@@ -106,6 +106,8 @@ function UploadMenu({ items, target }: { items: MenuItemConfig[]; target: GlassT
   );
 }
 
+const sectionTopInset = 18;
+
 const uploadLabels = {
   preparing: 'home.preparingUpload',
   copy: 'home.copyingFile',
@@ -187,6 +189,7 @@ export function HomeScreen() {
 
   const scrollView = useRef<ScrollViewInstance>(null);
   const glassSource = useRef<ViewInstance>(null);
+  const [viewportHeight, setViewportHeight] = useState(0);
   const [menuHeight, setMenuHeight] = useState(60);
   const previewSession = useRef(0);
   const [imagePreview, setImagePreview] = useState<
@@ -267,6 +270,8 @@ export function HomeScreen() {
 
   const activeServer = getActiveServer();
   const bottomSpace = activeServer ? menuHeight : 0;
+  // 两区从各自半屏顶部开始，远程内容超过半屏时自然撑开，整页滚动。
+  const remoteMinHeight = Math.max(0, (viewportHeight - bottomSpace) / 2 - sectionTopInset);
 
   // 复制远程内容到本地剪贴板
   const copyRemoteToLocal = async (content: ClipboardContent, logPrefix: string = '') => {
@@ -525,11 +530,8 @@ export function HomeScreen() {
           ref={scrollView}
           contentInsetAdjustmentBehavior="never"
           style={styles.scrollView}
-          contentContainerStyle={[
-            styles.scrollContent,
-            activeServer && styles.fillViewport,
-            { paddingBottom: bottomSpace + 12 },
-          ]}
+          onLayout={({ nativeEvent }) => setViewportHeight(nativeEvent.layout.height)}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomSpace + 12 }]}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -545,8 +547,7 @@ export function HomeScreen() {
               <View
                 style={[
                   styles.section,
-                  styles.clipboardSection,
-                  { borderBottomColor: theme.colors.divider },
+                  { minHeight: remoteMinHeight, borderBottomColor: theme.colors.divider },
                 ]}
               >
                 <CurrentClipboardCard
@@ -584,7 +585,7 @@ export function HomeScreen() {
               </View>
 
               {/* 本地剪贴板 */}
-              <View style={styles.clipboardSection}>
+              <View>
                 <CurrentClipboardCard
                   clipboard={currentContent}
                   record={localRecord}
@@ -753,19 +754,12 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: 20,
-    paddingTop: 18,
-  },
-  fillViewport: {
-    flexGrow: 1,
-  },
-  clipboardSection: {
-    flexGrow: 1,
-    justifyContent: 'center',
+    paddingTop: sectionTopInset,
   },
   section: {
     paddingBottom: 18,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    marginBottom: 22,
+    marginBottom: sectionTopInset,
   },
   uploadAnchor: {
     // 和历史页一样测量安全区外层，只在滚动末尾预留避让空间。
@@ -784,6 +778,7 @@ const styles = StyleSheet.create({
   },
   emptyState: {
     paddingTop: 16,
+    marginBottom: 22,
     alignItems: 'center',
   },
   emptyStateTitle: {
