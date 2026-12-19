@@ -483,8 +483,6 @@ const zh = {
       dark: '深色',
       themeColor1: '主题色 1',
       themeColor2: '主题色 2',
-      base: '基色',
-      clipboard: '剪贴板标题',
       buttonStyle1: '按钮样式 1',
       buttonStyle2: '按钮样式 2',
       buttonStyle3: '按钮样式 3',

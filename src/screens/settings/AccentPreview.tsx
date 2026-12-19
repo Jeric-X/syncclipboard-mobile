@@ -93,12 +93,8 @@ export function AccentPreview({
     );
   };
   const themeColors = [
-    [t('settings.accentPreview.themeColor1'), t('settings.accentPreview.base'), c.primary],
-    [
-      t('settings.accentPreview.themeColor2'),
-      t('settings.accentPreview.clipboard'),
-      c.primaryMuted,
-    ],
+    [t('settings.accentPreview.themeColor1'), c.primary],
+    [t('settings.accentPreview.themeColor2'), c.primaryMuted],
   ] as const;
   const types = [
     ['Text', t('common.typeText'), 'recordText'],
@@ -136,13 +132,10 @@ export function AccentPreview({
         </View>
       </View>
       <View style={[styles.card, { backgroundColor: c.surface }]}>
-        {themeColors.map(([name, usage, value]) => (
+        {themeColors.map(([name, value]) => (
           <View key={name} style={[styles.row, styles.readOnly, { borderBottomColor: c.divider }]}>
             <View style={[styles.swatch, { backgroundColor: value, borderColor: c.border }]} />
-            <View style={styles.description}>
-              <Text style={[styles.themeName, { color: c.recordInk }]}>{name}</Text>
-              <Text style={[styles.caption, { color: c.recordSecondary }]}>{usage}</Text>
-            </View>
+            <Text style={[styles.name, { color: c.recordInk }]}>{name}</Text>
             <Text style={[styles.hex, { color: c.recordInk }]}>{value.toUpperCase()}</Text>
           </View>
         ))}
@@ -215,13 +208,6 @@ const styles = StyleSheet.create({
   },
   readOnly: { minHeight: 44, paddingVertical: 8 },
   swatch: { width: 20, height: 20, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth },
-  description: {
-    flex: 1,
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    columnGap: 8,
-  },
   buttons: { marginTop: 16 },
   pair: { paddingVertical: 2 },
   part: { minHeight: 40, alignItems: 'flex-end', justifyContent: 'center' },
@@ -241,7 +227,6 @@ const styles = StyleSheet.create({
   hex: { fontSize: 13, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
   icon: { width: 32, alignItems: 'center' },
   name: { flex: 1, fontSize: 15 },
-  themeName: { fontSize: 15, flexShrink: 1 },
   switch: {
     width: 32,
     height: 19,

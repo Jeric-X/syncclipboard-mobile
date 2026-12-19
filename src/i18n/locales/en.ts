@@ -502,8 +502,6 @@ const en: DeepString<typeof zh> = {
       dark: 'Dark',
       themeColor1: 'Theme color 1',
       themeColor2: 'Theme color 2',
-      base: 'Base',
-      clipboard: 'Clipboard heading',
       buttonStyle1: 'Button style 1',
       buttonStyle2: 'Button style 2',
       buttonStyle3: 'Button style 3',
