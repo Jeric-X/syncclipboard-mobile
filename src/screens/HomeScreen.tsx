@@ -59,6 +59,7 @@ import {
   downloadRemoteClipboard,
 } from '@/services/sync/ClipboardSyncActions';
 import { getClipboardSyncService } from '@/services/sync/ClipboardSyncService';
+import { isSameContent } from '@/services/sync/clipboardTransfer';
 import type { ProgressInfo } from '@/types/progress';
 import { ENABLE_BUILTIN_UPDATE } from '@/constants';
 import { updateService } from '@/services/update';
@@ -104,6 +105,16 @@ const uploadLabels = {
   history: 'home.savingToHistory',
   upload: 'home.uploadingFile',
 } as const;
+
+/** 附件不能仅凭同名同大小或相同的长文本预览隐藏上传入口。 */
+function matchesRemoteClipboard(local: ClipboardContent | null, remote: ClipboardContent | null) {
+  if (!local || !remote) {
+    return false;
+  }
+  const hasHashes = local.profileHash && remote.profileHash;
+  const inlineText = local.type === 'Text' && !local.hasData && !remote.hasData;
+  return (Boolean(hasHashes) || inlineText) && isSameContent(local, remote);
+}
 
 /** 用协议摘要关联真实记录，避免上一份剪贴板的异步结果覆盖当前内容。 */
 function useClipboardRecord(content: ClipboardContent | null | undefined) {
@@ -209,6 +220,8 @@ export function HomeScreen() {
   const syncError = useClipboardSyncServiceStore((s) => s.syncError);
 
   const { currentContent } = useLocalClipboardStore();
+  const hideUpload =
+    !syncError && !uploadingClipboard && matchesRemoteClipboard(currentContent, remoteContent);
   const remoteRecord = useClipboardRecord(remoteContent);
   const localRecord = useClipboardRecord(currentContent);
   const [editing, setEditing] = useState<HistoryItem>();
@@ -550,7 +563,7 @@ export function HomeScreen() {
                   clipboard={currentContent}
                   record={localRecord}
                   isRemote={false}
-                  onAction={handleUpload}
+                  onAction={hideUpload ? undefined : handleUpload}
                   acting={uploadingClipboard}
                   actionProgress={uploadProgress}
                   onCancelAction={handleCancelClipboardUpload}

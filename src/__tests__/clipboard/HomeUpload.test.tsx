@@ -1,5 +1,6 @@
 import { act, render, type RenderResult } from '@testing-library/react-native';
-import { hostNode } from '../helpers/renderer';
+import { hostNode, hostNodes } from '../helpers/renderer';
+import type { ClipboardSyncState } from '@/serviceState/ClipboardSyncState';
 import { nativeCalculateFileHash, nativeCopyFile } from 'native-util';
 import type { QuickLoadingPageProps } from '@/components/QuickLoadingPage';
 import { createHistoryItem } from '@/types/clipboard';
@@ -18,6 +19,7 @@ import { networkAutoSwitchService } from '@/services/NetworkAutoSwitchService';
 const mockUpload = jest.fn();
 const mockActiveServer = jest.fn();
 const mockCancel = jest.fn();
+let mockSyncState: Partial<ClipboardSyncState> = {};
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } }) }));
 jest.mock('@/hooks/useUpdateDialog', () => ({ useUpdateDialog: () => ({}) }));
@@ -26,7 +28,8 @@ jest.mock('@/stores/settingsStore', () => ({
   useSettingsStore: () => ({ getActiveServer: mockActiveServer }),
 }));
 jest.mock('@/serviceState/ClipboardSyncState', () => ({
-  useClipboardSyncServiceStore: () => null,
+  useClipboardSyncServiceStore: (select: (state: Partial<ClipboardSyncState>) => unknown) =>
+    select(mockSyncState),
 }));
 jest.mock('@/components/CurrentClipboardCard', () => ({ CurrentClipboardCard: 'Card' }));
 jest.mock('@/components/HistoryImageViewer', () => ({}));
@@ -108,6 +111,7 @@ const bytes = { progress: 0.5, bytesTransferred: 50, totalBytes: 100 };
 
 beforeEach(async () => {
   jest.clearAllMocks();
+  mockSyncState = {};
   mockActiveServer.mockReturnValue(null);
   mockUpload.mockReset();
   hash.mockReset().mockResolvedValue('digest');
@@ -149,6 +153,43 @@ it('首页取同一批通知中最后一个匹配的记录，忽略其他剪贴�
     const notify = listen.mock.lastCall![0];
     await act(async () => notify([first, latest, { ...first, profileHash: 'other' }], 'update'));
     expect(hostNode(root, 'Card').props.record).toEqual(latest);
+  } finally {
+    await act(async () => useLocalClipboardStore.setState({ currentContent: null }));
+  }
+});
+
+it('上传期间远程内容已更新时保留取消入口，结束后只隐藏相同内容的上传', async () => {
+  mockActiveServer.mockReturnValue({ id: 'test' });
+  jest.spyOn(historyService, 'getItem').mockResolvedValue(null);
+  const local = {
+    type: 'Image' as const,
+    text: '',
+    fileName: 'photo.png',
+    fileSize: 256,
+    hasData: true,
+    profileHash: 'abc',
+  };
+  const remote = { ...local, profileHash: 'ABC' };
+  const localCard = () => hostNodes(root, 'Card').find((card) => !card.props.isRemote)!.props;
+  try {
+    mockSyncState = { remoteContent: remote, uploadingClipboard: true };
+    await act(async () => useLocalClipboardStore.getState().setCurrentContentDisplay(local));
+    expect(localCard()).toMatchObject({
+      acting: true,
+      onAction: expect.any(Function),
+      onCancelAction: expect.any(Function),
+    });
+    mockSyncState.uploadingClipboard = false;
+    await root.rerender(<HomeScreen />);
+    expect(localCard().onAction).toBeUndefined();
+    expect(hostNode(root, 'Menu')).toBeDefined();
+    mockSyncState.syncError = { title: '服务器连接断开' };
+    await root.rerender(<HomeScreen />);
+    expect(localCard().onAction).toEqual(expect.any(Function));
+    mockSyncState.syncError = null;
+    mockSyncState.remoteContent = { ...remote, profileHash: undefined };
+    await root.rerender(<HomeScreen />);
+    expect(localCard().onAction).toEqual(expect.any(Function));
   } finally {
     await act(async () => useLocalClipboardStore.setState({ currentContent: null }));
   }

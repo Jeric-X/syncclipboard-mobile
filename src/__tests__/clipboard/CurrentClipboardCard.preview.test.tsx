@@ -430,22 +430,35 @@ it.each([lightColors, darkColors])(
   }
 );
 
-it.each(['light', 'dark'] as const)('青绿主题同步按钮使用次要按钮填充色（%s）', async (mode) => {
-  const { colors } = createTheme(mode, mode, 'teal');
-  mockTemplate = 'teal';
-  mockColors = colors;
-  try {
-    const screen = await render(
-      <CurrentClipboardCard
-        clipboard={{ type: 'Text', text: 'sample', hasData: true }}
-        onPreviewImage={jest.fn()}
-        onAction={jest.fn()}
-      />
-    );
-    const upload = screen.getByRole('button', { name: 'clipboard.upload' });
-    expect(upload).toHaveStyle({ backgroundColor: colors.remoteActionFill });
-  } finally {
-    mockTemplate = 'blue';
-    mockColors = lightColors;
+it.each(['light', 'dark'] as const)(
+  '青绿主题收藏星标与背景可区分，上传按钮保留填充色（%s）',
+  async (mode) => {
+    const { colors } = createTheme(mode, mode, 'teal');
+    mockTemplate = 'teal';
+    mockColors = colors;
+    const clipboard = {
+      type: 'Text' as const,
+      text: 'sample',
+      hasData: false,
+      profileHash: 'sample',
+    };
+    try {
+      const screen = await render(
+        <CurrentClipboardCard
+          clipboard={clipboard}
+          record={createHistoryItem({ ...clipboard, timestamp: 1, starred: true })}
+          onPreviewImage={jest.fn()}
+          onAction={jest.fn()}
+        />
+      );
+      const favorite = screen.getByRole('button', { name: 'history.tabStarred', selected: true });
+      expect(StyleSheet.flatten(favorite.props.style).backgroundColor).toBeUndefined();
+      expect(screen.getByText('clipboard.share')).toHaveStyle({ color: colors.textSecondary });
+      const upload = screen.getByRole('button', { name: 'clipboard.upload' });
+      expect(upload).toHaveStyle({ backgroundColor: colors.remoteActionFill });
+    } finally {
+      mockTemplate = 'blue';
+      mockColors = lightColors;
+    }
   }
-});
+);

@@ -50,7 +50,7 @@ export interface ClipboardImagePreview {
   onCopy?: (content: ClipboardContent) => void;
 }
 
-/** 主操作靠右，内置蓝色使用浅色底，其余配色保留模板的操作按钮设置。 */
+/** 普通操作无底色，右侧主操作保留主题配色。 */
 function CardAction({
   label,
   onPress,
@@ -83,9 +83,6 @@ function CardAction({
   if (primary) {
     background = classic ? { backgroundColor: colors.recordTagFill } : secondaryButtonStyle(colors);
     color = classic ? colors.recordTag : colors.remoteActionText;
-  } else if (!classic) {
-    background = { backgroundColor: colors.localActionFill };
-    color = colors.localActionText;
   }
   return (
     <TouchableOpacity
@@ -148,6 +145,7 @@ function CardAction({
 }
 
 const actionGap = 4;
+const contentInset = 14;
 const moreWidth = 43;
 const textActionOrder: HistoryActionId[] = ['openLink', 'share', 'wordPick'];
 
@@ -756,8 +754,20 @@ const styles = StyleSheet.create({
   emptyDescription: {
     fontSize: 14,
   },
-  recordTitle: { fontSize: 20, lineHeight: 26, fontWeight: '500', marginBottom: 8 },
-  tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 14 },
+  recordTitle: {
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: '500',
+    marginHorizontal: contentInset,
+    marginBottom: 8,
+  },
+  tags: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginHorizontal: contentInset,
+    marginBottom: 14,
+  },
   tag: {
     borderRadius: Platform.OS === 'android' ? 5 : 8,
     paddingHorizontal: 9,
@@ -793,7 +803,7 @@ const styles = StyleSheet.create({
   },
   content: {
     borderRadius: 14,
-    paddingHorizontal: 14,
+    paddingHorizontal: contentInset,
     paddingVertical: 12,
     marginBottom: 12,
   },
