@@ -8,6 +8,7 @@
   "scripts": {
     "start": "expo start",
     "prebuild": "expo prebuild --clean",
+    "prebuild:android": "expo prebuild --platform android",
     "prebuild:ios": "expo prebuild --platform ios",
     "android": "expo run:android",
     "ios": "expo run:ios",
