@@ -14,7 +14,7 @@ export function useUpdateDialog(showMessage: ShowMessage) {
   const { t } = useTranslation();
 
   const showUpdateDialog = useCallback(
-    (result: UpdateCheckResult, preferCached = false) => {
+    (result: UpdateCheckResult, cached?: { uri: string; name: string }) => {
       const { channel, latestVersion, releaseNotes, assets } = result;
       const message = releaseNotes
         ? 'settings.newVersionMessageWithChannel'
@@ -26,15 +26,10 @@ export function useUpdateDialog(showMessage: ShowMessage) {
         notes: releaseNotes,
       });
 
-      const openUpdate = async (cacheOnly: boolean) => {
+      const openUpdate = async () => {
         try {
-          const file = cacheOnly
-            ? await updateService.useCachedUpdate(result)
-            : await updateService.downloadUpdate(channel, latestVersion, assets);
-          if (file === 'cacheMiss') {
-            showPrompt();
-            return;
-          }
+          const file =
+            cached ?? (await updateService.downloadUpdate(channel, latestVersion, assets));
           if (file) {
             Alert.alert(t('quickTile.fileDownloaded'), file.name, [
               { text: t('common.cancel'), style: 'cancel' },
@@ -59,21 +54,18 @@ export function useUpdateDialog(showMessage: ShowMessage) {
         }
       };
 
-      const showPrompt = () => {
-        Alert.alert(t('settings.newVersionTitle'), body, [
-          { text: t('common.later'), style: 'cancel' },
-          {
-            text: Platform.OS === 'ios' ? t('clipboard.download') : t('settings.updateNow'),
-            onPress: () => void openUpdate(false),
-          },
-        ]);
-      };
-
-      if (preferCached) {
-        void openUpdate(true);
-      } else {
-        showPrompt();
+      if (cached) {
+        void openUpdate();
+        return;
       }
+
+      Alert.alert(t('settings.newVersionTitle'), body, [
+        { text: t('common.later'), style: 'cancel' },
+        {
+          text: Platform.OS === 'ios' ? t('clipboard.download') : t('settings.updateNow'),
+          onPress: () => void openUpdate(),
+        },
+      ]);
     },
     [showMessage, t]
   );

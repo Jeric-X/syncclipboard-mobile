@@ -93,7 +93,7 @@ describe('IPA 文件下载', () => {
     jest.clearAllMocks();
   });
 
-  it.each(['github', 'gitee'] as const)('使用 %s 直链及独立缓存目录', async (source) => {
+  it.each(['github', 'gitee'] as const)('使用 %s 直链', async (source) => {
     const { remove, handle } = mockFile();
     const signal = new AbortController().signal;
     const url = source === 'github' ? ipaAsset.githubDownloadUrl : ipaAsset.giteeDownloadUrl;
@@ -101,7 +101,6 @@ describe('IPA 文件下载', () => {
     expect(uri).toBe(ipaFile.uri);
     expect(remove).not.toHaveBeenCalled();
     expect(handle.close).toHaveBeenCalledTimes(1);
-    expect(File).toHaveBeenCalledWith(expect.anything(), source, ipaAsset.name);
     expect(nativeDownloadFile).toHaveBeenCalledWith(url, {}, uri, signal, undefined);
   });
 
@@ -120,7 +119,7 @@ describe('IPA 文件下载', () => {
     ).rejects.toThrow();
     expect(remove).toHaveBeenCalledTimes(1);
     const { remove: clearCache } = mockFile([...header], true);
-    await expect(checkUpdateCache('2.0.0', ipaAsset, 'gitee')).resolves.toBeNull();
+    await expect(checkUpdateCache('2.0.0', ipaAsset)).resolves.toBeNull();
     expect(clearCache).toHaveBeenCalledTimes(1);
   });
 
@@ -158,10 +157,8 @@ describe('IPA 文件下载', () => {
 
   it('同版本重新发布时只复用摘要匹配的 IPA', async () => {
     mockFile(archive, true);
-    await expect(checkUpdateCache('2.0.0', ipaAsset, 'gitee')).resolves.toBeNull();
-    mockFile(archive, true);
     jest.mocked(nativeCalculateFileHash).mockResolvedValueOnce('ABC');
-    await expect(checkUpdateCache('2.0.0', { ...ipaAsset, sha256: 'abc' }, 'github')).resolves.toBe(
+    await expect(checkUpdateCache('2.0.0', { ...ipaAsset, sha256: 'abc' })).resolves.toBe(
       ipaFile.uri
     );
   });
@@ -201,7 +198,7 @@ describe('IPA 文件下载', () => {
     const controller = new AbortController();
     jest.mocked(nativeCalculateFileHash).mockResolvedValueOnce('wrong');
 
-    const pending = checkUpdateCache('2.0.0', asset, 'github', controller.signal);
+    const pending = checkUpdateCache('2.0.0', asset, controller.signal);
     controller.abort();
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
     expect(remove).not.toHaveBeenCalled();
@@ -211,9 +208,7 @@ describe('IPA 文件下载', () => {
     const controller = new AbortController();
     controller.abort();
     const asset = { ...ipaAsset, sha256: 'abc' };
-    await expect(
-      checkUpdateCache('2.0.0', asset, 'github', controller.signal)
-    ).rejects.toMatchObject({
+    await expect(checkUpdateCache('2.0.0', asset, controller.signal)).rejects.toMatchObject({
       name: 'AbortError',
     });
     expect(nativeCalculateFileHash).not.toHaveBeenCalled();
@@ -335,7 +330,6 @@ describe('UpdateService', () => {
       await expect(service.checkAutomatically()).resolves.toBeNull();
       expect(global.fetch).toHaveBeenCalledTimes(1);
       expect(dependencies.cleanCache).toHaveBeenCalledWith('1.0.0');
-      await expect(service.installCachedUpdate('2.0.0', result!.assets)).resolves.toBe(false);
       expect(dependencies.checkCache).not.toHaveBeenCalled();
       expect(dependencies.download).not.toHaveBeenCalled();
       expect(dependencies.install).not.toHaveBeenCalled();
