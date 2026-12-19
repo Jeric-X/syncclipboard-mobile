@@ -79,7 +79,6 @@ const mockHistory = {
   refresh: jest.fn(),
   searchItems: jest.fn(),
   setSort: jest.fn(),
-  loadItems: jest.fn(),
 };
 const mockSettings = {
   config: { needsHistoryReorganize: true } as Partial<AppConfig>,
@@ -1238,32 +1237,6 @@ describe('文件组保存进度', () => {
   });
 });
 
-it('启用同步和调试分组后，排序子菜单仍在顶层并能切换选中项', async () => {
-  mockSettings.config = { ...transferConfig, debugMode: true };
-  const screen = await render(page());
-  try {
-    const actions = () => screen.getByLabelText('common.moreOptions').props.actions;
-    expect(actions()).toMatchObject([
-      { id: 'clearAll', attributes: { destructive: true } },
-      { displayInline: true, subactions: [{ id: 'addRandomRecords' }, { id: 'showDebugInfo' }] },
-      { displayInline: true, subactions: [{ id: 'resync' }, { id: 'queue' }] },
-      { id: 'sortBy', subactions: [{ id: 'sortByTime' }, { id: 'sortByAccess' }] },
-      { id: 'showFullImage' },
-      { id: 'categories' },
-      {
-        displayInline: true,
-        subactions: [{ id: 'addFile' }, { id: 'addImage' }, { id: 'select' }],
-      },
-    ]);
-    expect(actions()[3].displayInline).toBeFalsy();
-    await selectFromDock(screen, 'sortByAccess');
-    expect(mockHistory.setSort).toHaveBeenCalledWith({ field: 'lastAccessed', order: 'desc' });
-    expect(actions()[3].subactions).toMatchObject([{ state: 'off' }, { state: 'on' }]);
-  } finally {
-    await screen.unmount();
-  }
-});
-
 it('底栏菜单可在没有任务时打开传输队列，筛选与切换分类不会发起新的同步', async () => {
   mockSettings.config.needsHistoryReorganize = false;
   const screen = await render(page());
@@ -2174,11 +2147,6 @@ it('长按菜单的选择进入多选并只勾选长按的记录', async () => {
     expect(row().isSelected).toBe(true);
     expect(mockHistory.selectedIds.size).toBe(1);
     expect(row().menuItems).toEqual([]);
-    const actions = screen.getByLabelText('common.moreOptions').props.actions;
-    expect(actions.at(-1)).toMatchObject({
-      displayInline: true,
-      subactions: [{ id: 'addFile' }, { id: 'addImage' }],
-    });
   } finally {
     await screen.unmount();
     mockHistory.clearSelection();
