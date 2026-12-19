@@ -8,7 +8,10 @@ import {
   View,
   Keyboard,
   Platform,
+  PixelRatio,
   type ViewInstance,
+  type LayoutChangeEvent,
+  useWindowDimensions,
   type GestureResponderEvent,
   Text,
   StyleSheet,
@@ -70,6 +73,89 @@ interface HistoryListItemProps {
   saveProgress?: ProgressInfo | null;
   /** 取消保存回调 */
   onCancelSave?: () => void;
+}
+
+const tagGap = 6;
+const maxTagWidth = 96;
+
+interface TagRowProps {
+  tags: readonly string[];
+  renderTag: (tag: string, onLayout?: (event: LayoutChangeEvent) => void) => React.ReactElement;
+}
+
+function TagRow({ tags, renderTag }: TagRowProps) {
+  const {
+    theme: { colors: c },
+  } = useTheme();
+  const [visible, setVisible] = useState<number>();
+  const widths = useRef(new Map<string | number, number>());
+
+  if (tags.length === 1) {
+    return <View style={styles.tags}>{renderTag(tags[0])}</View>;
+  }
+
+  // 标签最多 32 个。计数使用等宽数字，每种位数只需测一次。
+  const samples = tags.length >= 10 ? ['+1', '+10'] : ['+1'];
+  const measure = (key: string | number) => (event: LayoutChangeEvent) => {
+    const sizes = widths.current;
+    sizes.set(key, event.nativeEvent.layout.width);
+    const row = sizes.get('row');
+    if (!row || sizes.size < tags.length + samples.length + 1) {
+      return;
+    }
+
+    // 保留能放下的最长前缀，最后一个标签无需再为计数留位。
+    const rowPixels = PixelRatio.getPixelSizeForLayoutSize(row);
+    const fits = (width: number) => PixelRatio.getPixelSizeForLayoutSize(width) <= rowPixels;
+    let used = 0;
+    // 极窄行保留可点击的首个标签，测量结束后允许它截短。
+    let count = 1;
+    for (let i = 0; i < tags.length; i++) {
+      used += sizes.get(i)!;
+      if (!fits(used)) {
+        break;
+      }
+      const hidden = tags.length - i - 1;
+      const badge = hidden >= 10 ? '+10' : '+1';
+      const reserve = hidden ? tagGap + sizes.get(badge)! : 0;
+      if (fits(used + reserve)) {
+        count = i + 1;
+      }
+      used += tagGap;
+    }
+    setVisible(count);
+  };
+
+  const moreStyle = [
+    styles.small,
+    styles.more,
+    { color: c.recordSecondary, backgroundColor: c.background },
+  ];
+  return (
+    <View onLayout={measure('row')}>
+      <View style={[styles.tags, visible === undefined && styles.measuring]}>
+        {tags
+          .slice(0, visible)
+          .map((tag, i) => renderTag(tag, visible === undefined ? measure(i) : undefined))}
+        {visible === undefined &&
+          samples.map((sample) => (
+            <Text
+              key={sample}
+              aria-hidden
+              style={[moreStyle, styles.sample]}
+              onLayout={measure(sample)}
+            >
+              {sample}
+            </Text>
+          ))}
+        {visible !== undefined && visible < tags.length && (
+          <Text numberOfLines={1} style={moreStyle}>
+            +{tags.length - visible}
+          </Text>
+        )}
+      </View>
+    </View>
+  );
 }
 
 export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
@@ -277,6 +363,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
       imageLayout === 'grid' ? undefined : (time ?? item.timestamp),
       'history'
     );
+    const { fontScale } = useWindowDimensions();
     const tags = item.tags ?? [];
     const title = item.title || value;
     const multiline = !item.title && item.type === 'Text' && !isLink(item);
@@ -357,15 +444,19 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
           : tags;
 
       return (
-        <View style={styles.tags}>
-          {sorted.slice(0, 2).map((tag) => (
+        <TagRow
+          key={JSON.stringify([fontScale, ...sorted])}
+          tags={sorted}
+          renderTag={(tag, onLayout) => (
             <Pressable
               key={tag}
+              onLayout={onLayout}
               onLongPress={hold}
               onPress={guard(() => (isMultiSelectMode ? onPress?.(item) : onTag?.(tag)))}
               hitSlop={{ top: 5, bottom: 6 }}
               style={[
                 styles.tag,
+                !onLayout && styles.detail,
                 {
                   backgroundColor: c.recordTagFill,
                   borderColor: filter?.tags.includes(tag) ? c.recordTag : c.transparent,
@@ -376,19 +467,8 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
                 {match(tag, 'tags')}
               </Text>
             </Pressable>
-          ))}
-          {tags.length > 2 && (
-            <Text
-              style={[
-                styles.small,
-                styles.more,
-                { color: c.recordSecondary, backgroundColor: c.background },
-              ]}
-            >
-              +{tags.length - 2}
-            </Text>
           )}
-        </View>
+        />
       );
     };
     if (imageLayout) {
@@ -738,11 +818,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   photoContent: { minHeight: 54, justifyContent: 'center' },
-  tags: { marginTop: 8, flexDirection: 'row', alignItems: 'center', maxWidth: '100%', gap: 6 },
+  tags: {
+    marginTop: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: tagGap,
+  },
+  // 窄窗口初次测量也要拿到标签的自然宽度，窗口变宽时才能复用。
+  measuring: { minWidth: maxTagWidth, opacity: 0, overflow: 'hidden' },
+  sample: { position: 'absolute' },
   more: { borderRadius: 7, overflow: 'hidden', paddingVertical: 3, paddingHorizontal: 6 },
   tag: {
-    maxWidth: 96,
-    flexShrink: 1,
+    maxWidth: maxTagWidth,
     borderWidth: 1,
     borderRadius: Platform.OS === 'android' ? 5 : 8,
     paddingHorizontal: 5,
