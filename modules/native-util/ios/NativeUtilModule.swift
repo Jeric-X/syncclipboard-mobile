@@ -14,6 +14,12 @@ import WidgetKit
 
 private enum WidgetAppearance {
   static var defaults: UserDefaults? {
+    if let bundleID = Bundle.main.bundleIdentifier, !bundleID.isEmpty {
+      let group = "group.\(bundleID)"
+      if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) != nil {
+        return UserDefaults(suiteName: group)
+      }
+    }
     guard let group = Bundle.main.object(forInfoDictionaryKey: "ExpoShareIntoAppGroupId") as? String,
           FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) != nil else {
       return nil

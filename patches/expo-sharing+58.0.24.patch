@@ -1,7 +1,7 @@
 diff --git a/node_modules/expo-sharing/ios/SharingModule.swift b/node_modules/expo-sharing/ios/SharingModule.swift
 --- a/node_modules/expo-sharing/ios/SharingModule.swift
 +++ b/node_modules/expo-sharing/ios/SharingModule.swift
-@@ -5,4 +5,7 @@
+@@ -5,7 +5,17 @@
    private let stagingSessionId = UUID().uuidString
    private var completedStagedDirectories: [URL] = []
 +
@@ -9,7 +9,17 @@ diff --git a/node_modules/expo-sharing/ios/SharingModule.swift b/node_modules/ex
 +  private let consumedBatchKey = "expo-sharing.consumedBatch"
 
    private var appGroupId: String {
-@@ -34,18 +37,17 @@
+     get throws {
++      // 重签可能改变主应用标识，但不会更新 Info.plist 中的共享组。
++      if let bundleID = Bundle.main.bundleIdentifier, !bundleID.isEmpty {
++        let group = "group.\(bundleID)"
++        if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) != nil {
++          return group
++        }
++      }
+       guard let groupId = Bundle.main.object(forInfoDictionaryKey: "ExpoShareIntoAppGroupId") as? String else {
+         throw FailedToResolveAppGroupIdException()
+@@ -34,18 +44,17 @@
        activityController.title = options.dialogTitle
 
        // weak self = self to avoid warnings
@@ -35,7 +45,7 @@ diff --git a/node_modules/expo-sharing/ios/SharingModule.swift b/node_modules/ex
        }
 
        guard let currentViewcontroller = appContext?.utilities?.currentViewController() else {
-@@ -54,6 +56,14 @@
+@@ -54,6 +63,14 @@
        }
 
        configurePopoverIfNeeded(activityController, from: currentViewcontroller, anchor: options.anchor)
@@ -51,7 +61,7 @@ diff --git a/node_modules/expo-sharing/ios/SharingModule.swift b/node_modules/ex
 +      }
      }
      .runOnQueue(.main)
-@@ -62,10 +72,11 @@
+@@ -62,10 +79,11 @@
 
      Function("getSharedPayloads") {
 -      let rawPayloads = try getSharePayloads(appGroupId: appGroupId)
@@ -65,7 +75,7 @@ diff --git a/node_modules/expo-sharing/ios/SharingModule.swift b/node_modules/ex
 +      let (_, rawPayloads) = try getSharePayloads(appGroupId: appGroupId)
 
        return try await withThrowingTaskGroup(of: (Int, ExpoResolvedSharePayload).self) { [weak self] group in
-@@ -91,6 +102,9 @@
+@@ -91,6 +109,9 @@
 
      Function("clearSharedPayloads") {
 -      try UserDefaults(suiteName: appGroupId)?.removeObject(forKey: SHARE_INTO_DEFAULTS_KEY)
@@ -77,7 +87,7 @@ diff --git a/node_modules/expo-sharing/ios/SharingModule.swift b/node_modules/ex
 +      try batch.removeBatch()
      }
    }
-@@ -123,14 +137,30 @@
+@@ -123,14 +144,30 @@
    }
 
 -  private func getSharePayloads(appGroupId: String) -> [SharePayload] {
@@ -170,7 +180,20 @@ diff --git a/node_modules/expo-sharing/ios/shared/ShareIntoFileStore.swift b/nod
 diff --git a/node_modules/expo-sharing/plugin/template-files/ios/ShareIntoViewController.swift b/node_modules/expo-sharing/plugin/template-files/ios/ShareIntoViewController.swift
 --- a/node_modules/expo-sharing/plugin/template-files/ios/ShareIntoViewController.swift
 +++ b/node_modules/expo-sharing/plugin/template-files/ios/ShareIntoViewController.swift
-@@ -23,4 +23,10 @@
+@@ -18,4 +18,12 @@
+   nonisolated private var appGroupId: String {
++    // 只移除扩展后缀，保留重签时插入的团队标识。
++    let suffix = ".expo-sharing-extension"
++    if let id = Bundle.main.bundleIdentifier, id.hasSuffix(suffix), id.count > suffix.count {
++      let group = "group.\(id.dropLast(suffix.count))"
++      if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) != nil {
++        return group
++      }
++    }
+     guard let _appGroupId = Bundle.main.object(forInfoDictionaryKey: "AppGroupId") as? String else {
+       fatalError("Expo-sharing has failed to load the app group ID from `Info.plist`. Make sure the `expo-sharing` config plugin is configured correctly.")
+     }
+@@ -23,4 +31,10 @@
    }
 
 +  private var started = false
@@ -181,7 +204,7 @@ diff --git a/node_modules/expo-sharing/plugin/template-files/ios/ShareIntoViewCo
 +
    // MARK: - Lifecycle
 
-@@ -41,4 +47,7 @@
+@@ -41,4 +55,7 @@
 
    private func handleShare() {
 +    // viewWillAppear and didSelectPost must not publish the same directory twice.
@@ -189,7 +212,7 @@ diff --git a/node_modules/expo-sharing/plugin/template-files/ios/ShareIntoViewCo
 +    started = true
      guard let items = extensionContext?.inputItems as? [NSExtensionItem] else {
        self.extensionContext?.completeRequest(returningItems: nil)
-@@ -51,8 +60,8 @@
+@@ -51,8 +68,8 @@
        }.value
 
 -      if !payload.isEmpty {
@@ -200,14 +223,14 @@ diff --git a/node_modules/expo-sharing/plugin/template-files/ios/ShareIntoViewCo
 +        try? fileStore?.removeBatch()
          self.extensionContext?.completeRequest(returningItems: nil, completionHandler: nil)
        }
-@@ -62,5 +71,5 @@
+@@ -62,5 +79,5 @@
    nonisolated private func processInputItems(_ items: [NSExtensionItem]) async -> [SharePayload] {
      var results: [SharePayload] = []
 -    ShareIntoFileStore(appGroupId: appGroupId)?.removeStaleFiles()
 +    fileStore?.removeStaleFiles()
 
      for item in items {
-@@ -77,15 +86,15 @@
+@@ -77,15 +94,15 @@
    }
 
 -  private func saveToUserDefaults(_ payload: [SharePayload]) {
@@ -234,14 +257,14 @@ diff --git a/node_modules/expo-sharing/plugin/template-files/ios/ShareIntoViewCo
 +      return false
      }
    }
-@@ -204,5 +213,5 @@
+@@ -204,5 +221,5 @@
    private func copyAndProcessFile(url: URL, type: ShareType) -> SharePayload? {
      let fileName = safeShareFileName(url.lastPathComponent, fallback: UUID().uuidString)
 -    guard let destinationURL = try? ShareIntoFileStore(appGroupId: appGroupId)?.makeDestination(fileName: fileName) else {
 +    guard let destinationURL = try? fileStore?.makeDestination(fileName: fileName) else {
        return nil
      }
-@@ -234,5 +243,5 @@
+@@ -234,5 +251,5 @@
 
    private func saveDataToAppGroup(data: Data, fileName: String, type: ShareType, mimeType: String?) -> SharePayload? {
 -    guard let destinationURL = try? ShareIntoFileStore(appGroupId: appGroupId)?.makeDestination(fileName: fileName) else {
