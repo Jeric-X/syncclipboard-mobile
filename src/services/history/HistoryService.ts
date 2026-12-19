@@ -6,12 +6,16 @@
 
 import type { HistoryItem, ClipboardContent } from '@/types/clipboard';
 import type { HistoryFilter, HistorySort } from '@/types/storage';
+import { recordedAttachmentUri } from '@/storage/historyAttachment';
 import type { HistoryChangeCallback } from '@/storage/HistoryStorage';
 import { HistorySyncStatus } from '@/types/clipboard';
 import { clipboardContentToItem } from '@/utils/clipboard/convert';
-import { getHistoryFileUri, prepareHistoryFileUri } from '@/utils/fileStorage';
-import { nativeCopyFile } from 'native-util';
+import { File } from 'expo-file-system';
+import { prepareHistoryFileUri } from '@/utils/fileStorage';
+import { nativeCopyFile, type ProgressInfo } from 'native-util';
 import { historyStorage } from '@/storage';
+import { getProfileId } from '@/utils/clipboard/profileId';
+import { getHistoryTransferQueue } from './HistoryTransferQueue';
 
 /**
  * HistoryService - 历史记录业务服务
@@ -20,15 +24,13 @@ import { historyStorage } from '@/storage';
  */
 export class HistoryService {
   private changeCallbacks = new Set<HistoryChangeCallback>();
-  private silentMode = false;
 
   constructor() {
     // 注册为 HistoryStorage 的唯一通知接收方，再由本服务向订阅者分发
-    historyStorage.setOnChangeCallback((items, action) => {
-      if (this.silentMode) return;
+    historyStorage.setOnChangeCallback((...args) => {
       for (const cb of this.changeCallbacks) {
         try {
-          cb(items, action);
+          cb(...args);
         } catch (error) {
           console.error('[HistoryService] Error in change callback:', error);
         }
@@ -52,53 +54,61 @@ export class HistoryService {
     return historyStorage.addItem(item);
   }
 
-  addRemoteContent(content: ClipboardContent): Promise<HistoryItem> {
+  withCachedAttachment<T>(item: HistoryItem, use: () => Promise<T>): Promise<T> {
+    return historyStorage.withPendingAttachment(item, use, item.fileUri);
+  }
+
+  async addRemoteContent(content: ClipboardContent): Promise<HistoryItem> {
     const historyItem = clipboardContentToItem(content, {
       syncStatus: HistorySyncStatus.Synced,
     });
 
-    return historyStorage.addItem(historyItem);
+    const saved = await historyStorage.addItem(historyItem);
+    // 远端卡片不能直接使用旧路径。保留库内登记，等新附件校验成功再替换。
+    if (saved.fileUri && content.hasData) {
+      return { ...saved, fileUri: recordedAttachmentUri(saved, content.type, content.fileSize) };
+    }
+    return saved;
   }
 
-  async addLocalContent(content: ClipboardContent): Promise<HistoryItem> {
-    let fileUri: string | undefined;
-
-    if (content.hasData) {
-      if (!content.fileName || !content.profileHash) {
-        throw new Error(
-          '[HistoryService] addLocalContent: fileName and profileHash are required when hasData is true'
-        );
-      }
-
-      const existingUri = await getHistoryFileUri(
-        content.type,
-        content.profileHash,
-        content.fileName
-      );
-
-      if (existingUri) {
-        fileUri = existingUri;
-      } else if (content.fileUri) {
-        const destUri = await prepareHistoryFileUri(
-          content.type,
-          content.profileHash,
-          content.fileName
-        );
-        await nativeCopyFile(content.fileUri, destUri);
-        fileUri = destUri;
-      } else {
-        throw new Error(
-          '[HistoryService] addLocalContent: fileUri is required when hasData is true and file does not exist in history'
-        );
-      }
-    }
-
-    const historyItem = clipboardContentToItem(content, {
-      fileUri,
+  async addLocalContent(
+    content: ClipboardContent,
+    signal?: AbortSignal,
+    onProgress?: (info: ProgressInfo) => void
+  ): Promise<HistoryItem> {
+    const item = clipboardContentToItem(content, {
+      fileUri: undefined,
       syncStatus: HistorySyncStatus.LocalOnly,
     });
-
-    return historyStorage.addItem(historyItem);
+    if (!content.hasData) {
+      return historyStorage.addItem(item, signal);
+    }
+    const { fileName, profileHash } = content;
+    if (!fileName || !profileHash) {
+      throw new Error(
+        '[HistoryService] addLocalContent: fileName and profileHash are required when hasData is true'
+      );
+    }
+    return historyStorage.addItemWithAttachment(
+      item,
+      async () => {
+        if (!content.fileUri) {
+          throw new Error(
+            '[HistoryService] addLocalContent: fileUri is required when hasData is true and file does not exist in history'
+          );
+        }
+        const destUri = await prepareHistoryFileUri(content.type, profileHash, fileName);
+        if (content.fileUri !== destUri) {
+          const created = signal && !new File(destUri).exists;
+          await nativeCopyFile(content.fileUri, destUri, signal, onProgress);
+          if (created) {
+            return { createdUri: destUri };
+          }
+        }
+        return destUri;
+      },
+      signal
+    );
   }
 
   addItems(items: HistoryItem[]): Promise<void> {
@@ -113,8 +123,31 @@ export class HistoryService {
     return historyStorage.softDeleteItem(profileHash);
   }
 
+  /** 等该记录的附件传输退出后再写入删除标记。 */
+  async deleteItemWithTransfers(item: HistoryItem): Promise<void> {
+    const profileId = getProfileId(item.type, item.profileHash);
+    await getHistoryTransferQueue().cancelProfileTransfers(profileId);
+    await this.softDeleteItem(item.profileHash);
+  }
+
   softDeleteItems(profileHashes: string[]): Promise<void> {
     return historyStorage.softDeleteItems(profileHashes);
+  }
+
+  /** 编辑历史标题和标签，自动更新版本并通知同步服务。 */
+  updateMetadata(
+    profileHash: string,
+    changes: Pick<HistoryItem, 'title' | 'tags'>
+  ): Promise<boolean> {
+    return historyStorage.updateMetadata(profileHash, changes);
+  }
+
+  setStarred(profileHashes: readonly string[], starred: boolean): Promise<boolean> {
+    return historyStorage.setStarred(profileHashes, starred);
+  }
+
+  editTags(profileHashes: readonly string[], add: readonly string[], remove: readonly string[]) {
+    return historyStorage.editTags(profileHashes, add, remove);
   }
 
   toggleStar(profileHash: string): Promise<boolean> {
@@ -132,13 +165,11 @@ export class HistoryService {
   clear(): Promise<void> {
     return historyStorage.clear().then(() => {
       // 向订阅者发送 clear 事件
-      if (!this.silentMode) {
-        for (const cb of this.changeCallbacks) {
-          try {
-            cb([], 'clear');
-          } catch (error) {
-            console.error('[HistoryService] Error in clear callback:', error);
-          }
+      for (const cb of this.changeCallbacks) {
+        try {
+          cb([], 'clear');
+        } catch (error) {
+          console.error('[HistoryService] Error in clear callback:', error);
         }
       }
     });
@@ -156,16 +187,6 @@ export class HistoryService {
 
   removeChangeCallback(callback: HistoryChangeCallback): void {
     this.changeCallbacks.delete(callback);
-  }
-
-  /** 进入静默模式：暂停向订阅者分发通知 */
-  beginSilentMode(): void {
-    this.silentMode = true;
-  }
-
-  /** 退出静默模式：恢复通知分发 */
-  endSilentMode(): void {
-    this.silentMode = false;
   }
 }
 

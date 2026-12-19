@@ -40,10 +40,13 @@ export enum ConflictResolution {
   UseLocal = 'local',
   /** 使用远程版本 */
   UseRemote = 'remote',
-  /** 使用最新版本（基于时间戳） */
-  UseNewest = 'newest',
-  /** 询问用户 */
-  Ask = 'ask',
+  /** 两端各自保留 */
+  Skip = 'skip',
+}
+
+/** 0 表示关闭冲突判定，正值为 0.1 至 10 秒，按 100 毫秒递增。 */
+export function isSyncWaitMs(value: unknown): value is number {
+  return typeof value === 'number' && value >= 0 && value <= 10_000 && value % 100 === 0;
 }
 
 /**

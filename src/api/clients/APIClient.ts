@@ -56,6 +56,9 @@ export interface DownloadProgressCallback {
 }
 
 export interface ISyncClipboardAPI {
+  /** 释放客户端实例持有的资源。 */
+  dispose?(): void | Promise<void>;
+
   /** 获取剪贴板配置 */
   getClipboard(signal?: AbortSignal): Promise<ProfileDto>;
 
@@ -192,7 +195,7 @@ export abstract class APIClient {
       // 网络错误
       if (!axiosError.response) {
         if (axiosError.code === 'ECONNABORTED' || axiosError.message.includes('timeout')) {
-          return new TimeoutError('Request timeout');
+          return new TimeoutError('Request timeout', axiosError);
         }
         return new NetworkError('Network request failed', axiosError);
       }

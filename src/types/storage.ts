@@ -4,7 +4,7 @@
  */
 
 import { ServerConfig } from './api';
-import { ConflictResolution } from './sync';
+import { ConflictResolution, isSyncWaitMs } from './sync';
 import { HistorySyncStatus } from './clipboard';
 import { DEFAULT_NETWORK_AUTO_SWITCH_CONFIG, NetworkAutoSwitchConfig } from './networkAutoSwitch';
 
@@ -26,6 +26,7 @@ export interface AppConfig {
 
   /** 冲突解决策略 */
   conflictResolution: ConflictResolution;
+  syncWaitMs: number;
 
   /** 是否同步大文件 */
   syncLargeFiles: boolean;
@@ -63,6 +64,10 @@ export interface AppConfig {
   /** 历史记录最大保留条数，默认 1000 */
   maxHistoryItems: number;
 
+  /** 按数量自动清理历史记录时，分别保留带标签、带标题的记录。 */
+  protectTaggedRecords: boolean;
+  protectTitledRecords: boolean;
+
   /** 是否自动检查更新（每天一次） */
   autoCheckUpdate: boolean;
 
@@ -80,6 +85,8 @@ export interface AppConfig {
 
   /** 是否需要整理历史记录（关闭同步或切换服务器后设置） */
   needsHistoryReorganize?: boolean;
+  /** 当前服务器等待历史页执行一次全量同步。旧配置缺省为否。 */
+  needsHistoryFullSync?: boolean;
 
   /** 日志等级 */
   logLevel: 'debug' | 'info' | 'warn' | 'error';
@@ -142,9 +149,6 @@ export interface AppConfig {
 
   /** 历史记录图片自动下载策略 */
   historyImageAutoDownload: 'wifi' | 'always' | 'off';
-
-  /** 是否在历史记录的图片项显示复制按钮 */
-  showImageCopyButton: boolean;
 
   /** 自动保存同步文件 */
   autoSaveSyncFile: boolean;
@@ -323,7 +327,8 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   activeServerIndex: -1,
   networkAutoSwitch: DEFAULT_NETWORK_AUTO_SWITCH_CONFIG,
   syncInterval: 5000,
-  conflictResolution: 'newest' as ConflictResolution,
+  conflictResolution: ConflictResolution.Skip,
+  syncWaitMs: 1000,
   syncLargeFiles: true,
   largeFileThreshold: 10 * 1024 * 1024, // 10MB
   theme: 'auto',
@@ -331,16 +336,18 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   enableNotifications: true,
   syncInBackground: false,
   syncOnStartup: true,
-  autoSync: false,
+  autoSync: true,
   autoCopyTextOnly: false,
   autoDownloadMaxSize: 5 * 1024 * 1024, // 5MB
   debugMode: false,
   maxHistoryItems: 1000, // 默认 1000 条
+  protectTaggedRecords: true,
+  protectTitledRecords: true,
   autoCheckUpdate: true,
   lastUpdateCheckDate: '',
   updateToBeta: false,
   updateChannel: 'github',
-  enableHistorySync: false, // 默认关闭历史记录同步
+  enableHistorySync: true,
   logLevel: 'info', // 默认 info 级别
   remotePollingInterval: 3000, // 默认 3 秒
   localPollingInterval: 1000, // 默认 1 秒
@@ -362,10 +369,21 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   syncToastEnabled: true, // 默认开启同步 Toast 通知
   hideFromRecents: false, // 默认不隐藏最近任务
   historyImageAutoDownload: 'wifi', // 默认 Wi-Fi 网络自动下载
-  showImageCopyButton: false, // 默认不显示图片复制按钮
   autoSaveSyncFile: false, // 默认关闭自动保存同步文件
   syncFileSavePath: '', // 默认保存路径为空
 };
+
+/** 只读取当前支持的选项，设置页和同步服务共用，不改写存储。 */
+export function getConflictSettings(config?: Partial<AppConfig> | null) {
+  const wait = config?.syncWaitMs;
+  const rule = config?.conflictResolution;
+  const hasDirection =
+    rule === ConflictResolution.UseLocal || rule === ConflictResolution.UseRemote;
+  return {
+    waitMs: isSyncWaitMs(wait) ? wait : DEFAULT_APP_CONFIG.syncWaitMs,
+    rule: hasDirection ? rule : ConflictResolution.Skip,
+  };
+}
 
 /**
  * 默认缓存配置

@@ -1,0 +1,91 @@
+diff --git a/node_modules/expo-file-system/ios/FilePickingHandler.swift b/node_modules/expo-file-system/ios/FilePickingHandler.swift
+--- a/node_modules/expo-file-system/ios/FilePickingHandler.swift
++++ b/node_modules/expo-file-system/ios/FilePickingHandler.swift
+@@ -6,6 +6,7 @@
+ import UIKit
+
+ internal class FilePickingHandler: FilePickingResultHandler {
++  private let presentation = ModalPresentation.Session()
+   private weak var module: FileSystemModule?
+   internal var filePickingContext: FilePickingContext?
+
+@@ -26,18 +27,13 @@
+       return
+     }
+
+-    if filePickingContext != nil {
+-      promise.reject(PickingInProgressException())
+-      return
+-    }
+-
+     guard let currentVc = module.appContext?.utilities?.currentViewController() else {
+       promise.reject(MissingViewControllerException())
+       return
+     }
+
+     let pickerDelegate = FilePickingDelegate(resultHandler: self, isDirectory: isDirectory)
+-    filePickingContext = FilePickingContext(
++    let context = FilePickingContext(
+       promise: promise,
+       initialUri: initialUri,
+       mimeTypes: mimeTypes,
+@@ -47,13 +43,33 @@
+     )
+
+     picker.delegate = pickerDelegate
+-    picker.presentationController?.delegate = pickerDelegate
+     picker.allowsMultipleSelection = multipleDocuments
+
+     SceneGeometry.anchorPopover(of: picker, to: currentVc.view)
+     picker.modalPresentationStyle = .pageSheet
+
+-    currentVc.present(picker, animated: true)
++    picker.presentationController?.delegate = pickerDelegate
++    Task { @MainActor in
++      var prepared = false
++      do {
++        let accepted = try await self.presentation.present(picker, from: currentVc, onRelease: { [weak self, weak pickerDelegate] in
++          guard let self, let pickerDelegate, self.filePickingContext?.delegate === pickerDelegate else { return }
++          self.didCancelPicking()
++        }) {
++          prepared = true
++          self.filePickingContext = context
++        }
++        if !accepted {
++          promise.reject(PickingInProgressException())
++        }
++      } catch {
++        if prepared {
++          guard self.filePickingContext?.delegate === pickerDelegate else { return }
++          self.filePickingContext = nil
++        }
++        promise.reject(error)
++      }
++    }
+   }
+
+   func didPickFilesAt(urls: [URL]) {
+diff --git a/node_modules/expo-file-system/ios/FilePickingUtils.swift b/node_modules/expo-file-system/ios/FilePickingUtils.swift
+--- a/node_modules/expo-file-system/ios/FilePickingUtils.swift
++++ b/node_modules/expo-file-system/ios/FilePickingUtils.swift
+@@ -34,6 +34,7 @@
+   }
+
+   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
++    guard pickingHandler?.filePickingContext?.delegate === self else { return }
+     guard let firstUrl = urls.first else {
+       self.resultHandler.didCancelPicking()
+       return
+@@ -60,10 +61,12 @@
+   }
+
+   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
++    guard pickingHandler?.filePickingContext?.delegate === self else { return }
+     self.resultHandler.didCancelPicking()
+   }
+
+   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
++    guard pickingHandler?.filePickingContext?.delegate === self else { return }
+     self.resultHandler.didCancelPicking()
+   }
+ }

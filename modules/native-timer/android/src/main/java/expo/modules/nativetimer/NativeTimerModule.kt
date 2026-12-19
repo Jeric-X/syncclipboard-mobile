@@ -4,52 +4,35 @@ import android.os.Handler
 import android.os.Looper
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.util.concurrent.atomic.AtomicInteger
 
 class NativeTimerModule : Module() {
+    private val nextId = AtomicInteger()
 
-    private val handler = Handler(Looper.getMainLooper())
-    private val timerRunnables = mutableMapOf<String, Runnable>()
+    // 每条消息只投递一次。即使取消与投递同时发生，也不会在原生侧重新入队。
+    private val handler = Handler(Looper.getMainLooper()) { message ->
+        sendEvent("onTick", mapOf("id" to message.what))
+        true
+    }
 
     override fun definition() = ModuleDefinition {
         Name("NativeTimerModule")
-
         Events("onTick")
 
-        Function("startTimer") { tag: String, intervalMs: Int ->
-            stopTimerInternal(tag)
-            val runnable = object : Runnable {
-                override fun run() {
-                    sendEvent("onTick", mapOf("tag" to tag))
-                    handler.postDelayed(this, intervalMs.toLong())
-                }
+        Function("scheduleOnce") { delayMs: Int ->
+            val id = nextId.incrementAndGet()
+            check(handler.sendEmptyMessageDelayed(id, delayMs.toLong())) {
+                "Failed to schedule native timer"
             }
-            timerRunnables[tag] = runnable
-            handler.postDelayed(runnable, intervalMs.toLong())
+            id
         }
 
-        Function("stopTimer") { tag: String ->
-            stopTimerInternal(tag)
-        }
-
-        Function("stopAllTimers") {
-            for (entry in timerRunnables) {
-                handler.removeCallbacks(entry.value)
-            }
-            timerRunnables.clear()
+        Function("cancel") { id: Int ->
+            handler.removeMessages(id)
         }
 
         OnDestroy {
-            for (entry in timerRunnables) {
-                handler.removeCallbacks(entry.value)
-            }
-            timerRunnables.clear()
-        }
-    }
-
-    private fun stopTimerInternal(tag: String) {
-        timerRunnables[tag]?.let {
-            handler.removeCallbacks(it)
-            timerRunnables.remove(tag)
+            handler.removeCallbacksAndMessages(null)
         }
     }
 }

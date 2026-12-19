@@ -1,60 +1,74 @@
+import { randomUUID } from 'expo-crypto';
 import { File, Directory } from 'expo-file-system';
 import { nativeCopyFile, nativeUnzipFile, nativeZipFiles } from 'native-util';
-import {
-  calculateFileHash,
-  calculateFileProfileHash,
-  calculateTextHash,
-  calculateGroupHash,
-} from '@/utils/hash';
+import { throwIfAborted } from '@/utils/async';
+import { calculateFileHash, calculateFileHashes, calculateGroupHash } from '@/utils/hash';
 import type { GroupEntry } from '@/utils/hash';
+import { localClipboard } from '@/services/clipboard/LocalClipboard';
+import type { FileEntry } from '@/utils/file/createTempFileBatch';
 import { prepareTempFilePath } from '@/utils/fileStorage';
 import { copyFileToDirectory } from '@/utils/fileActions';
 import type { ClipboardContent } from '@/types/clipboard';
-import type { ClipboardContentType } from '@/types/api';
+import { classifyFileName } from '@/utils/fileCategory';
+import { getSingleFileProfileType } from './convert';
 import type { FileProgressInfo, ProgressInfo } from '@/types/progress';
-
-function guessContentType(mimeType: string | null | undefined): ClipboardContentType {
-  if (!mimeType) return 'File';
-  if (mimeType.startsWith('image/')) return 'Image';
-  return 'File';
-}
 
 export async function createContentFromText(
   text: string,
   options?: { signal?: AbortSignal }
 ): Promise<ClipboardContent> {
-  const profileHash = await calculateTextHash(text, options?.signal);
-  return {
-    type: 'Text',
-    text,
-    profileHash,
-    localClipboardHash: profileHash,
-    hasData: false,
-    timestamp: Date.now(),
-  };
+  return localClipboard.getTextContentFromString(text, options?.signal);
 }
 
 export interface CreateContentFromFileOptions {
   signal?: AbortSignal;
   /** 多文件处理时的文件级别进度回调 */
   onProgress?: (info: FileProgressInfo) => void;
+  /** 打包开始时和原生压缩期间的字节进度 */
+  onZipProgress?: (info: ProgressInfo) => void;
 }
 
 export async function createContentFromFile(
   sourceUri: string,
   fileName: string,
-  mimeType?: string | null,
+  _mimeType?: string | null,
   fileSize?: number,
   options?: CreateContentFromFileOptions
 ): Promise<ClipboardContent> {
-  const contentType: ClipboardContentType = guessContentType(mimeType);
   const tempPath = prepareTempFilePath(fileName);
   const sourceFile = new File(sourceUri);
 
-  await nativeCopyFile(sourceFile.uri, tempPath);
+  if (sourceFile.uri !== tempPath) {
+    await nativeCopyFile(sourceFile.uri, tempPath, options?.signal);
+  }
 
-  const profileHash = await calculateFileProfileHash(tempPath, fileName, options?.signal);
-  const resolvedSize = fileSize ?? sourceFile.size;
+  return contentFromCopiedFile(tempPath, fileName, options?.signal, fileSize);
+}
+
+/** 根据已准备好的本地文件构建单文件剪贴板内容。 */
+export async function contentFromCopiedFile(
+  tempPath: string,
+  fileName: string,
+  signal?: AbortSignal,
+  fileSize?: number,
+  onProgress?: (info: ProgressInfo) => void
+): Promise<ClipboardContent> {
+  const contentType = getSingleFileProfileType(fileName);
+  let hashing = true;
+  const report = (progress: number, bytesTransferred: number, totalBytes: number) => {
+    if (hashing && !signal?.aborted) {
+      onProgress?.({ progress, bytesTransferred, totalBytes });
+    }
+  };
+  const { fileHash, profileHash } = await calculateFileHashes(
+    tempPath,
+    fileName,
+    signal,
+    onProgress ? report : undefined
+  ).finally(() => {
+    hashing = false;
+  });
+  const resolvedSize = fileSize ?? new File(tempPath).size;
 
   return {
     type: contentType,
@@ -63,26 +77,47 @@ export async function createContentFromFile(
     fileName,
     fileSize: resolvedSize,
     profileHash,
-    localClipboardHash:
-      contentType === 'Image' ? await calculateFileHash(tempPath, options?.signal) : profileHash,
+    transferDataHash: fileHash,
+    localClipboardHash: classifyFileName(fileName) === 'ImageFile' ? fileHash : profileHash,
     hasData: true,
     timestamp: Date.now(),
   };
 }
 
-/**
- * 多文件条目，用于 createContentFromMultipleFiles
- */
-export interface MultipleFileEntry {
-  /** 文件内容 URI（file:// 格式） */
-  uri: string;
-  /** 文件名（仅文件名，不含路径） */
-  fileName: string;
+export type MultipleFileEntry = FileEntry;
+
+/** 分享附件只在本次上传中需要 ZIP，重试使用保留下来的源文件重新打包。 */
+export async function withGroupContent<T>(
+  entries: MultipleFileEntry[],
+  options: CreateContentFromFileOptions,
+  read: (content: ClipboardContent) => Promise<T>
+): Promise<T> {
+  if (!entries.length) {
+    throw new Error('No files provided for group content');
+  }
+  const directory = new Directory(new File(entries[0].uri).parentDirectory, randomUUID());
+  directory.create();
+  try {
+    const content = await createContentFromMultipleFiles(entries, {
+      ...options,
+      zipDirectory: directory,
+    });
+    throwIfAborted(options.signal);
+    return await read(content);
+  } finally {
+    try {
+      if (directory.exists) {
+        directory.delete();
+      }
+    } catch (error) {
+      console.warn('[withGroupContent] Failed to remove archive:', error);
+    }
+  }
 }
 
 export async function createContentFromMultipleFiles(
   entries: MultipleFileEntry[],
-  options?: CreateContentFromFileOptions
+  options?: CreateContentFromFileOptions & { zipDirectory?: Directory }
 ): Promise<ClipboardContent> {
   if (!entries || entries.length === 0) {
     throw new Error('No files provided for group content');
@@ -105,9 +140,11 @@ export async function createContentFromMultipleFiles(
 
     // 计算文件内容 hash（支持取消）
     const contentHash = await calculateFileHash(entry.uri, signal);
+    throwIfAborted(signal);
 
     // 上报文件级别进度
     options?.onProgress?.({ current: i + 1, total: entries.length });
+    throwIfAborted(signal);
 
     const sourceFile = new File(entry.uri);
     const fileInfo = sourceFile.info();
@@ -127,14 +164,18 @@ export async function createContentFromMultipleFiles(
   const timestamp = Date.now();
   const randomPart = Math.random().toString(36).substring(2, 8);
   const zipFileName = `File_${timestamp}_${randomPart}.zip`;
-  const zipPath = prepareTempFilePath(zipFileName);
+  const zipPath = options?.zipDirectory
+    ? new File(options.zipDirectory, zipFileName).uri
+    : prepareTempFilePath(zipFileName);
 
-  await nativeZipFiles(sourceUris, zipPath, signal);
-
-  // Step 4: 获取 zip 文件信息并返回
-  const zipFile = new File(zipPath);
-  const zipFileInfo = zipFile.info();
-  const zipSize = zipFileInfo?.size ?? 0;
+  // Group 协议大小是原文件总字节数，ZIP 传输进度由上传、下载端独立上报。
+  const totalSize = groupEntries.reduce((size, entry) => size + entry.length, 0);
+  options?.onZipProgress?.({
+    progress: 0,
+    bytesTransferred: 0,
+    totalBytes: totalSize,
+  });
+  await nativeZipFiles(sourceUris, zipPath, signal, options?.onZipProgress);
 
   // text 字段：文件名列表（排序后换行连接，与桌面端一致）
   const text = [...fileNames].sort().join('\n');
@@ -144,7 +185,7 @@ export async function createContentFromMultipleFiles(
     text,
     fileUri: zipPath,
     fileName: zipFileName,
-    fileSize: zipSize,
+    fileSize: totalSize,
     profileHash: groupHash,
     localClipboardHash: groupHash,
     hasData: true,

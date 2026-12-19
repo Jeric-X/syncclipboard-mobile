@@ -1,7 +1,9 @@
 import {
   AndroidConfig,
   ConfigPlugin,
+  IOSConfig,
   withAndroidManifest,
+  withXcodeProject,
   createRunOncePlugin,
 } from 'expo/config-plugins';
 
@@ -13,14 +15,11 @@ import {
 function addShareActivity(
   androidManifest: AndroidConfig.Manifest.AndroidManifest
 ): AndroidConfig.Manifest.AndroidManifest {
-  const { manifest } = androidManifest;
-
-  if (!Array.isArray(manifest.application)) {
-    console.warn('withShareActivity: No application array in manifest?');
+  const application = androidManifest.manifest.application?.[0];
+  if (!application) {
+    console.warn('withShareActivity: No application element in AndroidManifest.xml');
     return androidManifest;
   }
-
-  const application = manifest.application[0];
 
   if (!application.activity) {
     application.activity = [];
@@ -69,8 +68,43 @@ function addShareActivity(
   return androidManifest;
 }
 
+/** 分享扩展通过共享偏好传递批次，并按创建时间清理应用组内的缓存。 */
+const withShareExtensionPrivacy: ConfigPlugin = (config) =>
+  withXcodeProject(config, (mod) => {
+    const project = mod.modResults;
+    const name = 'expo-sharing-extension';
+    const targetUuid = project.findTargetKey(name) ?? project.findTargetKey(`"${name}"`);
+    if (!targetUuid) {
+      throw new Error('Cannot find the expo-sharing extension target');
+    }
+
+    // expo-sharing 首次生成的各构建阶段同名，按目标和阶段类型定位，避免写入主应用。
+    const phases = project.hash.project.objects.PBXResourcesBuildPhase;
+    const target = project.pbxNativeTargetSection()[targetUuid];
+    const resources = target.buildPhases.find(({ value }: { value: string }) => phases[value]);
+    if (!resources) {
+      throw new Error('Cannot find the expo-sharing extension resources');
+    }
+    IOSConfig.XcodeUtils.addFileToGroupAndLink({
+      project,
+      groupName: name,
+      targetUuid,
+      filepath: '../../src/sharing/ios/PrivacyInfo.xcprivacy',
+      addFileToProject: ({ file }) => {
+        file.lastKnownFileType = 'text.xml';
+        project.addToPbxFileReferenceSection(file);
+        project.addToPbxBuildFileSection(file);
+        phases[resources.value].files.push({
+          value: file.uuid,
+          comment: 'PrivacyInfo.xcprivacy in Resources',
+        });
+      },
+    });
+    return mod;
+  });
+
 const withShareActivity: ConfigPlugin = (config) => {
-  return withAndroidManifest(config, (config) => {
+  return withAndroidManifest(withShareExtensionPrivacy(config), (config) => {
     config.modResults = addShareActivity(config.modResults);
     return config;
   });

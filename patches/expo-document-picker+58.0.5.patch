@@ -1,0 +1,102 @@
+diff --git a/node_modules/expo-document-picker/ios/DocumentPickerModule.swift b/node_modules/expo-document-picker/ios/DocumentPickerModule.swift
+--- a/node_modules/expo-document-picker/ios/DocumentPickerModule.swift
++++ b/node_modules/expo-document-picker/ios/DocumentPickerModule.swift
+@@ -9,16 +9,13 @@
+ }
+
+ public class DocumentPickerModule: Module, PickingResultHandler {
++  private let presentation = ModalPresentation.Session()
+   private var pickingContext: PickingContext?
+
+   public func definition() -> ModuleDefinition {
+     Name("ExpoDocumentPicker")
+
+     AsyncFunction("getDocumentAsync") { (options: DocumentPickerOptions, promise: Promise) in
+-      if pickingContext != nil {
+-        throw PickingInProgressException()
+-      }
+-
+       guard let currentVc = appContext?.utilities?.currentViewController() else {
+         throw MissingViewControllerException()
+       }
+@@ -26,16 +23,38 @@
+       let documentPickerVC = createDocumentPicker(with: options)
+       let pickerDelegate = DocumentPickingDelegate(resultHandler: self)
+
+-      pickingContext = PickingContext(promise: promise, options: options, delegate: pickerDelegate)
+-
+       documentPickerVC.delegate = pickerDelegate
+-      documentPickerVC.presentationController?.delegate = pickerDelegate
+       documentPickerVC.allowsMultipleSelection = options.multiple
+
+       SceneGeometry.anchorPopover(of: documentPickerVC, to: currentVc.view)
+       documentPickerVC.modalPresentationStyle = .pageSheet
+-      currentVc.present(documentPickerVC, animated: true)
++      documentPickerVC.presentationController?.delegate = pickerDelegate
++
++      Task { @MainActor in
++        var prepared = false
++        do {
++          let accepted = try await self.presentation.present(documentPickerVC, from: currentVc, onRelease: { [weak pickerDelegate] in
++            pickerDelegate?.cancelIfCurrent()
++          }) {
++            prepared = true
++            self.pickingContext = PickingContext(promise: promise, options: options, delegate: pickerDelegate)
++          }
++          if !accepted {
++            promise.reject(PickingInProgressException())
++          }
++        } catch {
++          if prepared {
++            guard self.isCurrent(pickerDelegate) else { return }
++            self.pickingContext = nil
++          }
++          promise.reject(error)
++        }
++      }
+     }.runOnQueue(.main)
++  }
++
++  func isCurrent(_ delegate: DocumentPickingDelegate) -> Bool {
++    pickingContext?.delegate === delegate
+   }
+
+   func didPickDocumentsAt(urls: [URL]) {
+diff --git a/node_modules/expo-document-picker/ios/DocumentPickingDelegate.swift b/node_modules/expo-document-picker/ios/DocumentPickingDelegate.swift
+--- a/node_modules/expo-document-picker/ios/DocumentPickingDelegate.swift
++++ b/node_modules/expo-document-picker/ios/DocumentPickingDelegate.swift
+@@ -1,6 +1,7 @@
+ import UIKit
+
+ protocol PickingResultHandler {
++  func isCurrent(_ delegate: DocumentPickingDelegate) -> Bool
+   func didPickDocumentsAt(urls: [URL])
+   func didCancelPicking()
+ }
+@@ -13,14 +14,24 @@
+   }
+
+   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
++    guard resultHandler.isCurrent(self) else { return }
++    guard !urls.isEmpty else {
++      resultHandler.didCancelPicking()
++      return
++    }
+     self.resultHandler.didPickDocumentsAt(urls: urls)
+   }
+
++  func cancelIfCurrent() {
++    guard resultHandler.isCurrent(self) else { return }
++    resultHandler.didCancelPicking()
++  }
++
+   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+-    self.resultHandler.didCancelPicking()
++    cancelIfCurrent()
+   }
+
+   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+-    self.resultHandler.didCancelPicking()
++    cancelIfCurrent()
+   }
+ }

@@ -1,10 +1,16 @@
-import { Platform } from 'react-native';
+import { Platform, type RootTag } from 'react-native';
 import { requireNativeModule } from 'expo-modules-core';
 
+export interface ShortcutColors {
+  primary: string;
+  onPrimary: string;
+}
+
 export interface ShortcutModuleType {
-  requestPinDownloadShortcut(): Promise<boolean>;
-  requestPinUploadShortcut(): Promise<boolean>;
-  setDynamicShortcuts(): boolean;
+  finishQuickAction(rootTag: RootTag): Promise<void>;
+  requestPinDownloadShortcut(primary: string, onPrimary: string): Promise<boolean>;
+  requestPinUploadShortcut(primary: string, onPrimary: string): Promise<boolean>;
+  setDynamicShortcuts(primary: string, onPrimary: string): Promise<boolean>;
 }
 
 let nativeModule: ShortcutModuleType | null = null;
@@ -21,23 +27,39 @@ function getNativeModule(): ShortcutModuleType {
 
 export const isShortcutModuleAvailable = Platform.OS === 'android';
 
-export async function requestPinDownloadShortcut(): Promise<boolean> {
+export async function requestPinDownloadShortcut({
+  primary,
+  onPrimary,
+}: ShortcutColors): Promise<boolean> {
   if (Platform.OS !== 'android') {
     throw new Error('ShortcutModule is only available on Android');
   }
-  return getNativeModule().requestPinDownloadShortcut();
+  return getNativeModule().requestPinDownloadShortcut(primary, onPrimary);
 }
 
-export async function requestPinUploadShortcut(): Promise<boolean> {
+export async function requestPinUploadShortcut({
+  primary,
+  onPrimary,
+}: ShortcutColors): Promise<boolean> {
   if (Platform.OS !== 'android') {
     throw new Error('ShortcutModule is only available on Android');
   }
-  return getNativeModule().requestPinUploadShortcut();
+  return getNativeModule().requestPinUploadShortcut(primary, onPrimary);
 }
 
-export function setDynamicShortcuts(): boolean {
+export async function setDynamicShortcuts({
+  primary,
+  onPrimary,
+}: ShortcutColors): Promise<boolean> {
   if (Platform.OS !== 'android') {
     return false;
   }
-  return getNativeModule().setDynamicShortcuts();
+  return getNativeModule().setDynamicShortcuts(primary, onPrimary);
+}
+
+/** 仅关闭指定 React 根视图所属的 Android 快捷操作窗口。 */
+export async function finishQuickAction(rootTag: RootTag): Promise<void> {
+  if (Platform.OS === 'android') {
+    await getNativeModule().finishQuickAction(rootTag);
+  }
 }

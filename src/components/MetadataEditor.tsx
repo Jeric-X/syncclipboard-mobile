@@ -1,0 +1,847 @@
+import React, { useState, useRef, useEffect } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Platform,
+  Keyboard,
+  UIManager,
+  findNodeHandle,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { BottomSheetOverlay, BottomSheetScrollView } from './BottomSheetOverlay';
+import { useTranslation } from 'react-i18next';
+import { useTheme } from '@/hooks/useTheme';
+import { localClipboard } from '@/services/clipboard/LocalClipboard';
+import { useMessageStore } from '@/stores/messageStore';
+import { TagButton, TagChoices, TagEditor, SelectedTags } from './TagEditor';
+import type { HistoryChangeCallback } from '@/storage/HistoryStorage';
+import { historyService } from '@/services/history/HistoryService';
+import {
+  editTags,
+  normalizeHistoryMetadata,
+  normalizeTitleEdit,
+  sameTags,
+  InvalidHistoryMetadataError,
+} from '@/services/history/historyMetadata';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { StarIcon } from './StarIcon';
+import { HistorySyncStatus, type HistoryItem } from '@/types/clipboard';
+import { compareHash, getProfileId } from '@/utils/clipboard/profileId';
+import { getExistingFile } from '@/utils/fileActions';
+import { formatFileSize } from '@/utils/textUtils';
+import { useSettingsStore } from '@/stores';
+import { isHistorySyncEnabled } from '@/utils/config';
+import { getHistorySyncService } from '@/services/history/HistorySyncService';
+import {
+  getHistoryTransferQueue,
+  type TransferTask,
+} from '@/services/history/HistoryTransferQueue';
+import {
+  recordStatusLabel,
+  currentTransfer,
+  TransferIndicator,
+  TransferProgressButton,
+} from './TransferIndicator';
+import {
+  historyContentActions,
+  type HistoryContentHandlers,
+  type HistoryActionId,
+} from './historyContentActions';
+import { displayContent, historyTextLength } from './historyBrowse';
+
+// 退场结束后再打开详情、分词或队列，避免两个面板同时争用导航浮层。
+const CloseContext = React.createContext<((next?: () => void) => void) | null>(null);
+
+export function HistoryOption({
+  label,
+  action,
+  danger,
+}: {
+  label: string;
+  action: () => void;
+  danger: boolean;
+}) {
+  const dismiss = React.useContext(CloseContext);
+  const {
+    theme: { colors: c },
+  } = useTheme();
+  return (
+    <Pressable accessibilityRole="button" style={styles.option} onPress={() => dismiss?.(action)}>
+      <Text style={[styles.optionText, { color: danger ? c.error : c.text }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+export function HistorySheet({
+  title,
+  preview,
+  children,
+  close,
+  submit,
+  saveOnClose,
+  error,
+  button,
+  allowNestedSheets,
+  scrollable = true,
+  busy = false,
+  saved = false,
+}: {
+  title: string;
+  preview?: string;
+  children: React.ReactNode;
+  close: () => void;
+  submit?: () => void;
+  saveOnClose?: () => void;
+  error?: { message: string };
+  button?: string;
+  allowNestedSheets?: boolean;
+  scrollable?: boolean;
+  busy?: boolean;
+  saved?: boolean;
+}) {
+  const {
+    theme: { colors: c },
+  } = useTheme();
+  const { t } = useTranslation();
+  const [closing, setClosing] = useState(false);
+  const nextAction = useRef<() => void>(undefined);
+  const dismiss = (next?: () => void) => {
+    if (closing || busy) {
+      return;
+    }
+    nextAction.current = next;
+    setClosing(true);
+  };
+  return (
+    <BottomSheetOverlay
+      keyboardAware
+      allowNestedSheets={allowNestedSheets}
+      title={title}
+      visible={!closing && !saved}
+      dragFromHeaderOnly={!scrollable}
+      dismissDisabled={busy}
+      restoreKey={error}
+      onRequestClose={saveOnClose ?? (() => dismiss())}
+      onDismiss={() => {
+        close();
+        nextAction.current?.();
+      }}
+    >
+      <CloseContext.Provider value={dismiss}>
+        {!!preview && (
+          <BottomSheetScrollView
+            nestedScrollEnabled
+            alwaysBounceVertical={false}
+            keyboardShouldPersistTaps="handled"
+            style={styles.previewScroll}
+          >
+            <Text selectable style={[styles.preview, { color: c.textSecondary }]}>
+              {preview}
+            </Text>
+          </BottomSheetScrollView>
+        )}
+        {scrollable ? (
+          <BottomSheetScrollView
+            nestedScrollEnabled
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.body}
+          >
+            {children}
+          </BottomSheetScrollView>
+        ) : (
+          children
+        )}
+        {error && (
+          <View style={styles.failure}>
+            <Text accessibilityRole="alert" style={[styles.reason, { color: c.error }]}>
+              {error.message}
+            </Text>
+            {saveOnClose && (
+              <Pressable
+                disabled={busy}
+                accessibilityRole="button"
+                onPress={() => dismiss()}
+                hitSlop={6}
+              >
+                <Text style={{ color: c.recordAction }}>{t('history.discardChanges')}</Text>
+              </Pressable>
+            )}
+          </View>
+        )}
+        {(submit || button) && (
+          <Pressable
+            accessibilityRole="button"
+            disabled={busy}
+            style={[styles.save, { backgroundColor: busy ? c.textDisabled : c.localActionFill }]}
+            onPress={submit ?? (() => dismiss())}
+          >
+            <Text style={[styles.strong, { color: c.localActionText }]}>
+              {button ?? t('common.save')}
+            </Text>
+          </Pressable>
+        )}
+      </CloseContext.Provider>
+    </BottomSheetOverlay>
+  );
+}
+export { TagButton };
+
+export function toggleTag(tags: string[], tag: string) {
+  return tags.includes(tag) ? tags.filter((t) => t !== tag) : [...tags, tag];
+}
+// Fabric 支持命令名，RN 的 UIManager 类型只声明了旧架构的数字命令。
+const textCommands = UIManager as typeof UIManager & {
+  dispatchViewManagerCommand(
+    target: number,
+    command: 'setTextAndSelection',
+    args: [number, string, number, number]
+  ): void;
+};
+const tagSeparator = /[,，\s\u0085\u200B]+/u;
+function splitTags(text: string, confirm: boolean) {
+  const parts = text.split(tagSeparator);
+  const rest = confirm ? '' : (parts.pop() ?? '');
+  return { rest, completed: parts.filter(Boolean).map((tag) => tag.normalize('NFC')) };
+}
+
+type DetailActionId = HistoryActionId | 'star' | 'unstar';
+
+/** 仅详情检查实际文件。独立接收附件变化，保留用户正在编辑的标题和标签。 */
+function RecordInfo({
+  item,
+  handlers,
+  disabled,
+  run,
+}: {
+  item: HistoryItem;
+  handlers?: HistoryContentHandlers;
+  disabled: boolean;
+  run: (action: DetailActionId) => void;
+}) {
+  const {
+    theme: { colors: c },
+  } = useTheme();
+  const { t } = useTranslation();
+  const [record, setRecord] = useState(item);
+  const profileId = getProfileId(item.type, item.profileHash);
+  const { config } = useSettingsStore();
+  const enabled = isHistorySyncEnabled(config);
+  const [task, setTask] = useState<TransferTask>();
+  const [starting, setStarting] = useState(false);
+  const [failure, setFailure] = useState<string>();
+  // 首页也可以直接打开详情，此时历史列表可能尚未订阅队列。
+  useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+    const queue = getHistoryTransferQueue();
+    const changed = (next: TransferTask) => {
+      if (!compareHash(next.profileId, profileId)) {
+        return;
+      }
+      setTask(currentTransfer([next], profileId) ? { ...next } : undefined);
+      setFailure(next.status === 'failed' ? next.errorMessage : undefined);
+    };
+    queue.onTaskStatusChanged(changed, () => setTask(undefined));
+    const initial = queue.getProfileTask(profileId);
+    if (initial) {
+      changed(initial);
+    } else {
+      setTask(undefined);
+      setFailure(undefined);
+    }
+    return () => queue.offTaskStatusChanged(changed);
+  }, [enabled, profileId]);
+  useEffect(() => {
+    const update: HistoryChangeCallback = (items, action) => {
+      if (action === 'clear') {
+        setRecord((current) => ({ ...current, isDeleted: true }));
+        return;
+      }
+      const latest = items.findLast((entry) => compareHash(entry.profileHash, item.profileHash));
+      if (latest) {
+        setRecord(action === 'delete' ? { ...latest, isDeleted: true } : latest);
+      }
+    };
+    historyService.addChangeCallback(update);
+    return () => historyService.removeChangeCallback(update);
+  }, [item.profileHash]);
+  const missing = React.useMemo(() => record.hasData && !getExistingFile(record.fileUri), [record]);
+  const active = enabled ? task : undefined;
+  const ProgressButton = active?.type === 'download' ? TransferProgressButton : TransferIndicator;
+  const status = recordStatusLabel(t, enabled ? record.syncStatus : undefined, missing && !active);
+  let info = '';
+  if (record.type === 'Text') {
+    info = t('history.characters', { count: historyTextLength(record) });
+  } else if (record.hasData) {
+    info = t('history.attachment');
+    if (record.size != null && record.size >= 0) {
+      info += ' · ' + formatFileSize(record.size);
+    }
+  }
+  const showAction = enabled && (missing || record.syncStatus === HistorySyncStatus.LocalOnly);
+  const start = async () => {
+    if (starting || active || !showAction) {
+      return;
+    }
+    setStarting(true);
+    setFailure(undefined);
+    try {
+      const accepted = await getHistorySyncService().enqueueTransfer(
+        missing ? 'download' : 'upload',
+        record
+      );
+      if (!accepted) {
+        setFailure(t('history.syncFailedTitle'));
+      }
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : t('history.syncFailedTitle'));
+    } finally {
+      setStarting(false);
+    }
+  };
+  // 下载完成后使用新记录，失效的本地路径不能用于复制、分享或保存。
+  const available = missing ? { ...record, fileUri: undefined } : record;
+  const contentActions = handlers
+    ? historyContentActions(
+        t,
+        available,
+        missing ? { ...handlers, onOpenLink: undefined } : handlers
+      )
+    : [];
+  if (record.isDeleted) {
+    return (
+      <Text accessibilityRole="alert" style={{ color: c.error }}>
+        {t('history.changed')}
+      </Text>
+    );
+  }
+  const favorite = {
+    id: record.starred ? 'unstar' : 'star',
+    icon: 'favorite',
+    label: t('history.tabStarred'),
+  } as const;
+  const actions = [favorite, ...contentActions];
+  const statusRow = (
+    <View>
+      <View style={styles.recordInfo}>
+        {!!info && <Text style={{ color: c.recordSecondary }}>{info}</Text>}
+        <View style={styles.transferStatus}>
+          {!!status && (
+            <Text style={[styles.statusText, { color: c.recordSecondary }]}>{status}</Text>
+          )}
+          {active ? (
+            <ProgressButton
+              task={active}
+              onCancel={() => getHistoryTransferQueue().cancelTask(profileId, active.type)}
+            />
+          ) : (
+            showAction && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t(missing ? 'clipboard.download' : 'clipboard.upload')}
+                disabled={starting}
+                hitSlop={8}
+                style={({ pressed }) => [
+                  styles.transferButton,
+                  pressed && { backgroundColor: c.background },
+                ]}
+                onPress={start}
+              >
+                {starting ? (
+                  <ActivityIndicator size="small" color={c.recordSecondary} />
+                ) : (
+                  <Ionicons
+                    name={missing ? 'cloud-download-outline' : 'cloud-upload-outline'}
+                    size={21}
+                    color={c.recordSecondary}
+                  />
+                )}
+              </Pressable>
+            )
+          )}
+        </View>
+      </View>
+      {enabled && !!failure && (
+        <Text accessibilityRole="alert" style={{ color: c.error }}>
+          {failure}
+        </Text>
+      )}
+    </View>
+  );
+  return (
+    <>
+      {(!!info || !!status) && statusRow}
+      <View style={styles.actions}>
+        {actions.map(({ id, icon, label }) => (
+          <Pressable
+            key={id}
+            accessibilityRole="button"
+            accessibilityLabel={label}
+            accessibilityState={icon === 'favorite' ? { selected: record.starred } : undefined}
+            disabled={disabled}
+            onPress={() => run(id)}
+            style={({ pressed }) => [
+              styles.action,
+              { backgroundColor: c.recordTagFill },
+              (pressed || disabled) && styles.dimmed,
+            ]}
+          >
+            {icon === 'favorite' ? (
+              <StarIcon
+                size={20}
+                color={record.starred ? c.recordFavorite : c.recordTag}
+                fill={record.starred ? c.recordFavorite : 'none'}
+              />
+            ) : (
+              <Ionicons name={icon} size={20} color={c.recordTag} />
+            )}
+            <Text style={[styles.actionLabel, { color: c.recordTag }]}>{label}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </>
+  );
+}
+
+/** 预览与历史共用编辑器。旧服务器未提供的字段在没有编辑时不写回。 */
+export function MetadataEditor({
+  records,
+  handlers: contentHandlers,
+  tags,
+  close,
+  batch = false,
+}: {
+  records: HistoryItem[];
+  handlers?: HistoryContentHandlers;
+  /** 历史页直接传实时列表，首页没有列表时由标签抽屉按需加载。 */
+  tags?: readonly string[];
+  close: (saved: boolean) => void;
+  batch?: boolean;
+}) {
+  const {
+    theme: { colors: c },
+  } = useTheme();
+  const { t } = useTranslation();
+  const first = records[0];
+  // 分词仅保留在详情以外的入口。
+  const handlers = contentHandlers && { ...contentHandlers, onWordPick: undefined };
+  const title = useRef(first.title ?? '');
+  const [adding, setAdding] = useState(true);
+  const [selected, setSelected] = useState<string[]>(batch ? [] : [...(first.tags ?? [])]);
+  const [editingTags, setEditingTags] = useState(false);
+  const tagInput = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const [pending, setPending] = useState('');
+  const lastChange = useRef<{ target: number; eventCount: number } | null>(null);
+  const [error, setError] = useState<{ message: string }>();
+  const [busy, setBusy] = useState(false);
+  const [completion, setCompletion] = useState<{ action?: DetailActionId }>();
+  const locked = useRef(false);
+  const field = [styles.input, { color: c.text, backgroundColor: c.background }];
+  // 只拆分新输入，保留服务器上已有的包含空格、逗号的标签。
+  const finishTags = (text: string, confirm = false) => {
+    const { completed, rest } = splitTags(text, confirm);
+    if (completed.length) {
+      setSelected((current) => Array.from(new Set([...current, ...completed])));
+    }
+    // Android 连续输入时不逐字回写。与原生输入事件匹配，过期的拆分请求会被原生端忽略。
+    const change = lastChange.current;
+    if (Platform.OS === 'android' && change && text !== rest) {
+      textCommands.dispatchViewManagerCommand(change.target, 'setTextAndSelection', [
+        change.eventCount,
+        rest,
+        rest.length,
+        rest.length,
+      ]);
+    }
+    setPending(rest);
+  };
+
+  // 输入法仍在连续送入字符时不替换原生缓冲区，确认和保存无需等待。
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !tagSeparator.test(pending)) {
+      return;
+    }
+    const source = lastChange.current;
+    const timer = setTimeout(() => {
+      if (lastChange.current === source) {
+        finishTags(pending);
+      }
+    }, 140);
+    return () => clearTimeout(timer);
+  }, [pending]);
+
+  const mode = adding ? t('history.append') : t('history.remove');
+  const confirmTagChanges = (values: readonly string[]) => {
+    const message = adding ? 'history.confirmAppendTags' : 'history.confirmRemoveTags';
+    return new Promise<boolean>((resolve) => {
+      Alert.alert(
+        mode,
+        t(message, { count: records.length, tags: values.join(' · ') }),
+        [
+          { text: t('common.cancel'), style: 'cancel', onPress: () => resolve(false) },
+          { text: mode, onPress: () => resolve(true) },
+        ],
+        { onDismiss: () => resolve(false) }
+      );
+    });
+  };
+
+  // 保存和退场动画期间记录可能被清理或重新下载，只保留操作名，执行时再取附件。
+  const runAction = async (id: DetailActionId) => {
+    try {
+      // 按点击时的目标写入，避免退场期间其他设备已同步相同操作时反向切换。
+      if (id === 'star' || id === 'unstar') {
+        const updated = await historyService.setStarred([first.profileHash], id === 'star');
+        if (!updated) {
+          throw new Error(t('history.changed'));
+        }
+        return;
+      }
+      if (!handlers) {
+        return;
+      }
+      const latest = await historyService.getItem(first.profileHash);
+      if (!latest || latest.isDeleted || latest.type !== first.type) {
+        throw new Error(t('history.changed'));
+      }
+      if (latest.hasData && !getExistingFile(latest.fileUri)) {
+        throw new Error(t('history.syncStatusNotDownloaded'));
+      }
+      // 链接可能在预览末尾截断，必须从原文提取。
+      let source = latest;
+      if (id === 'openLink' && latest.hasData && latest.fileUri) {
+        source = { ...latest, text: await localClipboard.readTextFromFileUri(latest.fileUri) };
+      }
+      const action = historyContentActions(t, source, handlers).find((entry) => entry.id === id);
+      if (!action) {
+        throw new Error(t('history.changed'));
+      }
+      await action.onPress();
+    } catch (e) {
+      const message = e instanceof Error ? e.message : t('common.operationFailed');
+      useMessageStore.getState().showMessage(message, 'error');
+    }
+  };
+
+  const submit = async (action?: DetailActionId) => {
+    if (locked.current || completion) {
+      return;
+    }
+    locked.current = true;
+    setBusy(true);
+    Keyboard.dismiss();
+    try {
+      // 移除项来自多条记录的标签并集，数量上限只适用于每条记录的最终标签。
+      const values =
+        batch && !adding
+          ? selected
+          : normalizeHistoryMetadata({
+              tags: batch ? [...selected, ...splitTags(pending, true).completed] : selected,
+            }).tags!;
+      if (batch && !values.length) {
+        return;
+      }
+      if (batch) {
+        if (adding) {
+          for (const record of records) {
+            editTags(record.tags, values, []);
+          }
+        }
+        if (records.length > 1 && !(await confirmTagChanges(values))) {
+          return;
+        }
+        const updated = await historyService.editTags(
+          records.map((record) => record.profileHash),
+          adding ? values : [],
+          adding ? [] : values
+        );
+        if (!updated) {
+          throw new Error(t('history.changed'));
+        }
+        setCompletion({ action });
+        return;
+      }
+
+      const change = {
+        title: normalizeTitleEdit(title.current, first.title),
+        tags: !sameTags(first.tags ?? [], values) ? values : undefined,
+      };
+      if (change.title === undefined && change.tags === undefined) {
+        setCompletion({ action });
+        return;
+      }
+      const latest = await historyService.getItem(first.profileHash);
+      if (!latest || latest.isDeleted) {
+        throw new Error(t('history.changed'));
+      }
+      const conflictTitle = change.title !== undefined && first.title !== latest.title;
+      const conflictTags = change.tags !== undefined && !sameTags(first.tags, latest.tags);
+      if (conflictTitle || conflictTags) {
+        throw new Error(t('history.changed'));
+      }
+      const updated = await historyService.updateMetadata(first.profileHash, change);
+      if (!updated) {
+        const current = await historyService.getItem(first.profileHash);
+        const sameTitle = change.title === undefined || change.title === current?.title;
+        const sameLabels = change.tags === undefined || sameTags(change.tags, current?.tags);
+        if (!current || current.isDeleted || !sameTitle || !sameLabels) {
+          throw new Error(t('history.changed'));
+        }
+      }
+      setCompletion({ action });
+    } catch (e) {
+      const reason =
+        e instanceof InvalidHistoryMetadataError
+          ? t('history.invalid')
+          : e instanceof Error
+            ? e.message
+            : t('common.operationFailed');
+      setError({ message: reason });
+    } finally {
+      locked.current = false;
+      setBusy(false);
+    }
+  };
+  const toggle = (name: string) => setSelected((prev) => toggleTag(prev, name));
+  return (
+    <HistorySheet
+      allowNestedSheets={!batch}
+      title={batch ? t('history.editTags') + ' · ' + records.length : t('history.details')}
+      preview={batch ? undefined : displayContent(first)}
+      busy={busy}
+      saved={!!completion}
+      close={() => {
+        close(!!completion);
+        if (completion?.action) {
+          void runAction(completion.action);
+        }
+      }}
+      error={error}
+      saveOnClose={batch ? undefined : () => submit()}
+      submit={batch ? () => submit() : undefined}
+      button={batch ? mode : undefined}
+    >
+      {batch ? (
+        <View style={styles.wrap}>
+          {[true, false].map((value) => (
+            <TagButton
+              key={String(value)}
+              active={adding === value}
+              name={value ? t('history.append') : t('history.remove')}
+              press={() => {
+                if (value !== adding) {
+                  setAdding(value);
+                  setSelected([]);
+                  setPending('');
+                }
+              }}
+            />
+          ))}
+        </View>
+      ) : (
+        <>
+          <RecordInfo
+            key={first.profileHash}
+            item={first}
+            handlers={handlers}
+            disabled={busy || !!completion}
+            run={submit}
+          />
+          <Text style={[styles.strong, { color: c.text }]}>{t('history.title')}</Text>
+          <TextInput
+            style={field}
+            placeholderTextColor={c.textTertiary}
+            placeholder={t('history.title')}
+            editable={!busy}
+            defaultValue={first.title ?? ''}
+            onChangeText={(text) => {
+              title.current = text;
+            }}
+          />
+        </>
+      )}
+      <Text style={[styles.strong, { color: c.text }]}>{t('history.tags')}</Text>
+      {batch ? (
+        <>
+          {adding && (
+            <Pressable
+              accessible={false}
+              style={[styles.tagField, { backgroundColor: c.background }]}
+              onPress={() => tagInput.current?.focus()}
+            >
+              <SelectedTags selected={selected} remove={toggle} />
+              <TextInput
+                editable={!busy}
+                ref={tagInput}
+                style={[
+                  styles.draft,
+                  selected.length > 0 && !pending && styles.emptyDraft,
+                  { color: c.text },
+                ]}
+                accessibilityLabel={t('history.tags')}
+                value={Platform.OS === 'android' ? undefined : pending}
+                onChange={({ nativeEvent }) => {
+                  const target =
+                    typeof nativeEvent.target === 'number'
+                      ? nativeEvent.target
+                      : findNodeHandle(tagInput.current);
+                  if (typeof target === 'number' && typeof nativeEvent.eventCount === 'number') {
+                    lastChange.current = { target, eventCount: nativeEvent.eventCount };
+                  }
+                }}
+                autoCorrect={false}
+                autoCapitalize="none"
+                onChangeText={(text) => {
+                  if (Platform.OS === 'android') {
+                    setPending(text);
+                  } else {
+                    finishTags(text);
+                  }
+                }}
+                placeholder={selected.length ? '' : t('history.newTag')}
+                placeholderTextColor={c.textTertiary}
+                returnKeyType="done"
+                submitBehavior="submit"
+                onSubmitEditing={(event) => finishTags(event?.nativeEvent?.text ?? pending, true)}
+              />
+            </Pressable>
+          )}
+          <TagChoices
+            suggestionsOnly={adding}
+            tags={adding ? (tags ?? []) : records.flatMap((item) => item.tags ?? [])}
+            selected={selected}
+            toggle={toggle}
+          />
+        </>
+      ) : (
+        <>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t('history.editTags')}
+            accessibilityValue={{ text: selected.join(', ') }}
+            disabled={busy || !!completion}
+            style={[styles.tagSummary, { backgroundColor: c.background }]}
+            onPress={() => setEditingTags(true)}
+          >
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.summaryText,
+                { color: selected.length ? c.recordTag : c.textTertiary },
+              ]}
+            >
+              {selected.length ? selected.join(' · ') : t('history.append')}
+            </Text>
+            <Ionicons name="chevron-forward" size={18} color={c.textSecondary} />
+          </Pressable>
+
+          <TagEditor
+            visible={editingTags}
+            onClose={() => setEditingTags(false)}
+            tags={tags}
+            recordTags={first.tags}
+            selected={selected}
+            setSelected={setSelected}
+          />
+        </>
+      )}
+    </HistorySheet>
+  );
+}
+
+const tagFieldPadding = 9;
+const tagGap = 6;
+const styles = StyleSheet.create({
+  failure: {
+    flexDirection: 'row',
+    gap: 12,
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+  },
+  reason: { flex: 1 },
+  option: { minHeight: 45, justifyContent: 'center' },
+  optionText: { fontSize: 16 },
+  strong: { fontSize: 16, fontWeight: '600' },
+  actions: { flexDirection: 'row', gap: 8 },
+  action: {
+    flex: 1,
+    paddingHorizontal: 8,
+    paddingVertical: 9,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  actionLabel: { fontSize: 13, fontWeight: '500', textAlign: 'center' },
+  dimmed: { opacity: 0.55 },
+  recordInfo: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  transferStatus: { flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: '100%' },
+  statusText: { flexShrink: 1 },
+  transferButton: {
+    width: 32,
+    height: 30,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewScroll: { flexGrow: 0, maxHeight: 161, marginHorizontal: 20, marginTop: 12 },
+  preview: { fontSize: 16, lineHeight: 23, paddingEnd: 6 },
+  body: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 22, gap: 14 },
+  wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  tagSummary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 13,
+    minHeight: 46,
+    borderRadius: 12,
+  },
+  summaryText: { flex: 1, fontSize: 16 },
+  tagField: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: tagGap,
+    minHeight: 46,
+    borderRadius: 12,
+    paddingVertical: 6,
+    paddingHorizontal: tagFieldPadding,
+  },
+  draft: {
+    flexGrow: 1,
+    flexShrink: 1,
+    minWidth: 72,
+    minHeight: 34,
+    paddingVertical: 2,
+    paddingHorizontal: 4,
+    fontSize: 16,
+  },
+  // 最后一个标签占满整行时，空输入框用行尾内边距容纳间距和光标。
+  emptyDraft: {
+    minWidth: 0,
+    flexBasis: tagFieldPadding - tagGap,
+    marginEnd: -tagFieldPadding,
+    paddingHorizontal: 0,
+  },
+  input: { paddingHorizontal: 13, minHeight: 45, borderRadius: 12, fontSize: 16 },
+  save: {
+    marginHorizontal: 20,
+    height: 46,
+    borderRadius: Platform.OS === 'android' ? 10 : 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginVertical: 9,
+  },
+});

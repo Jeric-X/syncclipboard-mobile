@@ -1,14 +1,20 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  AppState,
+  Linking,
+  Platform,
   ScrollView,
+  type ScrollViewInstance,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
-import type { StackScreenProps } from '@react-navigation/stack';
+import { useHeaderHeight } from '@react-navigation/elements';
+import { usePreventRemove } from '@react-navigation/native';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
@@ -22,9 +28,10 @@ import type {
 import { currentNetworkService, type WifiPermissionState } from '@/services/CurrentNetworkService';
 import { IpRuleError, normalizeIpRuleLine, normalizeIpRuleLines } from '@/utils/networkAutoSwitch';
 import { ServerSelect } from '@/components';
+import { wifiPermissionHint, wifiSettingsAction } from './wifiPermission';
 import { ThemedSwitch } from '@/components/settings';
 
-type Props = StackScreenProps<SettingsStackParamList, 'NetworkRuleEditor'>;
+type Props = NativeStackScreenProps<SettingsStackParamList, 'NetworkRuleEditor'>;
 
 interface FormErrors {
   name?: string;
@@ -46,7 +53,7 @@ function splitLines(value: string): string[] {
 
 export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
   const { theme } = useTheme();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { config, saveNetworkAutoSwitchRule } = useSettingsStore();
 
   const ipRuleErrorMessage = (reason: unknown): string => {
@@ -101,11 +108,14 @@ export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
   const [ipEnabled, setIpEnabled] = useState(initialRule.ipRanges.length > 0);
   const [matchMode, setMatchMode] = useState<NetworkRuleMatchMode>(initialRule.matchMode);
   const [errors, setErrors] = useState<FormErrors>({});
-  const [permissionMessage, setPermissionMessage] = useState<string | null>(null);
+  const [wifiIssue, setWifiIssue] = useState<WifiPermissionState | null>(null);
+  const wifiAction = wifiSettingsAction(wifiIssue, t);
+  const showWifiVersionWarning = Platform.OS === 'ios';
   const [informationWarning, setInformationWarning] = useState(false);
   const [saving, setSaving] = useState(false);
-  const allowExit = useRef(false);
-  const scrollRef = useRef<ScrollView>(null);
+  const [saved, setSaved] = useState(false);
+  const headerHeight = useHeaderHeight();
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const saveRef = useRef<() => Promise<void>>(async () => {});
   const triggerSave = useCallback(() => {
     void saveRef.current();
@@ -138,27 +148,30 @@ export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
     })
   );
 
+  const hasChanges = currentValue !== initialValue.current;
+  usePreventRemove(!saved && (hasChanges || saving), ({ data }) => {
+    if (saving) {
+      return;
+    }
+    Alert.alert(t('networkAutoSwitch.unsavedTitle'), t('networkAutoSwitch.unsavedMessage'), [
+      { text: t('common.cancel'), style: 'cancel' },
+      {
+        text: t('networkAutoSwitch.discard'),
+        style: 'destructive',
+        onPress: () => navigation.dispatch(data.action),
+      },
+      {
+        text: t('networkAutoSwitch.saveRule'),
+        onPress: triggerSave,
+      },
+    ]);
+  });
+
   useEffect(() => {
-    return navigation.addListener('beforeRemove', (event) => {
-      if (allowExit.current || currentValue === initialValue.current) return;
-      event.preventDefault();
-      Alert.alert(t('networkAutoSwitch.unsavedTitle'), t('networkAutoSwitch.unsavedMessage'), [
-        { text: t('common.cancel'), style: 'cancel' },
-        {
-          text: t('networkAutoSwitch.discard'),
-          style: 'destructive',
-          onPress: () => {
-            allowExit.current = true;
-            navigation.dispatch(event.data.action);
-          },
-        },
-        {
-          text: t('networkAutoSwitch.saveRule'),
-          onPress: triggerSave,
-        },
-      ]);
-    });
-  }, [currentValue, navigation, t, triggerSave]);
+    if (saved) {
+      navigation.goBack();
+    }
+  }, [navigation, saved]);
 
   const typeLabel = (type: MobileNetworkType): string => {
     const labels: Record<MobileNetworkType, string> = {
@@ -219,7 +232,35 @@ export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
   const previewServer =
     selectedServer?.name || selectedServer?.url || t('networkAutoSwitch.selectServerPlaceholder');
 
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || !wifiIssue || wifiIssue === 'unavailable') {
+      return;
+    }
+    let disposed = false;
+    const subscription = AppState.addEventListener('change', async (state) => {
+      if (state !== 'active') {
+        return;
+      }
+      try {
+        const permission = await currentNetworkService.getWifiPermissionState();
+        if (!disposed) {
+          const cleared = permission === 'granted' || permission === 'undetermined';
+          setWifiIssue(cleared ? null : permission);
+        }
+      } catch (error) {
+        console.warn('[NetworkRuleEditor] Wi-Fi permission check failed:', error);
+      }
+    });
+    return () => {
+      disposed = true;
+      subscription.remove();
+    };
+  }, [wifiIssue]);
+
   const requestWifiPermission = async (): Promise<WifiPermissionState> => {
+    if (Platform.OS === 'ios') {
+      return currentNetworkService.requestWifiPermission();
+    }
     const current = await currentNetworkService.getWifiPermissionState();
     if (current === 'granted') return current;
     return new Promise((resolve) => {
@@ -237,25 +278,37 @@ export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
     });
   };
 
+  const openWifiDetails = () => {
+    const language = i18n.resolvedLanguage || i18n.language;
+    const url =
+      language === 'zh'
+        ? 'https://developer.apple.com/cn/help/account/reference/supported-capabilities-ios/'
+        : 'https://developer.apple.com/help/account/reference/supported-capabilities-ios/';
+    Linking.openURL(url).catch(() => Alert.alert(t('common.operationFailed')));
+  };
+
   const useCurrentWifi = async () => {
-    const permission = await requestWifiPermission();
-    if (permission !== 'granted') {
-      setPermissionMessage(
-        permission === 'blocked'
-          ? t('networkAutoSwitch.wifiPermissionBlocked')
-          : t('networkAutoSwitch.wifiPermissionDenied')
-      );
-      return;
+    try {
+      const permission = await requestWifiPermission();
+      if (permission !== 'granted') {
+        setWifiIssue(permission);
+        return;
+      }
+      const { ssid } = await currentNetworkService.getSnapshot(true);
+      if (!ssid) {
+        setWifiIssue(showWifiVersionWarning ? null : 'unavailable');
+        return;
+      }
+      setSsidsText((text) => {
+        const existing = splitLines(text);
+        return existing.includes(ssid) ? text : [...existing, ssid].join('\n');
+      });
+      setErrors((current) => ({ ...current, ssids: undefined }));
+      setWifiIssue(null);
+    } catch (error) {
+      console.warn('[NetworkRuleEditor] Wi-Fi read failed:', error);
+      setWifiIssue('unavailable');
     }
-    const snapshot = await currentNetworkService.getSnapshot();
-    if (!snapshot.ssid) {
-      setPermissionMessage(t('networkAutoSwitch.ssidUnavailable'));
-      return;
-    }
-    const existing = splitLines(ssidsText);
-    if (!existing.includes(snapshot.ssid)) setSsidsText([...existing, snapshot.ssid].join('\n'));
-    setErrors((current) => ({ ...current, ssids: undefined }));
-    setPermissionMessage(null);
   };
 
   const useCurrentIp = async () => {
@@ -338,14 +391,15 @@ export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
     const result = validate();
     setErrors(result.errors);
     if (!result.rule) {
-      scrollRef.current?.scrollTo({ y: 0, animated: true });
+      // iOS 自动避让导航栏后，首项完全露出时的偏移量为负。
+      const y = Platform.OS === 'ios' ? -headerHeight : 0;
+      scrollRef.current?.scrollTo({ y, animated: true });
       return;
     }
     setSaving(true);
     try {
       await saveNetworkAutoSwitchRule(result.rule);
-      allowExit.current = true;
-      navigation.goBack();
+      setSaved(true);
     } finally {
       setSaving(false);
     }
@@ -383,6 +437,8 @@ export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
     >
       <ScrollView
         ref={scrollRef}
+        contentInsetAdjustmentBehavior="automatic"
+        scrollToOverflowEnabled
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
       >
@@ -584,26 +640,45 @@ export const NetworkRuleEditorScreen = ({ navigation, route }: Props) => {
               />
               <TouchableOpacity
                 style={[styles.secondaryButton, { borderColor: theme.colors.primary }]}
+                testID="network-rule-use-current-wifi"
                 onPress={useCurrentWifi}
               >
                 <Text style={[styles.secondaryButtonText, { color: theme.colors.primary }]}>
                   {t('networkAutoSwitch.useCurrentWifi')}
                 </Text>
               </TouchableOpacity>
+              {showWifiVersionWarning && (
+                <View style={styles.wifiWarning}>
+                  <Text style={[styles.error, { color: theme.colors.warning }]}>
+                    {t('networkAutoSwitch.wifiNameUnsupported')}
+                  </Text>
+                  <TouchableOpacity accessibilityRole="link" onPress={openWifiDetails} hitSlop={6}>
+                    <Text style={[styles.link, { color: theme.colors.primary }]}>
+                      {t('networkAutoSwitch.wifiNameDetails')}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              )}
               {errors.ssids && (
                 <Text style={[styles.error, { color: theme.colors.error }]}>{errors.ssids}</Text>
               )}
-              {permissionMessage && (
-                <Text style={[styles.error, { color: theme.colors.warning }]}>
-                  {permissionMessage}
-                </Text>
-              )}
-              {permissionMessage === t('networkAutoSwitch.wifiPermissionBlocked') && (
-                <TouchableOpacity onPress={currentNetworkService.openSystemSettings}>
-                  <Text style={[styles.link, { color: theme.colors.primary }]}>
-                    {t('networkAutoSwitch.openSettings')}
+              {wifiIssue && (
+                <View style={Platform.OS === 'ios' ? styles.wifiWarning : styles.wifiWarningStack}>
+                  <Text style={[styles.error, { color: theme.colors.warning }]}>
+                    {t(wifiPermissionHint(wifiIssue) ?? 'networkAutoSwitch.wifiPermissionDenied')}
                   </Text>
-                </TouchableOpacity>
+                  {wifiAction && (
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      onPress={wifiAction.onPress}
+                      hitSlop={6}
+                    >
+                      <Text style={[styles.link, { color: theme.colors.primary }]}>
+                        {wifiAction.label}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
               )}
             </View>
           )}
@@ -843,6 +918,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   radioDot: { width: 12, height: 12, borderRadius: 6 },
+  wifiWarningStack: { gap: 10 },
+  wifiWarning: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
   error: { fontSize: 13, lineHeight: 18 },
   link: { fontSize: 14, fontWeight: '600' },
   previewCard: { borderWidth: 1, borderRadius: 12, padding: 14, gap: 10 },

@@ -8,13 +8,18 @@ version = '1.0.0'
 
 android {
   namespace "expo.modules.nativeutil"
+  buildFeatures {
+    buildConfig true
+  }
   defaultConfig {
     versionCode 1
     versionName "1.0.0"
+    consumerProguardFiles 'consumer-rules.pro'
   }
 }
 
 dependencies {
+  testImplementation 'junit:junit:4.13.2'
   implementation 'com.facebook.react:react-native:0.83.2'
   implementation 'androidx.core:core-ktx:1.13.1'
   implementation 'androidx.documentfile:documentfile:1.0.1'

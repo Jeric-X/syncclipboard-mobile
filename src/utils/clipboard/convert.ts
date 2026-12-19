@@ -3,11 +3,13 @@
  * 转换工具函数
  */
 
+import { normalizeHistoryMetadata } from '@/services/history/historyMetadata';
 import { HistoryRecordDto } from '@/types/history';
 import { HistoryItem, HistorySyncStatus, createHistoryItem } from '@/types/clipboard';
 import { ClipboardContentType, ProfileDto } from '@/types/api';
 import { ClipboardContent } from '@/types';
-import { calculateContentHash } from '@/utils/hash';
+import { throwIfAborted } from '@/utils/async';
+import { calculateContentHash, calculateFileHash, calculateFileHashes } from '@/utils/hash';
 
 // ─── ProfileDto ↔ ClipboardContent ────────────────────────────────────────────
 
@@ -22,53 +24,55 @@ export async function contentToProfileDto(
   content: ClipboardContent,
   options?: ContentToProfileDtoOptions
 ): Promise<ProfileDto> {
-  let { type, text = '', profileHash, fileName, fileSize, fileUri } = content;
+  const { type, text = '', fileName, fileSize, fileUri } = content;
+  const signal = options?.signal;
+  const singleFileUri = type === 'Image' || type === 'File' ? fileUri : undefined;
+  let { profileHash } = content;
+  let transferDataHash: string | undefined;
 
-  if (!profileHash) {
-    profileHash = await calculateContentHash(content, options?.signal);
+  if (singleFileUri && !profileHash) {
+    ({ profileHash, fileHash: transferDataHash } = await calculateFileHashes(
+      singleFileUri,
+      fileName,
+      signal
+    ));
+  } else {
+    profileHash ||= await calculateContentHash(content, signal);
+    if (singleFileUri) {
+      transferDataHash = content.transferDataHash;
+      if (type === 'Image') {
+        transferDataHash ??= content.localClipboardHash;
+      }
+    }
   }
 
+  const inlineText = type === 'Text' && !(fileUri && fileName);
+  if (inlineText) {
+    return { type, text, hash: profileHash, hasData: false };
+  }
+
+  // 同一文件组重新打包后的 ZIP 字节可能不同，长文本的 text 也可能只有预览。
+  if (fileUri && !transferDataHash) {
+    transferDataHash = await calculateFileHash(fileUri, signal);
+    throwIfAborted(signal);
+  }
+
+  const attachment = {
+    hash: profileHash,
+    transferDataHash,
+    hasData: true,
+    dataName: fileName,
+    size: fileSize,
+  };
   switch (type) {
-    case 'Text': {
-      if (fileUri && fileName) {
-        return {
-          type: 'Text',
-          text,
-          hash: profileHash,
-          hasData: true,
-          dataName: fileName,
-          size: fileSize,
-        };
-      }
-      return { type: 'Text', text, hash: profileHash, hasData: false };
-    }
+    case 'Text':
+      return { type, text, ...attachment };
     case 'Image':
-      return {
-        type: 'Image',
-        text: text || '[图片]',
-        hash: profileHash,
-        hasData: true,
-        dataName: fileName,
-        size: fileSize,
-      };
+      return { type, text: text || '[图片]', ...attachment };
     case 'File':
-      return {
-        type: 'File',
-        text: text || fileName || '[文件]',
-        hash: profileHash,
-        hasData: true,
-        dataName: fileName,
-        size: fileSize,
-      };
+      return { type, text: text || fileName || '[文件]', ...attachment };
     case 'Group':
-      return {
-        type: 'Group',
-        text: text || '[文件组]',
-        hash: profileHash,
-        hasData: true,
-        dataName: fileName,
-        size: fileSize,
-      };
+      return { type, text: text || '[文件组]', ...attachment };
     default:
       throw new Error(`Unsupported clipboard type: ${type}`);
   }
@@ -83,12 +87,13 @@ export function profileDtoToContent(profile: ProfileDto): ClipboardContent {
   const baseContent: ClipboardContent = {
     type: type as ClipboardContentType,
     text,
-    profileHash: hash,
+    profileHash: hash?.toUpperCase(),
     timestamp: Date.now(),
     hasData,
   };
 
   if (hasData) {
+    baseContent.transferDataHash = profile.transferDataHash;
     switch (type) {
       case 'Text':
         return { ...baseContent, fileName: dataName, fileSize: size || text?.length || 0 };
@@ -109,15 +114,28 @@ export function profileDtoToContent(profile: ProfileDto): ClipboardContent {
 
 // ─── MIME / 文件扩展名工具 ────────────────────────────────────────────────────
 
+/** 与桌面端 ImageTool.FileIsImage 的单文件记录规则保持一致。 */
+export function getSingleFileProfileType(fileName: string): 'Image' | 'File' {
+  return /\.(jpg|jpeg|gif|bmp|png)$/i.test(fileName) ? 'Image' : 'File';
+}
+
 export function getExtensionFromMimeType(mimeType: string): string {
   const mimeToExt: Record<string, string> = {
     'image/jpeg': 'jpg',
     'image/jpg': 'jpg',
     'image/png': 'png',
+    'image/apng': 'png',
+    'image/vnd.mozilla.apng': 'png',
+    'image/pjpeg': 'jpg',
+    'image/ms-bmp': 'bmp',
     'image/gif': 'gif',
     'image/webp': 'webp',
     'image/svg+xml': 'svg',
     'image/bmp': 'bmp',
+    'image/heic': 'heic',
+    'image/heif': 'heif',
+    'image/tiff': 'tiff',
+    'image/avif': 'avif',
     'text/plain': 'txt',
     'text/html': 'html',
     'application/pdf': 'pdf',
@@ -125,7 +143,12 @@ export function getExtensionFromMimeType(mimeType: string): string {
     'application/json': 'json',
     'application/xml': 'xml',
   };
-  return mimeToExt[mimeType.toLowerCase()] || 'bin';
+  const mime = mimeType
+    .split(';')[0]
+    .trim()
+    .toLowerCase()
+    .replace(/^image\/x-/, 'image/');
+  return mimeToExt[mime] || 'bin';
 }
 
 export function getExtensionFromFileName(fileName: string): string {
@@ -244,11 +267,12 @@ export function dtoToHistoryItem(dto: HistoryRecordDto): HistoryItem {
   return {
     type: dto.type as ClipboardContentType,
     text: dto.text || '',
-    profileHash: dto.hash,
+    profileHash: dto.hash.toUpperCase(),
     hasData: dto.hasData || false,
     dataName: dto.hasData ? getDataNameFromDto(dto) : undefined,
     size: dto.size ?? 0,
     timestamp: dto.createTime ? new Date(dto.createTime).getTime() : Date.now(),
+    ...normalizeHistoryMetadata(dto),
     starred: dto.starred ?? false,
     pinned: dto.pinned ?? false,
     syncStatus: HistorySyncStatus.Synced,
@@ -257,6 +281,18 @@ export function dtoToHistoryItem(dto: HistoryRecordDto): HistoryItem {
     lastAccessed: dto.lastAccessed ? new Date(dto.lastAccessed).getTime() : Date.now(),
     isDeleted: dto.isDeleted ?? false,
   };
+}
+
+/** 远端未提供的标志保留为未知。旧服务端没有修改时间时仅比较版本号。 */
+export function toRemoteHistoryItem(dto: HistoryRecordDto) {
+  const record = dtoToHistoryItem(dto);
+  if (!Number.isFinite(record.timestamp)) {
+    record.timestamp = Date.now();
+  }
+  if (!dto.lastModified || !Number.isFinite(record.lastModified)) {
+    record.lastModified = 0;
+  }
+  return { ...record, starred: dto.starred, pinned: dto.pinned, isDeleted: dto.isDeleted };
 }
 
 /**
@@ -274,6 +310,8 @@ export function historyItemToDto(item: HistoryItem): HistoryRecordDto {
     createTime: item.timestamp ? new Date(item.timestamp).toISOString() : undefined,
     lastModified: item.lastModified ? new Date(item.lastModified).toISOString() : undefined,
     lastAccessed: item.lastAccessed ? new Date(item.lastAccessed).toISOString() : undefined,
+    title: item.title,
+    tags: item.tags?.slice(),
     starred: item.starred,
     pinned: item.pinned,
     size: item.size,

@@ -1,3 +1,15 @@
+jest.mock('@react-native-community/netinfo', () =>
+  jest.requireActual('@react-native-community/netinfo/jest/netinfo-mock.js')
+);
+
+jest.mock('expo-modules-core', () => ({
+  requireNativeModule: jest.fn(),
+  requireOptionalNativeModule: jest.fn(() => null),
+}));
+
+// SDK 58 的 Expo 包从 expo 入口获取原生接口，测试中复用各套用例的模块替身。
+jest.mock('expo', () => jest.requireMock('expo-modules-core'));
+
 jest.mock('expo-crypto', () => ({
   digestStringAsync: jest.fn(),
   CryptoDigestAlgorithm: {
@@ -8,6 +20,8 @@ jest.mock('expo-crypto', () => ({
   },
 }));
 
+jest.mock('expo-image', () => ({ Image: 'ExpoImage' }));
+
 jest.mock('expo-sqlite', () => ({ openDatabaseAsync: jest.fn() }));
 
 jest.mock('expo-clipboard', () => ({
@@ -17,7 +31,12 @@ jest.mock('expo-clipboard', () => ({
   setImageAsync: jest.fn(),
 }));
 
+jest.mock('expo-media-library', () => ({}));
+jest.mock('expo-file-system/legacy', () => ({}));
+
 jest.mock('expo-file-system', () => {
+  const { extname } = jest.requireActual('node:path');
+  const { URL } = jest.requireActual('node:url');
   const makeDir = (base, ...parts) => {
     const path = [base, ...parts].join('/').replace(/\/+/g, '/');
     return {
@@ -50,6 +69,7 @@ jest.mock('expo-file-system', () => {
     File: jest.fn().mockImplementation((...args) => makeFile(...args)),
     Directory: jest.fn().mockImplementation((...args) => makeDir(...args)),
     Paths: {
+      extname: (uri) => extname(decodeURIComponent(new URL(uri).pathname)),
       document: 'file://documents',
       cache: 'file://cache',
       downloads: 'file://downloads',
@@ -80,7 +100,10 @@ jest.mock('native-util', () => ({
   requestIgnoreBatteryOptimizations: jest.fn(() => true),
   setExcludeFromRecents: jest.fn(() => true),
   getSupportedAbis: jest.fn(() => []),
-  isNativeHashModuleAvailable: jest.fn().mockReturnValue(false),
+  nativeCalculateTextHash: jest.fn(async (text) => ({
+    hash: jest.requireActual('node:crypto').createHash('sha256').update(text).digest('hex').toUpperCase(),
+    byteLength: Buffer.byteLength(text),
+  })),
   nativeCalculateFileHash: jest.fn(),
   nativeCopyFile: jest.fn().mockResolvedValue(undefined),
 }));
@@ -93,3 +116,6 @@ jest.mock('@microsoft/signalr', () => ({
     build: jest.fn(),
   })),
 }));
+
+// 原生背景模糊由设备渲染。
+jest.mock('expo-blur', () => ({ BlurTargetView: 'BlurTarget', BlurView: 'BlurSurface' }));

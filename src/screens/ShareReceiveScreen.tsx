@@ -13,8 +13,8 @@ import {
   createContentFromFile,
   createContentFromText,
 } from '@/utils/clipboard/clipboardContentUtils';
-import { setRemoteClipboard } from '@/services/sync/ClipboardSyncActions';
-import { QuickLoadingPage } from '@/components/QuickLoadingPage';
+import { setRemoteClipboard, cancelClipboardTransfer } from '@/services/sync/ClipboardSyncActions';
+import { type QuickTask, QuickLoadingPage } from '@/components/QuickLoadingPage';
 import type { ProgressInfo } from 'native-util';
 
 // Debug logging
@@ -27,7 +27,6 @@ function log(...args: unknown[]) {
 
 interface ShareReceiveScreenProps {
   onComplete: () => void;
-  overlayMode?: boolean;
 }
 
 function getFileExtFromMime(mimeType: string | null | undefined): string {
@@ -42,10 +41,7 @@ function getFileExtFromMime(mimeType: string | null | undefined): string {
   return `.${sub}`;
 }
 
-export const ShareReceiveScreen: React.FC<ShareReceiveScreenProps> = ({
-  onComplete,
-  overlayMode = false,
-}) => {
+export const ShareReceiveScreen: React.FC<ShareReceiveScreenProps> = ({ onComplete }) => {
   const { theme } = useTheme();
   const { t } = useTranslation();
 
@@ -78,8 +74,8 @@ export const ShareReceiveScreen: React.FC<ShareReceiveScreenProps> = ({
   }, []);
 
   // 上传任务：由 QuickTileLoadingScreen 调用（含重试）
-  const task = useCallback(
-    async (signal: AbortSignal) => {
+  const task = useCallback<QuickTask>(
+    async (signal, onCancel) => {
       if (resolveError)
         throw new Error(t('shareReceive.resolveError', { error: resolveError.message }));
 
@@ -94,6 +90,7 @@ export const ShareReceiveScreen: React.FC<ShareReceiveScreenProps> = ({
         setLoadingText(t('shareReceive.uploadingText'));
         setPreviewText(text.slice(0, 100));
         const textContent = await createContentFromText(text, { signal });
+        onCancel(() => cancelClipboardTransfer('upload', textContent));
         await setRemoteClipboard(textContent, signal);
         clearSharedPayloads();
         return;
@@ -120,6 +117,7 @@ export const ShareReceiveScreen: React.FC<ShareReceiveScreenProps> = ({
         undefined,
         { signal }
       );
+      onCancel(() => cancelClipboardTransfer('upload', content));
       await setRemoteClipboard(content, signal, (info) => {
         setLoadingText(t('shareReceive.uploadingFile'));
         setProgress(info ?? null);
@@ -136,7 +134,7 @@ export const ShareReceiveScreen: React.FC<ShareReceiveScreenProps> = ({
     return (
       <ResolvingView
         text={t('shareReceive.resolving')}
-        backgroundColor={overlayMode ? theme.colors.backdrop : theme.colors.surface}
+        backgroundColor={theme.colors.backdrop}
         textColor={theme.colors.text}
         primaryColor={theme.colors.primary}
         onBack={onComplete}
@@ -146,6 +144,7 @@ export const ShareReceiveScreen: React.FC<ShareReceiveScreenProps> = ({
 
   return (
     <QuickLoadingPage
+      direction="upload"
       task={task}
       loadingText={loadingText}
       successText={t('shareReceive.success')}
@@ -154,7 +153,6 @@ export const ShareReceiveScreen: React.FC<ShareReceiveScreenProps> = ({
       progress={progress}
       previewText={previewText}
       previewImage={previewImage}
-      overlayMode={overlayMode}
     />
   );
 };

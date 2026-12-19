@@ -6,7 +6,7 @@
 import * as Crypto from 'expo-crypto';
 import { sha256 } from 'js-sha256';
 import type { ClipboardContent } from '@/types';
-import { isNativeHashModuleAvailable, nativeCalculateFileHash } from 'native-util';
+import { nativeCalculateFileHash, nativeCalculateTextHash } from 'native-util';
 
 import { isTextInvalid } from './textUtils';
 
@@ -22,27 +22,21 @@ function throwIfAborted(signal?: AbortSignal): void {
   }
 }
 
-/**
- * 计算字符串的 SHA256 hash
- * 使用 js-sha256 在主线程计算
- * @param text 要计算 hash 的文本
- * @returns SHA256 hash 字符串（大写十六进制）
- */
+/** 计算全文 UTF-8 SHA-256，返回大写十六进制摘要。 */
 export async function calculateTextHash(text: string, signal?: AbortSignal): Promise<string> {
+  return (await calculateTextHashAndSize(text, signal)).hash;
+}
+
+/** 一次原生任务同时提供协议摘要和缓存校验所需的字节数。 */
+export async function calculateTextHashAndSize(text: string, signal?: AbortSignal) {
   if (isTextInvalid(text)) {
-    return '';
+    return { hash: '', byteLength: 0 };
   }
 
   try {
+    const result = await nativeCalculateTextHash(text, signal);
     throwIfAborted(signal);
-
-    // 使用 js-sha256 计算（因为支持增量更新）
-    const hasher = sha256.create();
-    hasher.update(text);
-    const hash = hasher.hex().toUpperCase();
-
-    throwIfAborted(signal);
-    return hash;
+    return result;
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
       throw error;
@@ -124,67 +118,18 @@ export async function calculateBase64ContentHash(
 }
 
 /**
- * [内部] JS 实现的文件哈希（降级备用）
- * 流式读取文件，分块计算，周期性 yield 保持 UI 响应
- */
-async function calculateFileHashJS(fileUri: string, signal?: AbortSignal): Promise<string> {
-  const { File } = await import('expo-file-system');
-  const file = new File(fileUri);
-
-  const fileInfo = file.info();
-  if (!fileInfo.exists) {
-    throw new Error(`File not found: ${fileUri}`);
-  }
-
-  const fileHandle = file.open();
-  const hasher = sha256.create();
-  const chunkSize = 1024 * 1024; // 1MB 块
-
-  try {
-    const totalSize = fileInfo.size ?? 0;
-    let remainingBytes = totalSize;
-    let chunkCount = 0;
-
-    while (remainingBytes > 0) {
-      throwIfAborted(signal);
-
-      const bytesToRead = Math.min(chunkSize, remainingBytes);
-      const chunk = fileHandle.readBytes(bytesToRead);
-
-      if (!chunk || chunk.length === 0) {
-        break;
-      }
-
-      hasher.update(chunk);
-      remainingBytes -= chunk.length;
-      chunkCount += 1;
-
-      // 周期性让出事件循环，保持 UI 响应
-      if (chunkCount % 1 === 0) {
-        await new Promise<void>((resolve) => setTimeout(resolve, 0));
-      }
-    }
-  } finally {
-    fileHandle.close();
-  }
-
-  return hasher.hex().toUpperCase();
-}
-
-/**
  * 计算文件的 SHA256 hash
- * 在 Android 上优先使用原生模块（异步 IO 线程，不阻塞 JS），
- * 其他平台或原生模块不可用时自动降级为 JS 实现。
+ * Android 和 iOS 均通过原生模块分块读取文件。
  *
  * @param fileUri 文件 URI（支持 file:// 格式）
  * @param signal  可选的 AbortSignal，用于取消计算
- * @param onProgress 可选的进度回调，范围 0~1（仅原生路径支持）
+ * @param onProgress 原生读取比例、已读字节和总字节数
  * @returns SHA256 hash 字符串（大写十六进制）
  */
 export async function calculateFileHash(
   fileUri: string,
   signal?: AbortSignal,
-  onProgress?: (progress: number) => void
+  onProgress?: Parameters<typeof nativeCalculateFileHash>[2]
 ): Promise<string> {
   if (!fileUri) {
     return '';
@@ -193,16 +138,7 @@ export async function calculateFileHash(
   try {
     throwIfAborted(signal);
 
-    let hash: string;
-    if (isNativeHashModuleAvailable) {
-      // Android：使用原生模块，IO 线程异步执行，不阻塞 JS
-      hash = await nativeCalculateFileHash(fileUri, signal, onProgress);
-    } else {
-      // 降级：JS 实现（expo-file-system 分块读取）
-      hash = await calculateFileHashJS(fileUri, signal);
-    }
-
-    return hash;
+    return await nativeCalculateFileHash(fileUri, signal, onProgress);
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
       throw error;
@@ -212,22 +148,17 @@ export async function calculateFileHash(
   }
 }
 
-/**
- * 计算文件的 profileHash（按照服务器规则）
- * 规则：profileHash = SHA256(fileHashName + "|" + fileHash.ToUpper())
- *
- * @param fileUri 文件 URI
- * @param fileName 文件名（可选，为空时从 fileUri 提取）
- * @returns profileHash 字符串
- */
-export async function calculateFileProfileHash(
+/** 读取一次文件，得到文件内容摘要及按服务器命名规则计算的 profileHash。 */
+export async function calculateFileHashes(
   fileUri: string,
   fileName?: string,
-  signal?: AbortSignal
-): Promise<string> {
+  signal?: AbortSignal,
+  onProgress?: Parameters<typeof nativeCalculateFileHash>[2]
+): Promise<{ fileHash: string; profileHash: string }> {
   throwIfAborted(signal);
   // 1. 计算文件内容的 hash
-  const fileHash = await calculateFileHash(fileUri, signal);
+  const fileHash = await calculateFileHash(fileUri, signal, onProgress);
+  throwIfAborted(signal);
 
   // 2. 获取文件名：如果没有传入，则从 fileUri 提取
   let fileHashName = fileName;
@@ -241,6 +172,16 @@ export async function calculateFileProfileHash(
   const combinedString = `${fileHashName}|${fileHash.toUpperCase()}`;
   const profileHash = await calculateTextHash(combinedString, signal);
 
+  return { fileHash, profileHash };
+}
+
+/** 按服务器规则计算文件的 profileHash，省略文件名时使用 URI 中的名称。 */
+export async function calculateFileProfileHash(
+  fileUri: string,
+  fileName?: string,
+  signal?: AbortSignal
+): Promise<string> {
+  const { profileHash } = await calculateFileHashes(fileUri, fileName, signal);
   return profileHash;
 }
 
@@ -370,18 +311,7 @@ export async function calculateBlobHash(blob: Blob): Promise<string> {
   }
 }
 
-/**
- * 比对两个 hash 是否相同
- * @param hash1 第一个 hash
- * @param hash2 第二个 hash
- * @returns 是否相同
- */
-export function compareHash(hash1: string, hash2: string): boolean {
-  if (!hash1 || !hash2) {
-    return false;
-  }
-  return hash1.toLowerCase() === hash2.toLowerCase();
-}
+export { compareHash } from './clipboard/profileId';
 
 /**
  * 验证 hash 格式是否正确（SHA256 应该是 64 个十六进制字符）

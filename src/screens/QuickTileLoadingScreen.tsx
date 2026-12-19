@@ -6,28 +6,32 @@ import { SyncDirection } from '@/types/sync';
 import { ClipboardContent } from '@/types/clipboard';
 import {
   setRemoteClipboard,
+  cancelClipboardTransfer,
   fetchRemoteClipboard,
   setLocalClipboardFromRemote,
 } from '@/services/sync/ClipboardSyncActions';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
-import { openFile, shareFile, saveToGallery } from '@/utils/fileActions';
+import { openFile, shareFile, saveToGallery, pickSaveDirectory } from '@/utils/fileActions';
 import { isTextInvalid, formatFileSize } from '@/utils/index';
-import { QuickLoadingPage, SuccessButtonConfig } from '@/components/QuickLoadingPage';
+import {
+  type QuickTask,
+  QuickLoadingPage,
+  SuccessButtonConfig,
+} from '@/components/QuickLoadingPage';
 import { saveContentDataToDirectory } from '@/utils/clipboard/clipboardContentUtils';
 import { saveSyncFileToUserPath } from '@/services/sync/SyncFileSaveService';
 import type { ProgressInfo } from 'native-util';
-import * as FileSystem from 'expo-file-system/legacy';
 
 interface QuickTileLoadingScreenProps {
   direction: SyncDirection;
   onLoadingComplete: () => void;
-  overlayMode?: boolean;
+  replacementSignal?: AbortSignal;
 }
 
 export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
   direction,
   onLoadingComplete,
-  overlayMode,
+  replacementSignal,
 }) => {
   const isUpload = direction === SyncDirection.Upload;
   const { t } = useTranslation();
@@ -44,7 +48,10 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [canCancelSave, setCanCancelSave] = useState(false);
   const [isCopying, setIsCopying] = useState(false);
-  const [copyError, setCopyError] = useState<string | undefined>();
+  const [actionFeedback, setActionFeedback] = useState<{
+    type: 'status' | 'error';
+    text: string;
+  }>();
   const activeActionRef = useRef<'copy' | 'save' | null>(null);
   const [saveProgress, setSaveProgress] = useState<ProgressInfo | null>(null);
   const saveAbortControllerRef = useRef<AbortController | null>(null);
@@ -56,8 +63,8 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
     };
   }, []);
 
-  const task = useCallback(
-    async (signal: AbortSignal) => {
+  const task = useCallback<QuickTask>(
+    async (signal, onCancel) => {
       setFileContent(null);
       setProgress(null);
       setPreviewText(undefined);
@@ -77,13 +84,23 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
         }
         if (signal.aborted) return;
         if (!content) throw new Error(t('quickTile.clipboardEmpty'));
-        await setRemoteClipboard(content, signal, (info) => setProgress(info));
+        const upload = content;
+        onCancel(() => cancelClipboardTransfer('upload', upload));
+        await setRemoteClipboard(content, signal, (info) => setProgress(info), true);
       } else {
-        content = await fetchRemoteClipboard(signal);
-        if (content.hasData) {
-          setPreviewText(content.text);
+        const remote = await fetchRemoteClipboard(signal);
+        if (signal.aborted) {
+          return;
         }
-        content = await setLocalClipboardFromRemote((info) => setProgress(info), signal, content);
+        if (remote.hasData) {
+          setPreviewText(remote.text);
+          onCancel(() => cancelClipboardTransfer('download', remote));
+        }
+        content = await setLocalClipboardFromRemote((info) => setProgress(info), signal, remote);
+        onCancel();
+        if (signal.aborted) {
+          return;
+        }
 
         if (content) {
           setLoadingText(t('quickTile.savingFile'));
@@ -127,14 +144,14 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
 
     activeActionRef.current = 'copy';
     setIsCopying(true);
-    setCopyError(undefined);
+    setActionFeedback(undefined);
     try {
       await localClipboard.setClipboardContent(fileContent, true);
       if (Platform.OS === 'android') ToastAndroid.show(t('quickTile.copied'), ToastAndroid.SHORT);
       onLoadingComplete();
     } catch (error) {
       console.error('[QuickTileLoadingScreen] Failed to copy content:', error);
-      setCopyError(t('clipboard.copyFailed'));
+      setActionFeedback({ type: 'error', text: t('clipboard.copyFailed') });
     } finally {
       activeActionRef.current = null;
       setIsCopying(false);
@@ -152,24 +169,22 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
     if (!fileContent || !fileContent.fileUri || activeActionRef.current) return;
 
     activeActionRef.current = 'save';
+    setActionFeedback(undefined);
     setIsSaving(true);
 
     try {
       // 图片类型直接保存到相册
       if (fileContent.type === 'Image') {
         await saveToGallery(fileContent.fileUri);
-        if (Platform.OS === 'android') {
-          ToastAndroid.show(t('clipboard.savedToGallery'), ToastAndroid.SHORT);
-        }
+        setActionFeedback({ type: 'status', text: t('clipboard.savedToGallery') });
         return;
       }
 
       // Group / File 类型：选择目录后保存（Group 自动解压）
-      const permissions =
-        await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
-      if (!permissions.granted) {
-        if (Platform.OS === 'android')
-          ToastAndroid.show(t('history.saveCanceled'), ToastAndroid.SHORT);
+      const directoryUri = await pickSaveDirectory(() => {
+        setActionFeedback({ type: 'status', text: t('history.saveCanceled') });
+      });
+      if (!directoryUri || replacementSignal?.aborted) {
         return;
       }
 
@@ -178,14 +193,10 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
       setCanCancelSave(true);
       setSaveProgress(null);
 
-      await saveContentDataToDirectory(
-        fileContent,
-        permissions.directoryUri,
-        abortController.signal,
-        (info) => setSaveProgress(info)
+      await saveContentDataToDirectory(fileContent, directoryUri, abortController.signal, (info) =>
+        setSaveProgress(info)
       );
-      if (Platform.OS === 'android')
-        ToastAndroid.show(t('quickTile.savedToDevice'), ToastAndroid.SHORT);
+      setActionFeedback({ type: 'status', text: t('quickTile.savedToDevice') });
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
         // 用户取消，不显示错误
@@ -193,9 +204,7 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
       }
       console.error('[QuickTileLoadingScreen] Failed to save file:', error);
       const errorMessage = error instanceof Error ? error.message : String(error);
-      if (Platform.OS === 'android') {
-        ToastAndroid.show(`${t('quickTile.saveFailed')}: ${errorMessage}`, ToastAndroid.LONG);
-      }
+      setActionFeedback({ type: 'error', text: `${t('quickTile.saveFailed')}: ${errorMessage}` });
     } finally {
       setIsSaving(false);
       setCanCancelSave(false);
@@ -203,7 +212,7 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
       saveAbortControllerRef.current = null;
       activeActionRef.current = null;
     }
-  }, [fileContent, t]);
+  }, [fileContent, replacementSignal, t]);
 
   // 动态保存按钮配置（根据保存状态切换 label 和行为）
   const saveButtonConfig = useMemo((): SuccessButtonConfig => {
@@ -235,19 +244,16 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
     t,
   ]);
 
-  let saveStatus: string | undefined;
-  if (fileContent && fileContent.type !== 'Text') {
-    saveStatus = '';
-    if (isSaving) {
-      saveStatus =
-        saveProgress && saveProgress.totalBytes > 0
-          ? `${(saveProgress.progress * 100).toFixed(0)}% ${formatFileSize(saveProgress.bytesTransferred)} / ${formatFileSize(saveProgress.totalBytes)}`
-          : t('clipboard.saving');
-    }
+  let saveStatus = actionFeedback?.type === 'status' ? actionFeedback.text : undefined;
+  if (isSaving) {
+    saveStatus =
+      saveProgress && saveProgress.totalBytes > 0
+        ? `${(saveProgress.progress * 100).toFixed(0)}% ${formatFileSize(saveProgress.bytesTransferred)} / ${formatFileSize(saveProgress.totalBytes)}`
+        : t('clipboard.saving');
   }
 
   const copyButton: SuccessButtonConfig = {
-    label: t('quickTile.copyAndReturn'),
+    label: t('quickTile.copyAndClose'),
     primary: true,
     icon: Copy,
     busy: isCopying,
@@ -304,7 +310,9 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
 
   return (
     <QuickLoadingPage
+      direction={direction}
       task={task}
+      replacementSignal={replacementSignal}
       loadingText={loadingText}
       successText={
         isUpload
@@ -321,12 +329,11 @@ export const QuickTileLoadingScreen: React.FC<QuickTileLoadingScreenProps> = ({
       onComplete={onLoadingComplete}
       successContent={fileContent ?? undefined}
       successButtons={successButtons}
-      successError={copyError}
+      successError={actionFeedback?.type === 'error' ? actionFeedback.text : undefined}
       successStatus={saveStatus}
       autoCloseDelayMs={fileContent?.type === 'Text' && !textUrl ? 1200 : undefined}
       progress={progress}
       previewText={previewText}
-      overlayMode={overlayMode}
       disableDismiss={isSaving || isCopying}
     />
   );

@@ -26,8 +26,5 @@ export * from './Logger';
 // Update checker
 export * from './update';
 
-// APK Download
-export * from './apkDownload';
-
 // Shortcut
 export { shortcut } from './shortcut';

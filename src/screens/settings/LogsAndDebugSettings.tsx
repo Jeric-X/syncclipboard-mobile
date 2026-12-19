@@ -4,6 +4,7 @@ import {
   SettingsSection,
   SettingSwitch,
 } from '@/components/settings';
+import { ENABLE_BUILTIN_UPDATE } from '@/constants';
 import { useStatisticsRecords } from '@/hooks/useStatisticsRecords';
 import { useSyncedState } from '@/hooks/useSyncedState';
 import { useTheme } from '@/hooks/useTheme';
@@ -12,9 +13,9 @@ import { formatLifetimeRecord } from '@/services/statistics/statisticsFormatting
 import { useSettingsStore } from '@/stores';
 import { MAX_STATISTICS_RECORDS, useStatisticsStore } from '@/stores/statisticsStore';
 import { extractVerificationCode } from '@/tasks/SmsUploadTask';
-import { saveLogsToFile, setLogLevel as setLoggerLogLevel, type LogLevel } from '@/utils';
-import * as Clipboard from 'expo-clipboard';
-import React, { useEffect, useRef, useState } from 'react';
+import { exportLogs, setLogLevel as setLoggerLogLevel, type LogLevel } from '@/utils';
+import { localClipboard } from '@/services/clipboard/LocalClipboard';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Alert,
@@ -69,8 +70,16 @@ export const LogsAndDebugSettings = ({ showMessage }: SettingsModuleProps) => {
   }, [config?.debugMode]);
 
   const [isExportingLogs, setIsExportingLogs] = useState<boolean>(false);
+  const [isSavingLogs, setIsSavingLogs] = useState(false);
 
   const exportLogsAbortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      exportLogsAbortControllerRef.current?.abort();
+      exportLogsAbortControllerRef.current = null;
+    };
+  }, []);
 
   // 处理切换调试模式
   const handleToggleDebugMode = async (enabled: boolean) => {
@@ -163,7 +172,7 @@ export const LogsAndDebugSettings = ({ showMessage }: SettingsModuleProps) => {
   // 复制所有记录，列表本身按需渲染，避免一次渲染一万条文本。
   const handleCopyStatistics = async () => {
     try {
-      await Clipboard.setStringAsync(
+      await localClipboard.copyText(
         useStatisticsStore.getState().getStatisticsText(statisticsFormatting)
       );
       setShowStatsModal(false);
@@ -174,9 +183,8 @@ export const LogsAndDebugSettings = ({ showMessage }: SettingsModuleProps) => {
   };
 
   // 导出日志
-  const handleExportLogs = async () => {
-    if (isExportingLogs) {
-      exportLogsAbortControllerRef.current?.abort();
+  const runExport = async (action: 'save' | 'share') => {
+    if (exportLogsAbortControllerRef.current) {
       return;
     }
 
@@ -185,9 +193,14 @@ export const LogsAndDebugSettings = ({ showMessage }: SettingsModuleProps) => {
     setIsExportingLogs(true);
 
     try {
-      await saveLogsToFile(abortController.signal);
-      showMessage(t('settings.logsSaved'), 'success');
+      await exportLogs(action, abortController.signal, () => setIsSavingLogs(true));
+      if (action === 'save' && exportLogsAbortControllerRef.current) {
+        showMessage(t('settings.logsSaved'), 'success');
+      }
     } catch (error) {
+      if (!exportLogsAbortControllerRef.current) {
+        return;
+      }
       if (error instanceof Error && error.name === 'AbortError') {
         showMessage(t('settings.exportCanceled'), 'info');
       } else {
@@ -195,9 +208,22 @@ export const LogsAndDebugSettings = ({ showMessage }: SettingsModuleProps) => {
         showMessage(message, 'error');
       }
     } finally {
+      setIsSavingLogs(false);
       setIsExportingLogs(false);
       exportLogsAbortControllerRef.current = null;
     }
+  };
+
+  const handleExportLogs = () => {
+    if (exportLogsAbortControllerRef.current) {
+      exportLogsAbortControllerRef.current.abort();
+      return;
+    }
+    Alert.alert(t('settings.exportLogs'), t('settings.exportLogsNotice'), [
+      { text: t('common.cancel'), style: 'cancel' },
+      { text: t('common.save'), onPress: () => void runExport('save') },
+      { text: t('clipboard.share'), onPress: () => void runExport('share') },
+    ]);
   };
 
   // 设置日志等级
@@ -229,6 +255,7 @@ export const LogsAndDebugSettings = ({ showMessage }: SettingsModuleProps) => {
         <SettingAction
           label={t('settings.exportLogs')}
           buttonText={isExportingLogs ? t('common.cancel') : t('common.export')}
+          loading={isSavingLogs}
           onPress={handleExportLogs}
         />
       </SettingsSection>
@@ -278,7 +305,7 @@ export const LogsAndDebugSettings = ({ showMessage }: SettingsModuleProps) => {
           />
         )}
 
-        {localDebugModeEnabled && (
+        {localDebugModeEnabled && ENABLE_BUILTIN_UPDATE && (
           <SettingSwitch
             label={t('settings.debugUpdateCheckNoLimit')}
             description={t('settings.debugUpdateCheckNoLimitDesc')}
@@ -337,7 +364,7 @@ export const LogsAndDebugSettings = ({ showMessage }: SettingsModuleProps) => {
                 style={[styles.smsTestModalButton, { backgroundColor: theme.colors.primary }]}
                 onPress={handleTestSmsCode}
               >
-                <Text style={[styles.smsTestModalButtonText, { color: theme.colors.white }]}>
+                <Text style={[styles.smsTestModalButtonText, { color: theme.colors.onPrimary }]}>
                   {t('common.test')}
                 </Text>
               </TouchableOpacity>
@@ -406,7 +433,7 @@ export const LogsAndDebugSettings = ({ showMessage }: SettingsModuleProps) => {
                 style={[styles.smsTestModalButton, { backgroundColor: theme.colors.primary }]}
                 onPress={handleCopyStatistics}
               >
-                <Text style={[styles.smsTestModalButtonText, { color: theme.colors.white }]}>
+                <Text style={[styles.smsTestModalButtonText, { color: theme.colors.onPrimary }]}>
                   {t('common.copy')}
                 </Text>
               </TouchableOpacity>

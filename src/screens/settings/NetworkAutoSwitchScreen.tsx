@@ -1,16 +1,18 @@
-import React, { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
-import type { StackScreenProps } from '@react-navigation/stack';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ChevronDown, ChevronRight, ChevronUp, Edit3, Plus, Trash2 } from 'react-native-feather';
+import { ChevronDown, ChevronRight, ChevronUp, Plus, Trash2 } from 'react-native-feather';
+import { EditIcon } from '@/components/EditIcon';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
 import { useSettingsStore } from '@/stores/settingsStore';
@@ -26,7 +28,7 @@ import { requestNotificationPermission } from '@/utils/notificationPermission';
 import { ServerSelect } from '@/components';
 import { SettingDropdown, SettingItem, SettingSwitch, ThemedSwitch } from '@/components/settings';
 
-type Props = StackScreenProps<SettingsStackParamList, 'NetworkAutoSwitch'>;
+type Props = NativeStackScreenProps<SettingsStackParamList, 'NetworkAutoSwitch'>;
 
 export const NetworkAutoSwitchScreen = ({ navigation }: Props) => {
   const { theme } = useTheme();
@@ -102,14 +104,32 @@ export const NetworkAutoSwitchScreen = ({ navigation }: Props) => {
     await saveNetworkAutoSwitchRule({ ...rule, enabled });
   };
 
+  const ensureServerConfigured = () => {
+    if (servers.length > 0) {
+      return true;
+    }
+    Alert.alert(t('networkAutoSwitch.title'), t('networkAutoSwitch.needServer'), [
+      { text: t('common.confirm') },
+    ]);
+    return false;
+  };
+
   const handleAutoSwitchToggle = (enabled: boolean) => {
-    if (enabled && servers.length === 0) {
-      Alert.alert(t('networkAutoSwitch.title'), t('networkAutoSwitch.needServer'), [
-        { text: t('common.confirm') },
-      ]);
+    if (enabled && !ensureServerConfigured()) {
       return;
     }
     void updateNetworkAutoSwitch({ enabled });
+  };
+
+  const openRuleEditor = (ruleId?: string) => {
+    if (!ensureServerConfigured()) {
+      return;
+    }
+    if (ruleId) {
+      navigation.navigate('NetworkRuleEditor', { ruleId });
+    } else {
+      navigation.navigate('NetworkRuleEditor');
+    }
   };
 
   const handleNotificationModeChange = async (notificationMode: NetworkSwitchNotificationMode) => {
@@ -180,18 +200,22 @@ export const NetworkAutoSwitchScreen = ({ navigation }: Props) => {
   const notificationOptions: Array<{
     value: NetworkSwitchNotificationMode;
     label: string;
-  }> = [
-    { value: 'none', label: t('networkAutoSwitch.notificationNone') },
-    { value: 'toast', label: t('networkAutoSwitch.notificationToast') },
-    { value: 'system', label: t('networkAutoSwitch.notificationSystem') },
-  ];
+  }> = [{ value: 'none', label: t('networkAutoSwitch.notificationNone') }];
+  if (Platform.OS === 'android') {
+    notificationOptions.push({ value: 'toast', label: t('networkAutoSwitch.notificationToast') });
+  }
+  notificationOptions.push({ value: 'system', label: t('networkAutoSwitch.notificationSystem') });
+  // 导入 Android 配置时保留原值，iOS 上的 Toast 不显示，也不升级为系统通知。
+  const notificationMode =
+    notificationOptions.find((option) => option.value === autoSwitch.notificationMode)?.value ??
+    'none';
 
   return (
     <SafeAreaView
       style={[styles.container, { backgroundColor: theme.colors.background }]}
       edges={[]}
     >
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.content}>
         <View
           testID="network-auto-status"
           style={[
@@ -261,7 +285,7 @@ export const NetworkAutoSwitchScreen = ({ navigation }: Props) => {
             label={t('networkAutoSwitch.notify')}
             description={t('networkAutoSwitch.notifyDescription')}
             options={notificationOptions}
-            value={autoSwitch.notificationMode}
+            value={notificationMode}
             onChange={handleNotificationModeChange}
           />
           <SettingDropdown
@@ -295,7 +319,7 @@ export const NetworkAutoSwitchScreen = ({ navigation }: Props) => {
             accessibilityRole="button"
             accessibilityLabel={t('networkAutoSwitch.addRule')}
             style={styles.iconButton}
-            onPress={() => navigation.navigate('NetworkRuleEditor')}
+            onPress={() => openRuleEditor()}
           >
             <Plus color={theme.colors.primary} width={20} height={20} />
           </TouchableOpacity>
@@ -349,6 +373,7 @@ export const NetworkAutoSwitchScreen = ({ navigation }: Props) => {
                     </View>
                     <ThemedSwitch
                       value={rule.enabled}
+                      disabled={targetMissing}
                       onValueChange={(enabled) => updateRuleEnabled(rule, enabled)}
                     />
                   </View>
@@ -392,11 +417,9 @@ export const NetworkAutoSwitchScreen = ({ navigation }: Props) => {
                     <View style={styles.actionGroup}>
                       <TouchableOpacity
                         accessibilityLabel={t('common.edit')}
-                        onPress={() =>
-                          navigation.navigate('NetworkRuleEditor', { ruleId: rule.id })
-                        }
+                        onPress={() => openRuleEditor(rule.id)}
                       >
-                        <Edit3 color={theme.colors.primary} width={20} height={20} />
+                        <EditIcon color={theme.colors.primary} width={20} height={20} />
                       </TouchableOpacity>
                       <TouchableOpacity
                         accessibilityLabel={t('common.delete')}

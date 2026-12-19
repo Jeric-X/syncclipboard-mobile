@@ -3,17 +3,28 @@
  * Implements SyncClipboard server API operations
  */
 
+import type { HistoryCapabilities } from '@/services/history/historyMetadata';
+import { waitAsync } from '@/utils/async';
+import { compareHash } from '@/utils/clipboard/profileId';
+import { contentToProfileDto } from '@/utils/clipboard/convert';
 import {
   nativeDownloadFile,
   nativeUploadFile,
   nativeUploadMultipart,
   ProgressInfo,
 } from 'native-util';
-import { APIClient, APIClientConfig, PutContentOptions, ISyncClipboardAPI } from './APIClient';
+import {
+  createSignalRClient,
+  type ConnectionState,
+  type RemoteClipboardChangedCallback,
+  type RemoteHistoryChangedCallback,
+  type SignalRClient,
+} from 'signalr-client';
+import { APIClient, PutContentOptions, ISyncClipboardAPI } from './APIClient';
 import { ProfileDto, ServerInfo, ClipboardContentType } from '@/types/api';
 import type { ClipboardContent } from '@/types/clipboard';
 import { ValidationError, ServerError } from '@/errors';
-import { isTextInvalid } from '@/utils/index';
+import { isTextInvalid } from '@/utils/textUtils';
 import {
   HistoryRecordDto,
   HistoryRecordUpdateDto,
@@ -31,8 +42,73 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
   private static readonly PROFILE_ENDPOINT = '/SyncClipboard.json';
   private static readonly HISTORY_API_PREFIX = '/api/history';
 
-  constructor(config: APIClientConfig) {
-    super(config);
+  private signalR?: SignalRClient;
+  private historyCapabilities?: Promise<HistoryCapabilities>;
+  private disposed = false;
+
+  private getSignalR(): SignalRClient {
+    if (this.disposed) {
+      throw new Error('SyncClipboard client has been disposed');
+    }
+    return (this.signalR ??= createSignalRClient());
+  }
+
+  /** 订阅本客户端连接产生的历史事件。 */
+  subscribeRemoteHistoryChanged(listener: RemoteHistoryChangedCallback): () => void {
+    const connection = this.getSignalR();
+    connection.onRemoteHistoryChanged(listener);
+    return () => connection.offRemoteHistoryChanged(listener);
+  }
+
+  /** 剪贴板监听与历史订阅共用此账号的连接，各自退订。 */
+  subscribeRemoteClipboardChanged(
+    onProfile: RemoteClipboardChangedCallback,
+    onState: (state: ConnectionState) => void
+  ): () => void {
+    const connection = this.getSignalR();
+    connection.onRemoteClipboardChanged(onProfile);
+    const handleState = (state: ConnectionState) => {
+      // 自动重连可能直接从 RECONNECTING 进入 CONNECTED。
+      this.historyCapabilities = undefined;
+      onState(state);
+    };
+    connection.onConnectionStateChanged(handleState);
+    return () => {
+      connection.offRemoteClipboardChanged(onProfile);
+      connection.offConnectionStateChanged(handleState);
+    };
+  }
+
+  async connectSignalR(): Promise<void> {
+    const connection = this.getSignalR();
+    try {
+      await connection.connect({
+        type: 'syncclipboard',
+        url: this.baseURL,
+        ...this.authService?.getCredentials(),
+      });
+    } finally {
+      if (this.disposed) {
+        await connection.disconnect();
+      }
+    }
+  }
+
+  isSignalRConnected(): boolean {
+    return this.signalR?.isConnected() ?? false;
+  }
+
+  async disconnectSignalR(): Promise<void> {
+    this.historyCapabilities = undefined;
+    await this.signalR?.disconnect();
+  }
+
+  async dispose(): Promise<void> {
+    this.disposed = true;
+    const connection = this.signalR;
+    this.signalR = undefined;
+    connection?.clearCallbacks();
+    await connection?.disconnect();
   }
 
   /**
@@ -141,7 +217,6 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
       fileName: content.fileName,
     });
 
-    const { contentToProfileDto } = await import('@/utils/clipboard/convert');
     const profile = await contentToProfileDto(content, { signal });
 
     if (!profile.hash) {
@@ -265,6 +340,36 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
     }
   }
 
+  /** 同一连接共享探测结果。取消单次等待不影响并发的推送和拉取。 */
+  getHistoryCapabilities(signal?: AbortSignal): Promise<HistoryCapabilities> {
+    if (!this.historyCapabilities) {
+      const pending = this.fetchHistoryCapabilities();
+      this.historyCapabilities = pending;
+      pending.catch(() => {
+        if (this.historyCapabilities === pending) {
+          this.historyCapabilities = undefined;
+        }
+      });
+    }
+    return waitAsync(this.historyCapabilities, signal);
+  }
+
+  private async fetchHistoryCapabilities(): Promise<HistoryCapabilities> {
+    const response = await this.client.get<
+      Partial<HistoryCapabilities> & { historySync?: boolean }
+    >('/api/capabilities', { validateStatus: (status) => status === 200 || status === 404 });
+    if (response.status === 404) {
+      return { historyTitle: false, historyTags: false };
+    }
+    if (response.data?.historySync !== true) {
+      throw new ValidationError('Server does not support history sync');
+    }
+    return {
+      historyTitle: response.data.historyTitle === true,
+      historyTags: response.data.historyTags === true,
+    };
+  }
+
   /**
    * 查询历史记录 (IHistoryAPI)
    */
@@ -362,20 +467,28 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
       throw new ValidationError('Profile ID is required');
     }
 
+    // PATCH 回执使用 isDelete，兼容返回完整历史记录的服务端。
+    type PatchResponse = HistoryRecordUpdateDto & Partial<HistoryRecordDto>;
+    const toRecord = ({ isDelete, ...record }: PatchResponse): HistoryRecordDto => ({
+      ...record,
+      type,
+      hash: profileId,
+      isDeleted: isDelete ?? record.isDeleted,
+    });
+
     try {
-      const record = await this.patch<HistoryRecordDto>(
+      const record = await this.patch<PatchResponse>(
         `${SyncClipboardClient.HISTORY_API_PREFIX}/${type}/${encodeURIComponent(profileId)}`,
         update,
         signal ? { signal } : undefined
       );
-      return record;
+      return toRecord(record || {});
     } catch (error) {
       if (error && typeof error === 'object') {
-        const apiError = error as { statusCode?: number; response?: unknown };
+        const apiError = error as { statusCode?: number; response?: PatchResponse };
 
         if (apiError.statusCode === 409 && apiError.response) {
-          const serverRecord = apiError.response as HistoryRecordDto;
-          throw new SyncConflictError('Version conflict', serverRecord);
+          throw new SyncConflictError('Version conflict', toRecord(apiError.response));
         }
 
         if (apiError.statusCode === 404) {
@@ -412,7 +525,15 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
 
       console.log(`[SyncClipboardClient] Downloading data: ${profileId}`);
 
-      await nativeDownloadFile(url, headers, destinationUri, signal, onProgress);
+      // 校验传输文件本身（包括长文本和 ZIP），与历史记录的 profileHash 无关。
+      await nativeDownloadFile(
+        url,
+        headers,
+        destinationUri,
+        signal,
+        onProgress,
+        'X-SyncClipboard-Transfer-Data-Hash'
+      );
 
       console.log(`[SyncClipboardClient] Data downloaded successfully: ${profileId}`);
       return destinationUri;
@@ -458,6 +579,12 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
     if (record.lastAccessed) {
       formFields.lastAccessed = record.lastAccessed;
     }
+    if (record.title != null) {
+      formFields.title = record.title;
+    }
+    if (record.tags != null) {
+      formFields.tags = JSON.stringify(record.tags);
+    }
     if (record.starred !== undefined) {
       formFields.starred = record.starred.toString();
     }
@@ -498,7 +625,11 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
       if (error && typeof error === 'object' && 'statusCode' in error) {
         const errorObj = error as { statusCode: number; response?: unknown };
         if (errorObj.statusCode === 409) {
-          const serverRecord = errorObj.response as HistoryRecordDto;
+          const response = errorObj.response as HistoryRecordDto | undefined;
+          const serverRecord =
+            response?.type === record.type && compareHash(response.hash, record.hash)
+              ? response
+              : await this.getRecord(`${record.type}-${record.hash}`, signal);
           throw new SyncConflictError('History record already exists', serverRecord);
         }
       }

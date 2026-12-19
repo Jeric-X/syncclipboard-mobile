@@ -1,218 +1,141 @@
-/**
- * Top Right Menu Component
- * 右上角菜单组件 - 用于首页和历史记录页面
- */
-
-import React, { useState, useRef, useCallback } from 'react';
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  StyleSheet,
-  Modal,
-  Pressable,
-  Platform,
-  ActionSheetIOS,
-} from 'react-native';
-import { MoreVertical, ChevronRight } from 'react-native-feather';
+import { type ReactElement, useContext, useLayoutEffect, useRef } from 'react';
+import { useIsFocused } from '@react-navigation/native';
+import { I18nManager, StyleSheet, View } from 'react-native';
+import { MenuView, type MenuAction, type NativeActionEvent } from '@react-native-menu/menu';
+import { useTranslation } from 'react-i18next';
+import { MoreHorizontal } from 'react-native-feather';
 import { useTheme } from '@/hooks/useTheme';
+import { NavigationCoveredContext, NavigationOverlayActiveContext } from './NavigationOverlay';
 
+/** 首页与历史页共用的原生菜单项。 */
 export interface MenuItemConfig {
+  id: string;
   label: string;
   onPress?: () => void;
-  icon?: React.ReactNode;
-  color?: string;
+  checked?: boolean;
   destructive?: boolean;
   disabled?: boolean;
   submenu?: MenuItemConfig[];
+  displayInline?: boolean;
 }
 
 interface TopRightMenuProps {
   items: MenuItemConfig[];
-  onClose?: () => void;
+  icon?: ReactElement;
+  accessibilityLabel?: string;
+  horizontalHitSlop?: number;
+  keepIconMounted?: boolean;
+  onVisibilityChange?: (visible: boolean) => void;
 }
 
-export const TopRightMenu: React.FC<TopRightMenuProps> = ({ items, onClose }) => {
+function toAction(item: MenuItemConfig): MenuAction {
+  const action: MenuAction = {
+    id: item.id,
+    title: item.label,
+    attributes: { disabled: item.disabled, destructive: item.destructive },
+  };
+  if (item.checked !== undefined) {
+    action.state = item.checked ? 'on' : 'off';
+  }
+  if (item.submenu) {
+    action.subactions = item.submenu.map(toAction);
+    action.displayInline = item.displayInline;
+  }
+  return action;
+}
+
+/** 让系统以传入的按钮或默认三点图标为锚点，业务操作仍由页面处理。 */
+export function TopRightMenu(props: TopRightMenuProps) {
+  const focused = useIsFocused();
+  const covered = useContext(NavigationCoveredContext);
+  const overlayActive = useContext(NavigationOverlayActiveContext);
+
+  // 页面失焦或被浮层覆盖时卸载原生菜单，避免旧菜单继续触发操作。
+  let button = null;
+  if (focused && !covered && !overlayActive) {
+    // 同步状态变化时只更新菜单项，重建锚点会关闭已展开的原生菜单。
+    button = <MenuButton {...props} />;
+  }
+
+  if (!props.keepIconMounted) {
+    return button;
+  }
+  // Android 切页动画早于焦点通知，图标独立于原生菜单，避免切回来时短暂留白。
+  return (
+    <View pointerEvents="box-none">
+      {props.icon ?? <MenuIcon />}
+      {button}
+    </View>
+  );
+}
+
+function MenuIcon() {
   const { theme } = useTheme();
-  const [showMenu, setShowMenu] = useState(false);
-  const [submenuItems, setSubmenuItems] = useState<MenuItemConfig[] | null>(null);
-  const [menuTopOffset, setMenuTopOffset] = useState(60);
-  const menuButtonRef = useRef<React.ComponentRef<typeof TouchableOpacity>>(null);
-
-  const handleOpenMenu = useCallback(() => {
-    if (Platform.OS === 'ios') {
-      const options = [
-        '取消',
-        ...items.map((item) => (item.submenu ? `${item.label} ▸` : item.label)),
-      ];
-      const cancelButtonIndex = 0;
-
-      ActionSheetIOS.showActionSheetWithOptions(
-        {
-          options,
-          cancelButtonIndex,
-          destructiveButtonIndex: items.findIndex((item) => item.destructive) + 1,
-          tintColor: theme.colors.primary,
-        },
-        (buttonIndex) => {
-          if (buttonIndex > 0 && buttonIndex <= items.length) {
-            const item = items[buttonIndex - 1];
-            if (item.submenu) {
-              const submenuOptions = ['返回', ...item.submenu.map((sub) => sub.label)];
-              ActionSheetIOS.showActionSheetWithOptions(
-                {
-                  options: submenuOptions,
-                  cancelButtonIndex: 0,
-                  tintColor: theme.colors.primary,
-                },
-                (subIndex) => {
-                  if (subIndex > 0 && subIndex <= item.submenu!.length) {
-                    item.submenu![subIndex - 1].onPress?.();
-                    onClose?.();
-                  }
-                }
-              );
-            } else {
-              item.onPress?.();
-              onClose?.();
-            }
-          }
-        }
-      );
-    } else {
-      if (menuButtonRef.current) {
-        menuButtonRef.current.measure(
-          (_x: number, _y: number, _w: number, h: number, _pageX: number, pageY: number) => {
-            setMenuTopOffset(pageY + h + 4);
-            setShowMenu(true);
-          }
-        );
-      } else {
-        setShowMenu(true);
-      }
-    }
-  }, [items, theme.colors.primary, onClose]);
-
-  const handleMenuItemPress = (item: MenuItemConfig) => {
-    if (item.disabled) return;
-    if (item.submenu) {
-      setSubmenuItems(item.submenu);
-    } else {
-      item.onPress?.();
-      setShowMenu(false);
-      onClose?.();
-    }
-  };
-
-  const handleSubmenuPress = (item: MenuItemConfig) => {
-    if (item.disabled) return;
-    item.onPress?.();
-    setShowMenu(false);
-    setSubmenuItems(null);
-    onClose?.();
-  };
-
-  const handleCloseMenu = () => {
-    setShowMenu(false);
-    setSubmenuItems(null);
-    onClose?.();
-  };
-
-  const renderMenuItem = (item: MenuItemConfig, index: number, totalItems: number) => (
-    <View key={index}>
-      <TouchableOpacity
-        style={styles.menuItem}
-        onPress={() => handleMenuItemPress(item)}
-        disabled={item.disabled}
-      >
-        <Text
-          style={[
-            styles.menuItemText,
-            {
-              color: item.disabled
-                ? theme.colors.textTertiary
-                : item.color ||
-                  (item.destructive ? theme.colors.error || '#F44336' : theme.colors.text),
-            },
-          ]}
-        >
-          {item.label}
-        </Text>
-        {item.submenu && <ChevronRight color={theme.colors.textSecondary} width={16} height={16} />}
-        {item.icon && !item.disabled && !item.submenu && (
-          <View style={styles.menuItemIcon}>{item.icon}</View>
-        )}
-      </TouchableOpacity>
-      {index < totalItems - 1 && (
-        <View style={[styles.menuDivider, { backgroundColor: theme.colors.border }]} />
-      )}
+  return (
+    <View style={styles.headerButton} pointerEvents="none">
+      <MoreHorizontal stroke={theme.colors.textSecondary} width={23} height={23} />
     </View>
   );
+}
 
-  const renderSubmenuItem = (item: MenuItemConfig, index: number, totalItems: number) => (
-    <View key={index}>
-      <TouchableOpacity
-        style={styles.menuItem}
-        onPress={() => handleSubmenuPress(item)}
-        disabled={item.disabled}
-      >
-        <Text
-          style={[
-            styles.menuItemText,
-            {
-              color: item.disabled
-                ? theme.colors.textTertiary
-                : item.color ||
-                  (item.destructive ? theme.colors.error || '#F44336' : theme.colors.text),
-            },
-          ]}
-        >
-          {item.label}
-        </Text>
-        {item.icon && !item.disabled && <View style={styles.menuItemIcon}>{item.icon}</View>}
-      </TouchableOpacity>
-      {index < totalItems - 1 && (
-        <View style={[styles.menuDivider, { backgroundColor: theme.colors.border }]} />
-      )}
-    </View>
-  );
+function MenuButton({
+  items,
+  icon,
+  accessibilityLabel,
+  horizontalHitSlop = 10,
+  keepIconMounted,
+  onVisibilityChange,
+}: TopRightMenuProps) {
+  const { theme } = useTheme();
+  const { t } = useTranslation();
+  const selected = useRef(false);
+  useLayoutEffect(() => {
+    selected.current = false;
+    return () => {
+      selected.current = true;
+      onVisibilityChange?.(false);
+    };
+  }, [onVisibilityChange]);
+
+  const selectItem = ({ nativeEvent }: NativeActionEvent) => {
+    if (selected.current) {
+      return;
+    }
+    const choices = items.flatMap((item) => item.submenu ?? [item]);
+    const item = choices.find((action) => action.id === nativeEvent.event);
+    if (!item?.onPress || item.disabled) {
+      return;
+    }
+    selected.current = true;
+    item.onPress();
+  };
+
+  const accessibility = {
+    accessible: true,
+    accessibilityRole: 'button',
+    accessibilityLabel: accessibilityLabel ?? t('common.moreOptions'),
+  } as const;
 
   return (
-    <>
-      <TouchableOpacity
-        ref={menuButtonRef}
-        onPress={handleOpenMenu}
-        style={styles.headerButton}
-        hitSlop={{ top: 10, right: 10, bottom: 10, left: 10 }}
-      >
-        <MoreVertical color={theme.colors.text} width={24} height={24} />
-      </TouchableOpacity>
-
-      {Platform.OS === 'android' && (
-        <Modal visible={showMenu} transparent animationType="none" onRequestClose={handleCloseMenu}>
-          <Pressable style={styles.menuOverlay} onPress={handleCloseMenu}>
-            <View
-              style={[
-                styles.floatingMenu,
-                {
-                  backgroundColor: theme.colors.surface,
-                  borderColor: theme.colors.border,
-                  top: menuTopOffset,
-                },
-              ]}
-            >
-              {submenuItems
-                ? submenuItems.map((item, index) =>
-                    renderSubmenuItem(item, index, submenuItems.length)
-                  )
-                : items.map((item, index) => renderMenuItem(item, index, items.length))}
-            </View>
-          </Pressable>
-        </Modal>
-      )}
-    </>
+    <MenuView
+      style={keepIconMounted ? StyleSheet.absoluteFill : undefined}
+      preferredMenuElementOrder={onVisibilityChange ? 'fixed' : undefined}
+      actions={items.map(toAction)}
+      onOpenMenu={() => {
+        selected.current = false;
+        onVisibilityChange?.(true);
+      }}
+      onCloseMenu={() => onVisibilityChange?.(false)}
+      onPressAction={selectItem}
+      themeVariant={theme.isDark ? 'dark' : 'light'}
+      isAnchoredToRight={!I18nManager.isRTL}
+      hitSlop={{ top: 10, right: horizontalHitSlop, bottom: 10, left: horizontalHitSlop }}
+      {...accessibility}
+    >
+      {!keepIconMounted && (icon ?? <MenuIcon />)}
+    </MenuView>
   );
-};
+}
 
 const styles = StyleSheet.create({
   headerButton: {
@@ -220,33 +143,5 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  menuOverlay: {
-    flex: 1,
-  },
-  floatingMenu: {
-    position: 'absolute',
-    right: 12,
-    borderRadius: 8,
-    minWidth: 180,
-    borderWidth: 1,
-    overflow: 'hidden',
-  },
-  menuItem: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-  },
-  menuItemText: {
-    fontSize: 15,
-    fontWeight: '500',
-  },
-  menuItemIcon: {
-    marginLeft: 8,
-  },
-  menuDivider: {
-    height: StyleSheet.hairlineWidth,
   },
 });

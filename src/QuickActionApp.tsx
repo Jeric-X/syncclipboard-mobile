@@ -10,19 +10,19 @@
  * 3. Share mode (shareMode): receive shared content from other apps (Android only)
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
-import { StyleSheet, StatusBar, Platform, BackHandler } from 'react-native';
+import { useCallback, useContext, useEffect, useState } from 'react';
+import { StyleSheet, StatusBar, Platform, RootTagContext } from 'react-native';
+import { finishQuickAction } from 'shortcut';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { I18nProvider } from './contexts/I18nContext';
 import { QuickTileLoadingScreen } from './screens/QuickTileLoadingScreen';
-import { ProcessTextScreen } from './screens/ProcessTextScreen';
 import { DirectShareReceiveScreen } from './screens/DirectShareReceiveScreen';
 import { SyncDirection } from './types/sync';
 import { useSettingsStore } from './stores';
 import { initLogger } from './utils/Logger';
+import { pauseAutoSync } from './services/sync/autoSyncPause';
 import { requestServiceRuntime } from './services/ServiceRuntime';
-import { networkAutoSwitchService } from './services/NetworkAutoSwitchService';
 
 export interface ShareData {
   type: 'text' | 'file' | 'multiple';
@@ -50,11 +50,25 @@ export default function QuickActionApp({
   shareData,
   systemTheme,
 }: QuickActionAppProps) {
+  const rootTag = useContext(RootTagContext);
   const syncDirection = direction === 'upload' ? SyncDirection.Upload : SyncDirection.Download;
   const { loadConfig, isLoaded } = useSettingsStore();
-  const [isServerSelectionComplete, setIsServerSelectionComplete] = useState(
-    Platform.OS !== 'android'
-  );
+  const [runtimeReady, setRuntimeReady] = useState(Platform.OS !== 'android');
+
+  let incomingShare = shareMode ? shareData : undefined;
+  if (!incomingShare && text) {
+    incomingShare = { type: 'text', text };
+  }
+
+  const isReady = isLoaded && runtimeReady;
+  const taskDirection = incomingShare ? SyncDirection.Upload : syncDirection;
+
+  // 卡片在布局阶段启动任务，之后才释放等待服务启动时的暂停。
+  useEffect(() => {
+    if (!isReady) {
+      return pauseAutoSync(undefined, taskDirection);
+    }
+  }, [isReady, taskDirection]);
 
   useEffect(() => {
     initLogger();
@@ -66,29 +80,18 @@ export default function QuickActionApp({
     }
   }, [isLoaded, loadConfig]);
 
-  // 公共入口先完成服务器自动选择，再渲染快捷下载、上传、文本处理或分享页面。
   useEffect(() => {
-    if (!isLoaded || Platform.OS !== 'android') return;
+    if (!isLoaded || Platform.OS !== 'android') {
+      return;
+    }
 
     let cancelled = false;
-    const prepareQuickAction = async (): Promise<void> => {
-      try {
-        await networkAutoSwitchService.ensureCurrentServer();
-      } catch (error) {
-        console.error('[QuickActionApp] Network auto-switch preflight failed:', error);
+    const ready = () => {
+      if (!cancelled) {
+        setRuntimeReady(true);
       }
-
-      if (cancelled) return;
-      // 后台任务由 Headless 初始化；请求失败或未就绪不阻塞用户操作界面。
-      void requestServiceRuntime().catch((error) => {
-        console.error('[QuickActionApp] Runtime initialization failed:', error);
-      });
-      setIsServerSelectionComplete(true);
     };
-
-    prepareQuickAction().catch(() => {
-      if (!cancelled) setIsServerSelectionComplete(true);
-    });
+    void requestServiceRuntime('ui').then(ready, ready);
 
     return () => {
       cancelled = true;
@@ -96,37 +99,22 @@ export default function QuickActionApp({
   }, [isLoaded]);
 
   const handleComplete = useCallback(() => {
-    BackHandler.exitApp();
-  }, []);
+    void finishQuickAction(rootTag).catch((error) => {
+      console.error('[QuickActionApp] Failed to close quick action', error);
+    });
+  }, [rootTag]);
 
-  if (!isLoaded || !isServerSelectionComplete) return null;
-
-  // Share mode: receive shared content from other apps (direct data, not via expo-sharing)
-  if (shareMode && shareData) {
-    return (
-      <GestureHandlerRootView style={styles.container}>
-        <I18nProvider>
-          <ThemeProvider systemColorSchemeOverride={systemTheme}>
-            <StatusBar backgroundColor="transparent" translucent barStyle="light-content" />
-            <DirectShareReceiveScreen
-              shareData={shareData}
-              onComplete={handleComplete}
-              overlayMode
-            />
-          </ThemeProvider>
-        </I18nProvider>
-      </GestureHandlerRootView>
-    );
+  if (!isReady) {
+    return null;
   }
 
-  // Process text mode: upload selected text
-  if (text) {
+  if (incomingShare) {
     return (
       <GestureHandlerRootView style={styles.container}>
         <I18nProvider>
           <ThemeProvider systemColorSchemeOverride={systemTheme}>
-            <StatusBar backgroundColor="transparent" translucent barStyle="light-content" />
-            <ProcessTextScreen text={text} onComplete={handleComplete} overlayMode />
+            <StatusBar barStyle="light-content" />
+            <DirectShareReceiveScreen shareData={incomingShare} onComplete={handleComplete} />
           </ThemeProvider>
         </I18nProvider>
       </GestureHandlerRootView>
@@ -138,12 +126,8 @@ export default function QuickActionApp({
     <GestureHandlerRootView style={styles.container}>
       <I18nProvider>
         <ThemeProvider systemColorSchemeOverride={systemTheme}>
-          <StatusBar backgroundColor="transparent" translucent barStyle="light-content" />
-          <QuickTileLoadingScreen
-            direction={syncDirection}
-            onLoadingComplete={handleComplete}
-            overlayMode
-          />
+          <StatusBar barStyle="light-content" />
+          <QuickTileLoadingScreen direction={syncDirection} onLoadingComplete={handleComplete} />
         </ThemeProvider>
       </I18nProvider>
     </GestureHandlerRootView>

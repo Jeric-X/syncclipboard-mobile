@@ -4,27 +4,13 @@
  */
 
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  ScrollView,
-  ToastAndroid,
-  Animated,
-  Pressable,
-  Dimensions,
-  Easing,
-  BackHandler,
-  Switch,
-} from 'react-native';
-import * as Clipboard from 'expo-clipboard';
+import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { BottomSheetOverlay, BottomSheetScrollView } from '@/components/BottomSheetOverlay';
+import { MessageToast } from '@/components/MessageToast';
+import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { Segment, useDefault } from 'segmentit';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from 'react-i18next';
-
-const SCREEN_HEIGHT = Dimensions.get('window').height;
-const SHEET_HEIGHT = SCREEN_HEIGHT * 0.75;
 
 let segmentInstance: Segment | null = null;
 
@@ -75,8 +61,20 @@ function tokenPositions(tokens: string[]): Array<[number, number]> {
 }
 
 export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComplete }) => {
-  const { theme } = useTheme();
+  const {
+    theme: { colors },
+  } = useTheme();
   const { t } = useTranslation();
+  const errorId = useRef(0);
+  const [copyError, setCopyError] = useState<{ id: number; text: string; type: 'error' } | null>(
+    null
+  );
+  const clearCopyError = useCallback(() => {
+    // 上次横幅的退场回调不能清除重试产生的新错误。
+    setCopyError((current) => (current === copyError ? null : current));
+  }, [copyError]);
+  const [copying, setCopying] = useState(false);
+  const [visible, setVisible] = useState(true);
   const [splitAll, setSplitAll] = useState(false);
   const tokens = useMemo(
     () => (splitAll ? tokenizeByChar(text) : tokenize(text)),
@@ -127,51 +125,6 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
     setSelected(newSelected);
   }, [tokens]);
 
-  const slideAnim = useRef(new Animated.Value(SHEET_HEIGHT)).current;
-  const backdropAnim = useRef(new Animated.Value(0)).current;
-
-  const close = useCallback(() => {
-    Animated.parallel([
-      Animated.timing(slideAnim, {
-        toValue: SHEET_HEIGHT,
-        duration: 250,
-        easing: Easing.in(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(backdropAnim, {
-        toValue: 0,
-        duration: 250,
-        useNativeDriver: true,
-      }),
-    ]).start(({ finished }) => {
-      if (finished) onComplete();
-    });
-  }, [slideAnim, backdropAnim, onComplete]);
-
-  useEffect(() => {
-    Animated.parallel([
-      Animated.timing(slideAnim, {
-        toValue: 0,
-        duration: 300,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(backdropAnim, {
-        toValue: 1,
-        duration: 300,
-        useNativeDriver: true,
-      }),
-    ]).start();
-  }, [slideAnim, backdropAnim]);
-
-  useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      close();
-      return true;
-    });
-    return () => sub.remove();
-  }, [close]);
-
   const toggleToken = useCallback((index: number) => {
     setSelected((prev) => {
       const next = new Set(prev);
@@ -192,221 +145,200 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
     setSelected(new Set());
   }, []);
 
-  const handleCopy = useCallback(async () => {
-    const selectedText = tokens.filter((_, i) => selected.has(i)).join('');
-    if (selectedText) {
-      await Clipboard.setStringAsync(selectedText);
-      ToastAndroid.show(t('wordPicker.copied'), ToastAndroid.SHORT);
+  const hasSelection = selected.size > 0;
+  const selectedText = hasSelection ? tokens.filter((_, i) => selected.has(i)).join('') : '';
+
+  const handleCopy = async () => {
+    if (!selectedText || copying) {
+      return;
     }
-  }, [tokens, selected]);
+    setCopying(true);
+    setCopyError(null);
+    try {
+      await localClipboard.copyText(selectedText);
+      setVisible(false);
+    } catch (error) {
+      setCopying(false);
+      const reason = error instanceof Error ? error.message : '';
+      setCopyError({
+        id: ++errorId.current,
+        text: reason || t('clipboard.copyFailed'),
+        type: 'error',
+      });
+    }
+  };
+
+  // 自定义主色可能接近未选中的底色。两种状态文字同色时，用文字色描边区分。
+  const selectedBorder = colors.onPrimary === colors.text ? colors.text + '80' : colors.primary;
 
   return (
-    <View style={styles.container}>
-      {/* 半透明背景 */}
-      <Pressable style={StyleSheet.absoluteFill} onPress={close}>
-        <Animated.View
-          style={[
-            StyleSheet.absoluteFill,
-            { backgroundColor: theme.colors.backdrop, opacity: backdropAnim },
-          ]}
-        />
-      </Pressable>
-
-      {/* 底部弹出面板 */}
-      <Animated.View
-        style={[
-          styles.sheet,
-          {
-            backgroundColor: theme.colors.surface,
-            transform: [{ translateY: slideAnim }],
-          },
-        ]}
+    <BottomSheetOverlay
+      expanded
+      visible={visible}
+      onRequestClose={() => setVisible(false)}
+      title={t('wordPicker.title')}
+      onDismiss={onComplete}
+      onReplaced={onComplete}
+    >
+      {/* 选中预览 */}
+      <BottomSheetScrollView
+        style={[styles.previewContainer, { backgroundColor: colors.background }]}
+        nestedScrollEnabled
       >
-        {/* 拖动指示条 */}
-        <View style={styles.handleContainer}>
-          <View style={[styles.handle, { backgroundColor: theme.colors.border }]} />
-        </View>
+        <Text style={[styles.previewLabel, { color: colors.textSecondary }]}>
+          {t('wordPicker.selectedCount', { count: selected.size })}
+        </Text>
+        <Text style={[styles.previewText, { color: colors.text }]}>
+          {hasSelection ? selectedText : t('wordPicker.selectionHint')}
+        </Text>
+      </BottomSheetScrollView>
 
-        {/* 标题栏 */}
-        <View style={[styles.header, { borderBottomColor: theme.colors.divider }]}>
-          <Text style={[styles.headerTitle, { color: theme.colors.text }]}>
-            {t('wordPicker.title')}
-          </Text>
-          <View style={styles.headerRight}>
-            <Text style={[styles.splitAllLabel, { color: theme.colors.textSecondary }]}>
-              {t('wordPicker.byChar')}
-            </Text>
-            <Switch
-              value={splitAll}
-              onValueChange={setSplitAll}
-              trackColor={{
-                false: theme.colors.border,
-                true: theme.colors.primary + '80',
-              }}
-              thumbColor={splitAll ? theme.colors.primary : theme.colors.surface}
-              style={styles.switchStyle}
-            />
-            <TouchableOpacity onPress={close} style={styles.closeButton}>
-              <Text style={[styles.closeButtonText, { color: theme.colors.primary }]}>
-                {t('common.close')}
-              </Text>
-            </TouchableOpacity>
-          </View>
+      {/* 分词区域 */}
+      <BottomSheetScrollView
+        style={styles.scrollView}
+        contentContainerStyle={styles.tokensContainer}
+      >
+        <View style={styles.tokensWrap}>
+          {tokens.map((token, index) => {
+            const isSelected = selected.has(index);
+            return (
+              <TouchableOpacity
+                key={index}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isSelected }}
+                disabled={copying}
+                onPress={() => toggleToken(index)}
+                style={[
+                  styles.token,
+                  {
+                    backgroundColor: isSelected ? colors.primary : colors.background,
+                    borderColor: isSelected ? selectedBorder : colors.transparent,
+                  },
+                ]}
+              >
+                <Text
+                  style={[styles.tokenText, { color: isSelected ? colors.onPrimary : colors.text }]}
+                >
+                  {token}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
         </View>
+      </BottomSheetScrollView>
 
-        {/* 选中预览 */}
-        <ScrollView
-          style={[styles.previewContainer, { backgroundColor: theme.colors.background }]}
-          nestedScrollEnabled
+      {copyError && (
+        <MessageToast key={copyError.id} message={copyError} onMessageShown={clearCopyError} />
+      )}
+
+      {/* 底部操作栏 */}
+      <View style={[styles.bottomBar, { borderTopColor: colors.divider }]}>
+        <View
+          accessibilityRole="radiogroup"
+          style={[styles.modes, { backgroundColor: colors.background }]}
         >
-          <Text style={[styles.previewLabel, { color: theme.colors.textSecondary }]}>
-            {t('wordPicker.selectedCount', { count: selected.size })}
-          </Text>
-          <Text style={[styles.previewText, { color: theme.colors.text }]}>
-            {selected.size > 0
-              ? tokens.filter((_, i) => selected.has(i)).join('')
-              : t('wordPicker.selectionHint')}
-          </Text>
-        </ScrollView>
-
-        {/* 分词区域 */}
-        <ScrollView style={styles.scrollView} contentContainerStyle={styles.tokensContainer}>
-          <View style={styles.tokensWrap}>
-            {tokens.map((token, index) => {
-              const isSelected = selected.has(index);
-              return (
-                <TouchableOpacity
-                  key={index}
-                  onPress={() => toggleToken(index)}
+          {[false, true].map((byChar) => {
+            const active = splitAll === byChar;
+            const label = byChar ? t('wordPicker.byChar') : t('wordPicker.byWord');
+            return (
+              <TouchableOpacity
+                key={String(byChar)}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: active }}
+                hitSlop={{ top: 6, bottom: 6 }}
+                style={[
+                  styles.mode,
+                  active && {
+                    backgroundColor: colors.surface,
+                    boxShadow: [
+                      { offsetX: 0, offsetY: 1, blurRadius: 4, color: colors.borderSubtle },
+                    ],
+                  },
+                ]}
+                disabled={copying}
+                onPress={() => setSplitAll(byChar)}
+              >
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
                   style={[
-                    styles.token,
-                    {
-                      backgroundColor: isSelected ? theme.colors.primary : theme.colors.surface,
-                      borderColor: isSelected ? theme.colors.primary : theme.colors.border,
-                    },
+                    styles.modeText,
+                    { color: active ? colors.text : colors.recordSecondary },
+                    active && styles.emphasis,
                   ]}
                 >
-                  <Text
-                    style={[
-                      styles.tokenText,
-                      { color: isSelected ? theme.colors.white : theme.colors.text },
-                    ]}
-                  >
-                    {token}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </ScrollView>
-
-        {/* 底部操作栏 */}
-        <View
-          style={[
-            styles.bottomBar,
-            { backgroundColor: theme.colors.surface, borderTopColor: theme.colors.divider },
-          ]}
+                  {label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+        <TouchableOpacity
+          accessibilityRole="button"
+          style={styles.action}
+          disabled={copying}
+          onPress={selectAll}
         >
-          <TouchableOpacity
-            style={[styles.bottomButton, { borderColor: theme.colors.border }]}
-            onPress={selectAll}
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            style={[styles.label, { color: colors.text }]}
           >
-            <Text style={[styles.bottomButtonText, { color: theme.colors.primary }]}>
-              {t('common.selectAll')}
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.bottomButton, { borderColor: theme.colors.border }]}
-            onPress={clearSelection}
+            {t('common.selectAll')}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          accessibilityRole="button"
+          style={styles.action}
+          onPress={clearSelection}
+          disabled={!hasSelection || copying}
+        >
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            style={[styles.label, { color: hasSelection ? colors.text : colors.textTertiary }]}
           >
-            <Text style={[styles.bottomButtonText, { color: theme.colors.primary }]}>
-              {t('wordPicker.clearSelection')}
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
+            {t('wordPicker.clearSelection')}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          accessibilityRole="button"
+          style={styles.copyAction}
+          onPress={handleCopy}
+          disabled={!hasSelection || copying}
+        >
+          <View
             style={[
-              styles.bottomButton,
               styles.copyButton,
-              {
-                backgroundColor: selected.size > 0 ? theme.colors.primary : theme.colors.disabled,
-              },
+              { backgroundColor: hasSelection ? colors.primary : colors.disabled },
             ]}
-            onPress={handleCopy}
-            disabled={selected.size === 0}
           >
             <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
               style={[
-                styles.bottomButtonText,
-                { color: selected.size > 0 ? theme.colors.white : theme.colors.textDisabled },
+                styles.label,
+                styles.emphasis,
+                { color: hasSelection ? colors.onPrimary : colors.textTertiary },
               ]}
             >
               {t('common.copy')}
             </Text>
-          </TouchableOpacity>
-        </View>
-      </Animated.View>
-    </View>
+          </View>
+        </TouchableOpacity>
+      </View>
+    </BottomSheetOverlay>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    height: SHEET_HEIGHT,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    overflow: 'hidden',
-  },
-  handleContainer: {
-    alignItems: 'center',
-    paddingTop: 10,
-    paddingBottom: 4,
-  },
-  handle: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-  },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-  },
-  headerRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  splitAllLabel: {
-    fontSize: 14,
-  },
-  switchStyle: {
-    transform: [{ scaleX: 0.8 }, { scaleY: 0.8 }],
-  },
-  closeButton: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-  },
-  closeButtonText: {
-    fontSize: 16,
-    fontWeight: '500',
-  },
   previewContainer: {
-    maxHeight: 100,
+    flexGrow: 0,
+    height: 90,
     padding: 12,
-    marginHorizontal: 12,
-    marginTop: 10,
-    borderRadius: 10,
+    marginHorizontal: 16,
+    marginTop: 4,
+    borderRadius: 14,
   },
   previewLabel: {
     fontSize: 13,
@@ -420,7 +352,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   tokensContainer: {
-    padding: 12,
+    padding: 13,
   },
   tokensWrap: {
     flexDirection: 'row',
@@ -428,10 +360,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   token: {
-    paddingHorizontal: 10,
+    paddingHorizontal: 9,
     paddingVertical: 6,
-    borderRadius: 8,
     borderWidth: 1,
+    borderRadius: 10,
     margin: 3,
   },
   tokenText: {
@@ -442,23 +374,46 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderTopWidth: 1,
-    gap: 12,
+    paddingHorizontal: 18,
+    paddingVertical: 6,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 8,
   },
-  bottomButton: {
+  modes: {
+    flexDirection: 'row',
+    padding: 3,
+    borderRadius: 11,
+    width: 114,
+    minWidth: 94,
+    flexShrink: 1,
+  },
+  mode: {
+    minWidth: 44,
     flex: 1,
+    borderRadius: 9,
     alignItems: 'center',
-    paddingVertical: 12,
-    borderRadius: 10,
-    borderWidth: 1,
+    justifyContent: 'center',
+    paddingVertical: 7,
+    paddingHorizontal: 4,
   },
-  bottomButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
+  modeText: { fontSize: 14 },
+  emphasis: { fontWeight: '600' },
+  action: {
+    flexGrow: 1,
+    flexShrink: 1,
+    minWidth: 44,
+    maxWidth: 96,
+    minHeight: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
+  label: { fontSize: 15, fontWeight: '500' },
+  copyAction: { minHeight: 44, justifyContent: 'center', width: 72 },
   copyButton: {
-    borderWidth: 0,
+    minHeight: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    paddingHorizontal: 6,
   },
 });

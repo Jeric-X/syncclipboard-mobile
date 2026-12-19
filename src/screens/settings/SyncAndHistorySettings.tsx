@@ -7,10 +7,12 @@ import {
 } from '@/components/settings';
 import { getHistorySyncService } from '@/services/history/HistorySyncService';
 import { historyStorage } from '@/storage';
+import { getConflictSettings } from '@/types/storage';
+import { ConflictResolution, isSyncWaitMs } from '@/types/sync';
 import { useSettingsStore } from '@/stores';
 import { requestNotificationPermission } from '@/utils/notificationPermission';
 import { Directory } from 'expo-file-system';
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, Linking, PermissionsAndroid, Platform } from 'react-native';
 import { setStaticReceiverEnabled } from 'sms-forwarder';
@@ -128,6 +130,32 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
   const [localPollingInput, setLocalPollingInput] = useState(
     ((config?.localPollingInterval ?? 1000) / 1000).toString()
   );
+
+  const { waitMs, rule } = getConflictSettings(config);
+  const seconds = String(waitMs / 1000);
+  const [syncWaitInput, setSyncWaitInput] = useState(seconds);
+  useEffect(() => setSyncWaitInput(seconds), [seconds]);
+
+  const editSyncWait = (input: string) => {
+    const value = input.trim().replace(',', '.');
+    // 编辑时允许暂时留空或只输入小数点，失焦时再校验范围。
+    if (/^\d*(?:\.\d?)?$/.test(value)) {
+      setSyncWaitInput(value);
+    }
+  };
+
+  const saveSyncWait = () => {
+    const ms = Math.round(Number(syncWaitInput) * 1000);
+    if (!syncWaitInput || !isSyncWaitMs(ms)) {
+      setSyncWaitInput(seconds);
+      showMessage(t('settings.invalidSyncWait'), 'error');
+      return;
+    }
+    setSyncWaitInput(String(ms / 1000));
+    if (ms !== waitMs) {
+      return updateModule('sync', { syncWaitMs: ms });
+    }
+  };
 
   // 处理切换自动复制
   const handleToggleAutoSync = async (enabled: boolean) => {
@@ -288,12 +316,7 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
 
   const handleToggleHistorySync = async (enabled: boolean) => {
     try {
-      const syncService = getHistorySyncService();
-      syncService.cancelAll();
-
-      if (!enabled) {
-        await syncService.resetSyncCursor();
-      }
+      getHistorySyncService().cancelAll();
     } catch {
       // ignore
     }
@@ -301,12 +324,8 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
     setLocalHistorySyncEnabled(enabled);
     try {
       await setEnableHistorySync(enabled);
-
-      if (!enabled) {
-        await updateModule('history', { needsHistoryReorganize: true });
-      }
     } catch (error: unknown) {
-      setLocalHistorySyncEnabled(!enabled);
+      setLocalHistorySyncEnabled(useSettingsStore.getState().config?.enableHistorySync ?? false);
       showMessage(error instanceof Error ? error.message : t('common.setFailed'), 'error');
     }
   };
@@ -353,6 +372,28 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
           onChange={handleToggleAutoSync}
         />
 
+        <SettingInput
+          label={t('settings.syncWait')}
+          description={t('settings.syncWaitDesc')}
+          value={syncWaitInput}
+          onChangeText={editSyncWait}
+          onBlur={saveSyncWait}
+          unit={t('settings.unitSecond')}
+          keyboardType="decimal-pad"
+          placeholder="1"
+        />
+        <SettingDropdown
+          label={t('settings.conflictResolution')}
+          description={t('settings.conflictResolutionDesc')}
+          value={rule}
+          options={[
+            { label: t('settings.conflictSkip'), value: ConflictResolution.Skip },
+            { label: t('settings.conflictLocal'), value: ConflictResolution.UseLocal },
+            { label: t('settings.conflictRemote'), value: ConflictResolution.UseRemote },
+          ]}
+          onChange={(conflictResolution) => updateModule('sync', { conflictResolution })}
+        />
+
         <SettingSwitch
           label={t('settings.autoCopyTextOnly')}
           description={t('settings.autoCopyTextOnlyDesc')}
@@ -360,12 +401,14 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
           onChange={handleToggleAutoCopyTextOnly}
         />
 
-        <SettingSwitch
-          label={t('settings.syncToast')}
-          description={t('settings.syncToastDesc')}
-          value={localSyncToastEnabled}
-          onChange={handleToggleSyncToast}
-        />
+        {Platform.OS === 'android' && (
+          <SettingSwitch
+            label={t('settings.syncToast')}
+            description={t('settings.syncToastDesc')}
+            value={localSyncToastEnabled}
+            onChange={handleToggleSyncToast}
+          />
+        )}
 
         <SettingInput
           label={t('settings.autoDownloadMaxSize')}
@@ -391,16 +434,18 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
           />
         )}
 
-        <SettingInput
-          label={t('settings.localPollingInterval')}
-          value={localPollingInput}
-          onChangeText={setLocalPollingInput}
-          onBlur={handleLocalPollingBlur}
-          unit={t('settings.unitSecond')}
-          keyboardType="number-pad"
-          placeholder="1"
-          filter={filterPositiveInteger}
-        />
+        {Platform.OS !== 'ios' && (
+          <SettingInput
+            label={t('settings.localPollingInterval')}
+            value={localPollingInput}
+            onChangeText={setLocalPollingInput}
+            onBlur={handleLocalPollingBlur}
+            unit={t('settings.unitSecond')}
+            keyboardType="number-pad"
+            placeholder="1"
+            filter={filterPositiveInteger}
+          />
+        )}
 
         <SettingSwitch
           label={t('settings.autoSaveSyncFile')}
@@ -444,18 +489,25 @@ export const SyncAndHistorySettings = ({ showMessage }: SettingsModuleProps) => 
           placeholder="100"
         />
 
+        <SettingSwitch
+          label={t('settings.protectTaggedRecords')}
+          description={t('settings.protectTaggedRecordsDesc')}
+          value={config?.protectTaggedRecords ?? true}
+          onChange={(enabled) => updateModule('history', { protectTaggedRecords: enabled })}
+        />
+
+        <SettingSwitch
+          label={t('settings.protectTitledRecords')}
+          description={t('settings.protectTitledRecordsDesc')}
+          value={config?.protectTitledRecords ?? true}
+          onChange={(enabled) => updateModule('history', { protectTitledRecords: enabled })}
+        />
+
         <SettingDropdown
           label={t('settings.imageAutoDownload')}
           options={imageAutoDownloadOptions}
           value={localImageAutoDownload}
           onChange={handleImageAutoDownloadChange}
-        />
-
-        <SettingSwitch
-          label={t('settings.showImageCopyButton')}
-          description={t('settings.showImageCopyButtonDesc')}
-          value={config?.showImageCopyButton ?? false}
-          onChange={(enabled) => updateModule('history', { showImageCopyButton: enabled })}
         />
       </SettingsSection>
 

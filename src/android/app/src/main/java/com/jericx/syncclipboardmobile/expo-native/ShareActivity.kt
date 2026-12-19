@@ -8,7 +8,7 @@ import androidx.core.content.IntentCompat
 import expo.modules.nativeutil.NativeLogger
 import java.io.File
 import java.io.FileOutputStream
-import java.io.InputStream
+import java.util.UUID
 
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
@@ -28,6 +28,14 @@ class ShareActivity : ReactActivity() {
 
     companion object {
         private const val TAG = "ShareActivity"
+    }
+
+    // 每个 Activity 只清理本次分享尚未移交给 JS 的文件。
+    private val shareDirectory by lazy { File(cacheDir, "shared_files/${UUID.randomUUID()}") }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        shareDirectory.deleteRecursively()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -104,7 +112,7 @@ class ShareActivity : ReactActivity() {
             if (copiedFile != null) {
                 NativeLogger.d(TAG, "File copied to: ${copiedFile.absolutePath}")
                 bundle.putString("type", "file")
-                bundle.putString("uri", "file://${copiedFile.absolutePath}")
+                bundle.putString("uri", Uri.fromFile(copiedFile).toString())
                 bundle.putString("mimeType", type ?: "application/octet-stream")
                 bundle.putString("fileName", copiedFile.name)
                 return bundle
@@ -128,31 +136,30 @@ class ShareActivity : ReactActivity() {
         NativeLogger.d(TAG, "Multiple files share: ${uris.size} files")
 
         // Copy all files to cache directory and collect per-file metadata
-        // 同名文件去重：跟踪已使用的文件名，冲突时追加 " (1)", " (2)" 等后缀
         val copiedPaths = ArrayList<String>()
         val fileNames = ArrayList<String>()
-        val usedNames = HashMap<String, Int>()
+        val nextSuffix = HashMap<String, Int>()
 
         for (uri in uris) {
-            var fileName = getFileName(uri, type)
-
-            // 去重：如果文件名已被使用，追加数字后缀
-            val count = usedNames[fileName]
-            if (count != null) {
-                usedNames[fileName] = count + 1
-                val dotIndex = fileName.lastIndexOf('.')
-                if (dotIndex > 0) {
-                    fileName = "${fileName.substring(0, dotIndex)} (${count + 1})${fileName.substring(dotIndex)}"
+            val original = getFileName(uri, type)
+            val dotIndex = original.lastIndexOf('.')
+            var fileName = original
+            var suffix = nextSuffix[original] ?: 2
+            // 生成的名字也可能是另一个附件的原名，不能让两个 URI 指向同一个文件。
+            while (nextSuffix.containsKey(fileName)) {
+                fileName = if (dotIndex > 0) {
+                    "${original.substring(0, dotIndex)} ($suffix)${original.substring(dotIndex)}"
                 } else {
-                    fileName = "$fileName (${count + 1})"
+                    "$original ($suffix)"
                 }
-            } else {
-                usedNames[fileName] = 1
+                suffix++
             }
+            nextSuffix[original] = suffix
+            nextSuffix.putIfAbsent(fileName, 2)
 
             val copiedFile = copyUriToCache(uri, type, fileName)
             if (copiedFile != null) {
-                copiedPaths.add("file://${copiedFile.absolutePath}")
+                copiedPaths.add(Uri.fromFile(copiedFile).toString())
                 fileNames.add(fileName)
             }
         }
@@ -176,31 +183,27 @@ class ShareActivity : ReactActivity() {
      */
     private fun copyUriToCache(uri: Uri, mimeType: String?, desiredName: String? = null): File? {
         return try {
-            // Open input stream from content provider
-            val inputStream: InputStream? = contentResolver.openInputStream(uri)
+            val fileName = desiredName ?: getFileName(uri, mimeType)
+            val isSingleName = fileName.isNotBlank() && fileName != "." && fileName != ".."
+            require(isSingleName && File(fileName).name == fileName) { "Invalid shared file name" }
+
+            val directory = shareDirectory
+            if (!directory.isDirectory) {
+                directory.mkdirs()
+                check(directory.isDirectory) { "Cannot create share cache directory" }
+            }
+            val outputFile = File(directory, fileName)
+            val inputStream = contentResolver.openInputStream(uri)
             if (inputStream == null) {
                 NativeLogger.e(TAG, "Cannot open input stream for URI: $uri")
                 return null
             }
-            
-            // Get file name from URI or generate one (use desiredName if provided for dedup)
-            val fileName = desiredName ?: getFileName(uri, mimeType)
-            
-            // Create file in cache directory
-            val cacheDir = cacheDir
-            val outputFile = File(cacheDir, fileName)
-            
-            // Copy content
-            FileOutputStream(outputFile).use { outputStream ->
-                inputStream.use { input ->
-                    val buffer = ByteArray(8192)
-                    var bytesRead: Int
-                    while (input.read(buffer).also { bytesRead = it } != -1) {
-                        outputStream.write(buffer, 0, bytesRead)
-                    }
+            inputStream.use { input ->
+                FileOutputStream(outputFile).use { output ->
+                    input.copyTo(output)
                 }
             }
-            
+
             NativeLogger.d(TAG, "File copied successfully: ${outputFile.absolutePath} (${outputFile.length()} bytes)")
             outputFile
         } catch (e: Exception) {

@@ -5,6 +5,7 @@
 
 import React from 'react';
 import { TouchableOpacity, Text, StyleSheet, ActivityIndicator } from 'react-native';
+import { outlineButtonStyle } from '@/theme/colors';
 import { useTheme } from '@/hooks/useTheme';
 import { SettingItem, SettingItemProps } from './SettingItem';
 
@@ -30,51 +31,32 @@ export const SettingAction: React.FC<SettingActionProps> = ({
   disabled = false,
   ...rest
 }) => {
-  const { theme } = useTheme();
-
-  const getButtonColors = () => {
-    switch (buttonStyle) {
-      case 'secondary':
-        return {
-          background: theme.colors.surface,
-          text: theme.colors.primary,
-          borderColor: theme.colors.primary,
-        };
-      case 'danger':
-        return {
-          background: theme.colors.error,
-          text: theme.colors.white,
-          borderColor: theme.colors.error,
-        };
-      case 'primary':
-      default:
-        return {
-          background: theme.colors.primary,
-          text: theme.colors.white,
-          borderColor: theme.colors.primary,
-        };
-    }
-  };
-
-  const colors = getButtonColors();
+  const {
+    theme: { colors },
+  } = useTheme();
+  const backgroundColor = buttonStyle === 'danger' ? colors.error : colors.localActionFill;
+  const textColor = {
+    primary: colors.localActionText,
+    secondary: colors.outlineActionText,
+    danger: colors.white,
+  }[buttonStyle];
 
   return (
     <SettingItem disabled={disabled} {...rest}>
       <TouchableOpacity
         style={[
           styles.button,
-          {
-            backgroundColor: colors.background,
-            borderColor: colors.borderColor,
-          },
+          buttonStyle === 'secondary'
+            ? outlineButtonStyle(colors)
+            : { backgroundColor, borderColor: backgroundColor },
         ]}
         onPress={onPress}
         disabled={disabled || loading}
       >
         {loading ? (
-          <ActivityIndicator size="small" color={colors.text} />
+          <ActivityIndicator size="small" color={textColor} />
         ) : (
-          <Text style={[styles.buttonText, { color: colors.text }]}>{buttonText}</Text>
+          <Text style={[styles.buttonText, { color: textColor }]}>{buttonText}</Text>
         )}
       </TouchableOpacity>
     </SettingItem>

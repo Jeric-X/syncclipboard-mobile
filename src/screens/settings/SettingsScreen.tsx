@@ -3,17 +3,18 @@
  * 各模块自行管理设置状态、权限检查和操作弹窗。
  */
 import { MessageToast } from '@/components';
-import { SettingItem } from '@/components/settings';
+import { SettingItem, SettingsSection } from '@/components/settings';
 import { useMessageToast } from '@/hooks/useMessageToast';
 import { useTheme } from '@/hooks/useTheme';
 import type { SettingsDetailSection, SettingsStackParamList } from '@/navigation/types';
 import { useSettingsStore } from '@/stores';
-import type { StackScreenProps } from '@react-navigation/stack';
-import React, { useEffect } from 'react';
+import { useIsFocused } from '@react-navigation/native';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet } from 'react-native';
 import { ChevronRight } from 'react-native-feather';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { TabBarSafeArea } from '@/navigation/TabBarSafeArea';
 import { AboutSettings } from './AboutSettings';
 import { AppearanceSettings } from './AppearanceSettings';
 import { BackgroundSettings } from './BackgroundSettings';
@@ -24,19 +25,32 @@ import { ShortcutSettings } from './ShortcutSettings';
 import { StorageSettings } from './StorageSettings';
 import { SyncAndHistorySettings } from './SyncAndHistorySettings';
 
-const detailSections: { section: SettingsDetailSection; androidOnly?: boolean }[] = [
+function hasPermissionSettings(): boolean {
+  return Platform.OS === 'ios' || Platform.OS === 'android';
+}
+
+const menuSections: {
+  section: SettingsDetailSection | 'networkAutoSwitch';
+  isVisible?: () => boolean;
+}[] = [
   { section: 'syncAndHistorySection' },
-  { section: 'backgroundTasksSection', androidOnly: true },
-  { section: 'permissionsSection', androidOnly: true },
+  { section: 'networkAutoSwitch' },
+  { section: 'backgroundTasksSection', isVisible: () => Platform.OS === 'android' },
+  { section: 'permissionsSection', isVisible: hasPermissionSettings },
   { section: 'storageSection' },
   { section: 'logsAndDebugSection' },
 ];
 
-type Props = StackScreenProps<SettingsStackParamList, 'SettingsMain' | 'SettingsDetail'>;
+type Props = NativeStackScreenProps<SettingsStackParamList, 'SettingsMain' | 'SettingsDetail'>;
 
 /** 根据路由挂载对应设置模块，避免后台页面执行无关模块的初始化。 */
 export const SettingsScreen = ({ navigation, route }: Props) => {
-  const section = route.params?.section;
+  const visibleSections = menuSections.filter((item) => item.isVisible?.() ?? true);
+  const detail = route.params && 'section' in route.params ? route.params.section : undefined;
+  const section = visibleSections.find((item) => item.section === detail)?.section;
+  const saved =
+    route.params && 'serverSaved' in route.params ? route.params.serverSaved : undefined;
+  const focused = useIsFocused();
   const isMainPage = route.name === 'SettingsMain';
   const { theme } = useTheme();
   const { t } = useTranslation();
@@ -47,63 +61,77 @@ export const SettingsScreen = ({ navigation, route }: Props) => {
     if (!isLoaded) void loadConfig();
   }, [isLoaded, loadConfig]);
 
+  useEffect(() => {
+    if (focused && saved) {
+      showMessage(
+        t(saved === 'added' ? 'settings.serverAdded' : 'settings.serverUpdated'),
+        'success'
+      );
+      navigation.setParams({ serverSaved: undefined });
+    }
+  }, [focused, navigation, saved, showMessage, t]);
+
   return (
-    <SafeAreaView
+    <TabBarSafeArea
+      right
       style={[styles.container, { backgroundColor: theme.colors.background }]}
-      edges={[]}
+      bottom={!!message}
     >
-      <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        style={styles.container}
+        contentContainerStyle={styles.content}
+      >
         {isMainPage && (
           <>
-            <ServerSettings showMessage={showMessage} />
-            <View
-              style={[
-                styles.detailMenu,
-                { backgroundColor: theme.colors.surface, borderColor: theme.colors.divider },
-              ]}
-            >
-              {detailSections
-                .filter((item) => !item.androidOnly || Platform.OS === 'android')
-                .map((item, index, items) => (
-                  <SettingItem
-                    key={item.section}
-                    label={t(`settings.${item.section}`)}
-                    showBorder={index < items.length - 1}
-                    pressFeedback="highlight"
-                    onPress={() => navigation.navigate('SettingsDetail', { section: item.section })}
-                  >
-                    <ChevronRight color={theme.colors.textSecondary} width={20} height={20} />
-                  </SettingItem>
-                ))}
-            </View>
-            <ShortcutSettings showMessage={showMessage} />
-            <AppearanceSettings showMessage={showMessage} />
+            <ServerSettings
+              showMessage={showMessage}
+              onAdd={() => navigation.navigate('ServerEditor')}
+              onEdit={(serverId) => navigation.navigate('ServerEditor', { serverId })}
+            />
+            <SettingsSection title={t('settings.generalSection')}>
+              {visibleSections.map(({ section: target }) => (
+                <SettingItem
+                  key={target}
+                  label={t(
+                    target === 'networkAutoSwitch'
+                      ? 'networkAutoSwitch.title'
+                      : `settings.${target}`
+                  )}
+                  pressFeedback="highlight"
+                  onPress={() =>
+                    target === 'networkAutoSwitch'
+                      ? navigation.navigate('NetworkAutoSwitch')
+                      : navigation.navigate('SettingsDetail', { section: target })
+                  }
+                >
+                  <ChevronRight color={theme.colors.textSecondary} width={20} height={20} />
+                </SettingItem>
+              ))}
+            </SettingsSection>
+            {Platform.OS === 'android' && <ShortcutSettings showMessage={showMessage} />}
+            <AppearanceSettings
+              showMessage={showMessage}
+              onColorThemes={() => navigation.navigate('ColorThemes')}
+              onWidgetStyle={() => navigation.navigate('WidgetStyle')}
+            />
             <AboutSettings showMessage={showMessage} />
           </>
         )}
         {section === 'syncAndHistorySection' && (
           <SyncAndHistorySettings showMessage={showMessage} />
         )}
-        {section === 'backgroundTasksSection' && Platform.OS === 'android' && (
-          <BackgroundSettings showMessage={showMessage} />
-        )}
-        {section === 'permissionsSection' && Platform.OS === 'android' && <PermissionsSettings />}
+        {section === 'backgroundTasksSection' && <BackgroundSettings showMessage={showMessage} />}
+        {section === 'permissionsSection' && <PermissionsSettings />}
         {section === 'storageSection' && <StorageSettings showMessage={showMessage} />}
         {section === 'logsAndDebugSection' && <LogsAndDebugSettings showMessage={showMessage} />}
       </ScrollView>
       <MessageToast message={message} onMessageShown={handleMessageShown} />
-    </SafeAreaView>
+    </TabBarSafeArea>
   );
 };
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  content: { paddingBottom: 40 },
-  detailMenu: {
-    marginTop: 20,
-    marginHorizontal: 16,
-    borderRadius: 12,
-    borderWidth: 1,
-    overflow: 'hidden',
-  },
+  content: { paddingBottom: 24 },
 });

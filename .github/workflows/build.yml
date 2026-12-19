@@ -19,17 +19,20 @@ jobs:
   android-build:
     uses: ./.github/workflows/android-build.yml
 
+  ios-build:
+    uses: ./.github/workflows/ios-build.yml
+
   unit-tests:
     uses: ./.github/workflows/test.yml
 
   publish-github-release:
     name: Publish GitHub Release
     if: ${{ startsWith(github.ref, 'refs/tags/') }}
-    needs: [code-style, android-build, unit-tests]
+    needs: [code-style, android-build, ios-build, unit-tests]
     uses: ./.github/workflows/publish-github-release.yml
 
   publish-gitee-release:
     name: Publish Gitee Release
-    needs: [code-style, android-build, unit-tests]
+    needs: [code-style, android-build, ios-build, unit-tests]
     uses: ./.github/workflows/publish-gitee-release.yml
     secrets: inherit

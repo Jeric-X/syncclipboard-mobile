@@ -11,11 +11,22 @@ import {
   getCurrentNetworkInfo,
   isLocationServicesEnabled,
   openLocationSettings,
+  wifiLocationPermission,
+  type WifiLocationState,
 } from 'native-util';
 import type { MobileNetworkSnapshot } from '@/types/networkAutoSwitch';
-import { isUsableRuleAddress, parseIpAddress } from '@/utils/networkAutoSwitch';
+import {
+  getNetworkFingerprint,
+  isUsableRuleAddress,
+  parseIpAddress,
+} from '@/utils/networkAutoSwitch';
 
-export type WifiPermissionState = 'granted' | 'denied' | 'blocked' | 'unavailable';
+export type WifiPermissionState = WifiLocationState | 'denied';
+
+// configure 会清空已有订阅，只在加载服务时配置一次。系统授权由用户主动触发。
+if (Platform.OS === 'ios') {
+  // NetInfo.configure({ shouldFetchWiFiSSID: true });
+}
 
 function mapNetworkType(type: NetInfoStateType | string): MobileNetworkSnapshot['type'] {
   switch (type) {
@@ -86,7 +97,7 @@ function requiredWifiPermissions(): Permission[] {
 }
 
 export class CurrentNetworkService {
-  async getSnapshot(): Promise<MobileNetworkSnapshot> {
+  async getSnapshot(refreshNetwork = false): Promise<MobileNetworkSnapshot> {
     if (Platform.OS === 'android') {
       try {
         const native = getCurrentNetworkInfo();
@@ -118,19 +129,36 @@ export class CurrentNetworkService {
         console.warn('[CurrentNetworkService] Native snapshot failed, using NetInfo:', error);
       }
     }
-    return snapshotFromNetInfo(await NetInfo.fetch());
+    const state =
+      Platform.OS === 'ios' && refreshNetwork ? await NetInfo.refresh() : await NetInfo.fetch();
+    return snapshotFromNetInfo(state);
   }
 
   /** 网络事件只作为失效信号，评估时会重新读取一份完整快照。 */
-  subscribe(listener: () => void): () => void {
+  subscribe(listener: () => void, selectionOnly = false): () => void {
     if (Platform.OS === 'android') {
       const subscription = addNetworkChangeListener(listener);
       if (subscription) return () => subscription.remove();
     }
-    return NetInfo.addEventListener(() => listener());
+    // NetInfo.refresh 也广播它读取的状态。首次通知和重复快照无需使本次评估失效。
+    let fingerprint: string | undefined;
+    return NetInfo.addEventListener((state) => {
+      const next = JSON.stringify([
+        getNetworkFingerprint(snapshotFromNetInfo(state)),
+        selectionOnly ? null : state.isInternetReachable,
+      ]);
+      const changed = fingerprint !== undefined && next !== fingerprint;
+      fingerprint = next;
+      if (changed) {
+        listener();
+      }
+    });
   }
 
   async getWifiPermissionState(): Promise<WifiPermissionState> {
+    if (Platform.OS === 'ios') {
+      return wifiLocationPermission(false);
+    }
     if (Platform.OS !== 'android') return 'unavailable';
     const permissions = requiredWifiPermissions();
     const granted = await Promise.all(
@@ -140,6 +168,9 @@ export class CurrentNetworkService {
   }
 
   async requestWifiPermission(): Promise<WifiPermissionState> {
+    if (Platform.OS === 'ios') {
+      return wifiLocationPermission(true);
+    }
     if (Platform.OS !== 'android') return 'unavailable';
     const result = await PermissionsAndroid.requestMultiple(requiredWifiPermissions());
     const statuses = Object.values(result) as PermissionStatus[];

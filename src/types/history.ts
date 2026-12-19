@@ -5,10 +5,16 @@
 
 import { ClipboardContentType } from './api';
 
+/** 缺失或 null 表示未知，空字符串和空数组表示清空。 */
+interface HistoryMetadataDto {
+  title?: string | null;
+  tags?: string[] | null;
+}
+
 /**
  * 历史记录 DTO（服务器格式）
  */
-export interface HistoryRecordDto {
+export interface HistoryRecordDto extends HistoryMetadataDto {
   hash: string;
   type: ClipboardContentType;
   text?: string;
@@ -26,7 +32,7 @@ export interface HistoryRecordDto {
 /**
  * 历史记录更新 DTO
  */
-export interface HistoryRecordUpdateDto {
+export interface HistoryRecordUpdateDto extends HistoryMetadataDto {
   starred?: boolean;
   pinned?: boolean;
   isDelete?: boolean;

@@ -3,7 +3,7 @@
  * 统一的 API 客户端工厂服务。
  *
  * - 无需传入参数，内部直接读取 configService 的当前激活服务器配置。
- * - 缓存已创建的客户端实例；配置变化时自动清空缓存，下次调用时重新创建。
+ * - 活动连接配置提交后替换客户端，同步通知订阅者，再释放旧实例。
  */
 
 import { SyncClipboardClient } from '../api/clients/SyncClipboardClient';
@@ -22,7 +22,7 @@ import { configService } from './ConfigService';
  * 适用于需要临时测试特定配置（如连接测试）的场景。
  */
 export function createClientFromConfig(config: ServerConfig): ISyncClipboardAPI {
-  const { type, url, username, password } = config;
+  const { type, url, username, password, deletePreviousFilesOnPush } = config;
 
   if (type === 'syncclipboard') {
     if (!url) {
@@ -45,6 +45,7 @@ export function createClientFromConfig(config: ServerConfig): ISyncClipboardAPI 
       bucketName: config.bucketName,
       objectPrefix: config.objectPrefix,
       forcePathStyle: config.forcePathStyle,
+      deletePreviousFilesOnPush,
       accessKeyId: username,
       secretAccessKey: password,
     });
@@ -54,38 +55,101 @@ export function createClientFromConfig(config: ServerConfig): ISyncClipboardAPI 
   if (!url) {
     throw new ConfigurationError('Server URL is required');
   }
-  return new WebDAVClient({ baseURL: url, username, password });
+  return new WebDAVClient({ baseURL: url, username, password, deletePreviousFilesOnPush });
 }
 
-// ─── 缓存 ─────────────────────────────────────────────────────────────────────
+type ActiveClientListener = (client: ISyncClipboardAPI | null) => void;
 
-let _cachedClient: ISyncClipboardAPI | null = null;
-let _cachedServerKey: string | null = null;
+const listeners = new Set<ActiveClientListener>();
+// undefined 表示尚未读取持久化配置，null 表示已确认无活动服务器。
+let serializedActiveClientConfig: string | null | undefined;
+let activeClient: ISyncClipboardAPI | null = null;
+let creationError: unknown;
 
-// 仅当激活服务器配置发生变化时清空缓存（忽略其他字段变更）
-configService.subscribe((config) => {
-  const activeServer = (config.servers ?? [])[config.activeServerIndex] ?? null;
-  const newKey = activeServer ? JSON.stringify(activeServer) : null;
-  if (newKey !== _cachedServerKey) {
-    _cachedClient = null;
-    _cachedServerKey = null;
+function serializeClientConfig(server: ServerConfig | null): string | null {
+  if (!server) {
+    return null;
+  }
+  const { id, type, url, username, password, region, bucketName, objectPrefix, forcePathStyle } =
+    server;
+  const fields = [id, type, url, username, password];
+  if (type === 's3') {
+    return JSON.stringify([...fields, region, bucketName, objectPrefix, forcePathStyle]);
+  }
+  return JSON.stringify(fields);
+}
+
+async function disposeClient(client: ISyncClipboardAPI): Promise<void> {
+  try {
+    await client.dispose?.();
+  } catch (error) {
+    console.error('[ClientFactory] Failed to dispose previous client:', error);
+  }
+}
+
+function replaceActiveClient(server: ServerConfig | null): void {
+  const serializedConfig = serializeClientConfig(server);
+  if (serializedConfig === serializedActiveClientConfig) {
+    if (activeClient instanceof WebDAVClient || activeClient instanceof S3Client) {
+      activeClient.setDeletePreviousFilesOnPush(server?.deletePreviousFilesOnPush === true);
+    }
+    return;
+  }
+
+  serializedActiveClientConfig = serializedConfig;
+  creationError = undefined;
+  try {
+    activeClient = server ? createClientFromConfig(server) : null;
+  } catch (error) {
+    // 无效配置也已提交，后续读取应报告构造错误。
+    activeClient = null;
+    creationError = error;
+  }
+}
+
+configService.subscribe((config, previous) => {
+  const server = config.servers[config.activeServerIndex] ?? null;
+  const oldClient = activeClient;
+  const previousServer = previous?.servers[previous.activeServerIndex] ?? null;
+  const previousConfig =
+    serializedActiveClientConfig === undefined
+      ? serializeClientConfig(previousServer)
+      : serializedActiveClientConfig;
+  replaceActiveClient(server);
+  // 首次提交无关设置也可能加载磁盘上的服务器；只有实际的连接变化才通知。
+  if (previousConfig === serializedActiveClientConfig || oldClient === activeClient) {
+    return;
+  }
+
+  for (const listener of [...listeners]) {
+    try {
+      listener(activeClient);
+    } catch (error) {
+      console.error('[ClientFactory] Active client listener failed:', error);
+    }
+  }
+  if (oldClient) {
+    void disposeClient(oldClient);
   }
 });
 
-// ─── 公开 API ─────────────────────────────────────────────────────────────────
+/** 订阅活动客户端实例变更；回调收到新实例，取消选择或配置无效时收到 null。 */
+export function subscribeActiveClientChange(listener: ActiveClientListener): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
 
-/**
- * 获取当前激活服务器的 API 客户端（带缓存）。
- * 仅当激活服务器配置变化后才重新创建实例。
- */
+/** 获取当前活动客户端；首次读取期间若已有配置提交，以已提交的新实例为准。 */
 export async function getAPIClient(): Promise<ISyncClipboardAPI> {
-  if (_cachedClient) return _cachedClient;
-
-  const server = await configService.getActiveServer();
-  if (!server) {
-    throw new ConfigurationError('No active server configured');
+  if (serializedActiveClientConfig === undefined) {
+    const server = await configService.getActiveServer();
+    if (serializedActiveClientConfig === undefined) {
+      // 读取持久化配置只用于初始化，显式切服由配置提交路径通知。
+      replaceActiveClient(server);
+    }
   }
-  _cachedClient = createClientFromConfig(server);
-  _cachedServerKey = JSON.stringify(server);
-  return _cachedClient;
+  if (!activeClient) {
+    throw creationError ?? new ConfigurationError('No active server configured');
+  }
+  return activeClient;
 }

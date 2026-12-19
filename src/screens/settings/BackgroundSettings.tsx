@@ -5,7 +5,7 @@ import { requestServiceRuntime } from '@/services/ServiceRuntime';
 import { useSettingsStore } from '@/stores';
 import { requestNotificationPermission } from '@/utils/notificationPermission';
 import { hasOverlayPermission, requestOverlayPermission } from 'clipboard-overlay';
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, Linking, Platform } from 'react-native';
 import {

@@ -23,4 +23,4 @@ export type { ErrorInfo } from './ErrorService';
 export { getClipboardSyncService as getClipboardSyncService } from './sync/ClipboardSyncService';
 
 // API client factory
-export { getAPIClient, createClientFromConfig } from './ClientFactory';
+export { getAPIClient, createClientFromConfig, subscribeActiveClientChange } from './ClientFactory';

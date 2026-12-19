@@ -3,17 +3,67 @@
  * 剪贴板管理器 - 处理剪贴板读写操作
  */
 
+import { compareHash } from '@/utils/clipboard/profileId';
 import * as Clipboard from 'expo-clipboard';
+import { graphemeSegments } from 'unicode-segmenter/grapheme';
 import * as ClipboardProxy from '@/utils/clipboardProxy';
 import * as FileSystem from 'expo-file-system';
 import { ClipboardContent } from '@/types';
-import { calculateTextHash, calculateFileHash } from '@/utils/hash';
+import { isLocalFileReady } from '@/types/clipboard';
+import { calculateTextHash, calculateTextHashAndSize, calculateFileHash } from '@/utils/hash';
+import { throwIfAborted } from '@/utils/async';
 import { isTextInvalid } from '@/utils/index';
-import { historyStorage } from '../../storage/HistoryStorage';
-import { prepareTempFilePath, CLIPBOARD_TEMP_DIR, getHistoryFileUri } from '@/utils/fileStorage';
+import { historyStorage, recordedAttachmentUri } from '../../storage/HistoryStorage';
+import {
+  prepareTempFilePath,
+  CLIPBOARD_TEMP_DIR,
+  getLongTextCacheDirectory,
+} from '@/utils/fileStorage';
+import { getExtensionFromMimeType, getSingleFileProfileType } from '@/utils/clipboard/convert';
+import { getExistingFile } from '@/utils/fileActions';
 import { nativeSetClipboardImageFromFile } from 'native-util';
 import i18n from '@/i18n';
 import { measureStartup } from '@/services/StartupTiming';
+
+/** 超过此字符数时，本机剪贴板将文本保存为附件。 */
+const TEXT_STORAGE_THRESHOLD = 1000;
+const TEXT_PREVIEW_MAX_LENGTH = 200;
+
+/** 预览最多取 200 个 UTF-16 码元，避免截断代理对和组合 emoji。 */
+function previewText(text: string): string {
+  if (text.length <= TEXT_PREVIEW_MAX_LENGTH) {
+    return text;
+  }
+  // 额外查看一个完整码点，判断边界处的字素是否仍在延续。
+  const prefix = text.slice(0, TEXT_PREVIEW_MAX_LENGTH + 2);
+  let end = 0;
+  for (const { index } of graphemeSegments(prefix)) {
+    if (index > TEXT_PREVIEW_MAX_LENGTH) {
+      break;
+    }
+    end = index;
+  }
+  return text.slice(0, end) + '...';
+}
+
+/** 长文本与按原名保存的普通附件分目录，避免同名文件相互覆盖。 */
+async function cacheLongText(
+  text: string,
+  fileName: string,
+  byteLength: number
+): Promise<FileSystem.File> {
+  const file = new FileSystem.File(getLongTextCacheDirectory(), fileName);
+  if (file.exists && file.size === byteLength) {
+    return file;
+  }
+
+  const bytes = new TextEncoder().encode(text);
+  await file.write(bytes);
+  if (file.size !== bytes.length) {
+    throw new Error('Incomplete long text cache write');
+  }
+  return file;
+}
 
 /**
  * 剪贴板复制生命周期回调，由外部模块（如 ClipboardMonitor）注册
@@ -22,13 +72,14 @@ export interface CopyLifecycleCallbacks {
   /** 复制开始前调用（暂停剪贴板监控） */
   onBeforeCopy: () => void | Promise<void>;
   /** 复制结束后调用，无论成功与否（恢复剪贴板监控） */
-  onAfterCopy: () => void | Promise<void>;
+  onAfterCopy: (written?: ClipboardContent) => void | Promise<void>;
 }
 
 /**
  * 剪贴板管理器类
  */
 export class LocalClipboard {
+  private copyVersion = 0;
   private lastCopiedImage: { profileHash: string; localClipboardHash: string } | null = null;
   private copyLifecycleCallbacks: CopyLifecycleCallbacks | null = null;
   private remoteCopiedCallback: ((content: ClipboardContent) => void) | null = null;
@@ -47,31 +98,36 @@ export class LocalClipboard {
   /**
    * 获取当前剪贴板内容
    */
-  async getClipboardContent(): Promise<ClipboardContent | null> {
+  async getClipboardContent(signal?: AbortSignal): Promise<ClipboardContent | null> {
     try {
       // 先检查文本类型，避免 Android 将图片 URI 强制转换成文字并重新上传。
       const hasText = await measureStartup('local.hasText', () => ClipboardProxy.hasStringAsync());
+      throwIfAborted(signal);
       if (hasText) {
         const text = await measureStartup('local.readSystemText', () =>
           ClipboardProxy.getStringAsync()
         );
+        throwIfAborted(signal);
         if (text && text.length > 0) {
           return await measureStartup('local.buildTextContent', () =>
-            this.getTextContentFromString(text)
+            this.getTextContentFromString(text, signal)
           );
         }
       }
 
       // If no text, check for image
       const hasImage = await measureStartup('local.hasImage', () => ClipboardProxy.hasImageAsync());
+      throwIfAborted(signal);
       if (hasImage) {
-        return await measureStartup('local.buildImageContent', () => this.getImageContent());
+        return await measureStartup('local.buildImageContent', () => this.getImageContent(signal));
       }
 
       // 没有内容
       return null;
     } catch (error) {
-      console.error('[ClipboardManager] Failed to get clipboard content:', error);
+      if (!signal?.aborted) {
+        console.error('[ClipboardManager] Failed to get clipboard content:', error);
+      }
       return null;
     }
   }
@@ -79,51 +135,39 @@ export class LocalClipboard {
   /**
    * 获取文本内容（从已获取的文本字符串构建）
    */
-  private async getTextContentFromString(text: string): Promise<ClipboardContent> {
-    const profileHash = await measureStartup('local.textHash', () => calculateTextHash(text));
+  async getTextContentFromString(text: string, signal?: AbortSignal): Promise<ClipboardContent> {
+    const { hash: profileHash, byteLength } = await measureStartup('local.textHash', () =>
+      calculateTextHashAndSize(text, signal)
+    );
     const timestamp = Date.now();
 
     // 步骤1: 根据 profileHash 查询历史记录
-    let historyItem = await measureStartup('local.historyLookup', () =>
-      historyStorage.getItemByLocalHash(profileHash)
+    const historyItem = await measureStartup('local.historyLookup', () =>
+      historyStorage.getItem(profileHash)
     );
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
 
-    if (historyItem && historyItem.type === 'Text') {
+    if (historyItem?.type === 'Text' && isLocalFileReady(historyItem)) {
       // 如果历史记录有外部文件，验证文件是否存在
       if (historyItem.hasData && historyItem.dataName) {
-        const historyFileUri = await getHistoryFileUri(
-          'Text',
-          historyItem.profileHash,
-          historyItem.dataName
-        );
+        const historyFile = getExistingFile(historyItem.fileUri);
 
-        if (historyFileUri) {
-          const { File } = FileSystem;
-          const historyFile = new File(historyFileUri);
-
-          if (historyFile.exists) {
-            // 生成预览文本：如果有历史文本则使用，否则从当前文本取前200字符
-            let previewText = historyItem.text;
-            if (!previewText) {
-              previewText = text.length > 200 ? text.substring(0, 200) + '...' : text;
-            }
-
-            // 使用历史记录中的文件信息
-            return {
-              type: 'Text',
-              text: previewText,
-              fileUri: historyFile.uri,
-              fileName: historyItem.dataName,
-              fileSize: historyItem.size || text.length,
-              profileHash: historyItem.profileHash,
-              localClipboardHash: historyItem.profileHash, // 文本类型，两者相同
-              hasData: true,
-              timestamp,
-            };
-          }
+        if (historyFile) {
+          // 使用历史记录中的文件信息
+          return {
+            type: 'Text',
+            text: historyItem.text || previewText(text),
+            fileUri: historyFile.uri,
+            fileName: historyItem.dataName,
+            fileSize: historyItem.size || text.length,
+            profileHash: historyItem.profileHash,
+            localClipboardHash: historyItem.profileHash, // 文本类型，两者相同
+            hasData: true,
+            timestamp,
+          };
         }
-      } else {
-        // 历史记录中的短文本，直接返回
+      } else if (!historyItem.hasData) {
+        // 直接沿用历史记录中的内联文本
         return {
           type: 'Text',
           text: historyItem.text || text,
@@ -136,39 +180,16 @@ export class LocalClipboard {
       }
     }
 
-    // 历史记录中没有找到或文件不存在，继续处理
-    // 文本长度阈值（字符数），超过此长度将保存为文件
-    const TEXT_STORAGE_THRESHOLD = 1000;
-    const TEXT_PREVIEW_MAX_LENGTH = 200;
-
     // 如果文本长度超过阈值，保存为文件
     if (text.length > TEXT_STORAGE_THRESHOLD) {
       try {
         // 生成文件名
         const fileName = `${profileHash}.txt`;
-        const tempFile = new FileSystem.File(prepareTempFilePath(fileName));
-
-        // 检查文件是否已存在
-        if (!tempFile.exists) {
-          // 文件不存在，保存完整文本到文件
-          tempFile.write(new TextEncoder().encode(text));
-          console.log(`[ClipboardManager] Text saved to file: ${fileName}, length: ${text.length}`);
-        } else {
-          // 文件已存在，直接使用
-          console.debug(
-            `[ClipboardManager] Text file already exists: ${fileName}, length: ${text.length}`
-          );
-        }
-
-        // 生成预览文本
-        const previewText =
-          text.length > TEXT_PREVIEW_MAX_LENGTH
-            ? text.substring(0, TEXT_PREVIEW_MAX_LENGTH) + '...'
-            : text;
+        const tempFile = await cacheLongText(text, fileName, byteLength);
 
         return {
           type: 'Text',
-          text: previewText, // 只保存预览文本在内存中
+          text: previewText(text), // 只保存预览文本在内存中
           fileUri: tempFile.uri, // 文件路径
           fileName: fileName,
           fileSize: text.length,
@@ -197,9 +218,9 @@ export class LocalClipboard {
 
   /**
    * 获取图片内容
-   * @param createTempFile 是否创建临时文件
+   * @param signal 取消读取时停止后续计算
    */
-  private async getImageContent(): Promise<ClipboardContent> {
+  private async getImageContent(signal?: AbortSignal): Promise<ClipboardContent> {
     try {
       const timestamp = Date.now();
       const { File } = FileSystem;
@@ -214,21 +235,24 @@ export class LocalClipboard {
         throw new Error('No image data in clipboard');
       }
       const randomTempFilePath = saved.filePath;
-      const imageExt = saved.mimeType.includes('png')
-        ? 'png'
-        : saved.mimeType.includes('jpeg') || saved.mimeType.includes('jpg')
-          ? 'jpg'
-          : saved.mimeType.includes('gif')
-            ? 'gif'
-            : saved.mimeType.includes('webp')
-              ? 'webp'
-              : 'png';
+      const imageExt = saved.fileExtension ?? getExtensionFromMimeType(saved.mimeType);
 
       // ========== 阶段2: 从文件计算 localClipboardHash ==========
-      const localClipboardHash = await calculateFileHash(randomTempFilePath);
+      let localClipboardHash: string;
+      try {
+        localClipboardHash = await calculateFileHash(randomTempFilePath, signal);
+        throwIfAborted(signal);
+      } catch (error) {
+        // 这里只清理本次读取生成的随机临时文件。
+        try {
+          new File(randomTempFilePath).delete();
+        } catch {}
+        throw error;
+      }
 
       // 将随机命名的临时文件重命名为基于 hash 的确定性名称（便于去重）
       const hashTempFileName = `${localClipboardHash.substring(0, 16)}.${imageExt}`;
+      const profileType = getSingleFileProfileType(hashTempFileName);
       let tempFilePath = prepareTempFilePath(hashTempFileName);
       const hashTempFile = new File(tempFilePath);
       if (hashTempFile.exists) {
@@ -239,7 +263,7 @@ export class LocalClipboard {
       } else {
         // 重命名为 hash 命名
         try {
-          new File(randomTempFilePath).move(hashTempFile);
+          await new File(randomTempFilePath).move(hashTempFile);
         } catch {
           tempFilePath = randomTempFilePath;
         }
@@ -250,36 +274,37 @@ export class LocalClipboard {
       // 根据 localClipboardHash 查询历史记录
       // 相同字节可对应不同文件名，程序内复制时优先保留用户选择的记录。
       let historyItem =
-        this.lastCopiedImage?.localClipboardHash === localClipboardHash
+        this.lastCopiedImage &&
+        compareHash(this.lastCopiedImage.localClipboardHash, localClipboardHash)
           ? await historyStorage.getItem(this.lastCopiedImage.profileHash)
           : null;
-      if (!historyItem || historyItem.localClipboardHash !== localClipboardHash) {
-        historyItem = await historyStorage.getItemByLocalHash(localClipboardHash);
+      const selectedFile = recordedAttachmentUri(historyItem, profileType);
+      if (
+        !selectedFile ||
+        historyItem?.isDeleted ||
+        !compareHash(historyItem?.localClipboardHash, localClipboardHash)
+      ) {
+        historyItem = await historyStorage.getItemByLocalHash(
+          localClipboardHash,
+          undefined,
+          profileType
+        );
       }
 
-      if (historyItem && historyItem.hasData && historyItem.dataName) {
-        // 从历史记录中获取文件路径
-        const historyFileUri = await getHistoryFileUri(
-          'Image',
-          historyItem.profileHash,
-          historyItem.dataName
-        );
-
-        if (historyFileUri) {
-          const historyFile = new File(historyFileUri);
-          if (historyFile.exists) {
-            return {
-              type: 'Image',
-              text: historyItem.dataName,
-              fileUri: historyFile.uri,
-              fileName: historyItem.dataName,
-              fileSize: historyFile.size,
-              profileHash: historyItem.profileHash,
-              localClipboardHash,
-              hasData: true,
-              timestamp,
-            };
-          }
+      if (historyItem?.type === profileType && historyItem.dataName) {
+        const historyFile = getExistingFile(historyItem.fileUri);
+        if (historyFile) {
+          return {
+            type: profileType,
+            text: historyItem.dataName,
+            fileUri: historyFile.uri,
+            fileName: historyItem.dataName,
+            fileSize: historyFile.size,
+            profileHash: historyItem.profileHash,
+            localClipboardHash,
+            hasData: true,
+            timestamp,
+          };
         }
       }
 
@@ -289,14 +314,15 @@ export class LocalClipboard {
       const fileSize = tempFile.size;
 
       // 根据服务器规则计算 profileHash
-      const combinedString = `${tempFile.name}|${localClipboardHash.toUpperCase()}`;
+      const combinedString = `${hashTempFileName}|${localClipboardHash.toUpperCase()}`;
+      throwIfAborted(signal);
       const profileHash = await calculateTextHash(combinedString);
 
       return {
-        type: 'Image',
-        text: tempFile.name,
+        type: profileType,
+        text: hashTempFileName,
         fileUri,
-        fileName: tempFile.name,
+        fileName: hashTempFileName,
         fileSize,
         profileHash,
         localClipboardHash,
@@ -304,15 +330,14 @@ export class LocalClipboard {
         timestamp,
       };
     } catch (error) {
+      throwIfAborted(signal);
       console.error('[ClipboardManager] Failed to get image:', error);
       throw new Error('Failed to get image from clipboard');
     }
   }
 
-  /**
-   * 设置文本到剪贴板
-   */
-  private async readTextFromFileUri(fileUri: string): Promise<string> {
+  /** 读取完整的文本附件，读取失败时由调用方处理。 */
+  async readTextFromFileUri(fileUri: string): Promise<string> {
     try {
       const file = new FileSystem.File(fileUri);
       return await file.text();
@@ -320,31 +345,49 @@ export class LocalClipboard {
       console.warn('[ClipboardManager] Failed to read text via File API:', fileSystemError);
 
       const response = await fetch(fileUri);
+      // Expo fetch 在本地文件不存在时也可能返回带错误正文的 404。
+      if (!response.ok) {
+        throw new Error(`Failed to read text file (status ${response.status})`);
+      }
       return await response.text();
     }
   }
 
-  async setTextContent(content: ClipboardContent): Promise<void> {
-    try {
-      let text = content.text;
-      if (content.type === 'Text' && content.fileUri && content.hasData) {
-        try {
-          text = await this.readTextFromFileUri(content.fileUri);
-          console.log(
-            `[ClipboardManager] Read complete text from file for profileHash: ${content.profileHash}, length: ${text.length}`
-          );
-        } catch (error) {
-          console.error('[ClipboardManager] Failed to read text file:', error);
-          if (isTextInvalid(content.text)) {
-            throw new Error(i18n.t('error.cannotReadFullText'));
-          }
-          // fallback to preview text
+  /** App 内复制的文本沿用同一套写入及通知流程。 */
+  async copyText(text: string): Promise<void> {
+    await this.setClipboardContent({ type: 'Text', text, hasData: false });
+  }
+
+  async setTextContent(
+    content: ClipboardContent,
+    signal?: AbortSignal
+  ): Promise<ClipboardContent | undefined> {
+    let text = content.text;
+    let readFullText = false;
+    if (content.type === 'Text' && content.fileUri && content.hasData) {
+      try {
+        text = await this.readTextFromFileUri(content.fileUri);
+        readFullText = true;
+        console.log(
+          `[ClipboardManager] Read complete text from file for profileHash: ${content.profileHash}, length: ${text.length}`
+        );
+      } catch (error) {
+        console.error('[ClipboardManager] Failed to read text file:', error);
+        if (isTextInvalid(content.text)) {
+          throw new Error(i18n.t('error.cannotReadFullText'));
         }
+        // fallback to preview text
       }
+    }
+    throwIfAborted(signal);
+    try {
       if (isTextInvalid(text)) {
         return;
       }
-      await Clipboard.setStringAsync(text!);
+      if ((await Clipboard.setStringAsync(text!)) === false)
+        throw new Error(i18n.t('clipboard.copyFailed'));
+      if (content.profileHash && (!content.hasData || readFullText)) return content;
+      return { type: 'Text', text, hasData: false };
     } catch (error) {
       console.error('[ClipboardManager] Failed to set text content:', error);
 
@@ -372,46 +415,77 @@ export class LocalClipboard {
     }
   }
 
+  private async getWrittenContent(
+    content: ClipboardContent
+  ): Promise<ClipboardContent | undefined> {
+    const version = ++this.copyVersion;
+    const timestamp = Date.now();
+    if (content.type === 'Text' && !content.hasData && !content.text) return;
+    if (
+      content.type === 'Text' &&
+      (!content.profileHash || (!content.hasData && content.text.length > TEXT_STORAGE_THRESHOLD))
+    ) {
+      try {
+        content = await this.getTextContentFromString(content.text);
+      } catch (error) {
+        console.warn('[LocalClipboard] Failed to load copied text metadata:', error);
+        return;
+      }
+      if (version !== this.copyVersion) return;
+    }
+    return { ...content, timestamp };
+  }
+
   /**
    * 设置剪贴板内容。写入期间自动暂停剪贴板监听，完成后恢复并立即触发一次检查。
    * 写入失败时直接抛出异常，由调用方处理。
    */
-  async setClipboardContent(content: ClipboardContent, isFromRemote = false): Promise<void> {
+  async setClipboardContent(
+    content: ClipboardContent,
+    isFromRemote = false,
+    signal?: AbortSignal
+  ): Promise<void> {
+    let written: ClipboardContent | undefined;
     await this.copyLifecycleCallbacks?.onBeforeCopy();
     try {
       switch (content.type) {
         case 'Text':
-          await this.setTextContent(content);
+          written = await this.setTextContent(content, signal);
           break;
 
-        case 'Image':
-          if (content.fileUri) {
-            // 旧记录可能没有文件字节哈希；恢复监听前补齐，使读回图片能沿用原记录身份。
-            const localClipboardHash = await calculateFileHash(content.fileUri);
-            if (content.profileHash) {
-              const item = await historyStorage.getItem(content.profileHash);
-              if (item && item.localClipboardHash !== localClipboardHash) {
-                await historyStorage.updateItem(content.profileHash, { localClipboardHash });
-              }
-            }
-            await this.setImageContent(content.fileUri);
-            this.lastCopiedImage = content.profileHash
-              ? { profileHash: content.profileHash, localClipboardHash }
-              : null;
-            content = { ...content, localClipboardHash };
+        case 'Image': {
+          const file = getExistingFile(content.fileUri);
+          if (!file) {
+            throw new Error(i18n.t('history.localFileNotFound'));
           }
+          // 旧记录可能没有文件字节哈希；恢复监听前补齐，使读回图片能沿用原记录身份。
+          const localClipboardHash = await calculateFileHash(file.uri);
+          if (content.profileHash) {
+            const item = await historyStorage.getItem(content.profileHash);
+            if (item && !compareHash(item.localClipboardHash, localClipboardHash)) {
+              await historyStorage.updateItem(content.profileHash, { localClipboardHash });
+            }
+          }
+          throwIfAborted(signal);
+          await this.setImageContent(file.uri);
+          this.lastCopiedImage = content.profileHash
+            ? { profileHash: content.profileHash, localClipboardHash }
+            : null;
+          written = { ...content, localClipboardHash };
           break;
+        }
 
         case 'File':
         case 'Group':
         default:
           throw new Error(`Unsupported clipboard type: ${content.type}`);
       }
-      if (isFromRemote) {
-        this.remoteCopiedCallback?.(content);
+      if (written) written = await this.getWrittenContent(written);
+      if (isFromRemote && written) {
+        this.remoteCopiedCallback?.(written);
       }
     } finally {
-      await this.copyLifecycleCallbacks?.onAfterCopy();
+      await this.copyLifecycleCallbacks?.onAfterCopy(written);
     }
   }
 

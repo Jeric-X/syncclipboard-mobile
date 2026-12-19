@@ -1,18 +1,30 @@
-import { SettingDropdown, SettingsSection, SettingSwitch } from '@/components/settings';
+import {
+  SettingDropdown,
+  SettingItem,
+  SettingsSection,
+  SettingSwitch,
+} from '@/components/settings';
 import { useI18n } from '@/hooks/useI18n';
 import { useTheme } from '@/hooks/useTheme';
 import type { Language } from '@/i18n';
 import { useSettingsStore } from '@/stores';
 import type { ThemeMode } from '@/theme';
 import { setExcludeFromRecents } from 'native-util';
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Platform } from 'react-native';
+import { templateName } from '@/theme/colorTemplates';
+import { ChevronRight } from 'react-native-feather';
+import { Platform, StyleSheet, Text, View } from 'react-native';
+import { WidgetStyleSetting } from './WidgetStyleSetting';
 import type { SettingsModuleProps } from './types';
 
 /** 语言、主题和最近任务显示设置。 */
-export const AppearanceSettings = ({ showMessage }: SettingsModuleProps) => {
-  const { themeMode, setThemeMode } = useTheme();
+export const AppearanceSettings = ({
+  showMessage,
+  onColorThemes,
+  onWidgetStyle,
+}: SettingsModuleProps & { onColorThemes: () => void; onWidgetStyle: () => void }) => {
+  const { theme, themeMode, setThemeMode, selectedTemplate } = useTheme();
 
   const { t } = useTranslation();
 
@@ -80,6 +92,23 @@ export const AppearanceSettings = ({ showMessage }: SettingsModuleProps) => {
         onChange={(value) => setThemeMode(value)}
       />
 
+      <SettingItem label={t('settings.accent')} pressFeedback="highlight" onPress={onColorThemes}>
+        <View
+          style={[
+            styles.dot,
+            { backgroundColor: theme.colors.localActionFill, borderColor: theme.colors.border },
+          ]}
+        />
+        <Text numberOfLines={1} style={[styles.name, { color: theme.colors.textSecondary }]}>
+          {templateName(selectedTemplate, t)}
+        </Text>
+        <ChevronRight width={18} height={18} color={theme.colors.textSecondary} />
+      </SettingItem>
+
+      {(Platform.OS === 'android' || Platform.OS === 'ios') && (
+        <WidgetStyleSetting onPress={onWidgetStyle} />
+      )}
+
       {Platform.OS === 'android' && (
         <SettingSwitch
           label={t('settings.hideFromRecents')}
@@ -91,3 +120,8 @@ export const AppearanceSettings = ({ showMessage }: SettingsModuleProps) => {
     </SettingsSection>
   );
 };
+
+const styles = StyleSheet.create({
+  dot: { width: 17, height: 17, borderRadius: 9, borderWidth: StyleSheet.hairlineWidth },
+  name: { fontSize: 15, marginLeft: 8, marginRight: 4, maxWidth: '45%' },
+});

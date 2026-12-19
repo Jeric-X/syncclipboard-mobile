@@ -4,7 +4,7 @@
  *
  * 职责：
  * - 连接/断开 remoteClipboardMonitor（SignalR 或轮询）
- * - onConfigChanged 检测服务器变更并重连
+ * - Factory 切服时立即使旧监听失效，任务管理器随后按配置恢复监听
  * - onBackground / onForeground 控制后台断开与前台恢复
  *
  * 注册为 keepAlive = true，后台是否断开连接由 onBackground 内部逻辑决定。
@@ -12,7 +12,7 @@
  */
 
 import { LongRunningTask } from './LongRunningTask';
-import type { ServerConfig } from '../types/api';
+import { subscribeActiveClientChange } from '../services/ClientFactory';
 import { remoteClipboardMonitor } from '../services/sync/RemoteClipboardMonitor';
 import { configService } from '../services/ConfigService';
 import { clipboardSyncState } from '../services/sync/SyncState';
@@ -22,32 +22,25 @@ export class RemoteClipboardMonitorTask extends LongRunningTask {
 
   private _started = false;
   private lifecycle = 0;
-  private _activeServer: ServerConfig | null = null;
+  private unsubscribeClient: (() => void) | null = null;
   private _activePollingInterval: number | undefined = undefined;
 
   async start(): Promise<void> {
     if (this._started) return;
     // 任务生命周期与当前是否有服务器分离，以便无服务器时仍能接收配置变化。
     this._started = true;
-    const lifecycle = ++this.lifecycle;
-    const server = await configService.getActiveServer();
-    const config = await configService.getConfig();
-    if (lifecycle !== this.lifecycle) return;
-    if (!server) {
-      this._activeServer = null;
-      this._activePollingInterval = config?.remotePollingInterval;
-      clipboardSyncState.setRemoteContent(null);
-      return;
-    }
-    this._activeServer = server;
-    this._activePollingInterval = config?.remotePollingInterval;
-    this.runInBackground(() => remoteClipboardMonitor.connect());
+    this.unsubscribeClient = subscribeActiveClientChange(() => {
+      this.lifecycle++;
+      remoteClipboardMonitor.detachClient();
+    });
+    await this.onConfigChanged();
   }
 
   async stop(): Promise<void> {
     this.lifecycle++;
     this._started = false;
-    this._activeServer = null;
+    this.unsubscribeClient?.();
+    this.unsubscribeClient = null;
     this._activePollingInterval = undefined;
     await remoteClipboardMonitor.disconnect();
   }
@@ -59,29 +52,27 @@ export class RemoteClipboardMonitorTask extends LongRunningTask {
   override async onConfigChanged(): Promise<void> {
     if (!this._started) return;
     const lifecycle = this.lifecycle;
-    const newServer = await configService.getActiveServer();
+    const server = await configService.getActiveServer();
     const config = await configService.getConfig();
     if (lifecycle !== this.lifecycle) return;
     const newPollingInterval = config?.remotePollingInterval;
 
-    const serverChanged = JSON.stringify(newServer) !== JSON.stringify(this._activeServer);
     const pollingIntervalChanged = newPollingInterval !== this._activePollingInterval;
 
-    if (!newServer) {
-      this._activeServer = null;
-      this._activePollingInterval = newPollingInterval;
-      await remoteClipboardMonitor.disconnect();
+    this._activePollingInterval = newPollingInterval;
+    if (!server) {
       clipboardSyncState.setRemoteContent(null);
+      await remoteClipboardMonitor.disconnect();
       return;
     }
 
-    if (serverChanged || pollingIntervalChanged) {
+    if (pollingIntervalChanged && remoteClipboardMonitor.isPolling()) {
       await remoteClipboardMonitor.disconnect();
-      if (lifecycle !== this.lifecycle) return;
-      this._activeServer = newServer;
-      this._activePollingInterval = newPollingInterval;
-      this.runInBackground(() => remoteClipboardMonitor.connect());
-    } else if (!remoteClipboardMonitor.isConnected()) {
+      if (lifecycle !== this.lifecycle) {
+        return;
+      }
+    }
+    if (!remoteClipboardMonitor.isConnected()) {
       this.runInBackground(() => remoteClipboardMonitor.connect());
     }
   }

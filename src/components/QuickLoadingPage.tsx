@@ -1,13 +1,14 @@
 /**
  * QuickLoadingPage
  * 通用"快速加载"页：执行一个异步 task，处理 loading / success / error 状态显示。
- * 纯 UI + 状态机，不含任何业务逻辑。
+ * 每次任务独立暂停自动同步，预览和错误提示不占用暂停。
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   StyleSheet,
+  AccessibilityInfo,
   ActivityIndicator,
   Text,
   Image,
@@ -17,7 +18,8 @@ import {
   ScrollView,
   useWindowDimensions,
 } from 'react-native';
-import * as Clipboard from 'expo-clipboard';
+import { pauseAutoSync, type TransferDirection } from '@/services/sync/autoSyncPause';
+import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from 'react-i18next';
 import type { ClipboardContent } from '@/types/clipboard';
@@ -37,8 +39,16 @@ export interface SuccessButtonConfig {
   fullWidth?: boolean;
 }
 
+export type QuickTask = (
+  signal: AbortSignal,
+  onCancel: (handler?: () => void) => void
+) => Promise<void>;
+
 export interface QuickLoadingPageProps {
-  task: (signal: AbortSignal) => Promise<void>;
+  task: QuickTask;
+  direction?: TransferDirection;
+  /** 主 App 替换卡片时中止旧任务，不执行关闭回调。 */
+  replacementSignal?: AbortSignal;
   loadingText: string;
   successText: string;
   failureText: string;
@@ -48,19 +58,21 @@ export interface QuickLoadingPageProps {
   successError?: string;
   /** 有操作进度时显示单行状态，空闲时不占用空间。 */
   successStatus?: string;
-  /** 成功后保留预览的时间；不设置时沿用原有关闭行为。 */
+  /** 成功后保留预览的时间，上传默认显示 300 毫秒。 */
   autoCloseDelayMs?: number;
   progress?: ProgressInfo | null;
   previewText?: string;
   previewImage?: string;
-  /** When true, renders as a floating card over a semi-transparent backdrop (for transparent Activity). */
-  overlayMode?: boolean;
-  /** 保存或复制期间，禁止通过返回按钮、系统返回键或背景关闭。 */
+  /** 保存或复制期间，禁止通过关闭按钮、系统返回键或背景关闭。 */
   disableDismiss?: boolean;
+  /** 有其他卡片覆盖时，交出系统返回键。 */
+  covered?: boolean;
 }
 
 export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
   task,
+  direction,
+  replacementSignal,
   loadingText,
   successText,
   failureText,
@@ -69,12 +81,12 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
   successButtons,
   successError,
   successStatus,
-  autoCloseDelayMs,
+  autoCloseDelayMs = direction === 'upload' ? 300 : undefined,
   progress,
   previewText,
   previewImage,
-  overlayMode,
   disableDismiss,
+  covered,
 }) => {
   const { theme } = useTheme();
   const { t } = useTranslation();
@@ -83,47 +95,83 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
   const [state, setState] = useState<LoadingState>('loading');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (successError) {
+      AccessibilityInfo.announceForAccessibility(successError);
+    }
+  }, [successError]);
+
   // 用 ref 持有 task，避免 task 引用变化触发 useEffect 重复执行
   const taskRef = useRef(task);
-  useEffect(() => {
+  useLayoutEffect(() => {
     taskRef.current = task;
   }, [task]);
 
-  // AbortController 用于取消任务
   const abortControllerRef = useRef<AbortController | null>(null);
+  const cancelRef = useRef<() => void>(undefined);
 
   const run = useCallback(async () => {
+    if (replacementSignal?.aborted) {
+      return;
+    }
     setState('loading');
     setErrorMessage(null);
 
-    // 创建新的 AbortController
-    abortControllerRef.current = new AbortController();
-    const signal = abortControllerRef.current.signal;
-
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const { signal } = controller;
+    let cancelTransfer: (() => void) | undefined;
+    const cancel = () => {
+      if (signal.aborted) {
+        return;
+      }
+      cancelTransfer?.();
+      controller.abort();
+    };
+    cancelRef.current = cancel;
+    // 仅手动取消才按内容取消传输。替换时由队列根据任务信号保留历史页也请求过的传输。
+    const abortTask = () => controller.abort();
+    replacementSignal?.addEventListener('abort', abortTask);
+    const release = pauseAutoSync(signal, direction);
     try {
-      await taskRef.current(signal);
-      setState('success');
+      await taskRef.current(signal, (handler) => {
+        cancelTransfer = handler;
+      });
+      if (!signal.aborted) {
+        setState('success');
+      }
     } catch (err) {
-      // 如果是取消操作，直接返回，不显示错误
       if (signal.aborted) {
         return;
       }
       setErrorMessage(err instanceof Error ? err.message : t('common.defaultError'));
       setState('error');
+    } finally {
+      release();
+      replacementSignal?.removeEventListener('abort', abortTask);
+      if (cancelRef.current === cancel) {
+        cancelRef.current = undefined;
+      }
     }
-  }, [onComplete]);
+  }, [direction, onComplete, replacementSignal]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     run();
     return () => {
-      // 组件卸载时取消任务
+      // 普通卸载只中止本次任务，不按内容取消其他入口的传输。
       abortControllerRef.current?.abort();
     };
   }, [run]);
 
-  // 取消任务
   const handleCancel = useCallback(() => {
-    abortControllerRef.current?.abort();
+    cancelRef.current?.();
+    onComplete();
+  }, [onComplete]);
+
+  // 手动关闭时先取消计时，原生窗口恢复后仍可再次手动关闭。
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const handleClose = useCallback(() => {
+    clearTimeout(closeTimer.current);
     onComplete();
   }, [onComplete]);
 
@@ -132,48 +180,42 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
   useEffect(() => {
     if (state !== 'success') return;
     if (autoCloseDelayMs !== undefined) {
-      const timer = setTimeout(onComplete, autoCloseDelayMs);
-      return () => clearTimeout(timer);
+      closeTimer.current = setTimeout(onComplete, autoCloseDelayMs);
+      return () => clearTimeout(closeTimer.current);
     }
     if (successContent !== undefined || (successButtons && successButtons.length > 0)) return;
     // 无需显示成功界面，直接退出
     onComplete();
   }, [state, successContent, successButtons, onComplete, autoCloseDelayMs]);
 
-  // 返回键：loading 时允许取消；error / success-with-content/extra 时允许离开
+  // 成功提示自动关闭前也由卡片接管返回键，避免底层页面响应。
   useEffect(() => {
+    if (covered) {
+      return;
+    }
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (disableDismiss) return true;
+      if (disableDismiss) {
+        return true;
+      }
       if (state === 'loading') {
         handleCancel();
-        return true;
+      } else {
+        handleClose();
       }
-      if (
-        state === 'error' ||
-        (state === 'success' &&
-          (successContent !== undefined || (successButtons && successButtons.length > 0)))
-      ) {
-        onComplete();
-        return true;
-      }
-      return false;
+      return true;
     });
     return () => sub.remove();
-  }, [state, successContent, successButtons, onComplete, handleCancel, disableDismiss]);
-
-  const containerBg = overlayMode
-    ? { backgroundColor: 'transparent' }
-    : { backgroundColor: theme.colors.surface };
+  }, [state, handleClose, handleCancel, disableDismiss, covered]);
 
   const progressFillDynamic = useMemo(
     () => ({
-      backgroundColor: theme.colors.primary,
+      backgroundColor: theme.colors.controlAccent,
       width:
         (progress?.totalBytes ?? 0) > 0
           ? (`${(progress?.progress ?? 0) * 100}%` as const)
           : ('100%' as const),
     }),
-    [theme.colors.primary, progress?.totalBytes, progress?.progress]
+    [theme.colors.controlAccent, progress?.totalBytes, progress?.progress]
   );
 
   const contentView = (
@@ -181,11 +223,7 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
       onStartShouldSetResponder={() => true}
       style={[
         styles.content,
-        overlayMode && [
-          styles.overlayCard,
-          styles.overlayCardShadow,
-          { backgroundColor: theme.colors.surface, shadowColor: theme.colors.shadow },
-        ],
+        { backgroundColor: theme.colors.surface, shadowColor: theme.colors.shadow },
       ]}
     >
       <ScrollView style={styles.contentScroll} contentContainerStyle={styles.scrollContent}>
@@ -251,20 +289,12 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
               </>
             )}
             {autoCloseDelayMs !== undefined ? (
-              <Text style={[styles.autoReturnText, { color: theme.colors.textSecondary }]}>
-                {t('common.autoReturning')}
+              <Text style={[styles.autoCloseText, { color: theme.colors.textSecondary }]}>
+                {t('common.autoClosing')}
               </Text>
             ) : (
               (successContent !== undefined || (successButtons && successButtons.length > 0)) && (
                 <View style={styles.successActions}>
-                  {successError && (
-                    <Text
-                      accessibilityRole="alert"
-                      style={[styles.errorDetailText, { color: theme.colors.error }]}
-                    >
-                      {successError}
-                    </Text>
-                  )}
                   <View style={styles.successButtonRow}>
                     {successButtons?.map((btn, index) => {
                       const Icon = btn.icon;
@@ -308,6 +338,14 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
                       );
                     })}
                   </View>
+                  {successError && (
+                    <Text
+                      accessibilityRole="alert"
+                      style={[styles.errorDetailText, { color: theme.colors.error }]}
+                    >
+                      {successError}
+                    </Text>
+                  )}
                   {!!successStatus && (
                     <Text
                       accessibilityLiveRegion="polite"
@@ -323,7 +361,7 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
                   )}
                   <TouchableOpacity
                     accessibilityRole="button"
-                    accessibilityLabel={t('common.back')}
+                    accessibilityLabel={t('common.close')}
                     accessibilityState={{ disabled: disableDismiss }}
                     disabled={disableDismiss}
                     style={[
@@ -334,7 +372,7 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
                     onPress={onComplete}
                   >
                     <Text style={[styles.buttonText, { color: theme.colors.textSecondary }]}>
-                      {t('common.back')}
+                      {t('common.close')}
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -374,7 +412,7 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
                     styles.buttonOutline,
                     { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
                   ]}
-                  onPress={() => Clipboard.setStringAsync(errorMessage)}
+                  onPress={() => localClipboard.copyText(errorMessage)}
                 >
                   <Text style={[styles.buttonText, { color: theme.colors.text }]}>
                     {t('common.copy')}
@@ -391,7 +429,7 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
                 onPress={onComplete}
               >
                 <Text style={[styles.buttonText, { color: theme.colors.text }]}>
-                  {t('common.back')}
+                  {t('common.close')}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -402,21 +440,16 @@ export const QuickLoadingPage: React.FC<QuickLoadingPageProps> = ({
   );
 
   return (
-    <View style={[styles.container, containerBg]}>
-      {overlayMode ? (
-        <TouchableWithoutFeedback
-          accessible={false}
-          onPress={() => {
-            if (disableDismiss) return;
-            if (state !== 'loading') onComplete();
-          }}
-        >
-          <View style={styles.overlayBackdrop}>{contentView}</View>
-        </TouchableWithoutFeedback>
-      ) : (
-        contentView
-      )}
-    </View>
+    <TouchableWithoutFeedback
+      accessible={false}
+      onPress={() => {
+        if (!disableDismiss && state !== 'loading') {
+          handleClose();
+        }
+      }}
+    >
+      <View style={styles.container}>{contentView}</View>
+    </TouchableWithoutFeedback>
   );
 };
 
@@ -499,9 +532,16 @@ const styles = StyleSheet.create({
   },
   content: {
     alignItems: 'center',
-    alignSelf: 'stretch',
-    paddingHorizontal: 24,
     maxHeight: '90%',
+    width: '85%',
+    borderRadius: 16,
+    paddingTop: 16,
+    paddingBottom: 8,
+    paddingHorizontal: 24,
+    elevation: 12,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
   },
   contentScroll: {
     width: '100%',
@@ -516,7 +556,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     textAlign: 'center',
   },
-  autoReturnText: {
+  autoCloseText: {
     fontSize: 13,
     textAlign: 'center',
   },
@@ -672,25 +712,5 @@ const styles = StyleSheet.create({
   },
   previewFileMeta: {
     fontSize: 12,
-  },
-  overlayBackdrop: {
-    flex: 1,
-    width: '100%',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  overlayCard: {
-    borderRadius: 16,
-    paddingTop: 16,
-    paddingBottom: 8,
-    paddingHorizontal: 24,
-    width: '85%',
-    alignSelf: 'center',
-    elevation: 12,
-  },
-  overlayCardShadow: {
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
   },
 });

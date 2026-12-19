@@ -7,13 +7,41 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
-    "splash": {
-      "image": "./assets/splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#ffffff"
+    "locales": {
+      "en": "./src/i18n/native/en.json",
+      "zh-Hans": "./src/i18n/native/zh-Hans.json"
     },
     "ios": {
-      "supportsTablet": true
+      "icon": "./assets/SyncClipboard.icon",
+      "bundleIdentifier": "com.jericx.syncclipboardmobile",
+      "buildNumber": "1",
+      "deploymentTarget": "16.4",
+      "supportsTablet": true,
+      "privacyManifests": {
+        "NSPrivacyAccessedAPITypes": [
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+            "NSPrivacyAccessedAPITypeReasons": ["1C8F.1"]
+          }
+        ]
+      },
+      "infoPlist": {
+        "UIApplicationShortcutItems": [
+          {
+            "UIApplicationShortcutItemType": "syncclipboard://quick-upload",
+            "UIApplicationShortcutItemTitle": "Upload",
+            "UIApplicationShortcutItemIconSymbolName": "arrow.up.circle"
+          },
+          {
+            "UIApplicationShortcutItemType": "syncclipboard://quick-download",
+            "UIApplicationShortcutItemTitle": "Download",
+            "UIApplicationShortcutItemIconSymbolName": "arrow.down.circle"
+          }
+        ],
+        "NSLocationWhenInUseUsageDescription": "SyncClipboard needs precise location permission to read the current Wi-Fi name and select a sync server on this device. It does not collect your coordinates.",
+        "NSLocalNetworkUsageDescription": "SyncClipboard connects to the server you configured on your local network to sync clipboard content and history.",
+        "NSPhotoLibraryAddUsageDescription": "SyncClipboard adds images you choose from the clipboard or history to your photo library."
+      }
     },
     "android": {
       "versionCode": 162,
@@ -34,6 +62,7 @@
       "./plugins/build/withQuickSettingsTileManifest.js",
       "./plugins/build/withProcessTextManifest.js",
       "./plugins/build/withQuickActionActivity.js",
+      "./plugins/build/withQuickWidgets.js",
       "./plugins/build/withShareActivity.js",
       "./plugins/build/withServiceRestartActivity.js",
       "./plugins/build/withAndroidNativeCode.js",
@@ -43,14 +72,45 @@
       "./plugins/build/withStaticSmsReceiver.js",
       "./plugins/build/withForegroundService.js",
       "./plugins/build/withShizukuProvider.js",
-      "./plugins/build/withDarkSplashScreen.js",
       "./plugins/build/withAbiSplits.js",
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": false,
+          "microphonePermission": false,
+          "photosPermission": "SyncClipboard uses photos you select to upload images to your server or add them to clipboard history."
+        }
+      ],
       [
         "expo-sharing",
         {
+          "ios": {
+            "enabled": true,
+            "activationRule": {
+              "supportsText": true,
+              "supportsWebUrlWithMaxCount": 1,
+              "supportsImageWithMaxCount": 100,
+              "supportsMovieWithMaxCount": 100,
+              "supportsFileWithMaxCount": 100
+            }
+          },
           "android": {
             "enabled": false,
             "singleShareMimeTypes": ["*/*"]
+          }
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#ffffff",
+          "imageWidth": 200,
+          "enableFullScreenImage_legacy": true,
+          "dark": {
+            "image": "./assets/splash-icon-dark.png",
+            "backgroundColor": "#000000"
           }
         }
       ],

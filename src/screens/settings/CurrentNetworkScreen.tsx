@@ -1,11 +1,25 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import * as Clipboard from 'expo-clipboard';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Alert,
+  AppState,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Copy } from 'react-native-feather';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/hooks/useTheme';
 import { currentNetworkService, type WifiPermissionState } from '@/services/CurrentNetworkService';
+import {
+  isWifiPermissionReadOnly,
+  needsWifiAppSettings,
+  wifiPermissionHint,
+} from './wifiPermission';
 import type { MobileNetworkSnapshot } from '@/types/networkAutoSwitch';
 
 export const CurrentNetworkScreen = () => {
@@ -16,11 +30,11 @@ export const CurrentNetworkScreen = () => {
   const [locationServicesEnabled, setLocationServicesEnabled] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadSnapshot = useCallback(async () => {
+  const loadSnapshot = useCallback(async (refresh = false) => {
     setError(null);
     try {
       const [nextSnapshot, nextPermission] = await Promise.all([
-        currentNetworkService.getSnapshot(),
+        currentNetworkService.getSnapshot(refresh),
         currentNetworkService.getWifiPermissionState(),
       ]);
       setSnapshot(nextSnapshot);
@@ -32,12 +46,36 @@ export const CurrentNetworkScreen = () => {
   }, []);
 
   useEffect(() => {
-    loadSnapshot();
+    const refresh = () => void loadSnapshot(true);
+    refresh();
     const unsubscribe = currentNetworkService.subscribe(loadSnapshot);
-    return unsubscribe;
+    if (Platform.OS !== 'ios') {
+      return unsubscribe;
+    }
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        refresh();
+      }
+    });
+    return () => {
+      subscription.remove();
+      unsubscribe();
+    };
   }, [loadSnapshot]);
 
+  const applyPermission = async () => {
+    try {
+      await currentNetworkService.requestWifiPermission();
+      await loadSnapshot(true);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
+
   const requestPermission = () => {
+    if (Platform.OS === 'ios') {
+      return applyPermission();
+    }
     Alert.alert(
       t('networkAutoSwitch.wifiPermissionTitle'),
       t('networkAutoSwitch.wifiPermissionMessage'),
@@ -45,18 +83,14 @@ export const CurrentNetworkScreen = () => {
         { text: t('common.cancel'), style: 'cancel' },
         {
           text: t('common.confirm'),
-          onPress: async () => {
-            const result = await currentNetworkService.requestWifiPermission();
-            setPermission(result);
-            await loadSnapshot();
-          },
+          onPress: applyPermission,
         },
       ]
     );
   };
 
   const copyValue = async (value: string) => {
-    await Clipboard.setStringAsync(value);
+    await localClipboard.copyText(value);
     Alert.alert(t('networkAutoSwitch.copied'));
   };
 
@@ -93,7 +127,15 @@ export const CurrentNetworkScreen = () => {
     </View>
   );
 
+  const openAppSettings = needsWifiAppSettings(permission);
+  const canRequest = !isWifiPermissionReadOnly(permission);
+  const showPermissionButton = canRequest && (permission !== 'granted' || !locationServicesEnabled);
+
   const ssidValue = () => {
+    const hint = wifiPermissionHint(permission);
+    if (hint) {
+      return t(hint);
+    }
     if (permission !== 'granted') return t('networkAutoSwitch.ssidPermissionRequired');
     if (!locationServicesEnabled) return t('networkAutoSwitch.locationServicesRequired');
     return snapshot?.ssid || t('networkAutoSwitch.ssidUnavailable');
@@ -104,7 +146,7 @@ export const CurrentNetworkScreen = () => {
       style={[styles.container, { backgroundColor: theme.colors.background }]}
       edges={[]}
     >
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.content}>
         {error && (
           <Text style={[styles.error, { color: theme.colors.error }]}>
             {t('networkAutoSwitch.loadingFailed', { message: error })}
@@ -138,7 +180,11 @@ export const CurrentNetworkScreen = () => {
               }
             />
             {snapshot.type === 'wifi' && (
-              <Row label={t('networkAutoSwitch.ssid')} value={ssidValue()} copy={!!snapshot.ssid} />
+              <Row
+                label={t('networkAutoSwitch.ssid')}
+                value={ssidValue()}
+                copy={!!snapshot.ssid && permission === 'granted' && locationServicesEnabled}
+              />
             )}
             <View style={[styles.row, { borderBottomColor: theme.colors.divider }]}>
               <Text style={[styles.label, { color: theme.colors.textSecondary }]}>
@@ -174,22 +220,22 @@ export const CurrentNetworkScreen = () => {
           </View>
         )}
 
-        {(permission !== 'granted' || !locationServicesEnabled) && (
+        {showPermissionButton && (
           <TouchableOpacity
             testID="wifi-permission-button"
             style={[styles.primaryButton, { backgroundColor: theme.colors.primary }]}
             onPress={
               !locationServicesEnabled
                 ? currentNetworkService.openLocationSettings
-                : permission === 'blocked'
+                : openAppSettings
                   ? currentNetworkService.openSystemSettings
                   : requestPermission
             }
           >
-            <Text style={[styles.primaryButtonText, { color: theme.colors.white }]}>
+            <Text style={[styles.primaryButtonText, { color: theme.colors.onPrimary }]}>
               {!locationServicesEnabled
                 ? t('networkAutoSwitch.openLocationSettings')
-                : permission === 'blocked'
+                : openAppSettings
                   ? t('networkAutoSwitch.openSettings')
                   : t('networkAutoSwitch.useCurrentWifi')}
             </Text>

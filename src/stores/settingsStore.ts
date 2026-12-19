@@ -294,6 +294,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Failed to set active server';
       set({ error: errorMessage, isSaving: false });
+      throw error;
     }
   },
 
@@ -418,7 +419,15 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
 
   setEnableHistorySync: async (enabled: boolean) => {
-    await get().updateModule('history', { enableHistorySync: enabled });
+    set({ isSaving: true, error: null });
+    try {
+      const config = await configService.updateModule('history', { enableHistorySync: enabled });
+      set({ config, isSaving: false });
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Failed to update history sync';
+      set({ error: errorMessage, isSaving: false });
+      throw error;
+    }
   },
 
   setLogLevel: async (level: 'debug' | 'info' | 'warn' | 'error') => {

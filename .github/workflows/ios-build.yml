@@ -1,0 +1,67 @@
+name: ios-build
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Release IPA
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v6
+      - id: node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '26.x'
+          check-latest: true
+          cache: npm
+
+      - name: Run NativeUtil unit tests
+        run: swift test --package-path modules/native-util --scratch-path "$RUNNER_TEMP/native-util-tests"
+
+      - name: Install dependencies (Node ${{ steps.node.outputs.node-version }})
+        run: npm ci
+      - run: npm run prebuild:ios -- --no-install
+      - run: pod install --project-directory=ios
+
+      - name: Archive for iPhone and iPad
+        env:
+          NODE_ENV: production
+        run: |
+          xcodebuild -workspace ios/SyncClipboard.xcworkspace \
+            -scheme SyncClipboard -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/SyncClipboard.xcarchive" CODE_SIGNING_ALLOWED=NO archive
+
+      - name: Upload iOS debug symbols
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-dsyms
+          path: ${{ runner.temp }}/SyncClipboard.xcarchive/dSYMs/
+          if-no-files-found: error
+
+      - name: Ad hoc sign and package app and extensions
+        working-directory: ${{ runner.temp }}
+        run: |
+          app=Payload/SyncClipboard.app
+          mkdir Payload
+          ditto SyncClipboard.xcarchive/Products/Applications/SyncClipboard.app "$app"
+          test -s "$app/main.jsbundle"
+          test -x "$app/PlugIns/expo-sharing-extension.appex/expo-sharing-extension"
+
+          # Keep the App Groups entitlements available to IPA re-signing tools.
+          ios="$GITHUB_WORKSPACE/ios"
+          codesign --sign - --entitlements "$ios/expo-sharing-extension/expo-sharing-extension.entitlements" \
+            "$app/PlugIns/expo-sharing-extension.appex"
+          codesign --sign - --entitlements "$ios/QuickWidgets.entitlements" "$app/PlugIns/QuickWidgets.appex"
+          codesign --sign - --entitlements "$ios/SyncClipboard/SyncClipboard.entitlements" "$app"
+
+          ditto -c -k --norsrc --keepParent Payload SyncClipboard.ipa
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ipa
+          path: ${{ runner.temp }}/SyncClipboard.ipa
+          if-no-files-found: error

@@ -18,6 +18,9 @@ export interface ProfileDto {
   /** Profile SHA256 哈希值（遵循服务器规则，用于去重和验证） */
   hash?: string;
 
+  /** 远端附件本身的 SHA-256，文件组对应 ZIP 字节。 */
+  transferDataHash?: string;
+
   /** 预览文本或完整文本内容 */
   text: string;
 
@@ -56,6 +59,9 @@ export interface ServerConfig {
 
   /** 密码（S3 时为 Secret Access Key） */
   password?: string;
+
+  /** WebDAV 推送前清空专用附件目录。旧账号未配置时保留。 */
+  deletePreviousFilesOnPush?: boolean;
 
   /** S3 区域（仅 S3 类型） */
   region?: string;

@@ -1,0 +1,132 @@
+diff --git a/node_modules/expo-image-picker/ios/ImagePickerHandler.swift b/node_modules/expo-image-picker/ios/ImagePickerHandler.swift
+--- a/node_modules/expo-image-picker/ios/ImagePickerHandler.swift
++++ b/node_modules/expo-image-picker/ios/ImagePickerHandler.swift
+@@ -6,6 +6,7 @@
+  Protocol that describes scenarios we care about while the user is picking media.
+  */
+ protocol OnMediaPickingResultHandler {
++  func isCurrent(_ handler: ImagePickerHandler) -> Bool
+   func didPickMultipleMedia(selection: [PHPickerResult])
+   func didPickMedia(mediaInfo: MediaInfo)
+   func didCancelPicking()
+@@ -52,11 +53,13 @@
+   // MARK: - UIImagePickerControllerDelegate
+
+   func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: MediaInfo) {
++    guard onMediaPickingResultHandler.isCurrent(self) else { return }
+     handlePickedMedia(mediaInfo: info)
+     picker.dismiss(animated: true)
+   }
+
+   func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
++    guard onMediaPickingResultHandler.isCurrent(self) else { return }
+     handlePickingCancellation()
+     picker.dismiss(animated: true)
+   }
+@@ -64,6 +67,7 @@
+   // MARK: - PHPickerViewControllerDelegate
+
+   func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
++    guard onMediaPickingResultHandler.isCurrent(self) else { return }
+     // The PHPickerViewController returns empty collection when canceled
+     if results.isEmpty {
+       handlePickingCancellation()
+@@ -76,12 +80,18 @@
+   // MARK: - UIAdaptivePresentationControllerDelegate
+
+   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
++    cancelIfCurrent()
++  }
++
++  func cancelIfCurrent() {
++    guard onMediaPickingResultHandler.isCurrent(self) else { return }
+     handlePickingCancellation()
+   }
+
+   // MARK: - UINavigationControllerDelegate
+
+   func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
++    guard onMediaPickingResultHandler.isCurrent(self) else { return }
+     statusBarVisibilityController.maybePreserveVisibilityAndHideStatusBar(hideStatusBarWhenPresented)
+   }
+ }
+diff --git a/node_modules/expo-image-picker/ios/ImagePickerModule.swift b/node_modules/expo-image-picker/ios/ImagePickerModule.swift
+--- a/node_modules/expo-image-picker/ios/ImagePickerModule.swift
++++ b/node_modules/expo-image-picker/ios/ImagePickerModule.swift
+@@ -68,6 +68,7 @@
+     .runOnQueue(DispatchQueue.main)
+   }
+
++  private let presentation = ModalPresentation.Session()
+   private var currentPickingContext: PickingContext?
+
+   private func handlePermissionRequest(requesterClass: AnyClass, operationType: OperationType, promise: Promise) {
+@@ -179,12 +180,34 @@
+
+     picker.setResultHandler(context.imagePickerHandler)
+
+-    // Store picking context as we're navigating to the different view controller (starting asynchronous flow)
+-    self.currentPickingContext = context
+-    currentViewController.present(picker, animated: true, completion: nil)
++    let handler = context.imagePickerHandler
++    Task { @MainActor in
++      var prepared = false
++      do {
++        let accepted = try await self.presentation.present(picker, from: currentViewController, onRelease: { [weak handler] in
++          handler?.cancelIfCurrent()
++        }) {
++          prepared = true
++          self.currentPickingContext = context
++        }
++        if !accepted {
++          context.promise.resolve(ImagePickerResponse(assets: nil, canceled: true))
++        }
++      } catch {
++        if prepared {
++          guard self.isCurrent(handler) else { return }
++          self.currentPickingContext = nil
++        }
++        context.promise.reject(error)
++      }
++    }
+   }
+
+   // MARK: - OnMediaPickingResultHandler
++
++  func isCurrent(_ handler: ImagePickerHandler) -> Bool {
++    currentPickingContext?.imagePickerHandler === handler
++  }
+
+   func didCancelPicking() {
+     self.currentPickingContext?.promise.resolve(ImagePickerResponse(assets: nil, canceled: true))
+@@ -197,15 +220,13 @@
+       log.error("Picking operation context has been lost.")
+       return
+     }
++    self.currentPickingContext = nil
+     guard let fileSystem = self.appContext?.fileSystem else {
+       return promise.reject(FileSystemModuleNotFoundException())
+     }
+
+     let mediaHandler = MediaHandler(fileSystem: fileSystem,
+                                     options: options)
+-
+-    // Clean up the currently stored picking context
+-    self.currentPickingContext = nil
+
+     Task {
+       do {
+@@ -223,12 +244,10 @@
+       log.error("Picking operation context has been lost.")
+       return
+     }
++    self.currentPickingContext = nil
+     guard let fileSystem = self.appContext?.fileSystem else {
+       return promise.reject(FileSystemModuleNotFoundException())
+     }
+-
+-    // Clean up the currently stored picking context
+-    self.currentPickingContext = nil
+
+     let mediaHandler = MediaHandler(fileSystem: fileSystem,
+                                     options: options)

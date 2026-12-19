@@ -5,12 +5,82 @@
 
 import * as MediaLibrary from 'expo-media-library';
 import * as FileSystem from 'expo-file-system/legacy';
+import { Directory, File } from 'expo-file-system';
 import * as IntentLauncher from 'expo-intent-launcher';
 import * as Sharing from 'expo-sharing';
-import { nativeCopyFileToDirectory, resetSharingState, type ProgressInfo } from 'native-util';
+import { Alert, Platform } from 'react-native';
+import {
+  nativeCopyFileToDirectory,
+  presentFilePreview,
+  resetSharingState,
+  saveImageToPhotoLibrary,
+  type ProgressInfo,
+} from 'native-util';
 import i18n from '@/i18n';
 
 const APP_PACKAGE = 'com.jericx.syncclipboardmobile';
+
+let pickingSaveDirectory = false;
+
+/** 返回可访问的文件。相对路径以调用方传入的目录为基准。 */
+export function getExistingFile(
+  path: string | File | null | undefined,
+  base?: Directory
+): File | undefined {
+  if (!path) {
+    return undefined;
+  }
+  try {
+    let file: File;
+    if (typeof path !== 'string') {
+      file = path;
+    } else if (path.startsWith('/')) {
+      file = new File('file:///', path);
+    } else if (/^[a-z][a-z0-9+.-]*:/i.test(path)) {
+      file = new File(path);
+    } else if (base) {
+      file = new File(base, path);
+    } else {
+      return undefined;
+    }
+    return file.exists ? file : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 选择保存目录，重复请求直接跳过，仅在用户关闭选择器时通知取消。 */
+export async function pickSaveDirectory(onCancel: () => void): Promise<string | null> {
+  // iOS 由原生展示层判断旧窗口是否仍在，重试时可以清理已退场的请求。
+  const useJsLock = Platform.OS !== 'ios';
+  if (useJsLock && pickingSaveDirectory) {
+    return null;
+  }
+  if (useJsLock) {
+    pickingSaveDirectory = true;
+  }
+  try {
+    const directory = await Directory.pickDirectoryAsync();
+    return directory.uri;
+  } catch (error) {
+    if (error instanceof Error && 'code' in error) {
+      if (!useJsLock && error.code === 'ERR_PICKING_IN_PROGRESS') {
+        return null;
+      }
+      const canceled =
+        error.code === 'ERR_FILE_PICKING_CANCELLED' || error.code === 'ERR_PICKER_CANCELLED';
+      if (canceled) {
+        onCancel();
+        return null;
+      }
+    }
+    throw error;
+  } finally {
+    if (useJsLock) {
+      pickingSaveDirectory = false;
+    }
+  }
+}
 
 /**
  * 将文件复制到指定目录。
@@ -41,6 +111,9 @@ export async function copyFileToDirectory(
  */
 export function getMimeTypeFromUri(fileUri: string): string {
   const name = fileUri.split('?')[0].toLowerCase();
+  if (name.endsWith('.zip')) {
+    return 'application/zip';
+  }
   if (name.endsWith('.apk')) return 'application/vnd.android.package-archive';
   if (name.endsWith('.pdf')) return 'application/pdf';
   if (name.endsWith('.mp4') || name.endsWith('.mkv') || name.endsWith('.avi')) return 'video/*';
@@ -59,11 +132,21 @@ export function getMimeTypeFromUri(fileUri: string): string {
 }
 
 /**
- * 通过系统 ACTION_VIEW Intent 打开文件
+ * 打开文件，在 iOS 上使用系统预览。
  * - APK 安装失败时自动跳转"安装未知来源"设置页
  * - Android 7+ 要求使用 content:// URI
  */
 export async function openFile(fileUri: string): Promise<void> {
+  if (Platform.OS === 'ios') {
+    try {
+      if (!(await presentFilePreview(fileUri))) {
+        Alert.alert(i18n.t('history.openFailed'), i18n.t('clipboard.previewUnavailable'));
+      }
+    } catch (error) {
+      Alert.alert(i18n.t('history.openFailed'), error instanceof Error ? error.message : undefined);
+    }
+    return;
+  }
   const mimeType = getMimeTypeFromUri(fileUri);
 
   const contentUri = await FileSystem.getContentUriAsync(fileUri);
@@ -104,12 +187,16 @@ export async function saveFile(fileUri: string, fileName?: string): Promise<void
  * 通过系统分享对话框分享文件
  * 自动处理 expo-sharing 的 pendingPromise 状态 bug
  */
-export async function shareFile(fileUri: string, fileName?: string): Promise<void> {
-  const mimeType = getMimeTypeFromUri(fileUri);
+export async function shareFile(
+  fileUri: string,
+  fileName?: string,
+  type?: { mimeType: string; UTI: string }
+): Promise<void> {
+  const mimeType = type?.mimeType ?? getMimeTypeFromUri(fileUri);
   const options = {
     mimeType,
     dialogTitle: fileName || i18n.t('common.shareFile'),
-    UTI: mimeType,
+    UTI: type?.UTI ?? mimeType,
   };
 
   try {
@@ -134,14 +221,29 @@ export async function shareFile(fileUri: string, fileName?: string): Promise<voi
   }
 }
 
+const gallerySaves = new Map<string, Promise<void>>();
+
 /**
  * 保存图片到相册
  * 仅支持图片类型文件
  */
-export async function saveToGallery(fileUri: string): Promise<void> {
-  const mimeType = getMimeTypeFromUri(fileUri);
-  const isImage = mimeType.startsWith('image/');
+export function saveToGallery(fileUri: string): Promise<void> {
+  const pending = gallerySaves.get(fileUri);
+  if (pending) {
+    return pending;
+  }
+  const operation = saveImageAsset(fileUri).finally(() => gallerySaves.delete(fileUri));
+  gallerySaves.set(fileUri, operation);
+  return operation;
+}
 
+async function saveImageAsset(fileUri: string): Promise<void> {
+  if (Platform.OS === 'ios') {
+    await saveImageToPhotoLibrary(fileUri);
+    return;
+  }
+
+  const isImage = getMimeTypeFromUri(fileUri).startsWith('image/');
   if (!isImage) {
     throw new Error(i18n.t('clipboard.onlyImageToGallery'));
   }
@@ -151,5 +253,5 @@ export async function saveToGallery(fileUri: string): Promise<void> {
     throw new Error('Media library permission denied');
   }
 
-  await MediaLibrary.createAssetAsync(fileUri);
+  await MediaLibrary.Asset.create(fileUri);
 }

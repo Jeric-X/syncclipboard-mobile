@@ -27,10 +27,17 @@ jobs:
           path: apk/
           merge-multiple: true
 
+      - name: Download IPA artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: ipa
+          path: ipa/
+
       - name: Publish Release
         uses: ncipollo/release-action@v1
         with:
           allowUpdates: true
           prerelease: ${{ contains(github.ref_name, 'beta') }}
           bodyFile: feature.txt
-          artifacts: apk/*.apk
+          artifactErrorsFailBuild: true
+          artifacts: apk/*.apk,ipa/SyncClipboard.ipa

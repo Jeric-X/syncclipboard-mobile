@@ -5,6 +5,7 @@
 
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Alert } from 'react-native';
+import { User } from 'react-native-feather';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from 'react-i18next';
 import { ServerConfig } from '@/types/api';
@@ -123,10 +124,13 @@ export const ServerListItem: React.FC<ServerListItemProps> = ({
         )}
 
         <View style={styles.details}>
+          {config.type !== 's3' && (
+            <User width={15} height={15} stroke={theme.colors.primary} accessible={false} />
+          )}
           <Text style={[styles.detailText, { color: theme.colors.textSecondary }]}>
             {config.type === 's3'
               ? `🪣 ${config.bucketName || t('server.notSet')}`
-              : `👤 ${config.username || t('server.notSet')}`}
+              : config.username || t('server.notSet')}
           </Text>
         </View>
       </View>
@@ -134,13 +138,13 @@ export const ServerListItem: React.FC<ServerListItemProps> = ({
       {/* 操作按钮 */}
       <View style={styles.actions}>
         <TouchableOpacity
-          style={[styles.actionButton, { backgroundColor: theme.colors.primary + '10' }]}
+          style={[styles.actionButton, { backgroundColor: theme.colors.remoteActionFill }]}
           onPress={(e) => {
             e.stopPropagation();
             onEdit();
           }}
         >
-          <Text style={[styles.actionButtonText, { color: theme.colors.primary }]}>
+          <Text style={[styles.actionButtonText, { color: theme.colors.remoteActionText }]}>
             {t('common.edit')}
           </Text>
         </TouchableOpacity>
@@ -166,7 +170,6 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 16,
     marginHorizontal: 16,
-    marginBottom: 12,
     borderWidth: 1,
   },
   content: {
@@ -199,9 +202,10 @@ const styles = StyleSheet.create({
   details: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 16,
+    gap: 4,
   },
   detailText: {
+    flexShrink: 1,
     fontSize: 13,
   },
   actions: {
