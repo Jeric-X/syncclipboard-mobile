@@ -46,7 +46,7 @@ jobs:
       - name: Mirror push to Gitee
         run: |
           cd bare-repo
-          git push git@gitee.com:JericX/syncclipboard-mobile.git \
+          git push --progress git@gitee.com:JericX/syncclipboard-mobile.git \
             '+refs/heads/*:refs/heads/*' \
             '+refs/tags/*:refs/tags/*' \
             --prune
@@ -149,15 +149,38 @@ jobs:
           GITEE_REPO: syncclipboard-mobile
           RELEASE_ID: ${{ needs.publish-gitee-release-create.outputs.release_id }}
         run: |
+          set -o pipefail
           shopt -s nullglob
           files=(package/*.apk package/*.ipa)
           test "${#files[@]}" -eq 1
           echo "Uploading ${files[0]}..."
-          curl --fail-with-body -sS -X POST \
+          curl --fail-with-body -X POST \
             "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases/${RELEASE_ID}/attach_files" \
             -F "access_token=${GITEE_TOKEN}" \
-            -F "file=@${files[0]}"
-          echo ""
+            -F "file=@${files[0]}" \
+            --write-out '\nHTTP %{http_code}, uploaded %{size_upload} bytes in %{time_total}s\n' \
+            2>&1 | python3 -u -c '
+          import sys
+          import time
+
+          # curl 用回车刷新进度。仅限频进度行，保留错误和服务端响应。
+          sys.stdin.reconfigure(newline=None)
+          next_report = 0
+          last_percent = None
+          for line in sys.stdin:
+              fields = line.split()
+              if line.lstrip().startswith(("% Total", "Dload")):
+                  continue
+              if len(fields) == 12 and fields[4].isdigit():
+                  percent, sent, elapsed, speed = fields[4], fields[5], fields[9], fields[11]
+                  now = time.monotonic()
+                  if now >= next_report or (percent == "100" and last_percent != "100"):
+                      print(f"Uploaded {percent}% ({sent}B), {speed}B/s, elapsed {elapsed}")
+                      next_report = now + 30
+                      last_percent = percent
+              elif fields:
+                  print(line.rstrip())
+          '
 
   publish-gitee-release-finalize:
     name: Finalize Gitee Release
