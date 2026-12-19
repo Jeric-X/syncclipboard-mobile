@@ -190,6 +190,7 @@ export function HomeScreen() {
   const scrollView = useRef<ScrollViewInstance>(null);
   const glassSource = useRef<ViewInstance>(null);
   const [viewportHeight, setViewportHeight] = useState(0);
+  const [localSectionHeight, setLocalSectionHeight] = useState(0);
   const [menuHeight, setMenuHeight] = useState(60);
   const previewSession = useRef(0);
   const [imagePreview, setImagePreview] = useState<
@@ -270,8 +271,12 @@ export function HomeScreen() {
 
   const activeServer = getActiveServer();
   const bottomSpace = activeServer ? menuHeight : 0;
-  // 两区从各自半屏顶部开始，远程内容超过半屏时自然撑开，整页滚动。
-  const remoteMinHeight = Math.max(0, (viewportHeight - bottomSpace) / 2 - sectionTopInset);
+  const scrollBottomPadding = bottomSpace + 12;
+  // 默认各占半屏。本地放不下时只让出远程的留白，内容本身仍可撑开滚动区域。
+  const midpoint = (viewportHeight - bottomSpace) / 2;
+  const localSpace = sectionTopInset + localSectionHeight + scrollBottomPadding;
+  const dividerPosition = Math.min(midpoint, viewportHeight - localSpace);
+  const remoteMinHeight = Math.max(0, dividerPosition - sectionTopInset);
 
   // 复制远程内容到本地剪贴板
   const copyRemoteToLocal = async (content: ClipboardContent, logPrefix: string = '') => {
@@ -531,7 +536,7 @@ export function HomeScreen() {
           contentInsetAdjustmentBehavior="never"
           style={styles.scrollView}
           onLayout={({ nativeEvent }) => setViewportHeight(nativeEvent.layout.height)}
-          contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomSpace + 12 }]}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: scrollBottomPadding }]}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -585,7 +590,9 @@ export function HomeScreen() {
               </View>
 
               {/* 本地剪贴板 */}
-              <View>
+              <View
+                onLayout={({ nativeEvent }) => setLocalSectionHeight(nativeEvent.layout.height)}
+              >
                 <CurrentClipboardCard
                   clipboard={currentContent}
                   record={localRecord}
