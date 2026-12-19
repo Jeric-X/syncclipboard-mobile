@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 const config_plugins_1 = require("expo/config-plugins");
+const TILE_PREFERENCES = 'android.service.quicksettings.action.QS_TILE_PREFERENCES';
 /**
  * Adds Quick Settings Tile service to AndroidManifest.xml
  */
@@ -49,6 +50,15 @@ function addQuickSettingsTileService(androidManifest) {
         else {
             application.service.push(service);
         }
+    }
+    const mainActivity = config_plugins_1.AndroidConfig.Manifest.getMainActivityOrThrow(androidManifest);
+    const filters = (mainActivity['intent-filter'] ??= []);
+    const handlesLongPress = filters.some((filter) => filter.action?.some((action) => action.$['android:name'] === TILE_PREFERENCES));
+    if (!handlesLongPress) {
+        filters.push({
+            action: [{ $: { 'android:name': TILE_PREFERENCES } }],
+            category: [{ $: { 'android:name': 'android.intent.category.DEFAULT' } }],
+        });
     }
     return androidManifest;
 }

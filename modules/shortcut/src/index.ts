@@ -1,5 +1,5 @@
 import { Platform, type RootTag } from 'react-native';
-import { requireNativeModule } from 'expo-modules-core';
+import { requireNativeModule, type EventSubscription } from 'expo-modules-core';
 
 export interface ShortcutColors {
   primary: string;
@@ -7,6 +7,7 @@ export interface ShortcutColors {
 }
 
 export interface ShortcutModuleType {
+  addListener(eventName: 'onTileLongPress', listener: () => void): EventSubscription;
   finishQuickAction(rootTag: RootTag): Promise<void>;
   requestPinDownloadShortcut(primary: string, onPrimary: string): Promise<boolean>;
   requestPinUploadShortcut(primary: string, onPrimary: string): Promise<boolean>;
@@ -26,6 +27,14 @@ function getNativeModule(): ShortcutModuleType {
 }
 
 export const isShortcutModuleAvailable = Platform.OS === 'android';
+
+/** 主窗口已打开时接收 Android 快捷设置磁贴的长按事件。 */
+export function addTileLongPressListener(listener: () => void): EventSubscription | null {
+  if (Platform.OS !== 'android') {
+    return null;
+  }
+  return getNativeModule().addListener('onTileLongPress', listener);
+}
 
 export async function requestPinDownloadShortcut({
   primary,

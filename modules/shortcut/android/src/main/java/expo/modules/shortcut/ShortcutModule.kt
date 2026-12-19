@@ -12,6 +12,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.drawable.Icon
 import android.os.Build
+import android.service.quicksettings.TileService
 import android.view.View
 import androidx.core.content.res.ResourcesCompat
 import com.facebook.react.ReactRootView
@@ -44,6 +45,13 @@ class ShortcutModule : Module() {
 
     override fun definition() = ModuleDefinition {
         Name("ShortcutModule")
+        Events("onTileLongPress")
+
+        OnNewIntent { intent ->
+            if (intent.action == TileService.ACTION_QS_TILE_PREFERENCES) {
+                sendEvent("onTileLongPress")
+            }
+        }
 
         // 多个 Activity 共用 ReactHost，当前前台窗口可能已切回主应用。
         AsyncFunction("finishQuickAction") { rootTag: Int ->
