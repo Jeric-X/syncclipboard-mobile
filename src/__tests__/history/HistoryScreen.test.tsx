@@ -78,6 +78,7 @@ const mockHistory = {
   handleStorageChange: jest.fn(),
   refresh: jest.fn(),
   searchItems: jest.fn(),
+  loadItems: jest.fn(),
   setSort: jest.fn(),
 };
 const mockSettings = {
@@ -724,32 +725,51 @@ it('切入历史页后立即打开菜单，自动同步开始和结束都不打�
   }
 });
 
-it('首次进入历史页时延迟恢复排序设置不关闭已经打开的菜单', async () => {
-  mockSettings.config = { needsHistoryReorganize: false };
-  let restore!: (value: string) => void;
-  const savedSort = new Promise<string>((resolve) => {
-    restore = resolve;
-  });
-  const read = jest.mocked(AsyncStorage.getItem).mockImplementation(async (key) => {
-    return key === '@syncclipboard:history:sort_field' ? savedSort : null;
-  });
-  const screen = await render(page());
-  try {
-    const menu = screen.getByLabelText('common.moreOptions');
-    await act(async () => menu.props.onOpenMenu());
-    await act(async () => restore('lastAccessed'));
-    expect(mockHistory.setSort).toHaveBeenCalledWith({ field: 'lastAccessed', order: 'desc' });
-    expect(screen.getByLabelText('common.moreOptions')).toBe(menu);
-    await act(async () => {
-      menu.props.onPressAction({ nativeEvent: { event: 'queue' } });
-      menu.props.onCloseMenu();
+it.each([false, true])(
+  '恢复排序前打开菜单，保留菜单和用户选择（提前选择排序 %s）',
+  async (chooseFirst) => {
+    mockSettings.config = { needsHistoryReorganize: false };
+    let restore!: (value: string) => void;
+    const savedSort = new Promise<string>((resolve) => {
+      restore = resolve;
     });
-    expect(hostNode(screen, 'TransferSheet').props.visible).toBe(true);
-  } finally {
-    await screen.unmount();
-    read.mockReset();
+    const read = jest.mocked(AsyncStorage.getItem).mockImplementation(async (key) => {
+      return key === '@syncclipboard:history:sort_field' ? savedSort : null;
+    });
+    const screen = await render(page());
+    try {
+      const menu = screen.getByLabelText('common.moreOptions');
+      await act(async () => menu.props.onOpenMenu());
+      const sortActions = () =>
+        menu.props.actions.find((item: { id: string }) => item.id === 'sortBy').subactions;
+      expect(sortActions()).toMatchObject([{ state: 'off' }, { state: 'off' }]);
+      if (chooseFirst) {
+        await act(async () => {
+          menu.props.onPressAction({ nativeEvent: { event: 'sortByTime' } });
+          menu.props.onCloseMenu();
+        });
+      }
+      await act(async () => restore('lastAccessed'));
+      expect(mockHistory.setSort).toHaveBeenCalledTimes(1);
+      expect(mockHistory.setSort).toHaveBeenCalledWith({
+        field: chooseFirst ? 'timestamp' : 'lastAccessed',
+        order: 'desc',
+      });
+      if (!chooseFirst) {
+        expect(screen.getByLabelText('common.moreOptions')).toBe(menu);
+        expect(sortActions()).toMatchObject([{ state: 'off' }, { state: 'on' }]);
+        await act(async () => {
+          menu.props.onPressAction({ nativeEvent: { event: 'queue' } });
+          menu.props.onCloseMenu();
+        });
+        expect(hostNode(screen, 'TransferSheet').props.visible).toBe(true);
+      }
+    } finally {
+      await screen.unmount();
+      read.mockReset();
+    }
   }
-});
+);
 
 it('原服务器不支持历史同步时，等待当前网络选服后再判断是否整理', async () => {
   mockSettings.config = {
@@ -762,7 +782,8 @@ it('原服务器不支持历史同步时，等待当前网络选服后再判断�
     needsHistoryReorganize: true,
   };
   mockEnsureCurrentServer.mockImplementationOnce(async () => {
-    mockSettings.config = { ...mockSettings.config, activeServerIndex: 1 };
+    // 只模拟已提交的选服结果，避免排序加载后的渲染额外触发切服同步。
+    mockCommittedConfig.mockResolvedValueOnce({ ...mockSettings.config, activeServerIndex: 1 });
   });
   await render(<HistoryScreen />);
   expect(mockEnsureCurrentServer).toHaveBeenCalledTimes(1);

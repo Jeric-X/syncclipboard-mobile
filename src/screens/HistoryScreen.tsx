@@ -297,7 +297,10 @@ function HistoryMain({ navigation }: NativeStackScreenProps<HistoryStackParams, 
     };
   }, []);
   const [isMultiSelectMode, setIsMultiSelectMode] = useState(false);
-  const [sortField, setSortField] = useState<'timestamp' | 'lastAccessed'>('timestamp');
+  // 列表先按创建时间展示，原生菜单等读到偏好后再勾选，避免保留错误的初始勾选。
+  const [selectedSort, setSortField] = useState<'timestamp' | 'lastAccessed'>();
+  const sortField = selectedSort ?? 'timestamp';
+  const sortChanged = useRef(false);
   const { message, showMessage, clearMessage } = useMessageStore();
   const { setError } = useErrorStore();
   const isDebugMode = config?.debugMode ?? false;
@@ -359,18 +362,28 @@ function HistoryMain({ navigation }: NativeStackScreenProps<HistoryStackParams, 
     if (!hasOpened) {
       return;
     }
+    let active = true;
     const loadSortSetting = async () => {
+      let savedSort: string | null = null;
       try {
-        const savedSort = await AsyncStorage.getItem('@syncclipboard:history:sort_field');
-        if (savedSort === 'timestamp' || savedSort === 'lastAccessed') {
-          setSortField(savedSort);
-          setSort({ field: savedSort, order: 'desc' });
-        }
+        savedSort = await AsyncStorage.getItem('@syncclipboard:history:sort_field');
       } catch (error) {
         console.warn('[HistoryScreen] Failed to load sort setting:', error);
       }
+      if (!active || sortChanged.current) {
+        return;
+      }
+      if (savedSort === 'timestamp' || savedSort === 'lastAccessed') {
+        setSortField(savedSort);
+        setSort({ field: savedSort, order: 'desc' });
+      } else {
+        setSortField('timestamp');
+      }
     };
-    loadSortSetting();
+    void loadSortSetting();
+    return () => {
+      active = false;
+    };
   }, [hasOpened, setSort]);
 
   useEffect(() => {
@@ -382,6 +395,7 @@ function HistoryMain({ navigation }: NativeStackScreenProps<HistoryStackParams, 
   // 保存排序设置并重新加载数据
   const handleSortChange = useCallback(
     async (field: 'timestamp' | 'lastAccessed') => {
+      sortChanged.current = true;
       setSortField(field);
       setSort({ field, order: 'desc' });
       try {
@@ -1550,13 +1564,13 @@ function HistoryMain({ navigation }: NativeStackScreenProps<HistoryStackParams, 
             id: 'sortByTime',
             label: t('history.sortByTime'),
             onPress: () => handleSortChange('timestamp'),
-            checked: sortField === 'timestamp',
+            checked: selectedSort === 'timestamp',
           },
           {
             id: 'sortByAccess',
             label: t('history.sortByAccess'),
             onPress: () => handleSortChange('lastAccessed'),
-            checked: sortField === 'lastAccessed',
+            checked: selectedSort === 'lastAccessed',
           },
         ],
       },
@@ -1573,7 +1587,7 @@ function HistoryMain({ navigation }: NativeStackScreenProps<HistoryStackParams, 
     isMultiSelectMode,
     t,
     showFullImage,
-    sortField,
+    selectedSort,
     isDebugMode,
     showHistoryDebugInfo,
     isSyncing,
