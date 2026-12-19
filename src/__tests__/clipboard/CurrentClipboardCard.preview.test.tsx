@@ -152,23 +152,26 @@ it('链接操作随行宽收起和恢复，收藏和复制始终在菜单外', a
     />
   );
   const button = (name: string) => screen.getByRole('button', { name });
-  const row = button('clipboard.wordPick').parent!;
+  const row = button('clipboard.openLink').parent!;
   const layout = (width: number) => ({ nativeEvent: { layout: { width } } });
-  await fireEvent(row, 'layout', layout(128));
-  await fireEvent(button('clipboard.wordPick'), 'layout', layout(52));
+  const menuIds = () =>
+    hostNode(screen, 'Menu').props.items.map((action: { id: string }) => action.id);
+  await fireEvent(row, 'layout', layout(136));
   await fireEvent(button('clipboard.openLink'), 'layout', layout(80));
   await fireEvent(button('clipboard.share'), 'layout', layout(52));
-  expect(hostNode(screen, 'Menu').props.items.map((action: { id: string }) => action.id)).toEqual([
-    'openLink',
-    'share',
-  ]);
+  await fireEvent(button('clipboard.wordPick'), 'layout', layout(52));
+  expect(button('clipboard.openLink')).toBeOnTheScreen();
+  expect(menuIds()).toEqual(['share', 'wordPick']);
+  await fireEvent(row, 'layout', layout(192));
+  expect(button('clipboard.share')).toBeOnTheScreen();
+  expect(menuIds()).toEqual(['wordPick']);
   expect(button('history.tabStarred')).toBeOnTheScreen();
   expect(button('common.copy')).toBeOnTheScreen();
   await fireEvent(row, 'layout', layout(212));
   expect(hostNodes(screen, 'Menu')).toHaveLength(0);
   expect(button('clipboard.share')).toBeOnTheScreen();
   await fireEvent(row, 'layout', layout(128));
-  expect(hostNodes(screen, 'Menu')).toHaveLength(1);
+  expect(menuIds()).toEqual(['openLink', 'share', 'wordPick']);
   await screen.rerender(
     <CurrentClipboardCard
       isRemote

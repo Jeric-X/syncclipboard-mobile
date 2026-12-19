@@ -27,7 +27,7 @@ import { useTranslation } from 'react-i18next';
 import { ClipboardBadge } from './ClipboardBadge';
 import { StarIcon } from './StarIcon';
 import { TopRightMenu } from './TopRightMenu';
-import { historyContentActions } from './historyContentActions';
+import { historyContentActions, type HistoryActionId } from './historyContentActions';
 import { historyService } from '@/services/history/HistoryService';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { clipboardContentToItem } from '@/utils/clipboard/convert';
@@ -149,6 +149,7 @@ function CardAction({
 
 const actionGap = 8;
 const moreWidth = 43;
+const textActionOrder: HistoryActionId[] = ['openLink', 'share', 'wordPick'];
 
 /** 收藏和右侧主按钮先占位，只把剩余宽度放不下的尾部操作收进文字菜单。 */
 function ContentActions({ actions }: { actions: ReturnType<typeof historyContentActions> }) {
@@ -556,6 +557,9 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   const inlineActions = actions.filter(
     (action) => action !== primaryShare && !(isSaving && action.id === 'save')
   );
+  if (clipboard.type === 'Text') {
+    inlineActions.sort((a, b) => textActionOrder.indexOf(a.id) - textActionOrder.indexOf(b.id));
+  }
   // 即使两份内容的操作相同，也不能让旧菜单作用于新的剪贴板。
   const actionKey = [
     clipboard.type,
@@ -600,12 +604,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
         </Pressable>
       )}
       {/* 内容预览 */}
-      <View
-        style={[
-          styles.content,
-          { backgroundColor: theme.colors.recordGlass, borderColor: theme.colors.recordLine },
-        ]}
-      >
+      <View style={[styles.content, { backgroundColor: theme.colors.recordGlass }]}>
         {clipboard.type === 'Text' && (
           <Text
             style={[styles.previewText, { color: theme.colors.text }]}
@@ -749,7 +748,7 @@ const styles = StyleSheet.create({
   emptyDescription: {
     fontSize: 14,
   },
-  recordTitle: { fontSize: 20, lineHeight: 26, fontWeight: '600', marginBottom: 8 },
+  recordTitle: { fontSize: 20, lineHeight: 26, fontWeight: '800', marginBottom: 8 },
   tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 14 },
   tag: {
     borderRadius: Platform.OS === 'android' ? 5 : 8,
@@ -786,7 +785,6 @@ const styles = StyleSheet.create({
   },
   content: {
     borderRadius: 14,
-    borderWidth: 1,
     paddingHorizontal: 14,
     paddingVertical: 12,
     marginBottom: 12,
