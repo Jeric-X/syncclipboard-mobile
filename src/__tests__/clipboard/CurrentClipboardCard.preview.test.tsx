@@ -3,7 +3,9 @@ import { hostNode, hostNodes } from '../helpers/renderer';
 import { createTheme } from '@/theme';
 import { lightColors, darkColors } from '@/theme/colors';
 import { createHistoryItem } from '@/types/clipboard';
-import { StyleSheet } from 'react-native';
+import { Linking, StyleSheet } from 'react-native';
+import { historyService } from '@/services/history/HistoryService';
+import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { shareAsync } from 'expo-sharing';
 import { resetSharingState } from 'native-util';
 import { saveContentDataToDirectory } from '@/utils/clipboard/clipboardContentUtils';
@@ -18,12 +20,21 @@ jest.mock('@/hooks/useTheme', () => ({
   useTheme: () => ({ theme: { colors: mockColors }, selectedTemplate: { id: mockTemplate } }),
 }));
 jest.mock('@/stores', () => ({ useSettingsStore: () => ({}) }));
-jest.mock('@/stores/messageStore', () => ({ useMessageStore: () => ({}) }));
+const mockShowMessage = jest.fn();
+jest.mock('@/stores/messageStore', () => ({
+  useMessageStore: () => ({ showMessage: mockShowMessage }),
+}));
+jest.mock('@/services/history/HistoryService', () => ({
+  historyService: { setStarred: jest.fn() },
+}));
+jest.mock('@/services/clipboard/LocalClipboard', () => ({
+  localClipboard: { readTextFromFileUri: jest.fn() },
+}));
 jest.mock('@/components/ClipboardTypeIcon', () => ({ ClipboardTypeIcon: 'Icon' }));
+jest.mock('@/components/TopRightMenu', () => ({ TopRightMenu: 'Menu' }));
 jest.mock('@expo/vector-icons/Ionicons', () => 'Ionicons');
 jest.mock('@/utils', () => ({
   formatFileSize: (bytes: number) => String(bytes),
-  isTextInvalid: (value: unknown) => value == null,
 }));
 jest.mock('expo-sharing', () => ({ shareAsync: jest.fn() }));
 jest.mock('native-util', () => ({ resetSharingState: jest.fn() }));
@@ -102,12 +113,107 @@ it('首页横向长图按比例收缩，同一路径换图时不沿用旧比例'
   expect(image()).toHaveStyle({ aspectRatio: 0.5, maxHeight: 210, alignSelf: 'center' });
 });
 
+it('收藏按对应记录和当前选中状态写入，记录已移除时提示变更', async () => {
+  const clipboard = { type: 'Text' as const, profileHash: 'test', text: '内容', hasData: false };
+  const item = createHistoryItem({ ...clipboard, timestamp: 1 });
+  const card = (record?: typeof item) => (
+    <CurrentClipboardCard clipboard={clipboard} record={record} onPreviewImage={jest.fn()} />
+  );
+  const screen = await render(card());
+  expect(screen.queryByText('history.tabStarred')).toBeNull();
+  jest.mocked(historyService.setStarred).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  await screen.rerender(card(item));
+  await fireEvent.press(
+    screen.getByRole('button', { name: 'history.tabStarred', selected: false })
+  );
+  expect(historyService.setStarred).toHaveBeenLastCalledWith(['test'], true);
+  await screen.rerender(card({ ...item, starred: true }));
+  await fireEvent.press(screen.getByRole('button', { name: 'history.tabStarred', selected: true }));
+  expect(historyService.setStarred).toHaveBeenLastCalledWith(['test'], false);
+  expect(mockShowMessage).toHaveBeenCalledWith('history.changed', 'error');
+});
+
+it('链接操作随行宽收起和恢复，收藏和复制始终在菜单外', async () => {
+  const clipboard = {
+    type: 'Text' as const,
+    profileHash: 'link',
+    text: 'https://example.com',
+    hasData: false,
+  };
+  const record = createHistoryItem({ ...clipboard, timestamp: 1, starred: true });
+  const screen = await render(
+    <CurrentClipboardCard
+      isRemote
+      clipboard={clipboard}
+      record={record}
+      onWordPick={jest.fn()}
+      onCopy={jest.fn()}
+      onPreviewImage={jest.fn()}
+    />
+  );
+  const button = (name: string) => screen.getByRole('button', { name });
+  const row = button('clipboard.wordPick').parent!;
+  const layout = (width: number) => ({ nativeEvent: { layout: { width } } });
+  await fireEvent(row, 'layout', layout(128));
+  await fireEvent(button('clipboard.wordPick'), 'layout', layout(52));
+  await fireEvent(button('clipboard.openLink'), 'layout', layout(80));
+  await fireEvent(button('clipboard.share'), 'layout', layout(52));
+  expect(hostNode(screen, 'Menu').props.items.map((action: { id: string }) => action.id)).toEqual([
+    'openLink',
+    'share',
+  ]);
+  expect(button('history.tabStarred')).toBeOnTheScreen();
+  expect(button('common.copy')).toBeOnTheScreen();
+  await fireEvent(row, 'layout', layout(212));
+  expect(hostNodes(screen, 'Menu')).toHaveLength(0);
+  expect(button('clipboard.share')).toBeOnTheScreen();
+  await fireEvent(row, 'layout', layout(128));
+  expect(hostNodes(screen, 'Menu')).toHaveLength(1);
+  await screen.rerender(
+    <CurrentClipboardCard
+      isRemote
+      clipboard={{ ...clipboard, profileHash: 'next', text: 'https://example.com/next' }}
+      onWordPick={jest.fn()}
+      onCopy={jest.fn()}
+      onPreviewImage={jest.fn()}
+    />
+  );
+  expect(hostNodes(screen, 'Menu')).toHaveLength(0);
+});
+
+it('长文本摘要的链接在下载后从完整附件打开', async () => {
+  const text = 'https://example.com/part';
+  const content = { type: 'Text' as const, text, hasData: true, fileName: 'long.txt' };
+  const card = (fileUri?: string) => (
+    <CurrentClipboardCard clipboard={{ ...content, fileUri }} isRemote onPreviewImage={jest.fn()} />
+  );
+  const screen = await render(card());
+  expect(screen.queryByText('clipboard.openLink')).toBeNull();
+  await screen.rerender(card('file:///long.txt'));
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+  try {
+    jest.mocked(localClipboard.readTextFromFileUri).mockResolvedValueOnce(text + '-two');
+    await fireEvent.press(screen.getByText('clipboard.openLink'));
+    expect(open).toHaveBeenCalledWith(text + '-two');
+  } finally {
+    open.mockRestore();
+  }
+});
+
 it('远程长文本下载后才可分享，清理残留分享状态后仍发送完整文本附件', async () => {
   const content = { type: 'Text' as const, text: '摘要…', hasData: true, fileName: 'long.txt' };
   const card = (fileUri?: string) => (
     <CurrentClipboardCard isRemote clipboard={{ ...content, fileUri }} onPreviewImage={jest.fn()} />
   );
   const screen = await render(card());
+  expect(screen.queryByText('clipboard.share')).toBeNull();
+  await screen.rerender(
+    <CurrentClipboardCard
+      isRemote
+      clipboard={{ type: 'Text', text: '', hasData: false }}
+      onPreviewImage={jest.fn()}
+    />
+  );
   expect(screen.queryByText('clipboard.share')).toBeNull();
   await screen.rerender(card('file:///long.txt'));
   jest

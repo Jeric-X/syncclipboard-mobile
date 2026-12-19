@@ -3,10 +3,12 @@
  * 当前剪贴板内容卡片
  */
 
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   type ViewInstance,
+  type LayoutChangeEvent,
+  useWindowDimensions,
   Text,
   StyleSheet,
   TouchableOpacity,
@@ -17,19 +19,25 @@ import {
   Linking,
 } from 'react-native';
 import { useTheme } from '@/hooks/useTheme';
-import { Cloud, Smartphone } from 'react-native-feather';
+import { Cloud, MoreHorizontal, Smartphone } from 'react-native-feather';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useClipboardTime } from '@/hooks/useClipboardTime';
 import { secondaryButtonStyle } from '@/theme/colors';
 import { useTranslation } from 'react-i18next';
 import { TransferIndicator } from './TransferIndicator';
 import { ClipboardBadge } from './ClipboardBadge';
+import { StarIcon } from './StarIcon';
+import { TopRightMenu } from './TopRightMenu';
+import { historyContentActions } from './historyContentActions';
+import { historyService } from '@/services/history/HistoryService';
+import { localClipboard } from '@/services/clipboard/LocalClipboard';
+import { clipboardContentToItem } from '@/utils/clipboard/convert';
 import { extractLink } from './historyBrowse';
 import { ClipboardContent, type HistoryItem } from '@/types/clipboard';
 import { useSettingsStore } from '@/stores';
 import { useMessageStore } from '@/stores/messageStore';
 import { openFile, shareFile, saveToGallery, pickSaveDirectory } from '@/utils/fileActions';
-import { formatFileSize, formatSizeWithType, isTextInvalid } from '@/utils';
+import { formatFileSize, formatSizeWithType } from '@/utils';
 import { saveContentDataToDirectory } from '@/utils/clipboard/clipboardContentUtils';
 import type { ProgressInfo } from 'native-util';
 import { ClipboardTypeIcon } from './ClipboardTypeIcon';
@@ -52,7 +60,9 @@ export interface ClipboardImagePreview {
 function CardAction({
   label,
   onPress,
+  onLayout,
   icon,
+  starred,
   primary = false,
   disabled = false,
   cancelLabel,
@@ -60,8 +70,10 @@ function CardAction({
 }: {
   label: string;
   onPress?: () => void;
+  onLayout?: (event: LayoutChangeEvent) => void;
   cancelLabel?: string;
-  icon: React.ComponentProps<typeof Ionicons>['name'];
+  icon: React.ComponentProps<typeof Ionicons>['name'] | 'favorite';
+  starred?: boolean;
   primary?: boolean;
   disabled?: boolean;
   progress?: number;
@@ -83,10 +95,14 @@ function CardAction({
   return (
     <TouchableOpacity
       accessibilityRole="button"
+      onLayout={onLayout}
       accessibilityLabel={cancelLabel ?? label}
+      accessibilityState={icon === 'favorite' ? { selected: starred } : undefined}
       accessibilityValue={cancelLabel ? { text: label } : undefined}
       style={[
         styles.actionButton,
+        // 参与折叠的按钮按文字原宽测量，不能先压缩到剩余宽度。
+        !onLayout && styles.constrainedAction,
         primary && styles.primaryAction,
         background && styles.filledAction,
         background,
@@ -104,11 +120,76 @@ function CardAction({
           ]}
         />
       )}
-      <Ionicons name={icon} size={18} color={color} />
+      {icon === 'favorite' ? (
+        <StarIcon
+          size={18}
+          color={starred ? colors.recordFavorite : color}
+          fill={starred ? colors.recordFavorite : 'none'}
+        />
+      ) : (
+        <Ionicons name={icon} size={18} color={color} />
+      )}
       <Text style={[styles.actionButtonText, { color }]} numberOfLines={1} adjustsFontSizeToFit>
         {label}
       </Text>
     </TouchableOpacity>
+  );
+}
+
+const actionGap = 14;
+const moreWidth = 24;
+
+/** 收藏和右侧主按钮先占位，只把剩余宽度放不下的尾部操作收进文字菜单。 */
+function ContentActions({ actions }: { actions: ReturnType<typeof historyContentActions> }) {
+  const { theme } = useTheme();
+  const widths = useRef<number[]>([]);
+  const available = useRef(0);
+  const [visible, setVisible] = useState(actions.length);
+  const measure =
+    (index: number) =>
+    ({ nativeEvent: { layout } }: LayoutChangeEvent) => {
+      if (index < 0) {
+        available.current = layout.width;
+      } else {
+        widths.current[index] = layout.width;
+      }
+      if (!available.current || actions.some((_, i) => !widths.current[i])) {
+        return;
+      }
+      let used = 0;
+      for (let i = 0; i < actions.length; i++) {
+        used += widths.current[i] + (i ? actionGap : 0);
+        const reserve = i < actions.length - 1 ? actionGap + moreWidth : 0;
+        if (used + reserve > available.current) {
+          setVisible(i);
+          return;
+        }
+      }
+      setVisible(actions.length);
+    };
+  return (
+    <View style={styles.contentActions} onLayout={measure(-1)}>
+      {actions.slice(0, visible).map(({ id, icon, label, onPress }, index) => (
+        <CardAction
+          key={id}
+          icon={icon}
+          label={label}
+          onPress={onPress}
+          onLayout={measure(index)}
+        />
+      ))}
+      {visible < actions.length && (
+        <TopRightMenu
+          items={actions.slice(visible)}
+          keepIconMounted
+          icon={
+            <View style={styles.moreButton} pointerEvents="none">
+              <MoreHorizontal width={moreWidth} height={23} stroke={theme.colors.textSecondary} />
+            </View>
+          }
+        />
+      )}
+    </View>
   );
 }
 
@@ -163,7 +244,8 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   onWordPick,
   onPreviewImage,
 }) => {
-  const { theme } = useTheme();
+  const { theme, selectedTemplate } = useTheme();
+  const { fontScale } = useWindowDimensions();
   const { t } = useTranslation();
   const { config } = useSettingsStore();
   const { showMessage } = useMessageStore();
@@ -189,12 +271,6 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
       setUpdateTrigger((prev) => prev + 1);
     }
   }, [clipboard?.localClipboardHash, clipboard?.fileUri]);
-
-  // 检测文本中的 URL
-  const detectedUrl = useMemo(() => {
-    if (!clipboard || clipboard.type !== 'Text' || !clipboard.text) return null;
-    return extractLink(clipboard.text);
-  }, [clipboard?.type, clipboard?.text]);
 
   // 分享内容
   const handleShare = async (content: ClipboardContent) => {
@@ -328,7 +404,34 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   const canCopyImage = clipboard.type === 'Image' && !!clipboard.fileUri;
   const canCopy = isRemote && (canCopyText || canCopyImage);
 
-  const canOpenFile = clipboard.type === 'File' && !!clipboard.fileUri;
+  const handleFavorite = async (item: HistoryItem) => {
+    try {
+      const updated = await historyService.setStarred([item.profileHash], !item.starred);
+      if (!updated) {
+        showMessage(t('history.changed'), 'error');
+      }
+    } catch (error) {
+      showMessage(error instanceof Error ? error.message : t('common.operationFailed'), 'error');
+    }
+  };
+
+  const handleOpenLink = async (url: string) => {
+    try {
+      // 附件预览可能在链接中间截断，和历史详情一样从原文打开链接。
+      if (clipboard.hasData && clipboard.fileUri) {
+        const fullText = await localClipboard.readTextFromFileUri(clipboard.fileUri);
+        const link = extractLink(fullText);
+        if (!link) {
+          showMessage(t('history.openFailed'), 'error');
+          return;
+        }
+        url = link;
+      }
+      await Linking.openURL(url);
+    } catch {
+      showMessage(t('history.openFailed'), 'error');
+    }
+  };
 
   // 打开文件
   const handleOpenFile = async () => {
@@ -339,25 +442,6 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
       console.error('[CurrentClipboardCard] Failed to open file:', error);
     }
   };
-
-  // 附件型长文本直接分享原文件，避免发送摘要或把整个文件塞入系统分享参数。
-  const canShareText = clipboard.hasData ? !!clipboard.fileUri : !!clipboard.text;
-  const canShowShareButton =
-    clipboard.type === 'Text' ? canShareText : clipboard.type !== 'Group' && !!clipboard.fileUri;
-
-  // 判断是否显示保存按钮（非Text类型且有文件URI）
-  const canShowSaveButton = (() => {
-    if (!clipboard || clipboard.type === 'Text') return false;
-
-    // 图片类型：需要有 fileUri
-    if (clipboard.type === 'Image') return !!clipboard.fileUri;
-    // 文件类型：需要有 fileUri
-    if (clipboard.type === 'File') return !!clipboard.fileUri;
-    // Group类型：需要有 fileUri
-    if (clipboard.type === 'Group') return !!clipboard.fileUri;
-
-    return false;
-  })();
 
   // 取消保存
   const handleCancelSave = () => {
@@ -418,7 +502,30 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
     }
   };
 
+  // 左侧操作沿用历史详情的顺序和可用条件，复制与传输仍使用首页右侧按钮。
+  const emptyText = clipboard.type === 'Text' && !clipboard.hasData && !clipboard.text;
+  const actions = emptyText
+    ? []
+    : historyContentActions(t, clipboardContentToItem(clipboard), {
+        onWordPick,
+        onOpenLink: clipboard.hasData && !clipboard.fileUri ? undefined : handleOpenLink,
+        onShare: () => handleShare(clipboard),
+        onOpen: handleOpenFile,
+        onSave: () => handleSaveFile(clipboard),
+      });
   const imageUri = clipboard.type === 'Image' ? clipboard.fileUri : undefined;
+  const inlineActions = isSaving ? actions.filter(({ id }) => id !== 'save') : actions;
+  // 即使两份内容的操作相同，也不能让旧菜单作用于新的剪贴板。
+  const actionKey = [
+    clipboard.type,
+    clipboard.profileHash ||
+      clipboard.localClipboardHash ||
+      clipboard.fileUri ||
+      clipboard.timestamp,
+    selectedTemplate.id,
+    fontScale,
+    ...inlineActions.map(({ label }) => label),
+  ].join('|');
   return (
     <View>
       {heading}
@@ -506,45 +613,28 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
         />
       )}
       <View style={styles.actionButtons}>
-        {detectedUrl && (
+        {record && (
           <CardAction
-            icon="link-outline"
-            label={t('clipboard.openLink')}
-            onPress={() => Linking.openURL(detectedUrl)}
+            icon="favorite"
+            starred={record.starred}
+            label={t('history.tabStarred')}
+            onPress={() => handleFavorite(record)}
           />
         )}
-        {clipboard.type === 'Text' && onWordPick && !isTextInvalid(clipboard.text) && (
+        {inlineActions.length > 0 && <ContentActions key={actionKey} actions={inlineActions} />}
+        {isSaving && (
           <CardAction
-            icon="cut-outline"
-            label={t('clipboard.wordPick')}
-            onPress={() => onWordPick(clipboard.text)}
-          />
-        )}
-        {canOpenFile && (
-          <CardAction icon="open-outline" label={t('clipboard.open')} onPress={handleOpenFile} />
-        )}
-        {canShowSaveButton && (
-          <CardAction
-            icon={isSaving && canCancelSave ? 'close-outline' : 'download-outline'}
+            icon={canCancelSave ? 'close-outline' : 'download-outline'}
             label={
               showSaveProgress
                 ? `${(saveProgress.progress * 100).toFixed(0)}% ${formatFileSize(
                     saveProgress.bytesTransferred
                   )} / ${formatFileSize(saveProgress.totalBytes)}`
-                : isSaving
-                  ? t('clipboard.saving')
-                  : t('clipboard.save')
+                : t('clipboard.saving')
             }
             progress={showSaveProgress ? saveProgress.progress : undefined}
-            onPress={isSaving && canCancelSave ? handleCancelSave : () => handleSaveFile(clipboard)}
-            disabled={isSaving && !canCancelSave}
-          />
-        )}
-        {canShowShareButton && (
-          <CardAction
-            icon="share-outline"
-            label={t('clipboard.share')}
-            onPress={() => handleShare(clipboard)}
+            onPress={canCancelSave ? handleCancelSave : undefined}
+            disabled={!canCancelSave}
           />
         )}
         {canCopy && onCopy && (
@@ -637,13 +727,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
-    columnGap: 14,
+    columnGap: actionGap,
     rowGap: 6,
   },
+  contentActions: {
+    flex: 1,
+    minWidth: moreWidth,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: actionGap,
+    overflow: 'hidden',
+  },
+  moreButton: { width: moreWidth, height: 43, justifyContent: 'center' },
   actionButton: {
     flexDirection: 'row',
     gap: 6,
-    maxWidth: '100%',
     minWidth: 44,
     height: 43,
     borderRadius: 22,
@@ -651,6 +749,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     overflow: 'hidden',
   },
+  constrainedAction: { maxWidth: '100%' },
   primaryAction: { marginLeft: 'auto', minWidth: 82 },
   filledAction: { paddingHorizontal: 14 },
   actionButtonDisabled: {
