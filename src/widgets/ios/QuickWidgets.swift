@@ -49,7 +49,7 @@ private struct Artwork {
         let y = (chinese ? 0 : 656) + (action == nil ? 0 : 328)
         let region = CGRect(x: action == .download ? 372 : 0, y: y,
                             width: action == nil ? 700 : 328, height: 328)
-        let file = Bundle.main.url(forResource: style, withExtension: "jpg", subdirectory: "QuickWidgetArt")
+        let file = Bundle.main.url(forResource: style, withExtension: "webp", subdirectory: "QuickWidgetArt")
         let source = file.flatMap { UIImage(contentsOfFile: $0.path)?.cgImage }
         image = source?.cropping(to: region).map { UIImage(cgImage: $0) }
     }

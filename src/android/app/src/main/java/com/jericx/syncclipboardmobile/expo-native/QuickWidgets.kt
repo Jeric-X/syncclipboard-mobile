@@ -55,7 +55,7 @@ abstract class QuickWidget(private val layout: Int) : AppWidgetProvider() {
         val left = if (download) 372 else 0
         val width = if (dual) 700 else 328
         val region = Rect(left, top, left + width, top + 328)
-        val source = context.assets.open("QuickWidgetArt/$style.jpg").use { stream ->
+        val source = context.assets.open("QuickWidgetArt/$style.webp").use { stream ->
             val decoder = BitmapRegionDecoder.newInstance(stream, false)
                 ?: throw IOException("Unsupported widget artwork")
             try {

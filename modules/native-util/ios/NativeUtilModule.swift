@@ -179,7 +179,7 @@ public final class NativeUtilModule: Module {
     AsyncFunction("setWidgetStyle") { (style: String) in
       guard let defaults = WidgetAppearance.defaults,
             let directory = WidgetAppearance.artwork,
-            try FileManager.default.contentsOfDirectory(atPath: directory.path).contains(style + ".jpg") else {
+            try FileManager.default.contentsOfDirectory(atPath: directory.path).contains(style + ".webp") else {
         throw NSError(domain: "QuickWidgets", code: 1, userInfo: [
           NSLocalizedDescriptionKey: "Widget art or shared app group unavailable."
         ])
