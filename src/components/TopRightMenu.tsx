@@ -53,9 +53,8 @@ export function TopRightMenu(props: TopRightMenuProps) {
   // 页面失焦或被浮层覆盖时卸载原生菜单，避免旧菜单继续触发操作。
   let button = null;
   if (focused && !covered && !overlayActive) {
-    // 原生弹窗展示打开时的快照。仅菜单内容变化时重建，避免显示过期的同步状态。
-    const actions = props.items.map(toAction);
-    button = <MenuButton key={JSON.stringify(actions)} {...props} actions={actions} />;
+    // 同步状态变化时只更新菜单项，重建锚点会关闭已展开的原生菜单。
+    button = <MenuButton {...props} />;
   }
 
   if (!props.keepIconMounted) {
@@ -81,13 +80,12 @@ function MenuIcon() {
 
 function MenuButton({
   items,
-  actions,
   icon,
   accessibilityLabel,
   horizontalHitSlop = 10,
   keepIconMounted,
   onVisibilityChange,
-}: TopRightMenuProps & { actions: MenuAction[] }) {
+}: TopRightMenuProps) {
   const { theme } = useTheme();
   const { t } = useTranslation();
   const selected = useRef(false);
@@ -122,7 +120,7 @@ function MenuButton({
     <MenuView
       style={keepIconMounted ? StyleSheet.absoluteFill : undefined}
       preferredMenuElementOrder={onVisibilityChange ? 'fixed' : undefined}
-      actions={actions}
+      actions={items.map(toAction)}
       onOpenMenu={() => {
         selected.current = false;
         onVisibilityChange?.(true);

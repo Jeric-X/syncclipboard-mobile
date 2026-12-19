@@ -141,24 +141,36 @@ it('页面仍可交互时保留原生菜单，重新渲染后使用最新回调'
   expect(upload).not.toHaveBeenCalled();
 });
 
-it('同步状态变化时关闭旧菜单，仅回调变化时保留原生按钮', async () => {
+it('同步开始和结束时保留已打开的菜单，按最新状态处理选择', async () => {
+  const sync = jest.fn();
+  const visibility = jest.fn();
   const menuFor = (busy: boolean) => (
     <TopRightMenu
       items={[
-        { id: 'sync', label: busy ? '同步中' : '重新同步', disabled: busy, onPress: jest.fn() },
+        { id: 'sync', label: busy ? '同步中' : '重新同步', disabled: busy, onPress: sync },
+        { id: 'upload', label: '上传', onPress: upload },
       ]}
+      onVisibilityChange={visibility}
     />
   );
-  await root.rerender(menuFor(true));
+  await root.rerender(menuFor(false));
   const menu = root.getByLabelText('common.moreOptions');
   menu.props.onOpenMenu();
   await root.rerender(menuFor(true));
   expect(root.getByLabelText('common.moreOptions')).toBe(menu);
+  menu.props.onPressAction({ nativeEvent: { event: 'sync' } });
+  expect(sync).not.toHaveBeenCalled();
+  menu.props.onCloseMenu();
+
+  visibility.mockClear();
+  menu.props.onOpenMenu();
   await root.rerender(menuFor(false));
-  const next = root.getByLabelText('common.moreOptions');
-  expect(next).not.toBe(menu);
-  expect(next.props.actions[0]).toMatchObject({
-    title: '重新同步',
-    attributes: { disabled: false },
-  });
+  expect(root.getByLabelText('common.moreOptions')).toBe(menu);
+  expect(visibility.mock.calls).toEqual([[true]]);
+  menu.props.onPressAction({ nativeEvent: { event: 'upload' } });
+  expect(upload).toHaveBeenCalledTimes(1);
+  menu.props.onCloseMenu();
+  menu.props.onOpenMenu();
+  menu.props.onPressAction({ nativeEvent: { event: 'sync' } });
+  expect(sync).toHaveBeenCalledTimes(1);
 });
