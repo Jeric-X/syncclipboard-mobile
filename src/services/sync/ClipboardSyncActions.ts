@@ -398,7 +398,7 @@ export async function setLocalClipboardFromRemote(
     throw abortError('Download cancelled');
   }
   if (finalContent.type === 'Text') {
-    await localClipboard.setClipboardContent(finalContent, true);
+    await localClipboard.setClipboardContent(finalContent, true, signal);
     // 设置刚设置到本地剪贴板的 hash，防止 ClipboardMonitor 触发自动上传
     const hash = finalContent.profileHash || finalContent.text;
     if (hash) {
