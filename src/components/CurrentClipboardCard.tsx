@@ -19,7 +19,7 @@ import {
   Linking,
 } from 'react-native';
 import { useTheme } from '@/hooks/useTheme';
-import { Cloud, MoreHorizontal, Smartphone } from 'react-native-feather';
+import { MoreHorizontal, Smartphone } from 'react-native-feather';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useClipboardTime } from '@/hooks/useClipboardTime';
 import { secondaryButtonStyle } from '@/theme/colors';
@@ -291,10 +291,13 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
     }
   };
 
-  const SourceIcon = isRemote ? Cloud : Smartphone;
   const heading = (
     <View style={styles.header}>
-      <SourceIcon width={23} height={23} stroke={theme.colors.recordInk} />
+      {isRemote ? (
+        <Ionicons name="cloud-outline" size={20} color={theme.colors.recordInk} />
+      ) : (
+        <Smartphone width={20} height={20} stroke={theme.colors.recordInk} />
+      )}
       <Text accessibilityRole="header" style={[styles.heading, { color: theme.colors.recordInk }]}>
         {t(isRemote ? 'home.remoteClipboard' : 'home.localClipboard')}
       </Text>
