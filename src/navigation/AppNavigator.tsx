@@ -144,7 +144,7 @@ function NativeTabs() {
   const platformOptions: NativeBottomTabNavigationOptions = isAndroid
     ? {
         headerStyle: { backgroundColor: theme.colors.surface },
-        tabBarStyle: { backgroundColor: theme.colors.tabBarBackground },
+        tabBarStyle: { backgroundColor: theme.colors.surface },
         tabBarActiveIndicatorEnabled: false,
         tabBarRippleColor: 'transparent',
         tabBarLabelVisibilityMode: 'labeled',
@@ -167,6 +167,7 @@ function NativeTabs() {
         return isAndroid ? (
           <SafeAreaView edges={{ bottom: true }} style={sceneStyle}>
             {children}
+            <View style={[styles.tabBarDivider, { backgroundColor: theme.colors.tabBarBorder }]} />
           </SafeAreaView>
         ) : (
           <View style={sceneStyle}>{children}</View>
@@ -183,21 +184,11 @@ function NativeTabs() {
         tabBarIcon: isAndroid ? androidTabIcons[route.name] : iosTabIcons[route.name],
       })}
     >
-      <NativeTab.Screen
-        name="Home"
-        component={HomeScreen}
-        options={{
-          title: t('nav.home'),
-          tabBarStyle: isAndroid ? { backgroundColor: theme.colors.surface } : undefined,
-        }}
-      />
+      <NativeTab.Screen name="Home" component={HomeScreen} options={{ title: t('nav.home') }} />
       <NativeTab.Screen
         name="History"
         component={HistoryScreen}
-        options={{
-          title: t('nav.history'),
-          tabBarStyle: isAndroid ? { backgroundColor: theme.colors.surface } : undefined,
-        }}
+        options={{ title: t('nav.history') }}
       />
       <NativeTab.Screen
         name="Settings"
@@ -248,4 +239,7 @@ export const AppNavigator = () => {
   );
 };
 
-const styles = StyleSheet.create({ scene: { flex: 1 } });
+const styles = StyleSheet.create({
+  scene: { flex: 1 },
+  tabBarDivider: { height: StyleSheet.hairlineWidth },
+});

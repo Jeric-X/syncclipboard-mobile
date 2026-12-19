@@ -75,7 +75,6 @@ const lightBase = {
   shadow: '#000000',
 
   // Tab Bar
-  tabBarBackground: '#F9F9F9',
   tabBarBorder: '#E5E5EA',
   tabBarActive: '#007AFF',
   tabBarInactive: '#8E8E93',
@@ -159,7 +158,6 @@ const darkBase = {
   shadow: '#FFFFFF',
 
   // Tab Bar
-  tabBarBackground: '#1C1C1E',
   tabBarBorder: '#38383A',
   tabBarActive: '#0A84FF',
   tabBarInactive: '#8E8E93',
