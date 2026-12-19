@@ -218,7 +218,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   const SourceIcon = isRemote ? Cloud : Smartphone;
   const heading = (
     <View style={styles.header}>
-      <SourceIcon width={23} height={23} stroke={theme.colors.recordAction} />
+      <SourceIcon width={23} height={23} stroke={theme.colors.recordInk} />
       <Text accessibilityRole="header" style={[styles.heading, { color: theme.colors.recordInk }]}>
         {t(isRemote ? 'home.remoteClipboard' : 'home.localClipboard')}
       </Text>
