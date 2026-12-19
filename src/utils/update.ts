@@ -28,6 +28,8 @@ export interface ReleaseAssetInfo {
   giteeDownloadUrl: string;
   /** SHA-256 哈希值（十六进制小写），来自 GitHub API digest 字段，可能为 undefined */
   sha256?: string;
+  /** 同一版本重新发布时，用附件或发行版 ID 区分同名文件。 */
+  cacheId?: string;
 }
 
 export function versionToStr(v: ParsedVersion): string {
@@ -97,12 +99,14 @@ export interface UpdateCheckResult {
 }
 
 interface Release {
+  id?: number;
   tag_name: string;
   name?: string;
   prerelease: boolean;
   draft: boolean;
   body?: string;
   assets: Array<{
+    id?: number;
     name: string;
     browser_download_url: string;
     digest?: string;
@@ -154,6 +158,12 @@ export async function checkForUpdate(
     }
     const assets = release.assets.filter(matchesPlatform).map((asset) => ({
       name: asset.name,
+      // Gitee 发布流程会删除并重建发行版，缺少附件 ID 时可按发行版区分。
+      cacheId: Number.isSafeInteger(asset.id)
+        ? `asset-${asset.id}`
+        : !github && Number.isSafeInteger(release.id)
+          ? `release-${release.id}`
+          : undefined,
       githubDownloadUrl: github
         ? asset.browser_download_url
         : `${RELEASES_PAGE_URL}/download/${tag}/${asset.name}`,
