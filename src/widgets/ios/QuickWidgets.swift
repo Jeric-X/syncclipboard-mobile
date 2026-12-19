@@ -6,9 +6,20 @@ private struct Entry: TimelineEntry {
     let date = Date()
     let style: String
 
+    private static var appGroup: String? {
+        // 只移除扩展后缀，保留重签时插入的团队标识。
+        let suffix = ".QuickWidgets"
+        if let id = Bundle.main.bundleIdentifier, id.hasSuffix(suffix), id.count > suffix.count {
+            let group = "group.\(id.dropLast(suffix.count))"
+            if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) != nil {
+                return group
+            }
+        }
+        return Bundle.main.object(forInfoDictionaryKey: "WidgetAppGroup") as? String
+    }
+
     init() {
-        let group = Bundle.main.object(forInfoDictionaryKey: "WidgetAppGroup") as? String
-        let shared = group.flatMap { UserDefaults(suiteName: $0) }
+        let shared = Self.appGroup.flatMap { UserDefaults(suiteName: $0) }
         style = shared?.string(forKey: "quickWidgetStyle") ?? "classic"
     }
 }
