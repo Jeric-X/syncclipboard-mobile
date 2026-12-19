@@ -145,7 +145,8 @@ function CardAction({
 }
 
 const actionGap = 4;
-const contentInset = 14;
+// 标题和标签稍向内收，补偿预览框圆角的视觉偏移。
+const recordInset = 4;
 const moreWidth = 43;
 const textActionOrder: HistoryActionId[] = ['openLink', 'share', 'wordPick'];
 
@@ -758,14 +759,14 @@ const styles = StyleSheet.create({
     fontSize: 20,
     lineHeight: 26,
     fontWeight: '500',
-    marginHorizontal: contentInset,
+    marginHorizontal: recordInset,
     marginBottom: 8,
   },
   tags: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 6,
-    marginHorizontal: contentInset,
+    marginHorizontal: recordInset,
     marginBottom: 14,
   },
   tag: {
@@ -803,7 +804,7 @@ const styles = StyleSheet.create({
   },
   content: {
     borderRadius: 14,
-    paddingHorizontal: contentInset,
+    paddingHorizontal: 14,
     paddingVertical: 12,
     marginBottom: 12,
   },
