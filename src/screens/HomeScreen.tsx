@@ -4,22 +4,24 @@
  */
 
 import { runManualSync } from '@/services/sync/autoSyncPause';
-import React, { useState, useLayoutEffect, useRef, useMemo, useCallback, useEffect } from 'react';
+import React, { useState, useRef, useMemo, useCallback, useEffect } from 'react';
 import {
   View,
+  type ViewInstance,
   Text,
   StyleSheet,
   ScrollView,
   type ScrollViewInstance,
   RefreshControl,
-  Platform,
   TouchableOpacity,
 } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { Cloud, Smartphone } from 'react-native-feather';
-import { HeaderHeightContext } from '@react-navigation/elements';
-import { TabBarSafeArea } from '@/navigation/TabBarSafeArea';
-import { useNavigation } from '@react-navigation/native';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { MoreHorizontal } from 'react-native-feather';
+import { BlurTargetView } from 'expo-blur';
+import { GlassPanel, type GlassTarget } from '@/components/GlassChrome';
+import { SafeAreaView } from 'react-native-screens/experimental';
+import { contentExtendsUnderTabBar } from '@/navigation/TabBarSafeArea';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import { pickClipboardImage } from '@/screens/pickClipboardImage';
@@ -40,7 +42,6 @@ import {
   type ClipboardImagePreview,
 } from '@/components/CurrentClipboardCard';
 import { MessageToast } from '@/components/MessageToast';
-import { headerMenuOptions } from '@/navigation/headerMenuOptions';
 import { TopRightMenu, type MenuItemConfig } from '@/components/TopRightMenu';
 import { WordPickerScreen } from '@/screens/WordPickerScreen';
 import { useMessageStore } from '@/stores/messageStore';
@@ -58,25 +59,42 @@ import {
   downloadRemoteClipboard,
 } from '@/services/sync/ClipboardSyncActions';
 import { getClipboardSyncService } from '@/services/sync/ClipboardSyncService';
+import { isSameContent } from '@/services/sync/clipboardTransfer';
 import type { ProgressInfo } from '@/types/progress';
 import { ENABLE_BUILTIN_UPDATE } from '@/constants';
 import { updateService } from '@/services/update';
 import { useUpdateDialog } from '@/hooks/useUpdateDialog';
 
-function ClipboardHeading({ remote = false }: { remote?: boolean }) {
+function UploadMenu({ items, target }: { items: MenuItemConfig[]; target: GlassTarget }) {
   const { theme } = useTheme();
   const { t } = useTranslation();
-  const Icon = remote ? Cloud : Smartphone;
+  const [open, setOpen] = useState(false);
+  const { colors } = theme;
   return (
-    <View style={styles.heading}>
-      <Icon width={19} height={19} stroke={theme.colors.textSecondary} />
-      <Text
-        accessibilityRole="header"
-        style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}
-      >
-        {t(remote ? 'home.remoteClipboard' : 'home.localClipboard')}
-      </Text>
-    </View>
+    <SafeAreaView
+      edges={{ top: false, left: false, right: false, bottom: contentExtendsUnderTabBar() }}
+      style={styles.uploadSafeArea}
+      pointerEvents="box-none"
+    >
+      <TopRightMenu
+        items={items}
+        keepIconMounted
+        horizontalHitSlop={0}
+        accessibilityLabel={t('clipboard.upload') + ' · ' + t('common.moreOptions')}
+        onVisibilityChange={setOpen}
+        icon={
+          <View pointerEvents="none" style={styles.uploadTarget}>
+            <GlassPanel target={target} circular>
+              {open ? (
+                <Ionicons name="close-outline" size={21} color={colors.recordAction} />
+              ) : (
+                <MoreHorizontal width={23} height={23} stroke={colors.recordAction} />
+              )}
+            </GlassPanel>
+          </View>
+        }
+      />
+    </SafeAreaView>
   );
 }
 
@@ -87,6 +105,16 @@ const uploadLabels = {
   history: 'home.savingToHistory',
   upload: 'home.uploadingFile',
 } as const;
+
+/** 附件不能仅凭同名同大小或相同的长文本预览隐藏上传入口。 */
+function matchesRemoteClipboard(local: ClipboardContent | null, remote: ClipboardContent | null) {
+  if (!local || !remote) {
+    return false;
+  }
+  const hasHashes = local.profileHash && remote.profileHash;
+  const inlineText = local.type === 'Text' && !local.hasData && !remote.hasData;
+  return (Boolean(hasHashes) || inlineText) && isSameContent(local, remote);
+}
 
 /** 用协议摘要关联真实记录，避免上一份剪贴板的异步结果覆盖当前内容。 */
 function useClipboardRecord(content: ClipboardContent | null | undefined) {
@@ -135,7 +163,6 @@ export function HomeScreen() {
   const covered = React.useContext(NavigationCoveredContext);
   const { theme } = useTheme();
   const { t } = useTranslation();
-  const navigation = useNavigation();
   const [refreshing, setRefreshing] = useState(false);
   const pickingUpload = useRef(false);
   const [fileUploadPayload, setFileUploadPayload] = useState<{
@@ -148,9 +175,9 @@ export function HomeScreen() {
   const { error, setError, clearError } = useErrorStore();
   const { message, showMessage, clearMessage } = useMessageStore();
 
-  const headerHeight = React.useContext(HeaderHeightContext);
-  const headerInset = Platform.OS === 'ios' ? (headerHeight ?? 0) : 0;
   const scrollView = useRef<ScrollViewInstance>(null);
+  const glassSource = useRef<ViewInstance>(null);
+  const [menuHeight, setMenuHeight] = useState(60);
   const previewSession = useRef(0);
   const [imagePreview, setImagePreview] = useState<
     (Omit<React.ComponentProps<typeof HistoryImageViewer>, 'onClose'> & { session: number }) | null
@@ -162,20 +189,8 @@ export function HomeScreen() {
     const image = clipboardContentToItem(content, {
       profileHash: content.profileHash || content.fileUri,
     });
-    const measureSource = () => {
-      const source = measurePreviewSource(
-        thumbnail,
-        scrollView.current?.getNativeScrollRef(),
-        8,
-        'contain'
-      );
-      // 预览浮层覆盖导航栏，动画从标题下方实际露出的部分开始。
-      if (!source || source.y >= headerInset) {
-        return source;
-      }
-      const height = source.y + source.height - headerInset;
-      return height > 0 ? { ...source, y: headerInset, height } : null;
-    };
+    const measureSource = () =>
+      measurePreviewSource(thumbnail, scrollView.current?.getNativeScrollRef(), 14, 'contain');
     // 预览保留原始剪贴板数据，详情则使用下载或更新后的历史附件。
     const sourceContent = (item: HistoryItem) =>
       item === image ? content : historyItemToContent(item);
@@ -205,6 +220,8 @@ export function HomeScreen() {
   const syncError = useClipboardSyncServiceStore((s) => s.syncError);
 
   const { currentContent } = useLocalClipboardStore();
+  const hideUpload =
+    !syncError && !uploadingClipboard && matchesRemoteClipboard(currentContent, remoteContent);
   const remoteRecord = useClipboardRecord(remoteContent);
   const localRecord = useClipboardRecord(currentContent);
   const [editing, setEditing] = useState<HistoryItem>();
@@ -234,6 +251,7 @@ export function HomeScreen() {
   }, [isLoaded, showUpdateDialog]);
 
   const activeServer = getActiveServer();
+  const bottomSpace = activeServer ? menuHeight : 0;
 
   // 复制远程内容到本地剪贴板
   const copyRemoteToLocal = async (content: ClipboardContent, logPrefix: string = '') => {
@@ -382,11 +400,6 @@ export function HomeScreen() {
     [handleUploadImage, handleUploadFile, fileUploadPayload, t]
   );
 
-  // 设置标题栏菜单按钮
-  useLayoutEffect(() => {
-    navigation.setOptions(headerMenuOptions(<TopRightMenu items={menuItems} />));
-  }, [navigation, menuItems]);
-
   // 下拉刷新：刷新本地 + 远程剪贴板内容，错误由 service 写入 errorStore
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -474,18 +487,17 @@ export function HomeScreen() {
   }, [remoteContent]);
 
   return (
-    <TabBarSafeArea
-      right
-      bottom={!!message}
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
+    <SafeAreaView
+      edges={{
+        top: true,
+        left: true,
+        right: true,
+        bottom: !activeServer && contentExtendsUnderTabBar(),
+      }}
+      style={[styles.container, { backgroundColor: theme.colors.surface }]}
     >
       {syncError && (
-        <View
-          style={[
-            styles.syncErrorBanner,
-            { marginTop: headerInset, backgroundColor: theme.colors.errorBackground },
-          ]}
-        >
+        <View style={[styles.syncErrorBanner, { backgroundColor: theme.colors.errorBackground }]}>
           <View style={styles.syncErrorContent}>
             <Text style={[styles.syncErrorTitle, { color: theme.colors.errorTitle }]}>
               {syncError.title}
@@ -493,33 +505,28 @@ export function HomeScreen() {
           </View>
         </View>
       )}
-      <ScrollView
-        ref={scrollView}
-        contentInsetAdjustmentBehavior="automatic"
-        style={styles.scrollView}
-        contentContainerStyle={styles.scrollContent}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={handleRefresh}
-            tintColor={theme.colors.primary}
-          />
-        }
-      >
-        {/* 当有服务器配置时显示远程和本地剪贴板 */}
-        {activeServer ? (
-          <>
-            {/* 远程剪贴板 */}
-            <View style={styles.section}>
-              <ClipboardHeading remote />
-              {loadingRemote ? (
-                <View style={[styles.loadingCard, { backgroundColor: theme.colors.surface }]}>
-                  <Text style={[styles.loadingText, { color: theme.colors.textSecondary }]}>
-                    {t('common.loading')}
-                  </Text>
-                </View>
-              ) : (
+      <BlurTargetView ref={glassSource} style={styles.container} collapsable={false}>
+        <ScrollView
+          ref={scrollView}
+          contentInsetAdjustmentBehavior="never"
+          style={styles.scrollView}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomSpace + 12 }]}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={handleRefresh}
+              tintColor={theme.colors.primary}
+            />
+          }
+        >
+          {/* 当有服务器配置时显示远程和本地剪贴板 */}
+          {activeServer ? (
+            <>
+              {/* 远程剪贴板 */}
+              <View style={[styles.section, { borderBottomColor: theme.colors.divider }]}>
                 <CurrentClipboardCard
+                  key={activeServer.id}
+                  loading={loadingRemote}
                   clipboard={remoteContent}
                   record={remoteRecord}
                   isRemote={true}
@@ -548,83 +555,96 @@ export function HomeScreen() {
                   onPreviewImage={openImagePreview}
                   onWordPick={setWordPickerText}
                 />
-              )}
-            </View>
+              </View>
 
-            {/* 本地剪贴板 */}
-            <View style={styles.section}>
-              <ClipboardHeading />
+              {/* 本地剪贴板 */}
+              <View>
+                <CurrentClipboardCard
+                  clipboard={currentContent}
+                  record={localRecord}
+                  isRemote={false}
+                  onAction={hideUpload ? undefined : handleUpload}
+                  acting={uploadingClipboard}
+                  actionProgress={uploadProgress}
+                  onCancelAction={handleCancelClipboardUpload}
+                  onPreviewImage={openImagePreview}
+                  onWordPick={setWordPickerText}
+                />
+
+                {/* 错误信息卡片 */}
+                {error && (
+                  <View
+                    style={[
+                      styles.errorCard,
+                      {
+                        backgroundColor: theme.colors.errorBackground,
+                        borderColor: theme.colors.errorBorder,
+                      },
+                    ]}
+                  >
+                    <View style={styles.errorHeader}>
+                      <Text style={[styles.errorTitle, { color: theme.colors.errorTitle }]}>
+                        {error.title}
+                      </Text>
+                      <TouchableOpacity
+                        style={[styles.copyButton, { backgroundColor: theme.colors.errorTitle }]}
+                        onPress={handleCopyError}
+                      >
+                        <Text style={[styles.copyButtonText, { color: theme.colors.white }]}>
+                          {t('home.copyError')}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                    <ScrollView style={styles.errorScrollView} nestedScrollEnabled={true}>
+                      <Text style={[styles.errorText, { color: theme.colors.errorText }]}>
+                        {error.message}
+                      </Text>
+                    </ScrollView>
+                    <TouchableOpacity style={styles.dismissButton} onPress={() => clearError()}>
+                      <Text style={[styles.dismissButtonText, { color: theme.colors.errorTitle }]}>
+                        {t('common.close')}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
+            </>
+          ) : (
+            <>
+              <View
+                style={[
+                  styles.section,
+                  styles.emptyState,
+                  { borderBottomColor: theme.colors.divider },
+                ]}
+              >
+                <Text style={[styles.emptyStateTitle, { color: theme.colors.text }]}>
+                  {t('home.noServerTitle')}
+                </Text>
+                <Text style={[styles.emptyStateText, { color: theme.colors.textSecondary }]}>
+                  {t('home.noServerDescription')}
+                </Text>
+              </View>
               <CurrentClipboardCard
                 clipboard={currentContent}
                 record={localRecord}
                 isRemote={false}
-                onAction={handleUpload}
-                acting={uploadingClipboard}
-                actionProgress={uploadProgress}
-                onCancelAction={handleCancelClipboardUpload}
                 onPreviewImage={openImagePreview}
                 onWordPick={setWordPickerText}
               />
-
-              {/* 错误信息卡片 */}
-              {error && (
-                <View
-                  style={[
-                    styles.errorCard,
-                    {
-                      backgroundColor: theme.colors.errorBackground,
-                      borderColor: theme.colors.errorBorder,
-                    },
-                  ]}
-                >
-                  <View style={styles.errorHeader}>
-                    <Text style={[styles.errorTitle, { color: theme.colors.errorTitle }]}>
-                      {error.title}
-                    </Text>
-                    <TouchableOpacity
-                      style={[styles.copyButton, { backgroundColor: theme.colors.errorTitle }]}
-                      onPress={handleCopyError}
-                    >
-                      <Text style={[styles.copyButtonText, { color: theme.colors.white }]}>
-                        {t('home.copyError')}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                  <ScrollView style={styles.errorScrollView} nestedScrollEnabled={true}>
-                    <Text style={[styles.errorText, { color: theme.colors.errorText }]}>
-                      {error.message}
-                    </Text>
-                  </ScrollView>
-                  <TouchableOpacity style={styles.dismissButton} onPress={() => clearError()}>
-                    <Text style={[styles.dismissButtonText, { color: theme.colors.errorTitle }]}>
-                      {t('common.close')}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-            </View>
-          </>
-        ) : (
-          <>
-            <View style={[styles.emptyState, { backgroundColor: theme.colors.surface }]}>
-              <Text style={[styles.emptyStateTitle, { color: theme.colors.text }]}>
-                {t('home.noServerTitle')}
-              </Text>
-              <Text style={[styles.emptyStateText, { color: theme.colors.textSecondary }]}>
-                {t('home.noServerDescription')}
-              </Text>
-            </View>
-            <ClipboardHeading />
-            <CurrentClipboardCard
-              clipboard={currentContent}
-              record={localRecord}
-              isRemote={false}
-              onPreviewImage={openImagePreview}
-              onWordPick={setWordPickerText}
-            />
-          </>
-        )}
-      </ScrollView>
+            </>
+          )}
+        </ScrollView>
+      </BlurTargetView>
+      {activeServer && (
+        <View
+          pointerEvents="box-none"
+          style={styles.uploadAnchor}
+          onLayout={({ nativeEvent }) => setMenuHeight(Math.ceil(nativeEvent.layout.height))}
+        >
+          <UploadMenu items={menuItems} target={glassSource} />
+        </View>
+      )}
 
       {/* 消息提示 */}
       {imagePreview ? (
@@ -643,7 +663,9 @@ export function HomeScreen() {
           )}
         </HistoryImageViewer>
       ) : (
-        <MessageToast message={message} onMessageShown={clearMessage} />
+        <View pointerEvents="none" style={[styles.toast, { bottom: bottomSpace }]}>
+          <MessageToast message={message} onMessageShown={clearMessage} />
+        </View>
       )}
 
       {fileUploadPayload && (
@@ -675,7 +697,7 @@ export function HomeScreen() {
       {wordPickerText && (
         <WordPickerScreen text={wordPickerText} onComplete={() => setWordPickerText(null)} />
       )}
-    </TabBarSafeArea>
+    </SafeAreaView>
   );
 }
 
@@ -700,40 +722,35 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
 
-  infoLabelSpaced: {
-    marginTop: 8,
-  },
   scrollView: {
     flex: 1,
   },
   scrollContent: {
-    padding: 16,
+    paddingHorizontal: 20,
+    paddingTop: 18,
   },
   section: {
+    paddingBottom: 18,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     marginBottom: 22,
   },
-  heading: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    marginBottom: 9,
-    paddingHorizontal: 6,
+  uploadAnchor: {
+    // 和历史页一样测量安全区外层，只在滚动末尾预留避让空间。
+    position: 'absolute',
+    right: 16,
+    bottom: 0,
+    paddingBottom: 12,
   },
-  sectionTitle: { fontSize: 16, fontWeight: '600' },
-  loadingCard: {
-    borderRadius: 12,
-    padding: 16,
-    minHeight: 150,
+  uploadSafeArea: { flex: 0 },
+  toast: { position: 'absolute', left: 0, right: 0 },
+  uploadTarget: {
+    width: 48,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  loadingText: {
-    fontSize: 15,
-  },
   emptyState: {
-    marginBottom: 18,
-    padding: 16,
-    borderRadius: 22,
+    paddingTop: 16,
     alignItems: 'center',
   },
   emptyStateTitle: {
@@ -745,21 +762,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     textAlign: 'center',
     lineHeight: 22,
-  },
-  infoCard: {
-    marginTop: 16,
-    padding: 16,
-    borderRadius: 12,
-  },
-  infoLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  infoValue: {
-    fontSize: 15,
-    marginTop: 4,
   },
   errorCard: {
     marginTop: 16,

@@ -4,10 +4,10 @@ import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { BlurView } from 'expo-blur';
 import { useTheme } from '@/hooks/useTheme';
 export type GlassTarget = RefObject<ComponentRef<typeof View> | null>;
-type PanelProps = PropsWithChildren<{ target?: GlassTarget }>;
+type PanelProps = PropsWithChildren<{ target?: GlassTarget; circular?: boolean }>;
 
 /** Android 12 以上只采样内容层，所有控制栏共享同一个背景。 */
-export function GlassPanel({ children, target }: PanelProps) {
+export function GlassPanel({ children, target, circular = false }: PanelProps) {
   const {
     theme: { colors: c, isDark },
   } = useTheme();
@@ -17,7 +17,7 @@ export function GlassPanel({ children, target }: PanelProps) {
         glassEffectStyle="regular"
         style={[
           styles.row,
-          styles.ios,
+          circular ? styles.circle : styles.ios,
           {
             boxShadow: [
               {
@@ -49,6 +49,7 @@ export function GlassPanel({ children, target }: PanelProps) {
     <View
       style={[
         styles.shadow,
+        circular && styles.circleShadow,
         {
           boxShadow: [
             { offsetX: 0, offsetY: 4, blurRadius: 17, spreadDistance: -2, color: shadow },
@@ -61,6 +62,7 @@ export function GlassPanel({ children, target }: PanelProps) {
         style={[
           styles.row,
           styles.glass,
+          circular && styles.circle,
           {
             borderColor: rim,
             backgroundColor: live ? c.transparent : fallback,
@@ -91,6 +93,14 @@ export function GlassPanel({ children, target }: PanelProps) {
 }
 const styles = StyleSheet.create({
   shadow: { borderRadius: 40, alignSelf: 'stretch' },
+  circleShadow: { alignSelf: 'center', borderRadius: 20 },
+  circle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    paddingHorizontal: 0,
+    justifyContent: 'center',
+  },
   ios: { minHeight: 52, borderRadius: 28 },
   glass: { height: 48, borderWidth: StyleSheet.hairlineWidth, borderRadius: 40 },
   row: {

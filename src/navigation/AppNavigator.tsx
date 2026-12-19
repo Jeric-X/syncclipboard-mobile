@@ -162,7 +162,7 @@ function NativeTabs() {
   return (
     <NativeTab.Navigator
       screenLayout={({ children, route }) => {
-        const color = route.name === 'History' ? theme.colors.surface : theme.colors.background;
+        const color = route.name === 'Settings' ? theme.colors.background : theme.colors.surface;
         const sceneStyle = [styles.scene, { backgroundColor: color }];
         return isAndroid ? (
           <SafeAreaView edges={{ bottom: true }} style={sceneStyle}>
@@ -176,7 +176,7 @@ function NativeTabs() {
         ...platformOptions,
         // 原生切页先于 JS 渲染，预渲染未选中的页面以免首次切换闪白。
         lazy: false,
-        headerShown: true,
+        headerShown: false,
         headerShadowVisible: false,
         headerTintColor: theme.colors.text,
         tabBarActiveTintColor: theme.colors.tabBarActive,
@@ -186,14 +186,16 @@ function NativeTabs() {
       <NativeTab.Screen
         name="Home"
         component={HomeScreen}
-        options={{ title: t('nav.home'), ...scrollHeaderOptions(theme.isDark) }}
+        options={{
+          title: t('nav.home'),
+          tabBarStyle: isAndroid ? { backgroundColor: theme.colors.surface } : undefined,
+        }}
       />
       <NativeTab.Screen
         name="History"
         component={HistoryScreen}
         options={{
           title: t('nav.history'),
-          headerShown: false,
           tabBarStyle: isAndroid ? { backgroundColor: theme.colors.surface } : undefined,
         }}
       />
@@ -202,7 +204,6 @@ function NativeTabs() {
         component={SettingsStackNavigator}
         options={{
           title: t('nav.settings'),
-          headerShown: false,
           tabBarRepeatedPressBehavior: isAndroid
             ? { popToTop: false, scrollToTop: false }
             : undefined,
