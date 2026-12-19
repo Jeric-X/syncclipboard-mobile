@@ -776,7 +776,10 @@ function HistoryMain({ navigation }: NativeStackScreenProps<HistoryStackParams, 
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const handleResyncHistory = useCallback(async () => {
-    if (isSyncing) return;
+    if (isSyncing) {
+      showMessage(t('history.syncing'), 'info');
+      return;
+    }
 
     setManualSyncing(true);
     showMessage(t('history.syncStarted'), 'info');
@@ -1495,14 +1498,16 @@ function HistoryMain({ navigation }: NativeStackScreenProps<HistoryStackParams, 
     }
     const transfers: MenuItemConfig[] = [queue];
     if (historySyncEnabled) {
+      // 原生弹窗可能保留打开时的禁用状态，因此在点击时判断是否正在同步。
       const resync = {
         id: 'resync',
-        label: isSyncing ? t('history.syncing') : t('history.resync'),
+        label: t('history.resync'),
         onPress: handleResyncHistory,
-        disabled: isSyncing,
       };
       transfers.unshift(resync);
-      moreItems.push(resync);
+      if (!isSyncing) {
+        moreItems.push(resync);
+      }
     }
 
     const menuItems: MenuItemConfig[] = [

@@ -95,6 +95,7 @@ const mockSync = {
   enqueueTransfer: jest.fn().mockResolvedValue(true),
   waitUntilReady: jest.fn(async () => true),
   syncIncremental: jest.fn(async () => {}),
+  syncAll: jest.fn(async () => 'completed'),
   getReorganizeAbortController: () => mockController,
   setReorganizeAbortController: (controller: AbortController | null) => {
     mockController = controller;
@@ -671,6 +672,82 @@ it('历史页预渲染时不查询或同步，首次进入后按焦点和切服�
     mockFocused = true;
     await screen?.unmount();
     jest.useRealTimers();
+  }
+});
+
+it('切入历史页后立即打开菜单，自动同步开始和结束都不打断菜单操作', async () => {
+  mockSettings.config = {
+    servers: [{ type: 'syncclipboard', url: 'https://a' }],
+    activeServerIndex: 0,
+    enableHistorySync: true,
+  };
+  let ready!: () => void;
+  let finish!: () => void;
+  mockEnsureCurrentServer.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      ready = resolve;
+    })
+  );
+  mockSync.syncIncremental.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    })
+  );
+  mockFocused = false;
+  const screen = await render(page());
+  const menu = () => screen.getByLabelText('common.moreOptions');
+  const resync = () => {
+    menu().props.onPressAction({ nativeEvent: { event: 'resync' } });
+    menu().props.onCloseMenu();
+  };
+  try {
+    mockFocused = true;
+    await screen.rerender(page());
+    const button = menu();
+    await act(async () => button.props.onOpenMenu());
+    await act(async () => ready());
+    expect(mockSync.syncIncremental).toHaveBeenCalledTimes(1);
+    expect(menu()).toBe(button);
+    await act(async () => resync());
+    expect(mockSync.syncAll).not.toHaveBeenCalled();
+    expect(useMessageStore.getState().message?.text).toBe('history.syncing');
+
+    await act(async () => button.props.onOpenMenu());
+    await act(async () => finish());
+    expect(menu()).toBe(button);
+    await act(async () => resync());
+    expect(mockSync.syncAll).toHaveBeenCalledTimes(1);
+  } finally {
+    mockFocused = true;
+    await screen.unmount();
+    useMessageStore.getState().clearMessage();
+  }
+});
+
+it('首次进入历史页时延迟恢复排序设置不关闭已经打开的菜单', async () => {
+  mockSettings.config = { needsHistoryReorganize: false };
+  let restore!: (value: string) => void;
+  const savedSort = new Promise<string>((resolve) => {
+    restore = resolve;
+  });
+  const read = jest.mocked(AsyncStorage.getItem).mockImplementation(async (key) => {
+    return key === '@syncclipboard:history:sort_field' ? savedSort : null;
+  });
+  const screen = await render(page());
+  try {
+    const menu = screen.getByLabelText('common.moreOptions');
+    await act(async () => menu.props.onOpenMenu());
+    await act(async () => restore('lastAccessed'));
+    expect(mockHistory.setSort).toHaveBeenCalledWith({ field: 'lastAccessed', order: 'desc' });
+    expect(screen.getByLabelText('common.moreOptions')).toBe(menu);
+    await act(async () => {
+      menu.props.onPressAction({ nativeEvent: { event: 'queue' } });
+      menu.props.onCloseMenu();
+    });
+    expect(hostNode(screen, 'TransferSheet').props.visible).toBe(true);
+  } finally {
+    await screen.unmount();
+    read.mockReset();
   }
 });
 
