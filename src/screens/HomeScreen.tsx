@@ -525,7 +525,11 @@ export function HomeScreen() {
           ref={scrollView}
           contentInsetAdjustmentBehavior="never"
           style={styles.scrollView}
-          contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomSpace + 12 }]}
+          contentContainerStyle={[
+            styles.scrollContent,
+            activeServer && styles.fillViewport,
+            { paddingBottom: bottomSpace + 12 },
+          ]}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -538,7 +542,13 @@ export function HomeScreen() {
           {activeServer ? (
             <>
               {/* 远程剪贴板 */}
-              <View style={[styles.section, { borderBottomColor: theme.colors.divider }]}>
+              <View
+                style={[
+                  styles.section,
+                  styles.clipboardSection,
+                  { borderBottomColor: theme.colors.divider },
+                ]}
+              >
                 <CurrentClipboardCard
                   key={activeServer.id}
                   loading={loadingRemote}
@@ -574,7 +584,7 @@ export function HomeScreen() {
               </View>
 
               {/* 本地剪贴板 */}
-              <View>
+              <View style={styles.clipboardSection}>
                 <CurrentClipboardCard
                   clipboard={currentContent}
                   record={localRecord}
@@ -744,6 +754,13 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: 20,
     paddingTop: 18,
+  },
+  fillViewport: {
+    flexGrow: 1,
+  },
+  clipboardSection: {
+    flexGrow: 1,
+    justifyContent: 'center',
   },
   section: {
     paddingBottom: 18,
