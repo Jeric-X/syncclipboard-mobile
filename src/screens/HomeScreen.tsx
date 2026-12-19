@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { MoreHorizontal } from 'react-native-feather';
 import { BlurTargetView } from 'expo-blur';
 import { GlassPanel, type GlassTarget } from '@/components/GlassChrome';
 import { SafeAreaView } from 'react-native-screens/experimental';
@@ -79,11 +80,11 @@ function UploadMenu({ items, target }: { items: MenuItemConfig[]; target: GlassT
         icon={
           <View pointerEvents="none" style={styles.uploadTarget}>
             <GlassPanel target={target} circular>
-              <Ionicons
-                name={open ? 'close-outline' : 'cloud-upload-outline'}
-                size={21}
-                color={colors.recordAction}
-              />
+              {open ? (
+                <Ionicons name="close-outline" size={21} color={colors.recordAction} />
+              ) : (
+                <MoreHorizontal width={23} height={23} stroke={colors.recordAction} />
+              )}
             </GlassPanel>
           </View>
         }
@@ -701,7 +702,7 @@ const styles = StyleSheet.create({
     marginBottom: 22,
   },
   uploadAnchor: {
-    // 菜单独占底部触控区域，长内容的复制和上传操作不会从云朵下方穿过。
+    // 菜单独占底部触控区域，避免遮挡长内容的复制和上传操作。
     alignSelf: 'flex-end',
     marginBottom: 12,
     marginRight: 16,
