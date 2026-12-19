@@ -4,21 +4,35 @@ import { createTheme } from '@/theme';
 import { lightColors, darkColors } from '@/theme/colors';
 import { createHistoryItem } from '@/types/clipboard';
 import { StyleSheet } from 'react-native';
+import { shareAsync } from 'expo-sharing';
+import { resetSharingState } from 'native-util';
 import { saveContentDataToDirectory } from '@/utils/clipboard/clipboardContentUtils';
 import type { ProgressInfo } from '@/types/progress';
 import { CurrentClipboardCard } from '@/components/CurrentClipboardCard';
+import { ClipboardBadge } from '@/components/ClipboardBadge';
 
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 let mockColors = lightColors;
-jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: mockColors } }) }));
+let mockTemplate = 'blue';
+jest.mock('@/hooks/useTheme', () => ({
+  useTheme: () => ({ theme: { colors: mockColors }, selectedTemplate: { id: mockTemplate } }),
+}));
 jest.mock('@/stores', () => ({ useSettingsStore: () => ({}) }));
 jest.mock('@/stores/messageStore', () => ({ useMessageStore: () => ({}) }));
 jest.mock('@/components/ClipboardTypeIcon', () => ({ ClipboardTypeIcon: 'Icon' }));
+jest.mock('@expo/vector-icons/Ionicons', () => 'Ionicons');
 jest.mock('@/utils', () => ({
   formatFileSize: (bytes: number) => String(bytes),
   isTextInvalid: (value: unknown) => value == null,
 }));
-jest.mock('@/utils/fileActions', () => ({ pickSaveDirectory: async () => 'file:///dest' }));
+jest.mock('expo-sharing', () => ({ shareAsync: jest.fn() }));
+jest.mock('native-util', () => ({ resetSharingState: jest.fn() }));
+jest.mock('expo-intent-launcher', () => ({}));
+jest.mock('@/i18n', () => ({ t: (key: string) => key }));
+jest.mock('@/utils/fileActions', () => ({
+  ...jest.requireActual('@/utils/fileActions'),
+  pickSaveDirectory: async () => 'file:///dest',
+}));
 jest.mock('@/utils/clipboard/clipboardContentUtils', () => ({
   saveContentDataToDirectory: jest.fn(),
 }));
@@ -35,7 +49,7 @@ it('首页满一小时后显示时分，跨日保留日期', async () => {
   try {
     expect(screen.getByText(/common.timeMinutesAgo/)).toBeOnTheScreen();
     await act(async () => jest.advanceTimersByTime(1));
-    expect(screen.getByText(/ · 22:40$/)).toBeOnTheScreen();
+    expect(screen.getByText('22:40')).toBeOnTheScreen();
     await act(async () => jest.advanceTimersByTime(20 * 60_000));
     const date = new Date(timestamp).toLocaleDateString(undefined, {
       month: 'short',
@@ -43,20 +57,16 @@ it('首页满一小时后显示时分，跨日保留日期', async () => {
       hour: '2-digit',
       minute: '2-digit',
     });
-    expect(screen.getByText('common.typeText · ' + date)).toBeOnTheScreen();
+    expect(screen.getByText(date)).toBeOnTheScreen();
   } finally {
     await screen.unmount();
     jest.useRealTimers();
   }
 });
 
-it.each([false, true])('剪贴板由文本切到图片时外框明确无填充，远程 %s', async (isRemote) => {
+it('剪贴板徽标由文本切到图片时外框明确无填充', async () => {
   const card = (type: 'Text' | 'Image') => (
-    <CurrentClipboardCard
-      clipboard={{ type, text: 'example', hasData: type === 'Image' }}
-      isRemote={isRemote}
-      onPreviewImage={jest.fn()}
-    />
+    <ClipboardBadge item={{ type, text: 'example' }} compact />
   );
   const screen = await render(card('Text'));
   await screen.rerender(card('Image'));
@@ -83,13 +93,34 @@ it('首页横向长图按比例收缩，同一路径换图时不沿用旧比例'
   const load = (width: number, height: number) =>
     fireEvent(image(), 'load', { nativeEvent: { source: { width, height } } });
   await load(2400, 200);
-  expect(image()).toHaveStyle({ width: '100%', maxWidth: '100%', aspectRatio: 12, maxHeight: 165 });
+  expect(image()).toHaveStyle({ width: '100%', maxWidth: '100%', aspectRatio: 12, maxHeight: 210 });
   expect(StyleSheet.flatten(image().props.style).height).toBeUndefined();
 
   await screen.rerender(card('portrait'));
   expect(image()).not.toHaveStyle({ aspectRatio: 12 });
   await load(600, 1200);
-  expect(image()).toHaveStyle({ aspectRatio: 0.5, maxHeight: 165, alignSelf: 'center' });
+  expect(image()).toHaveStyle({ aspectRatio: 0.5, maxHeight: 210, alignSelf: 'center' });
+});
+
+it('远程长文本下载后才可分享，清理残留分享状态后仍发送完整文本附件', async () => {
+  const content = { type: 'Text' as const, text: '摘要…', hasData: true, fileName: 'long.txt' };
+  const card = (fileUri?: string) => (
+    <CurrentClipboardCard isRemote clipboard={{ ...content, fileUri }} onPreviewImage={jest.fn()} />
+  );
+  const screen = await render(card());
+  expect(screen.queryByText('clipboard.share')).toBeNull();
+  await screen.rerender(card('file:///long.txt'));
+  jest
+    .mocked(shareAsync)
+    .mockRejectedValueOnce(new Error('Another share request is being processed'));
+  jest.mocked(resetSharingState).mockReturnValueOnce(true);
+  await fireEvent.press(screen.getByText('clipboard.share'));
+  expect(resetSharingState).toHaveBeenCalledTimes(1);
+  expect(shareAsync).toHaveBeenCalledTimes(2);
+  expect(shareAsync).toHaveBeenLastCalledWith(
+    'file:///long.txt',
+    expect.objectContaining({ mimeType: 'text/plain', UTI: 'public.plain-text' })
+  );
 });
 
 it('limits a multiline attachment preview even when omitting an emoji leaves only 200 units', async () => {
@@ -129,7 +160,7 @@ it.each([
     );
     const button = screen.getByRole('button', { name: 'common.cancel' });
     expect(button).toHaveStyle({
-      backgroundColor: lightColors.remoteActionFill,
+      backgroundColor: lightColors.recordTagFill,
       height: 43,
       borderRadius: 22,
       overflow: 'hidden',
@@ -179,7 +210,7 @@ it('文件组解压总量未知时不绘制负宽度，进度可计算后显示�
 });
 
 it.each([lightColors, darkColors])(
-  '内置蓝色在首页沿用实心主按钮和描边同步按钮，展示标题和标签 %#',
+  '内置蓝色在首页突出复制和传输操作，展示标题和标签 %#',
   async (colors) => {
     mockColors = colors;
     const text = 'https://example.com';
@@ -202,24 +233,16 @@ it.each([lightColors, darkColors])(
     const screen = await render(<CurrentClipboardCard {...props} />);
     const button = (name: string) => screen.getByRole('button', { name });
     const capsule = { height: 43, borderRadius: 22 };
-    const local = { ...capsule, backgroundColor: colors.primary };
-    const remote = {
-      ...capsule,
-      backgroundColor: colors.surface,
-      borderColor: colors.primary,
-      borderWidth: 1,
-    };
+    const primary = { ...capsule, backgroundColor: colors.recordTagFill };
     try {
       expect(screen.getByText('设计资料')).toBeOnTheScreen();
       expect(screen.getByText('设计')).toBeOnTheScreen();
-      expect(button('clipboard.openLink')).toHaveStyle(local);
-      expect(button('clipboard.wordPick')).toHaveStyle(local);
-      expect(button('clipboard.upload')).toHaveStyle(remote);
-      expect(screen.getByText('clipboard.upload')).toHaveStyle({ color: colors.primary });
-      expect(screen.getByText('clipboard.openLink')).toHaveStyle({ color: colors.white });
+      expect(button('clipboard.upload')).toHaveStyle(primary);
+      expect(screen.getByText('clipboard.upload')).toHaveStyle({ color: colors.recordTag });
+      expect(screen.getByText('clipboard.openLink')).toHaveStyle({ color: colors.textSecondary });
       await screen.rerender(<CurrentClipboardCard {...props} isRemote />);
-      expect(button('common.copy')).toHaveStyle(local);
-      expect(button('clipboard.wordPick')).toHaveStyle(local);
+      expect(button('common.copy')).toHaveStyle(primary);
+      expect(screen.getByText('clipboard.wordPick')).toHaveStyle({ color: colors.textSecondary });
       await screen.rerender(
         <CurrentClipboardCard
           {...props}
@@ -227,7 +250,7 @@ it.each([lightColors, darkColors])(
           clipboard={{ ...clipboard, hasData: true, fileName: 'text.txt' }}
         />
       );
-      expect(button('clipboard.download')).toHaveStyle(remote);
+      expect(button('clipboard.download')).toHaveStyle(primary);
     } finally {
       mockColors = lightColors;
       await screen.unmount();
@@ -237,6 +260,7 @@ it.each([lightColors, darkColors])(
 
 it.each(['light', 'dark'] as const)('青绿主题同步按钮使用次要按钮填充色（%s）', async (mode) => {
   const { colors } = createTheme(mode, mode, 'teal');
+  mockTemplate = 'teal';
   mockColors = colors;
   try {
     const screen = await render(
@@ -249,6 +273,7 @@ it.each(['light', 'dark'] as const)('青绿主题同步按钮使用次要按钮�
     const upload = screen.getByRole('button', { name: 'clipboard.upload' });
     expect(upload).toHaveStyle({ backgroundColor: colors.remoteActionFill });
   } finally {
+    mockTemplate = 'blue';
     mockColors = lightColors;
   }
 });

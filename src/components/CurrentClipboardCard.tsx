@@ -17,12 +17,14 @@ import {
   Linking,
 } from 'react-native';
 import { useTheme } from '@/hooks/useTheme';
+import { Cloud, Smartphone } from 'react-native-feather';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useClipboardTime } from '@/hooks/useClipboardTime';
 import { secondaryButtonStyle } from '@/theme/colors';
 import { useTranslation } from 'react-i18next';
 import { TransferIndicator } from './TransferIndicator';
 import { ClipboardBadge } from './ClipboardBadge';
-import { extractLink, isLink } from './historyBrowse';
+import { extractLink } from './historyBrowse';
 import { ClipboardContent, type HistoryItem } from '@/types/clipboard';
 import { useSettingsStore } from '@/stores';
 import { useMessageStore } from '@/stores/messageStore';
@@ -46,11 +48,12 @@ export interface ClipboardImagePreview {
   onCopy?: (content: ClipboardContent) => void;
 }
 
-/** 按操作是否需要与同步服务器交互配色，与内容来自哪张卡片无关。 */
+/** 主操作靠右，内置蓝色使用浅色底，其余配色保留模板的操作按钮设置。 */
 function CardAction({
   label,
   onPress,
-  remote = false,
+  icon,
+  primary = false,
   disabled = false,
   cancelLabel,
   progress,
@@ -58,23 +61,37 @@ function CardAction({
   label: string;
   onPress?: () => void;
   cancelLabel?: string;
-  remote?: boolean;
+  icon: React.ComponentProps<typeof Ionicons>['name'];
+  primary?: boolean;
   disabled?: boolean;
   progress?: number;
 }) {
   const {
     theme: { colors },
+    selectedTemplate,
   } = useTheme();
-  const background = remote
-    ? secondaryButtonStyle(colors)
-    : { backgroundColor: colors.localActionFill };
-  const color = remote ? colors.remoteActionText : colors.localActionText;
+  const classic = selectedTemplate.id === 'blue';
+  let background;
+  let color = colors.textSecondary;
+  if (primary) {
+    background = classic ? { backgroundColor: colors.recordTagFill } : secondaryButtonStyle(colors);
+    color = classic ? colors.recordTag : colors.remoteActionText;
+  } else if (!classic) {
+    background = { backgroundColor: colors.localActionFill };
+    color = colors.localActionText;
+  }
   return (
     <TouchableOpacity
       accessibilityRole="button"
       accessibilityLabel={cancelLabel}
       accessibilityValue={cancelLabel ? { text: label } : undefined}
-      style={[styles.actionButton, background, disabled && styles.actionButtonDisabled]}
+      style={[
+        styles.actionButton,
+        primary && styles.primaryAction,
+        background && styles.filledAction,
+        background,
+        disabled && styles.actionButtonDisabled,
+      ]}
       onPress={onPress}
       disabled={disabled}
     >
@@ -87,6 +104,7 @@ function CardAction({
           ]}
         />
       )}
+      <Ionicons name={icon} size={18} color={color} />
       <Text style={[styles.actionButtonText, { color }]} numberOfLines={1} adjustsFontSizeToFit>
         {label}
       </Text>
@@ -119,6 +137,7 @@ function ClipboardThumbnail({ uri, hash }: { uri: string; hash?: string }) {
 }
 
 interface CurrentClipboardCardProps {
+  loading?: boolean;
   record?: HistoryItem;
   onPreviewImage: (preview: ClipboardImagePreview) => void;
   clipboard: ClipboardContent | null;
@@ -132,6 +151,7 @@ interface CurrentClipboardCardProps {
 }
 
 export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
+  loading = false,
   clipboard,
   record,
   isRemote = false,
@@ -179,50 +199,58 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   // 分享内容
   const handleShare = async (content: ClipboardContent) => {
     try {
-      if (content.type === 'Text' && !isTextInvalid(content.text)) {
+      if (content.type === 'Text' && !content.hasData) {
         await Share.share({ message: content.text });
+      } else if (content.type === 'Text' && content.fileUri) {
+        await shareFile(content.fileUri, t('history.shareTextTitle'), {
+          mimeType: 'text/plain',
+          UTI: 'public.plain-text',
+        });
       } else if (content.fileUri) {
         await shareFile(content.fileUri, content.fileName);
       }
     } catch (error) {
       console.error('[CurrentClipboardCard] Failed to share:', error);
+      showMessage(t('history.shareFailed'), 'error');
     }
   };
 
-  if (!clipboard) {
+  const SourceIcon = isRemote ? Cloud : Smartphone;
+  const heading = (
+    <View style={styles.header}>
+      <SourceIcon width={23} height={23} stroke={theme.colors.recordAction} />
+      <Text accessibilityRole="header" style={[styles.heading, { color: theme.colors.recordInk }]}>
+        {t(isRemote ? 'home.remoteClipboard' : 'home.localClipboard')}
+      </Text>
+      {clipboard && !loading && (
+        <Text style={[styles.timestamp, { color: theme.colors.recordSecondary }]}>{stamp}</Text>
+      )}
+    </View>
+  );
+  if (!clipboard || loading) {
     return (
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: theme.colors.surface, borderColor: theme.colors.divider },
-        ]}
-      >
+      <>
+        {heading}
         <View style={styles.emptyContent}>
-          <ClipboardTypeIcon type="Text" size={26} color={theme.colors.textTertiary} />
-          <Text style={[styles.emptyTitle, { color: theme.colors.textSecondary }]}>
-            {t('clipboard.empty')}
-          </Text>
-          <Text style={[styles.emptyDescription, { color: theme.colors.textTertiary }]}>
-            {t('clipboard.emptyHint')}
-          </Text>
+          {loading ? (
+            <Text style={[styles.emptyDescription, { color: theme.colors.textSecondary }]}>
+              {t('common.loading')}
+            </Text>
+          ) : (
+            <>
+              <ClipboardTypeIcon type="Text" size={26} color={theme.colors.textTertiary} />
+              <Text style={[styles.emptyTitle, { color: theme.colors.textSecondary }]}>
+                {t('clipboard.empty')}
+              </Text>
+              <Text style={[styles.emptyDescription, { color: theme.colors.textTertiary }]}>
+                {t('clipboard.emptyHint')}
+              </Text>
+            </>
+          )}
         </View>
-      </View>
+      </>
     );
   }
-
-  const getTypeLabel = (type: string): string => {
-    switch (type) {
-      case 'Text':
-        return t('common.typeText');
-      case 'Image':
-        return t('common.typeImage');
-      case 'File':
-      case 'Group':
-        return t('common.typeFile');
-      default:
-        return t('common.typeUnknown');
-    }
-  };
 
   // 获取预览文本
   const getPreviewText = (): string => {
@@ -312,20 +340,10 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
     }
   };
 
-  // 判断是否显示分享按钮（非Text类型且有文件URI，Group类型除外）
-  const canShowShareButton = (() => {
-    if (!clipboard || clipboard.type === 'Text') return false;
-
-    // Group类型不显示分享按钮
-    if (clipboard.type === 'Group') return false;
-
-    // 图片类型：需要有 fileUri
-    if (clipboard.type === 'Image') return !!clipboard.fileUri;
-    // 文件类型：需要有 fileUri
-    if (clipboard.type === 'File') return !!clipboard.fileUri;
-
-    return false;
-  })();
+  // 附件型长文本直接分享原文件，避免发送摘要或把整个文件塞入系统分享参数。
+  const canShareText = clipboard.hasData ? !!clipboard.fileUri : !!clipboard.text;
+  const canShowShareButton =
+    clipboard.type === 'Text' ? canShareText : clipboard.type !== 'Group' && !!clipboard.fileUri;
 
   // 判断是否显示保存按钮（非Text类型且有文件URI）
   const canShowSaveButton = (() => {
@@ -400,34 +418,10 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
     }
   };
 
-  const link = isLink(clipboard);
+  const imageUri = clipboard.type === 'Image' ? clipboard.fileUri : undefined;
   return (
-    <View
-      style={[
-        styles.card,
-        { backgroundColor: theme.colors.surface, borderColor: theme.colors.divider },
-      ]}
-    >
-      {/* 标题栏 */}
-      <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <ClipboardBadge item={clipboard} compact />
-          <View style={styles.headerInfo}>
-            <Text
-              numberOfLines={1}
-              style={[styles.typeLabel, { color: theme.colors.textSecondary }]}
-            >
-              {link ? t('history.tabLink') : getTypeLabel(clipboard.type)} · {stamp}
-            </Text>
-          </View>
-        </View>
-
-        {clipboard.fileSize !== undefined && (
-          <Text style={[styles.sizeLabel, { color: theme.colors.textSecondary }]}>
-            {formatSizeWithType(clipboard.fileSize, clipboard.type)}
-          </Text>
-        )}
-      </View>
+    <View>
+      {heading}
       {!!record?.title && (
         <Text style={[styles.recordTitle, { color: theme.colors.text }]} numberOfLines={2}>
           {record.title}
@@ -443,55 +437,48 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
             {previewText}
           </Text>
         )}
+        {clipboard.type === 'Text' && !!clipboard.fileSize && (
+          <Text style={[styles.sizeLabel, { color: theme.colors.recordSecondary }]}>
+            {t('history.characters', { count: clipboard.fileSize })}
+          </Text>
+        )}
 
-        {clipboard.type === 'Image' && (
+        {imageUri && (
+          <Pressable
+            key={`${imageUri}-${clipboard.localClipboardHash ?? ''}`}
+            ref={thumbnailRef}
+            style={styles.imageButton}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={clipboard.fileName || t('clipboard.imageFallback')}
+            accessibilityHint={t('common.view')}
+            onPress={() => {
+              if (thumbnailRef.current) {
+                onPreviewImage({
+                  content: clipboard,
+                  thumbnail: thumbnailRef.current,
+                  onSave: handleSaveFile,
+                  onShare: handleShare,
+                  onCopy: canCopy ? onCopy : undefined,
+                });
+              }
+            }}
+          >
+            <ClipboardThumbnail uri={imageUri} hash={clipboard.localClipboardHash} />
+          </Pressable>
+        )}
+
+        {clipboard.type !== 'Text' && (
           <View style={styles.mediaPreview}>
-            {clipboard.fileUri ? (
-              <Pressable
-                key={`${clipboard.fileUri}-${clipboard.localClipboardHash ?? ''}`}
-                ref={thumbnailRef}
-                style={styles.imageButton}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel={clipboard.fileName || t('clipboard.imageFallback')}
-                accessibilityHint={t('common.view')}
-                onPress={() => {
-                  if (thumbnailRef.current) {
-                    onPreviewImage({
-                      content: clipboard,
-                      thumbnail: thumbnailRef.current,
-                      onSave: handleSaveFile,
-                      onShare: handleShare,
-                      onCopy: canCopy ? onCopy : undefined,
-                    });
-                  }
-                }}
-              >
-                <ClipboardThumbnail uri={clipboard.fileUri} hash={clipboard.localClipboardHash} />
-              </Pressable>
-            ) : (
-              <View>
-                <Text style={[styles.mediaLabel, { color: theme.colors.textSecondary }]}>
-                  {clipboard.fileName || t('clipboard.imageFileLabel')}
-                </Text>
-              </View>
+            {!imageUri && <ClipboardBadge item={clipboard} compact />}
+            <Text style={[styles.mediaLabel, { color: theme.colors.text }]} numberOfLines={3}>
+              {previewText}
+            </Text>
+            {!!clipboard.fileSize && (
+              <Text style={[styles.sizeLabel, { color: theme.colors.recordSecondary }]}>
+                {formatSizeWithType(clipboard.fileSize, clipboard.type)}
+              </Text>
             )}
-          </View>
-        )}
-
-        {clipboard.type === 'File' && (
-          <View style={styles.mediaPreview}>
-            <Text style={[styles.mediaLabel, { color: theme.colors.textSecondary }]}>
-              {clipboard.fileName || t('common.typeFile')}
-            </Text>
-          </View>
-        )}
-
-        {clipboard.type === 'Group' && (
-          <View style={styles.mediaPreview}>
-            <Text style={[styles.mediaLabel, { color: theme.colors.textSecondary }]}>
-              {clipboard.text || clipboard.fileName || t('common.typeFileGroup')}
-            </Text>
           </View>
         )}
       </View>
@@ -521,16 +508,24 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
       <View style={styles.actionButtons}>
         {detectedUrl && (
           <CardAction
+            icon="link-outline"
             label={t('clipboard.openLink')}
             onPress={() => Linking.openURL(detectedUrl)}
           />
         )}
         {clipboard.type === 'Text' && onWordPick && !isTextInvalid(clipboard.text) && (
-          <CardAction label={t('clipboard.wordPick')} onPress={() => onWordPick(clipboard.text)} />
+          <CardAction
+            icon="cut-outline"
+            label={t('clipboard.wordPick')}
+            onPress={() => onWordPick(clipboard.text)}
+          />
         )}
-        {canOpenFile && <CardAction label={t('clipboard.open')} onPress={handleOpenFile} />}
+        {canOpenFile && (
+          <CardAction icon="open-outline" label={t('clipboard.open')} onPress={handleOpenFile} />
+        )}
         {canShowSaveButton && (
           <CardAction
+            icon={isSaving && canCancelSave ? 'close-outline' : 'download-outline'}
             label={
               showSaveProgress
                 ? `${(saveProgress.progress * 100).toFixed(0)}% ${formatFileSize(
@@ -545,15 +540,31 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
             disabled={isSaving && !canCancelSave}
           />
         )}
-        {canCopy && onCopy && (
-          <CardAction label={t('common.copy')} onPress={() => onCopy(clipboard)} />
-        )}
         {canShowShareButton && (
-          <CardAction label={t('clipboard.share')} onPress={() => handleShare(clipboard)} />
+          <CardAction
+            icon="share-outline"
+            label={t('clipboard.share')}
+            onPress={() => handleShare(clipboard)}
+          />
+        )}
+        {canCopy && onCopy && (
+          <CardAction
+            primary
+            icon="copy-outline"
+            label={t('common.copy')}
+            onPress={() => onCopy(clipboard)}
+          />
         )}
         {showActionButton && onAction && (
           <CardAction
-            remote
+            primary
+            icon={
+              downloading
+                ? 'close-outline'
+                : isRemote
+                  ? 'cloud-download-outline'
+                  : 'cloud-upload-outline'
+            }
             label={getActionLabel()}
             progress={downloading && showActionProgress ? actionProgress.progress : undefined}
             onPress={downloading ? onCancelAction : onAction}
@@ -576,14 +587,10 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
 };
 
 const styles = StyleSheet.create({
-  card: {
-    borderRadius: Platform.OS === 'android' ? 16 : 22,
-    padding: 17,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
   emptyContent: {
     alignItems: 'center',
-    paddingVertical: 21,
+    justifyContent: 'center',
+    minHeight: 132,
     gap: 6,
   },
 
@@ -606,63 +613,67 @@ const styles = StyleSheet.create({
   tagName: { fontSize: 13, fontWeight: '500' },
   header: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    gap: 9,
     alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: 16,
   },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  heading: {
+    fontSize: 20,
+    fontWeight: '600',
     flex: 1,
-  },
-  headerInfo: {
-    marginLeft: 9,
-    flex: 1,
-  },
-  typeLabel: {
-    fontSize: 13,
-    fontWeight: '500',
   },
   timestamp: {
     fontSize: 13,
+    maxWidth: '42%',
   },
   sizeLabel: {
     fontSize: 13,
     fontWeight: '500',
   },
   content: {
-    marginBottom: 16,
+    marginBottom: 12,
   },
   actionButtons: {
     flexDirection: 'row',
-    gap: 8,
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    columnGap: 14,
+    rowGap: 6,
   },
   actionButton: {
-    flex: 1,
+    flexDirection: 'row',
+    gap: 6,
+    maxWidth: '100%',
+    minWidth: 44,
     height: 43,
-    paddingHorizontal: 7,
     borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
   },
+  primaryAction: { marginLeft: 'auto', minWidth: 82 },
+  filledAction: { paddingHorizontal: 14 },
   actionButtonDisabled: {
     opacity: 0.7,
   },
   actionButtonText: {
-    fontSize: 15,
-    fontWeight: '600',
+    flexShrink: 1,
+    fontSize: 14,
+    fontWeight: '500',
   },
   previewText: {
-    fontSize: 16,
-    lineHeight: 24,
+    fontSize: 17,
+    lineHeight: 26,
   },
   mediaPreview: {
-    paddingVertical: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
   },
   imageButton: {
     // 加上上下各 8 的可点击留白，超宽图也保留至少 44 的点击高度。
     minHeight: 28,
+    marginBottom: 12,
     justifyContent: 'center',
   },
   imagePreview: {
@@ -671,12 +682,13 @@ const styles = StyleSheet.create({
     minWidth: 1,
     maxWidth: '100%',
     minHeight: 1,
-    maxHeight: 165,
-    borderRadius: 8,
+    maxHeight: 210,
+    borderRadius: 14,
   },
   mediaLabel: {
-    fontSize: 15,
-    marginBottom: 4,
+    flex: 1,
+    fontSize: 16,
+    fontWeight: '500',
   },
   footer: {
     paddingTop: 12,

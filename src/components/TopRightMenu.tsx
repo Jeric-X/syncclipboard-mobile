@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useRef } from 'react';
+import { type ReactElement, useContext, useLayoutEffect, useRef } from 'react';
 import { useIsFocused } from '@react-navigation/native';
 import { I18nManager, StyleSheet, View } from 'react-native';
 import { MenuView, type MenuAction, type NativeActionEvent } from '@react-native-menu/menu';
@@ -20,6 +20,8 @@ export interface MenuItemConfig {
 
 interface TopRightMenuProps {
   items: MenuItemConfig[];
+  icon?: ReactElement;
+  accessibilityLabel?: string;
   horizontalHitSlop?: number;
   keepIconMounted?: boolean;
   onVisibilityChange?: (visible: boolean) => void;
@@ -40,7 +42,7 @@ function toAction(item: MenuItemConfig): MenuAction {
   return action;
 }
 
-/** 让系统以三点按钮为锚点显示菜单，业务操作仍由页面处理。 */
+/** 让系统以传入的按钮或默认三点图标为锚点，业务操作仍由页面处理。 */
 export function TopRightMenu(props: TopRightMenuProps) {
   const focused = useIsFocused();
   const covered = useContext(NavigationCoveredContext);
@@ -60,7 +62,7 @@ export function TopRightMenu(props: TopRightMenuProps) {
   // Android 切页动画早于焦点通知，图标独立于原生菜单，避免切回来时短暂留白。
   return (
     <View pointerEvents="box-none">
-      <MenuIcon />
+      {props.icon ?? <MenuIcon />}
       {button}
     </View>
   );
@@ -78,6 +80,8 @@ function MenuIcon() {
 function MenuButton({
   items,
   actions,
+  icon,
+  accessibilityLabel,
   horizontalHitSlop = 10,
   keepIconMounted,
   onVisibilityChange,
@@ -109,7 +113,7 @@ function MenuButton({
   const accessibility = {
     accessible: true,
     accessibilityRole: 'button',
-    accessibilityLabel: t('common.moreOptions'),
+    accessibilityLabel: accessibilityLabel ?? t('common.moreOptions'),
   } as const;
 
   return (
@@ -128,7 +132,7 @@ function MenuButton({
       hitSlop={{ top: 10, right: horizontalHitSlop, bottom: 10, left: horizontalHitSlop }}
       {...accessibility}
     >
-      {!keepIconMounted && <MenuIcon />}
+      {!keepIconMounted && (icon ?? <MenuIcon />)}
     </MenuView>
   );
 }

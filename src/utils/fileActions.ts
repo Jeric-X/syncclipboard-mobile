@@ -187,12 +187,16 @@ export async function saveFile(fileUri: string, fileName?: string): Promise<void
  * 通过系统分享对话框分享文件
  * 自动处理 expo-sharing 的 pendingPromise 状态 bug
  */
-export async function shareFile(fileUri: string, fileName?: string): Promise<void> {
-  const mimeType = getMimeTypeFromUri(fileUri);
+export async function shareFile(
+  fileUri: string,
+  fileName?: string,
+  type?: { mimeType: string; UTI: string }
+): Promise<void> {
+  const mimeType = type?.mimeType ?? getMimeTypeFromUri(fileUri);
   const options = {
     mimeType,
     dialogTitle: fileName || i18n.t('common.shareFile'),
-    UTI: mimeType,
+    UTI: type?.UTI ?? mimeType,
   };
 
   try {

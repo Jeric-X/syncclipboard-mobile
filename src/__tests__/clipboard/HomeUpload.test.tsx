@@ -15,18 +15,15 @@ import { HistoryDatabase } from '@/storage/HistoryDatabase';
 import { createHistorySqlite } from '../helpers/historySqlite';
 import { networkAutoSwitchService } from '@/services/NetworkAutoSwitchService';
 
-const mockOptions = jest.fn();
 const mockUpload = jest.fn();
+const mockActiveServer = jest.fn();
 const mockCancel = jest.fn();
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-jest.mock('@react-navigation/native', () => ({
-  useNavigation: () => ({ setOptions: mockOptions }),
-}));
 jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } }) }));
 jest.mock('@/hooks/useUpdateDialog', () => ({ useUpdateDialog: () => ({}) }));
 jest.mock('@/services/update', () => ({}));
 jest.mock('@/stores/settingsStore', () => ({
-  useSettingsStore: () => ({ getActiveServer: () => null }),
+  useSettingsStore: () => ({ getActiveServer: mockActiveServer }),
 }));
 jest.mock('@/serviceState/ClipboardSyncState', () => ({
   useClipboardSyncServiceStore: () => null,
@@ -37,6 +34,11 @@ jest.mock('@/components/MetadataEditor', () => ({ MetadataEditor: 'MetadataEdito
 jest.mock('@/components/historyImagePreviewSource', () => ({}));
 jest.mock('@/components/MessageToast', () => ({ MessageToast: 'Toast' }));
 jest.mock('@/components/TopRightMenu', () => ({ TopRightMenu: 'Menu' }));
+jest.mock('@expo/vector-icons/Ionicons', () => 'Ionicons');
+jest.mock('expo-glass-effect', () => ({
+  GlassView: 'GlassView',
+  isLiquidGlassAvailable: () => false,
+}));
 jest.mock('@/screens/WordPickerScreen', () => ({}));
 jest.mock('@/components/QuickLoadingPage', () => ({ QuickLoadingPage: 'LoadingPage' }));
 jest.mock('@/components/BottomSheetOverlay', () => ({
@@ -106,6 +108,7 @@ const bytes = { progress: 0.5, bytesTransferred: 50, totalBytes: 100 };
 
 beforeEach(async () => {
   jest.clearAllMocks();
+  mockActiveServer.mockReturnValue(null);
   mockUpload.mockReset();
   hash.mockReset().mockResolvedValue('digest');
   copy.mockReset().mockResolvedValue(undefined);
@@ -152,8 +155,10 @@ it('首页取同一批通知中最后一个匹配的记录，忽略其他剪贴�
 });
 
 async function pick(index = 1) {
+  mockActiveServer.mockReturnValue({ id: 'test' });
+  await root.rerender(<HomeScreen />);
   await act(async () => {
-    const menu = mockOptions.mock.calls.at(-1)![0].headerRight();
+    const menu = hostNode(root, 'Menu');
     await menu.props.items[index].onPress();
   });
 }
