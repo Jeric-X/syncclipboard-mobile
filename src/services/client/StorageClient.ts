@@ -1,3 +1,4 @@
+import { attachmentByteSize, recordedAttachmentUri } from '@/storage/historyAttachment';
 import { randomUUID } from 'expo-crypto';
 import type { ClipboardContent } from '@/types/clipboard';
 import { getAPIClient } from '../ClientFactory';
@@ -15,42 +16,45 @@ import { getExistingFile } from '@/utils/fileActions';
 async function downloadAndAddToHistory(
   content: ClipboardContent,
   apiClient: ISyncClipboardAPI,
-  hasData: boolean,
   signal?: AbortSignal,
   onProgress?: DownloadProgressCallback
 ): Promise<ClipboardContent> {
-  const needsDownload = hasData && content.fileName;
+  const needsDownload = content.hasData && content.fileName;
 
   if (!needsDownload) {
     return content;
   }
 
-  // 仅在 profileHash 不为空时查询历史记录缓存
-  if (content.profileHash) {
-    const historyItem = await historyService.getItem(content.profileHash);
-    if (historyItem?.type === content.type) {
-      const cachedFile = getExistingFile(historyItem.fileUri);
-      if (cachedFile) {
-        return historyService.withCachedAttachment(historyItem, () =>
-          addDownloadedFileToHistory(content, cachedFile.uri, hasData, signal)
-        );
-      }
-    }
+  const historyItem = content.profileHash
+    ? await historyService.getItem(content.profileHash)
+    : null;
+  const expectedSize = attachmentByteSize(content.type, content.fileSize, historyItem);
+  const cachedUri = recordedAttachmentUri(historyItem, content.type, expectedSize);
+  if (historyItem && cachedUri) {
+    return historyService.withCachedAttachment(historyItem, () =>
+      addDownloadedFileToHistory(content, cachedUri, signal, {
+        cachedHash: historyItem.localClipboardHash,
+      })
+    );
   }
 
   // 缓存未命中，流式下载到临时目录，避免加载进内存
   const fileName = content.fileName || 'data';
   const { transferDataHash } = content;
   // 待校验的副本独立暂存，失败时不能删除同名文件。
-  const tempName = transferDataHash != null ? randomUUID() + getFileExtension(fileName) : fileName;
+  const needsValidation = transferDataHash != null || expectedSize !== undefined;
+  const tempName = needsValidation ? randomUUID() + getFileExtension(fileName) : fileName;
   const destUri = prepareTempFilePath(tempName);
   let result: ClipboardContent | undefined;
   try {
     const fileUri = await apiClient.downloadFile(fileName, destUri, signal, onProgress);
-    result = await addDownloadedFileToHistory(content, fileUri, hasData, signal, transferDataHash);
+    if (expectedSize !== undefined && getExistingFile(fileUri)?.size !== expectedSize) {
+      throw new Error('Attachment size mismatch');
+    }
+    result = await addDownloadedFileToHistory(content, fileUri, signal, { transferDataHash });
     return result;
   } finally {
-    if (transferDataHash != null && result?.fileUri !== destUri) {
+    if (needsValidation && result?.fileUri !== destUri) {
       try {
         getExistingFile(destUri)?.delete();
       } catch (error) {
@@ -63,11 +67,10 @@ async function downloadAndAddToHistory(
 async function addDownloadedFileToHistory(
   content: ClipboardContent,
   fileUri: string,
-  hasData: boolean,
-  signal?: AbortSignal,
-  transferDataHash?: string
+  signal: AbortSignal | undefined,
+  { cachedHash, transferDataHash }: { cachedHash?: string; transferDataHash?: string }
 ): Promise<ClipboardContent> {
-  let fileHash: string | undefined;
+  let fileHash = cachedHash;
   let profileHash = content.profileHash;
   if (!profileHash) {
     ({ profileHash, fileHash } = await calculateFileHashes(
@@ -98,7 +101,6 @@ async function addDownloadedFileToHistory(
   // 写入历史记录
   try {
     const item = clipboardContentToItem(updatedContent, {
-      hasData,
       profileHash: profileHash || '',
       syncStatus: HistorySyncStatus.Synced,
     });
@@ -123,7 +125,6 @@ export async function downloadForStorage(
     const updatedContent = await downloadAndAddToHistory(
       remoteContent,
       apiClient,
-      remoteContent.hasData,
       signal,
       (info: ProgressInfo) => {
         if (progress) {

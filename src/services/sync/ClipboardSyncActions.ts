@@ -1,3 +1,4 @@
+import { recordedAttachmentUri } from '@/storage/historyAttachment';
 import type { ClipboardContent } from '@/types/clipboard';
 import type { ProgressInfo } from '@/types/progress';
 import type { ProgressDetail } from '@/types/progress';
@@ -259,19 +260,6 @@ export async function downloadRemoteClipboard(
   }
 }
 
-/** 文件和图片的协议大小是字节数。已知大小不符时需要重新下载。 */
-function canReuseCachedFile(file: File, content: ClipboardContent): boolean {
-  if (!file.exists) {
-    return false;
-  }
-  const sizeIsBytes = content.type === 'Image' || content.type === 'File';
-  if (!sizeIsBytes || content.fileSize === undefined) {
-    return true;
-  }
-  const size = file.size;
-  return size == null || size === content.fileSize;
-}
-
 async function downloadCurrentContent(
   content?: ClipboardContent | null,
   onProgress?: (info: ProgressDetail) => void,
@@ -296,12 +284,13 @@ async function downloadCurrentContent(
               historyService.getItem(actualContent.profileHash),
               token
             );
-            if (cachedItem?.fileUri) {
-              const cachedFile = new File(cachedItem.fileUri);
-              if (canReuseCachedFile(cachedFile, actualContent)) {
-                const result = { ...actualContent, fileUri: cachedItem.fileUri };
-                return result;
-              }
+            const fileUri = recordedAttachmentUri(
+              cachedItem,
+              actualContent.type,
+              actualContent.fileSize
+            );
+            if (fileUri) {
+              return { ...actualContent, fileUri };
             }
           }
           clipboardSyncState.setDownloadProgress(actualContent, null);
