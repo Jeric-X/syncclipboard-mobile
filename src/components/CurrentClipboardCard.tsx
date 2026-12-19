@@ -83,7 +83,7 @@ function CardAction({
   return (
     <TouchableOpacity
       accessibilityRole="button"
-      accessibilityLabel={cancelLabel}
+      accessibilityLabel={cancelLabel ?? label}
       accessibilityValue={cancelLabel ? { text: label } : undefined}
       style={[
         styles.actionButton,
