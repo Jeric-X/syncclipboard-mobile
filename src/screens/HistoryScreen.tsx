@@ -1458,41 +1458,85 @@ function HistoryMain({ navigation }: NativeStackScreenProps<HistoryStackParams, 
     ]
   );
 
-  // 菜单项配置
-  const menuItems = useMemo<MenuItemConfig[]>(() => {
-    const items: MenuItemConfig[] = [
-      {
-        id: 'addImage',
-        label: t('history.addImage'),
-        onPress: handleImportImage,
+  const { menuItems, moreItems } = useMemo(() => {
+    const addImage = { id: 'addImage', label: t('history.addImage'), onPress: handleImportImage };
+    const addFile = { id: 'addFile', label: t('history.addFile'), onPress: handleImportFile };
+    const queue = {
+      id: 'queue',
+      label: t('transfer.title'),
+      onPress: () => setShowTransferQueue(true),
+    };
+    const categories = {
+      id: 'categories',
+      label: t('history.customCategories'),
+      onPress: () => {
+        if (categoryLoadState === 'failed') {
+          showMessage(t('history.categoryLoadFailed'), 'error');
+          return;
+        }
+        navigation.navigate('HistoryCategories');
       },
+    };
+    const preview = {
+      id: 'showFullImage',
+      label: t('history.showFullImage'),
+      onPress: handleToggleFullImage,
+      checked: showFullImage,
+    };
+    // 长按标签打开的面板保留原有顺序。
+    const moreItems: MenuItemConfig[] = [addImage, addFile, queue, categories, preview];
+    const imports: MenuItemConfig[] = [addFile, addImage];
+    if (!isMultiSelectMode) {
+      imports.push({
+        id: 'select',
+        label: t('history.multiSelect'),
+        onPress: () => enterSelection(),
+      });
+    }
+    const transfers: MenuItemConfig[] = [queue];
+    if (historySyncEnabled) {
+      const resync = {
+        id: 'resync',
+        label: isSyncing ? t('history.syncing') : t('history.resync'),
+        onPress: handleResyncHistory,
+        disabled: isSyncing,
+      };
+      transfers.unshift(resync);
+      moreItems.push(resync);
+    }
+
+    const menuItems: MenuItemConfig[] = [
       {
-        id: 'addFile',
-        label: t('history.addFile'),
-        onPress: handleImportFile,
+        id: 'clearAll',
+        label: t('history.clearAll'),
+        onPress: handleClearAll,
+        destructive: true,
       },
-      {
-        id: 'queue',
-        label: t('transfer.title'),
-        onPress: () => setShowTransferQueue(true),
-      },
-      {
-        id: 'categories',
-        label: t('history.customCategories'),
-        onPress: () => {
-          if (categoryLoadState === 'failed') {
-            showMessage(t('history.categoryLoadFailed'), 'error');
-            return;
-          }
-          navigation.navigate('HistoryCategories');
-        },
-      },
-      {
-        id: 'showFullImage',
-        label: t('history.showFullImage'),
-        onPress: handleToggleFullImage,
-        checked: showFullImage,
-      },
+    ];
+    if (isDebugMode) {
+      const showDebugInfo = {
+        id: 'showDebugInfo',
+        label: t('history.showDebugInfo'),
+        onPress: handleToggleHistoryDebugInfo,
+        checked: showHistoryDebugInfo,
+      };
+      const addRandomRecords = {
+        id: 'addRandomRecords',
+        label: t('history.addRandomRecords'),
+        onPress: handleAddRandomRecords,
+      };
+      moreItems.push(showDebugInfo, addRandomRecords);
+      menuItems.push({
+        id: 'debug',
+        label: '',
+        displayInline: true,
+        submenu: [addRandomRecords, showDebugInfo],
+      });
+    }
+
+    // 原生内联分组不能嵌套子菜单。排序留在顶层，前后两组提供分隔线。
+    menuItems.push(
+      { id: 'transfers', label: '', displayInline: true, submenu: transfers },
       {
         id: 'sortBy',
         label: t('history.sortBy'),
@@ -1511,42 +1555,11 @@ function HistoryMain({ navigation }: NativeStackScreenProps<HistoryStackParams, 
           },
         ],
       },
-    ];
-
-    if (!isMultiSelectMode) {
-      items.unshift({ id: 'select', label: t('history.select'), onPress: () => enterSelection() });
-    }
-    if (historySyncEnabled) {
-      items.push({
-        id: 'resync',
-        label: isSyncing ? t('history.syncing') : t('history.resync'),
-        onPress: handleResyncHistory,
-        disabled: isSyncing,
-      });
-    }
-
-    if (isDebugMode) {
-      items.push({
-        id: 'showDebugInfo',
-        label: t('history.showDebugInfo'),
-        onPress: handleToggleHistoryDebugInfo,
-        checked: showHistoryDebugInfo,
-      });
-      items.push({
-        id: 'addRandomRecords',
-        label: t('history.addRandomRecords'),
-        onPress: handleAddRandomRecords,
-      });
-    }
-
-    items.push({
-      id: 'clearAll',
-      label: t('history.clearAll'),
-      onPress: handleClearAll,
-      destructive: true,
-    });
-
-    return items;
+      preview,
+      categories,
+      { id: 'imports', label: '', displayInline: true, submenu: imports }
+    );
+    return { menuItems, moreItems };
   }, [
     enterSelection,
     categoryLoadState,
@@ -1607,10 +1620,8 @@ function HistoryMain({ navigation }: NativeStackScreenProps<HistoryStackParams, 
     if (panel === 'more') {
       return (
         <HistorySheet key={panel} title={t('common.moreOptions')} close={closeSheet}>
-          {menuItems
-            .filter(
-              (item) => item.id !== 'select' && item.onPress && !item.disabled && !item.destructive
-            )
+          {moreItems
+            .filter((item) => !item.disabled)
             .map((item) => option(item.label, () => item.onPress?.()))}
         </HistorySheet>
       );

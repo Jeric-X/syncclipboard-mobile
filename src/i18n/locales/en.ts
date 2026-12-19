@@ -123,6 +123,7 @@ const en: DeepString<typeof zh> = {
     openDetails: 'Open details',
     details: 'Details',
     select: 'Select',
+    multiSelect: 'Select Multiple',
     append: 'Add tags',
     remove: 'Remove tags',
     newTag: 'Use a space, comma or Return to add tags',

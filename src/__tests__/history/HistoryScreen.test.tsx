@@ -452,15 +452,7 @@ it.each(['addFile', 'addImage'] as const)(
 
     try {
       screen = await render(page());
-      const menu = () =>
-        hostNodes(screen, 'MenuView').find((node) =>
-          node.props.actions.some((entry: { id: string }) => entry.id === action)
-        )!;
-      const pick = () => {
-        menu().props.onOpenMenu();
-        menu().props.onPressAction({ nativeEvent: { event: action } });
-        menu().props.onCloseMenu();
-      };
+      const pick = () => pressDockAction(screen, action);
       await act(async () => {
         await Promise.all([pick(), pick()]);
       });
@@ -1249,15 +1241,8 @@ it('底栏菜单可在没有任务时打开传输队列，筛选与切换分类�
   mockSettings.config.needsHistoryReorganize = false;
   const screen = await render(page());
   try {
-    const queueMenu = hostNodes(screen, 'MenuView').find((node) =>
-      node.props.actions.some((a: { id: string }) => a.id === 'queue')
-    )!;
     expect(hostNode(screen, 'TransferSheet').props.visible).toBe(false);
-    await act(async () => {
-      queueMenu.props.onOpenMenu();
-      queueMenu.props.onPressAction({ nativeEvent: { event: 'queue' } });
-      queueMenu.props.onCloseMenu();
-    });
+    await selectFromDock(screen, 'queue');
     expect(hostNode(screen, 'TransferSheet').props.visible).toBe(true);
     await act(async () => hostNode(screen, 'TransferSheet').props.onClose());
     const before = mockSync.syncIncremental.mock.calls.length;
@@ -1853,15 +1838,15 @@ it('搜索时长按调整固定标签不会误选，清空搜索后保留多选�
   }
 });
 
+function pressDockAction(screen: RenderResult, action: string) {
+  const menu = screen.getByLabelText('common.moreOptions').props;
+  menu.onOpenMenu();
+  menu.onPressAction({ nativeEvent: { event: action } });
+  menu.onCloseMenu();
+}
+
 async function selectFromDock(screen: RenderResult, action = 'select') {
-  const menu = hostNodes(screen, 'MenuView').find((node) =>
-    node.props.actions.some((choice: { id: string }) => choice.id === action)
-  )!;
-  await act(async () => {
-    menu.props.onOpenMenu();
-    menu.props.onPressAction({ nativeEvent: { event: action } });
-    menu.props.onCloseMenu();
-  });
+  await act(async () => pressDockAction(screen, action));
 }
 
 it('Android 批量添加标签时保留连续输入的字符，立即保存也会拆分末尾的标签', async () => {
