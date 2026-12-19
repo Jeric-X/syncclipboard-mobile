@@ -60,7 +60,7 @@ it('首页满一小时后显示时分，跨日保留日期', async () => {
   try {
     expect(screen.getByText(/common.timeMinutesAgo/)).toBeOnTheScreen();
     await act(async () => jest.advanceTimersByTime(1));
-    expect(screen.getByText('22:40')).toBeOnTheScreen();
+    expect(screen.getByText('common.typeText · 22:40')).toBeOnTheScreen();
     await act(async () => jest.advanceTimersByTime(20 * 60_000));
     const date = new Date(timestamp).toLocaleDateString(undefined, {
       month: 'short',
@@ -68,7 +68,7 @@ it('首页满一小时后显示时分，跨日保留日期', async () => {
       hour: '2-digit',
       minute: '2-digit',
     });
-    expect(screen.getByText(date)).toBeOnTheScreen();
+    expect(screen.getByText(`common.typeText · ${date}`)).toBeOnTheScreen();
   } finally {
     await screen.unmount();
     jest.useRealTimers();
@@ -309,7 +309,7 @@ it.each([
     expect(button).toHaveAccessibilityValue({ text: label });
     if (bytesTransferred) {
       const size = totalBytes ? '132 / 264' : '132';
-      expect(screen.getByText(`${size} · common.timeJustNow`)).toBeOnTheScreen();
+      expect(screen.getByText(`common.typeFile · ${size} · common.timeJustNow`)).toBeOnTheScreen();
     }
     const caption = progress >= 0 ? '50%' : 'common.cancel';
     await fireEvent.press(screen.getByText(caption));
@@ -334,13 +334,15 @@ it('本地上传占用原按钮，取消后即使残留进度也恢复字符数�
   const upload = () => screen.getByRole('button', { name: 'clipboard.upload' });
   const row = upload().parent;
   await screen.rerender(card(true));
-  expect(screen.getByText('132 / 264 · common.timeJustNow')).toBeOnTheScreen();
+  expect(screen.getByText('common.typeText · 132 / 264 · common.timeJustNow')).toBeOnTheScreen();
   expect(screen.getByRole('button', { name: 'history.cancelUpload' }).parent).toBe(row);
   await fireEvent.press(screen.getByText('50%'));
   expect(onCancelAction).toHaveBeenCalledTimes(1);
   expect(onAction).not.toHaveBeenCalled();
   await screen.rerender(card(false));
-  expect(screen.getByText('history.characters · common.timeJustNow')).toBeOnTheScreen();
+  expect(
+    screen.getByText('common.typeText · history.characters · common.timeJustNow')
+  ).toBeOnTheScreen();
   await fireEvent.press(upload());
   expect(onAction).toHaveBeenCalledTimes(1);
 });

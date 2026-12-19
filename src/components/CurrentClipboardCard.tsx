@@ -233,7 +233,7 @@ const typeLabels = {
   Text: 'common.typeText',
   Image: 'common.typeImage',
   File: 'common.typeFile',
-  Group: 'common.typeFileGroup',
+  Group: 'common.typeFile',
 } as const;
 
 interface CurrentClipboardCardProps {
@@ -339,13 +339,6 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
         >
           {t(isRemote ? 'home.remoteClipboard' : 'home.localClipboard')}
         </Text>
-        {clipboard && !loading && (
-          <View style={[styles.typeBadge, { backgroundColor: theme.colors.recordGlass }]}>
-            <Text style={[styles.typeLabel, { color: theme.colors.recordSecondary }]}>
-              {t(typeLabels[clipboard.type])}
-            </Text>
-          </View>
-        )}
       </View>
       {clipboard && !loading && (
         <Text
@@ -353,7 +346,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
           adjustsFontSizeToFit
           numberOfLines={1}
         >
-          {[sizeLabel, stamp].filter(Boolean).join(' · ')}
+          {[t(typeLabels[clipboard.type]), sizeLabel, stamp].filter(Boolean).join(' · ')}
         </Text>
       )}
     </View>
@@ -582,6 +575,30 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
           {record.title}
         </Text>
       )}
+      {imageUri && (
+        <Pressable
+          key={`${imageUri}-${clipboard.localClipboardHash ?? ''}`}
+          ref={thumbnailRef}
+          style={styles.imageButton}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={clipboard.fileName || t('clipboard.imageFallback')}
+          accessibilityHint={t('common.view')}
+          onPress={() => {
+            if (thumbnailRef.current) {
+              onPreviewImage({
+                content: clipboard,
+                thumbnail: thumbnailRef.current,
+                onSave: handleSaveFile,
+                onShare: handleShare,
+                onCopy: remoteImage ? onCopy : undefined,
+              });
+            }
+          }}
+        >
+          <ClipboardThumbnail uri={imageUri} hash={clipboard.localClipboardHash} />
+        </Pressable>
+      )}
       {/* 内容预览 */}
       <View
         style={[
@@ -596,31 +613,6 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
           >
             {previewText}
           </Text>
-        )}
-
-        {imageUri && (
-          <Pressable
-            key={`${imageUri}-${clipboard.localClipboardHash ?? ''}`}
-            ref={thumbnailRef}
-            style={styles.imageButton}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={clipboard.fileName || t('clipboard.imageFallback')}
-            accessibilityHint={t('common.view')}
-            onPress={() => {
-              if (thumbnailRef.current) {
-                onPreviewImage({
-                  content: clipboard,
-                  thumbnail: thumbnailRef.current,
-                  onSave: handleSaveFile,
-                  onShare: handleShare,
-                  onCopy: remoteImage ? onCopy : undefined,
-                });
-              }
-            }}
-          >
-            <ClipboardThumbnail uri={imageUri} hash={clipboard.localClipboardHash} />
-          </Pressable>
         )}
 
         {groupNames && (
@@ -785,12 +777,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     flexShrink: 1,
   },
-  typeBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  typeLabel: { fontSize: 12, fontWeight: '500' },
   metadata: {
     fontSize: 13,
     flexBasis: 136,
