@@ -851,7 +851,6 @@ const en: DeepString<typeof zh> = {
     selectedCount: '{{count}} word(s) selected',
     selectionHint: 'Tap text below to select',
     clearSelection: 'Clear',
-    copied: 'Copied',
   },
 
   shareReceive: {

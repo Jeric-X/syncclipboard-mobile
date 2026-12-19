@@ -828,7 +828,6 @@ const zh = {
     selectedCount: '已选 {{count}} 个词',
     selectionHint: '点击下方文字选择',
     clearSelection: '清除',
-    copied: '已复制',
   },
 
   shareReceive: {

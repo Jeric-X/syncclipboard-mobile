@@ -4,8 +4,9 @@
  */
 
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ToastAndroid } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { BottomSheetOverlay, BottomSheetScrollView } from '@/components/BottomSheetOverlay';
+import { MessageToast } from '@/components/MessageToast';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { Segment, useDefault } from 'segmentit';
 import { useTheme } from '@/hooks/useTheme';
@@ -64,6 +65,15 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
     theme: { colors },
   } = useTheme();
   const { t } = useTranslation();
+  const errorId = useRef(0);
+  const [copyError, setCopyError] = useState<{ id: number; text: string; type: 'error' } | null>(
+    null
+  );
+  const clearCopyError = useCallback(() => {
+    // 上次横幅的退场回调不能清除重试产生的新错误。
+    setCopyError((current) => (current === copyError ? null : current));
+  }, [copyError]);
+  const [copying, setCopying] = useState(false);
   const [visible, setVisible] = useState(true);
   const [splitAll, setSplitAll] = useState(false);
   const tokens = useMemo(
@@ -135,15 +145,29 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
     setSelected(new Set());
   }, []);
 
-  const handleCopy = useCallback(async () => {
-    const selectedText = tokens.filter((_, i) => selected.has(i)).join('');
-    if (selectedText) {
-      await localClipboard.copyText(selectedText);
-      ToastAndroid.show(t('wordPicker.copied'), ToastAndroid.SHORT);
-    }
-  }, [tokens, selected]);
-
   const hasSelection = selected.size > 0;
+  const selectedText = hasSelection ? tokens.filter((_, i) => selected.has(i)).join('') : '';
+
+  const handleCopy = async () => {
+    if (!selectedText || copying) {
+      return;
+    }
+    setCopying(true);
+    setCopyError(null);
+    try {
+      await localClipboard.copyText(selectedText);
+      setVisible(false);
+    } catch (error) {
+      setCopying(false);
+      const reason = error instanceof Error ? error.message : '';
+      setCopyError({
+        id: ++errorId.current,
+        text: reason || t('clipboard.copyFailed'),
+        type: 'error',
+      });
+    }
+  };
+
   // 自定义主色可能接近未选中的底色。两种状态文字同色时，用文字色描边区分。
   const selectedBorder = colors.onPrimary === colors.text ? colors.text + '80' : colors.primary;
 
@@ -165,9 +189,7 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
           {t('wordPicker.selectedCount', { count: selected.size })}
         </Text>
         <Text style={[styles.previewText, { color: colors.text }]}>
-          {hasSelection
-            ? tokens.filter((_, i) => selected.has(i)).join('')
-            : t('wordPicker.selectionHint')}
+          {hasSelection ? selectedText : t('wordPicker.selectionHint')}
         </Text>
       </BottomSheetScrollView>
 
@@ -184,6 +206,7 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
                 key={index}
                 accessibilityRole="button"
                 accessibilityState={{ selected: isSelected }}
+                disabled={copying}
                 onPress={() => toggleToken(index)}
                 style={[
                   styles.token,
@@ -203,6 +226,10 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
           })}
         </View>
       </BottomSheetScrollView>
+
+      {copyError && (
+        <MessageToast key={copyError.id} message={copyError} onMessageShown={clearCopyError} />
+      )}
 
       {/* 底部操作栏 */}
       <View style={[styles.bottomBar, { borderTopColor: colors.divider }]}>
@@ -228,6 +255,7 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
                     ],
                   },
                 ]}
+                disabled={copying}
                 onPress={() => setSplitAll(byChar)}
               >
                 <Text
@@ -245,7 +273,12 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
             );
           })}
         </View>
-        <TouchableOpacity accessibilityRole="button" style={styles.action} onPress={selectAll}>
+        <TouchableOpacity
+          accessibilityRole="button"
+          style={styles.action}
+          disabled={copying}
+          onPress={selectAll}
+        >
           <Text
             numberOfLines={1}
             adjustsFontSizeToFit
@@ -258,7 +291,7 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
           accessibilityRole="button"
           style={styles.action}
           onPress={clearSelection}
-          disabled={!hasSelection}
+          disabled={!hasSelection || copying}
         >
           <Text
             numberOfLines={1}
@@ -272,7 +305,7 @@ export const WordPickerScreen: React.FC<WordPickerScreenProps> = ({ text, onComp
           accessibilityRole="button"
           style={styles.copyAction}
           onPress={handleCopy}
-          disabled={!hasSelection}
+          disabled={!hasSelection || copying}
         >
           <View
             style={[
