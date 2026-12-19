@@ -70,7 +70,11 @@ function UploadMenu({ items, target }: { items: MenuItemConfig[]; target: GlassT
   const [open, setOpen] = useState(false);
   const { colors } = theme;
   return (
-    <View style={styles.uploadAnchor}>
+    <SafeAreaView
+      edges={{ top: false, left: false, right: false, bottom: contentExtendsUnderTabBar() }}
+      style={styles.uploadSafeArea}
+      pointerEvents="box-none"
+    >
       <TopRightMenu
         items={items}
         keepIconMounted
@@ -89,7 +93,7 @@ function UploadMenu({ items, target }: { items: MenuItemConfig[]; target: GlassT
           </View>
         }
       />
-    </View>
+    </SafeAreaView>
   );
 }
 
@@ -162,6 +166,7 @@ export function HomeScreen() {
 
   const scrollView = useRef<ScrollViewInstance>(null);
   const glassSource = useRef<ViewInstance>(null);
+  const [menuHeight, setMenuHeight] = useState(60);
   const previewSession = useRef(0);
   const [imagePreview, setImagePreview] = useState<
     (Omit<React.ComponentProps<typeof HistoryImageViewer>, 'onClose'> & { session: number }) | null
@@ -469,7 +474,12 @@ export function HomeScreen() {
 
   return (
     <SafeAreaView
-      edges={{ top: true, left: true, right: true, bottom: contentExtendsUnderTabBar() }}
+      edges={{
+        top: true,
+        left: true,
+        right: true,
+        bottom: !activeServer && contentExtendsUnderTabBar(),
+      }}
       style={[styles.container, { backgroundColor: theme.colors.surface }]}
     >
       {syncError && (
@@ -486,7 +496,10 @@ export function HomeScreen() {
           ref={scrollView}
           contentInsetAdjustmentBehavior="never"
           style={styles.scrollView}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[
+            styles.scrollContent,
+            activeServer && { paddingBottom: menuHeight + 12 },
+          ]}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -612,7 +625,15 @@ export function HomeScreen() {
           )}
         </ScrollView>
       </BlurTargetView>
-      {activeServer && <UploadMenu items={menuItems} target={glassSource} />}
+      {activeServer && (
+        <View
+          pointerEvents="box-none"
+          style={styles.uploadAnchor}
+          onLayout={({ nativeEvent }) => setMenuHeight(Math.ceil(nativeEvent.layout.height))}
+        >
+          <UploadMenu items={menuItems} target={glassSource} />
+        </View>
+      )}
 
       {/* 消息提示 */}
       {imagePreview ? (
@@ -702,11 +723,13 @@ const styles = StyleSheet.create({
     marginBottom: 22,
   },
   uploadAnchor: {
-    // 菜单独占底部触控区域，避免遮挡长内容的复制和上传操作。
-    alignSelf: 'flex-end',
-    marginBottom: 12,
-    marginRight: 16,
+    // 和历史页一样测量安全区外层，只在滚动末尾预留避让空间。
+    position: 'absolute',
+    right: 16,
+    bottom: 0,
+    paddingBottom: 12,
   },
+  uploadSafeArea: { flex: 0 },
   uploadTarget: {
     width: 48,
     height: 48,

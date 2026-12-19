@@ -24,7 +24,6 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useClipboardTime } from '@/hooks/useClipboardTime';
 import { secondaryButtonStyle } from '@/theme/colors';
 import { useTranslation } from 'react-i18next';
-import { TransferIndicator } from './TransferIndicator';
 import { ClipboardBadge } from './ClipboardBadge';
 import { StarIcon } from './StarIcon';
 import { TopRightMenu } from './TopRightMenu';
@@ -40,13 +39,8 @@ import { openFile, shareFile, saveToGallery, pickSaveDirectory } from '@/utils/f
 import { formatFileSize, formatSizeWithType } from '@/utils';
 import { saveContentDataToDirectory } from '@/utils/clipboard/clipboardContentUtils';
 import type { ProgressInfo } from 'native-util';
+import type { ProgressDetail } from '@/types/progress';
 import { ClipboardTypeIcon } from './ClipboardTypeIcon';
-
-interface DownloadProgress {
-  progress: number;
-  bytesTransferred: number;
-  totalBytes: number;
-}
 
 export interface ClipboardImagePreview {
   content: ClipboardContent;
@@ -65,13 +59,13 @@ function CardAction({
   starred,
   primary = false,
   disabled = false,
-  download,
+  transfer,
   progress,
 }: {
   label: string;
   onPress?: () => void;
   onLayout?: (event: LayoutChangeEvent) => void;
-  download?: { cancelLabel: string; details: string };
+  transfer?: { cancelLabel: string; details: string };
   icon: React.ComponentProps<typeof Ionicons>['name'] | 'favorite';
   starred?: boolean;
   primary?: boolean;
@@ -83,14 +77,13 @@ function CardAction({
     selectedTemplate,
   } = useTheme();
   const classic = selectedTemplate.id === 'blue';
+  const { t } = useTranslation();
   let background;
   let color = colors.textSecondary;
   if (primary) {
     background = classic ? { backgroundColor: colors.recordTagFill } : secondaryButtonStyle(colors);
     color = classic ? colors.recordTag : colors.remoteActionText;
-  } else if (classic) {
-    background = { borderWidth: 1, borderColor: colors.borderLight };
-  } else {
+  } else if (!classic) {
     background = { backgroundColor: colors.localActionFill };
     color = colors.localActionText;
   }
@@ -98,9 +91,9 @@ function CardAction({
     <TouchableOpacity
       accessibilityRole="button"
       onLayout={onLayout}
-      accessibilityLabel={download?.cancelLabel ?? label}
+      accessibilityLabel={transfer?.cancelLabel ?? label}
       accessibilityState={icon === 'favorite' ? { selected: starred } : undefined}
-      accessibilityValue={download ? { text: download.details } : undefined}
+      accessibilityValue={transfer ? { text: transfer.details } : undefined}
       style={[
         styles.actionButton,
         // 参与折叠的按钮按文字原宽测量，不能先压缩到剩余宽度。
@@ -131,18 +124,18 @@ function CardAction({
       ) : (
         <Ionicons name={icon} size={18} color={color} />
       )}
-      {download ? (
-        <View style={styles.downloadLabel}>
-          {/* 保留原下载文案的宽度，进度变化不挤动其他按钮。 */}
+      {transfer ? (
+        <View style={styles.transferLabel}>
+          {/* 保留原按钮文案的宽度，进度变化不挤动其他按钮。 */}
           <Text style={[styles.actionButtonText, styles.placeholder]} numberOfLines={1}>
             {label}
           </Text>
           <Text
-            style={[styles.actionButtonText, styles.downloadValue, { color }]}
+            style={[styles.actionButtonText, styles.transferValue, { color }]}
             numberOfLines={1}
             adjustsFontSizeToFit
           >
-            {progress === undefined ? download.cancelLabel : `${Math.round(progress * 100)}%`}
+            {progress === undefined ? t('common.cancel') : `${Math.round(progress * 100)}%`}
           </Text>
         </View>
       ) : (
@@ -202,10 +195,7 @@ function ContentActions({ actions }: { actions: ReturnType<typeof historyContent
           keepIconMounted
           horizontalHitSlop={4}
           icon={
-            <View
-              style={[styles.moreButton, { borderColor: theme.colors.borderLight }]}
-              pointerEvents="none"
-            >
+            <View style={styles.moreButton} pointerEvents="none">
               <MoreHorizontal width={21} height={21} stroke={theme.colors.textSecondary} />
             </View>
           }
@@ -247,7 +237,7 @@ interface CurrentClipboardCardProps {
   isRemote?: boolean;
   onAction?: () => void;
   acting?: boolean;
-  actionProgress?: DownloadProgress | null;
+  actionProgress?: ProgressDetail | null;
   onCancelAction?: () => void;
   onCopy?: (content: ClipboardContent) => Promise<void>;
   onWordPick?: (text: string) => void;
@@ -313,8 +303,16 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
     }
   };
 
+  const progress = acting ? actionProgress : null;
+  const knownTotal = progress != null && progress.totalBytes > 0;
+  const fraction =
+    knownTotal && progress.progress >= 0 ? Math.min(progress.progress, 1) : undefined;
   let sizeLabel = '';
-  if (clipboard?.fileSize) {
+  if (knownTotal) {
+    sizeLabel = `${formatFileSize(progress.bytesTransferred)} / ${formatFileSize(progress.totalBytes)}`;
+  } else if (progress && progress.bytesTransferred > 0) {
+    sizeLabel = formatFileSize(progress.bytesTransferred);
+  } else if (clipboard?.fileSize) {
     sizeLabel =
       clipboard.type === 'Text'
         ? t('history.characters', { count: clipboard.fileSize })
@@ -417,22 +415,13 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   };
 
   const needsDownload = needsFileDownload();
-  const downloading = isRemote && acting;
-  const showActionButton = isRemote ? needsDownload || acting : !acting;
-  const showActionProgress =
-    acting &&
-    actionProgress != null &&
-    actionProgress.progress >= 0 &&
-    actionProgress.totalBytes > 0;
+  const showActionButton = !isRemote || needsDownload || acting;
   const getTransferDetails = () => {
-    if (showActionProgress) {
-      const percent = (actionProgress.progress * 100).toFixed(0);
-      return `${percent}%  ${formatFileSize(actionProgress.bytesTransferred)} / ${formatFileSize(
-        actionProgress.totalBytes
-      )}`;
+    if (fraction !== undefined) {
+      return `${Math.round(fraction * 100)}%  ${sizeLabel}`;
     }
-    if (actionProgress && actionProgress.bytesTransferred > 0) {
-      return `${formatFileSize(actionProgress.bytesTransferred)} · ${t('common.cancel')}`;
+    if (progress && progress.bytesTransferred > 0) {
+      return `${sizeLabel} · ${t('common.cancel')}`;
     }
     return t('common.cancel');
   };
@@ -651,19 +640,6 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
           ))}
         </View>
       )}
-      {acting && !isRemote && (
-        <TransferIndicator
-          inline
-          labelOverride={getTransferDetails()}
-          task={{
-            type: 'upload',
-            status: 'running',
-            progress: showActionProgress ? actionProgress.progress * 100 : -1,
-            bytesTransferred: actionProgress?.bytesTransferred ?? 0,
-          }}
-          onCancel={onCancelAction}
-        />
-      )}
       <View style={styles.actionButtons}>
         {record && (
           <CardAction
@@ -701,19 +677,22 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
           <CardAction
             primary
             icon={
-              downloading
+              acting
                 ? 'close-outline'
                 : isRemote
                   ? 'cloud-download-outline'
                   : 'cloud-upload-outline'
             }
             label={isRemote ? t('clipboard.download') : t('clipboard.upload')}
-            progress={downloading && showActionProgress ? actionProgress.progress : undefined}
-            onPress={downloading ? onCancelAction : onAction}
-            disabled={downloading && !onCancelAction}
-            download={
-              downloading
-                ? { cancelLabel: t('common.cancel'), details: getTransferDetails() }
+            progress={fraction}
+            onPress={acting ? onCancelAction : onAction}
+            disabled={acting && !onCancelAction}
+            transfer={
+              acting
+                ? {
+                    cancelLabel: t(isRemote ? 'common.cancel' : 'history.cancelUpload'),
+                    details: getTransferDetails(),
+                  }
                 : undefined
             }
           />
@@ -807,15 +786,13 @@ const styles = StyleSheet.create({
   moreButton: {
     width: moreWidth,
     height: 43,
-    borderRadius: 22,
-    borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
   },
   actionButton: {
     flexDirection: 'row',
     gap: 4,
-    paddingHorizontal: 9,
+    paddingHorizontal: 10,
     minWidth: 44,
     height: 43,
     borderRadius: 22,
@@ -825,9 +802,9 @@ const styles = StyleSheet.create({
   },
   constrainedAction: { maxWidth: '100%' },
   primaryAction: { marginLeft: 'auto', minWidth: 82, paddingHorizontal: 12 },
-  downloadLabel: { flexShrink: 1, justifyContent: 'center' },
+  transferLabel: { flexShrink: 1, justifyContent: 'center' },
   placeholder: { opacity: 0 },
-  downloadValue: { position: 'absolute', left: -4, right: -4, textAlign: 'center' },
+  transferValue: { position: 'absolute', left: -4, right: -4, textAlign: 'center' },
   actionButtonDisabled: {
     opacity: 0.7,
   },

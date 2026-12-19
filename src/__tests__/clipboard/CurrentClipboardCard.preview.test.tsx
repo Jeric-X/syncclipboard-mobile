@@ -280,11 +280,43 @@ it.each([
       expect(widths).not.toContain('-100%');
     }
     expect(button).toHaveAccessibilityValue({ text: label });
+    if (bytesTransferred) {
+      const size = totalBytes ? '132 / 264' : '132';
+      expect(screen.getByText(`${size} · common.timeJustNow`)).toBeOnTheScreen();
+    }
     const caption = progress >= 0 ? '50%' : 'common.cancel';
     await fireEvent.press(screen.getByText(caption));
     expect(onCancelAction).toHaveBeenCalledTimes(1);
   }
 );
+
+it('本地上传占用原按钮，取消后即使残留进度也恢复字符数和上传操作', async () => {
+  const onAction = jest.fn();
+  const onCancelAction = jest.fn();
+  const card = (acting: boolean) => (
+    <CurrentClipboardCard
+      clipboard={{ type: 'Text', text: '示例', fileSize: 2, hasData: false }}
+      onPreviewImage={jest.fn()}
+      onAction={onAction}
+      onCancelAction={onCancelAction}
+      acting={acting}
+      actionProgress={{ progress: 0.5, bytesTransferred: 132, totalBytes: 264 }}
+    />
+  );
+  const screen = await render(card(false));
+  const upload = () => screen.getByRole('button', { name: 'clipboard.upload' });
+  const row = upload().parent;
+  await screen.rerender(card(true));
+  expect(screen.getByText('132 / 264 · common.timeJustNow')).toBeOnTheScreen();
+  expect(screen.getByRole('button', { name: 'history.cancelUpload' }).parent).toBe(row);
+  await fireEvent.press(screen.getByText('50%'));
+  expect(onCancelAction).toHaveBeenCalledTimes(1);
+  expect(onAction).not.toHaveBeenCalled();
+  await screen.rerender(card(false));
+  expect(screen.getByText('history.characters · common.timeJustNow')).toBeOnTheScreen();
+  await fireEvent.press(upload());
+  expect(onAction).toHaveBeenCalledTimes(1);
+});
 
 it('文件组解压总量未知时不绘制负宽度，进度可计算后显示百分比并能取消', async () => {
   let report!: (info: ProgressInfo) => void;
