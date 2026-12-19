@@ -1,5 +1,5 @@
 import XCTest
-@testable import CrashLogStorage
+@testable import NativeUtilCore
 
 final class CrashLogsTests: XCTestCase {
   func testStackImagesHaveUniqueLoadAddressesAndUsableUUIDs() throws {

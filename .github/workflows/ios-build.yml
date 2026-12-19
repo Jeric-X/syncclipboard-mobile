@@ -19,8 +19,8 @@ jobs:
           check-latest: true
           cache: npm
 
-      - name: Test crash log storage
-        run: swift test --package-path modules/native-util --scratch-path "$RUNNER_TEMP/crash-log-tests"
+      - name: Run NativeUtil unit tests
+        run: swift test --package-path modules/native-util --scratch-path "$RUNNER_TEMP/native-util-tests"
 
       - name: Install dependencies (Node ${{ steps.node.outputs.node-version }})
         run: npm ci
