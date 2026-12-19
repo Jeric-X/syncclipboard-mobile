@@ -211,6 +211,26 @@ export async function checkUpdateCache(
   }
 }
 
+/** 新 IPA 通过校验后再清理同一版本、同一渠道下被替换的附件。 */
+function cleanReplacedIpa(file: File, asset: ReleaseAssetInfo): void {
+  if (!asset.name.toLowerCase().endsWith('.ipa') || !asset.cacheId || asset.sha256) {
+    return;
+  }
+  try {
+    const channelDir = file.parentDirectory.parentDirectory;
+    for (const entry of channelDir.list()) {
+      if (entry.name === asset.cacheId) {
+        continue;
+      }
+      if (entry instanceof Directory && /^(asset|release)-\d+$/.test(entry.name)) {
+        entry.delete();
+      }
+    }
+  } catch (error) {
+    console.warn('[UpdateCache] failed to clean replaced IPA:', error);
+  }
+}
+
 /**
  * 下载更新包并验证哈希
  * @returns 下载后文件的 URI（file://...）
@@ -240,5 +260,6 @@ export async function downloadUpdatePackage(options: UpdateDownloadOptions): Pro
       : undefined
   );
   await verifyPackage(destFile, asset, signal);
+  cleanReplacedIpa(destFile, asset);
   return destFile.uri;
 }
