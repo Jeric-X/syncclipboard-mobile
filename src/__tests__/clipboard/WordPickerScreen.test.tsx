@@ -11,11 +11,14 @@ import {
 import { createGestureController } from 'react-native-gesture-handler/jest-utils';
 import { useScrollOffset } from 'react-native-reanimated';
 import { NavigationOverlayHost } from '@/components/NavigationOverlay';
+import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import { WordPickerScreen } from '@/screens/WordPickerScreen';
 
 jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } }) }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-jest.mock('@/services/clipboard/LocalClipboard', () => ({ localClipboard: {} }));
+jest.mock('@/services/clipboard/LocalClipboard', () => ({
+  localClipboard: { copyText: jest.fn() },
+}));
 jest.mock('segmentit', () => ({
   Segment: class {},
   useDefault: () => ({ doSegment: (text: string) => [{ w: text }] }),
@@ -141,3 +144,47 @@ it('分词和预览各自判断起始位置，滚回顶部不误关，另一处�
     await screen.unmount();
   }
 });
+
+it.each(['android', 'ios'] as const)(
+  '%s 复制失败保留选区，原样重试成功后才收起分词面板',
+  async (os) => {
+    const originalOS = Platform.OS;
+    Platform.OS = os;
+    const onComplete = jest.fn();
+    const copy = jest.mocked(localClipboard.copyText);
+    copy
+      .mockReset()
+      .mockRejectedValueOnce(new Error('clipboard.copyFailed'))
+      .mockRejectedValueOnce(new Error())
+      .mockResolvedValueOnce();
+    let screen!: RenderResult;
+    try {
+      screen = await renderPicker(onComplete);
+      const sheet = hostNodes(screen, 'AnimatedSheetView').find((node) => !!node.props.onLayout)!;
+      await fireEvent.layout(sheet, { height: 500 });
+      await fireEvent.press(screen.getByText('wordPicker.byChar'));
+      await fireEvent.press(screen.getByText('本'));
+      await fireEvent.press(screen.getByText('短'));
+      timing.mockClear();
+
+      await fireEvent.press(screen.getByText('common.copy'));
+      expect(copy).toHaveBeenCalledWith('短本');
+      expect(screen.getByText('短本')).toBeOnTheScreen();
+      const firstBanner = screen.getByText('clipboard.copyFailed');
+      await fireEvent.press(screen.getByText('common.copy'));
+      expect(firstBanner).not.toBeOnTheScreen();
+      expect(screen.getByText('clipboard.copyFailed')).toBeOnTheScreen();
+      expect(timing).not.toHaveBeenCalled();
+      expect(onComplete).not.toHaveBeenCalled();
+
+      await fireEvent.press(screen.getByText('common.copy'));
+      expect(copy).toHaveBeenNthCalledWith(3, '短本');
+      expect(onComplete).not.toHaveBeenCalled();
+      await act(() => exitCallback()(true));
+      expect(onComplete).toHaveBeenCalledTimes(1);
+    } finally {
+      await screen?.unmount();
+      Platform.OS = originalOS;
+    }
+  }
+);
