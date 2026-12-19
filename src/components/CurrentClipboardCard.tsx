@@ -49,7 +49,7 @@ export interface ClipboardImagePreview {
   onCopy?: (content: ClipboardContent) => void;
 }
 
-/** 普通操作无底色，右侧主操作保留主题配色。 */
+/** 仅上传和下载使用主题底色，传输中保留原按钮位置。 */
 function CardAction({
   label,
   onPress,
@@ -140,7 +140,7 @@ const actionGap = 4;
 // 标题和标签稍向内收，补偿预览框圆角的视觉偏移。
 const recordInset = 4;
 const moreWidth = 43;
-const textActionOrder: HistoryActionId[] = ['openLink', 'share', 'wordPick'];
+const textActionOrder: HistoryActionId[] = ['copy', 'openLink', 'share', 'wordPick'];
 
 /** 收藏和右侧主按钮先占位，只把剩余宽度放不下的尾部操作收进文字菜单。 */
 function ContentActions({ actions }: { actions: ReturnType<typeof historyContentActions> }) {
@@ -238,6 +238,7 @@ interface CurrentClipboardCardProps {
   acting?: boolean;
   actionProgress?: ProgressDetail | null;
   onCancelAction?: () => void;
+  hideCopy?: boolean;
   onCopy?: (content: ClipboardContent) => Promise<void>;
   onWordPick?: (text: string) => void;
 }
@@ -251,6 +252,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   acting = false,
   actionProgress,
   onCancelAction,
+  hideCopy = false,
   onCopy,
   onWordPick,
   onPreviewImage,
@@ -424,9 +426,8 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
     return t('common.cancel');
   };
 
-  const canCopyText = clipboard.type === 'Text' && !needsDownload;
   const imageUri = clipboard.type === 'Image' ? clipboard.fileUri : undefined;
-  const remoteImage = isRemote && !!imageUri;
+  const canCopy = isRemote && !hideCopy && (clipboard.type === 'Text' || !!imageUri);
 
   const handleFavorite = async (item: HistoryItem) => {
     try {
@@ -526,22 +527,17 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
     }
   };
 
-  // 远程图片把分享提到右侧，复制留在通用操作中。
   const emptyText = clipboard.type === 'Text' && !clipboard.hasData && !clipboard.text;
-  const actions = emptyText
-    ? []
-    : historyContentActions(t, clipboardContentToItem(clipboard), {
-        onWordPick,
-        onCopy: remoteImage && onCopy ? () => onCopy(clipboard) : undefined,
-        onOpenLink: clipboard.hasData && !clipboard.fileUri ? undefined : handleOpenLink,
-        onShare: () => handleShare(clipboard),
-        onOpen: handleOpenFile,
-        onSave: () => handleSaveFile(clipboard),
-      });
-  const primaryShare =
-    remoteImage && !acting ? actions.find(({ id }) => id === 'share') : undefined;
+  const actions = historyContentActions(t, clipboardContentToItem(clipboard), {
+    onWordPick,
+    onCopy: canCopy && onCopy ? () => onCopy(clipboard) : undefined,
+    onOpenLink: clipboard.hasData && !clipboard.fileUri ? undefined : handleOpenLink,
+    onShare: () => handleShare(clipboard),
+    onOpen: handleOpenFile,
+    onSave: () => handleSaveFile(clipboard),
+  });
   const inlineActions = actions.filter(
-    (action) => action !== primaryShare && !(isSaving && action.id === 'save')
+    ({ id }) => !(emptyText && id === 'share') && !(isSaving && id === 'save')
   );
   if (clipboard.type === 'Text') {
     inlineActions.sort((a, b) => textActionOrder.indexOf(a.id) - textActionOrder.indexOf(b.id));
@@ -581,7 +577,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
                 thumbnail: thumbnailRef.current,
                 onSave: handleSaveFile,
                 onShare: handleShare,
-                onCopy: remoteImage ? onCopy : undefined,
+                onCopy: isRemote ? onCopy : undefined,
               });
             }
           }}
@@ -665,22 +661,6 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
             progress={showSaveProgress ? saveProgress.progress : undefined}
             onPress={canCancelSave ? handleCancelSave : undefined}
             disabled={!canCancelSave}
-          />
-        )}
-        {primaryShare && (
-          <CardAction
-            primary
-            icon={primaryShare.icon}
-            label={primaryShare.label}
-            onPress={primaryShare.onPress}
-          />
-        )}
-        {isRemote && canCopyText && onCopy && (
-          <CardAction
-            primary
-            icon="copy-outline"
-            label={t('common.copy')}
-            onPress={() => onCopy(clipboard)}
           />
         )}
         {showActionButton && onAction && (
