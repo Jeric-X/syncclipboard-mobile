@@ -7,12 +7,17 @@ import { parseVersion, compareVersions } from '@/utils/update';
 import i18n from '@/i18n';
 
 /** APK 沿用原有缓存路径，IPA 按渠道隔离同名文件。 */
-function getUpdateCachePath(version: string, fileName: string, source?: UpdateSource): File {
+function getUpdateCachePath(version: string, asset: ReleaseAssetInfo, source?: UpdateSource): File {
+  const fileName = asset.name;
   if (/[\\/]/.test(fileName)) {
     throw new Error(i18n.t('home.fileDownloadFailed'));
   }
   const directory = new Directory(Paths.cache, 'temp_files', 'updates', `v${version}`);
   if (fileName.toLowerCase().endsWith('.ipa') && source) {
+    // 没有摘要时按附件区分缓存，避免同版本重新发布后继续分享旧文件。
+    if (!asset.sha256 && asset.cacheId) {
+      return new File(directory, source, asset.cacheId, fileName);
+    }
     return new File(directory, source, fileName);
   }
   return new File(directory, fileName);
@@ -177,7 +182,7 @@ async function verifyPackage(
 }
 
 /**
- * 检查更新包是否已缓存且哈希匹配
+ * 使用与下载完成时相同的规则校验本地更新包
  * @returns 缓存文件的 URI（file://...），或 null
  */
 export async function checkUpdateCache(
@@ -187,19 +192,18 @@ export async function checkUpdateCache(
   signal?: AbortSignal
 ): Promise<string | null> {
   throwIfAborted(signal);
-  const file = getUpdateCachePath(version, asset.name, source);
+  const file = getUpdateCachePath(version, asset, source);
   if (!file.exists) {
-    return null;
-  }
-
-  // 同一标签可能重新发布同名 IPA，没有摘要时无法判定缓存是否仍是当前附件。
-  if (!asset.sha256 && asset.name.toLowerCase().endsWith('.ipa')) {
-    file.delete();
     return null;
   }
 
   try {
     await verifyPackage(file, asset, signal);
+    // 缺少摘要和发布标识时无法区分同版本的不同 IPA。
+    const unidentified = !asset.sha256 && !asset.cacheId;
+    if (unidentified && asset.name.toLowerCase().endsWith('.ipa')) {
+      return null;
+    }
     return file.uri;
   } catch {
     throwIfAborted(signal);
@@ -215,7 +219,7 @@ export async function checkUpdateCache(
 export async function downloadUpdatePackage(options: UpdateDownloadOptions): Promise<string> {
   const { asset, source, version, onProgress, signal } = options;
   const url = source === 'github' ? asset.githubDownloadUrl : asset.giteeDownloadUrl;
-  const destFile = getUpdateCachePath(version, asset.name, source);
+  const destFile = getUpdateCachePath(version, asset, source);
   destFile.parentDirectory.create({ intermediates: true, idempotent: true });
   if (destFile.exists) {
     destFile.delete();

@@ -109,6 +109,7 @@ const UpdateSettings = ({
 
   // 处理切换更新到测试版
   const handleToggleUpdateToBeta = async (enabled: boolean) => {
+    updateService.reset();
     setLocalUpdateToBetaEnabled(enabled);
     try {
       await setUpdateToBeta(enabled);
@@ -153,23 +154,6 @@ const UpdateSettings = ({
     showMessage(t('settings.updateCheckCancelled'), 'info');
   };
 
-  // Android 优先安装已缓存的 APK。
-  const handleUpdateButtonPress = async () => {
-    if (isDownloading || !availableUpdate) {
-      return;
-    }
-
-    try {
-      const { latestVersion, assets } = availableUpdate;
-      const installed = await updateService.installCachedUpdate(latestVersion, assets);
-      if (!installed) {
-        showUpdateDialog(availableUpdate);
-      }
-    } catch (error) {
-      showMessage(error instanceof Error ? error.message : t('common.operationFailed'), 'error');
-    }
-  };
-
   // 取消下载对话框
   const handleCancelDownload = () => {
     Alert.alert(t('settings.cancelDownloadTitle'), t('settings.cancelDownloadMessage'), [
@@ -184,6 +168,7 @@ const UpdateSettings = ({
       },
     ]);
   };
+  const canRecheck = availableUpdate && !isCheckingUpdate && !isDownloading;
   const downloadingLabel =
     downloadProgress < 0
       ? t('history.downloadingProgress', { progress: '…' })
@@ -193,6 +178,14 @@ const UpdateSettings = ({
     <>
       <SettingAction
         label={versionLabel}
+        descriptionLink={
+          canRecheck
+            ? {
+                text: t('settings.checkUpdate'),
+                onPress: () => void runUpdateCheck(true, localUpdateToBetaEnabled),
+              }
+            : undefined
+        }
         buttonText={
           isCheckingUpdate
             ? t('settings.checkingUpdate')
@@ -209,7 +202,7 @@ const UpdateSettings = ({
           } else if (isDownloading) {
             handleCancelDownload();
           } else if (availableUpdate) {
-            void handleUpdateButtonPress();
+            showUpdateDialog(availableUpdate, true);
           } else {
             runUpdateCheck(true, localUpdateToBetaEnabled);
           }

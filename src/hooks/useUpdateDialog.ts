@@ -14,7 +14,7 @@ export function useUpdateDialog(showMessage: ShowMessage) {
   const { t } = useTranslation();
 
   const showUpdateDialog = useCallback(
-    (result: UpdateCheckResult) => {
+    (result: UpdateCheckResult, preferCached = false) => {
       const { channel, latestVersion, releaseNotes, assets } = result;
       const message = releaseNotes
         ? 'settings.newVersionMessageWithChannel'
@@ -26,9 +26,15 @@ export function useUpdateDialog(showMessage: ShowMessage) {
         notes: releaseNotes,
       });
 
-      const openUpdate = async () => {
+      const openUpdate = async (cacheOnly: boolean) => {
         try {
-          const file = await updateService.downloadUpdate(channel, latestVersion, assets);
+          const file = cacheOnly
+            ? await updateService.useCachedUpdate(result)
+            : await updateService.downloadUpdate(channel, latestVersion, assets);
+          if (file === 'cacheMiss') {
+            showPrompt();
+            return;
+          }
           if (file) {
             Alert.alert(t('quickTile.fileDownloaded'), file.name, [
               { text: t('common.cancel'), style: 'cancel' },
@@ -53,13 +59,21 @@ export function useUpdateDialog(showMessage: ShowMessage) {
         }
       };
 
-      Alert.alert(t('settings.newVersionTitle'), body, [
-        { text: t('common.later'), style: 'cancel' },
-        {
-          text: Platform.OS === 'ios' ? t('clipboard.download') : t('settings.updateNow'),
-          onPress: () => void openUpdate(),
-        },
-      ]);
+      const showPrompt = () => {
+        Alert.alert(t('settings.newVersionTitle'), body, [
+          { text: t('common.later'), style: 'cancel' },
+          {
+            text: Platform.OS === 'ios' ? t('clipboard.download') : t('settings.updateNow'),
+            onPress: () => void openUpdate(false),
+          },
+        ]);
+      };
+
+      if (preferCached) {
+        void openUpdate(true);
+      } else {
+        showPrompt();
+      }
     },
     [showMessage, t]
   );

@@ -130,11 +130,8 @@ export class UpdateService {
       );
       this.throwIfCancelled(abortController, this.checkAbortController);
 
-      // iOS 允许每次手动检查时重新查询发行版。
-      if (platform === 'android') {
-        const cacheUpdate = result.hasUpdate && !result.isFallback;
-        this.setState({ availableUpdate: cacheUpdate ? result : null });
-      }
+      const cacheUpdate = result.hasUpdate && !result.isFallback;
+      this.setState({ availableUpdate: cacheUpdate ? result : null });
       this.dependencies.cleanCache(APP_VERSION);
       return result;
     } catch (error) {
@@ -155,29 +152,43 @@ export class UpdateService {
     this.setState({ isChecking: false });
   }
 
-  /** 若目标版本已有有效缓存则直接安装，返回是否命中缓存。 */
-  async installCachedUpdate(version: string, assets: ReleaseAssetInfo[]): Promise<boolean> {
-    if (this.dependencies.platform !== 'android') {
+  /** 若目标版本已有有效 APK 则直接安装。 */
+  async installCachedUpdate(
+    version: string,
+    assets: ReleaseAssetInfo[],
+    channel = this.state.availableUpdate?.channel
+  ): Promise<boolean> {
+    if (this.dependencies.platform !== 'android' || !channel || this.downloadAbortController) {
       return false;
     }
-
-    const asset = this.selectAsset(assets);
-    if (!asset) return false;
-
-    const cached = await this.dependencies.checkCache(version, asset);
-    if (!cached) return false;
-
-    await this.dependencies.install(cached);
-    this.setState({ availableUpdate: null });
-    return true;
+    const result = await this.prepareUpdate(channel, version, assets, 'cacheOnly');
+    return result !== 'cacheMiss';
   }
 
-  /** 共享下载、缓存与取消逻辑。iOS 将文件交给界面等待分享，Android 直接启动安装器。 */
-  async downloadUpdate(
+  /** 设置页优先使用已缓存的安装包，未命中时由界面确认下载。 */
+  async useCachedUpdate(result: UpdateCheckResult) {
+    if (this.downloadAbortController) {
+      return;
+    }
+    const { channel, latestVersion, assets } = result;
+    if (this.dependencies.platform === 'android') {
+      const installed = await this.installCachedUpdate(latestVersion, assets, channel);
+      return installed ? undefined : 'cacheMiss';
+    }
+    return this.prepareUpdate(channel, latestVersion, assets, 'cacheOnly');
+  }
+
+  /** iOS 将文件交给界面等待分享，Android 直接启动安装器。 */
+  downloadUpdate(source: UpdateSource, version: string, assets: ReleaseAssetInfo[]) {
+    return this.prepareUpdate(source, version, assets, 'download');
+  }
+
+  private async prepareUpdate(
     source: UpdateSource,
     version: string,
-    assets: ReleaseAssetInfo[]
-  ): Promise<{ uri: string; name: string } | undefined> {
+    assets: ReleaseAssetInfo[],
+    mode: 'cacheOnly' | 'download'
+  ): Promise<{ uri: string; name: string } | 'cacheMiss' | undefined> {
     const { platform } = this.dependencies;
     if (platform !== 'ios' && platform !== 'android') {
       throw new Error(i18n.t('settings.updateNotSupportedMessage'));
@@ -191,6 +202,9 @@ export class UpdateService {
         ? assets.find((item) => item.name.toLowerCase().endsWith('.ipa'))
         : this.selectAsset(assets);
     if (!asset) {
+      if (mode === 'cacheOnly') {
+        return 'cacheMiss';
+      }
       throw new Error(
         i18n.t(platform === 'ios' ? 'home.fileDownloadFailed' : 'settings.noSuitableApk')
       );
@@ -208,6 +222,9 @@ export class UpdateService {
         abortController.signal
       );
       this.throwIfCancelled(abortController, this.downloadAbortController);
+      if (!cached && mode === 'cacheOnly') {
+        return 'cacheMiss';
+      }
       const fileUri =
         cached ??
         (await this.dependencies.download({
@@ -240,7 +257,7 @@ export class UpdateService {
     this.downloadAbortController?.abort();
   }
 
-  /** 更新通道切换时取消旧任务并清空旧通道的检查结果。 */
+  /** 更新偏好切换时取消旧任务并清空旧通道的检查结果。 */
   reset(): void {
     this.cancelCheck();
     this.cancelDownload();
