@@ -1487,7 +1487,11 @@ function HistoryMain({ navigation }: NativeStackScreenProps<HistoryStackParams, 
     const moreItems: MenuItemConfig[] = [addImage, addFile, queue, categories, preview];
     const imports: MenuItemConfig[] = [addFile, addImage];
     if (!isMultiSelectMode) {
-      imports.push({ id: 'select', label: t('history.select'), onPress: () => enterSelection() });
+      imports.push({
+        id: 'select',
+        label: t('history.multiSelect'),
+        onPress: () => enterSelection(),
+      });
     }
     const transfers: MenuItemConfig[] = [queue];
     if (historySyncEnabled) {

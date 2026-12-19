@@ -116,6 +116,7 @@ const zh = {
     openDetails: '打开详情',
     details: '记录详情',
     select: '选择',
+    multiSelect: '多选',
     append: '添加标签',
     remove: '移除标签',
     newTag: '用空格、逗号或回车添加标签',
