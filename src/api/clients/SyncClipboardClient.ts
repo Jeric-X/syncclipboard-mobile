@@ -525,7 +525,15 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
 
       console.log(`[SyncClipboardClient] Downloading data: ${profileId}`);
 
-      await nativeDownloadFile(url, headers, destinationUri, signal, onProgress);
+      // 校验传输文件本身（包括长文本和 ZIP），与历史记录的 profileHash 无关。
+      await nativeDownloadFile(
+        url,
+        headers,
+        destinationUri,
+        signal,
+        onProgress,
+        'X-SyncClipboard-Transfer-Data-Hash'
+      );
 
       console.log(`[SyncClipboardClient] Data downloaded successfully: ${profileId}`);
       return destinationUri;

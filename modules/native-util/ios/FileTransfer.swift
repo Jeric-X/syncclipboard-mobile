@@ -3,7 +3,7 @@ import Foundation
 extension NativeUtilModule {
   enum Transfer {
     case upload(URL)
-    case download(URL)
+    case download(URL, String?)
     case multipart([String: String], URL?)
 
     var method: String {
@@ -54,9 +54,10 @@ extension NativeUtilModule {
       let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
       return (session.uploadTask(with: request, fromFile: source), session)
 
-    case .download(let file):
+    case .download(let file, let sha256Header):
       guard file.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
-      let delegate = FileDownloadDelegate(destination: file, progress: progress, finish: finish)
+      let delegate = FileDownloadDelegate(destination: file, sha256Header: sha256Header,
+                                          progress: progress, finish: finish)
       let configuration = URLSessionConfiguration.default
       configuration.urlCache = nil
       let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)

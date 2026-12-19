@@ -211,8 +211,8 @@ class NativeUtilModule : Module() {
             startTransfer(EVENT_UPLOAD_PROGRESS) { fileTransfer.upload(url, headers, fileUri, it) }
         }
 
-        Function("startDownloadFile") { url: String, headers: Map<String, String>, fileUri: String ->
-            startTransfer(EVENT_DOWNLOAD_PROGRESS) { fileTransfer.download(url, headers, fileUri, it) }
+        Function("startDownloadFile") { url: String, headers: Map<String, String>, fileUri: String, sha256Header: String? ->
+            startTransfer(EVENT_DOWNLOAD_PROGRESS) { fileTransfer.download(url, headers, fileUri, sha256Header, it) }
         }
 
         Function("startUploadMultipart") { url: String, headers: Map<String, String>, formFields: Map<String, String>, fileUri: String? ->
