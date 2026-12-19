@@ -109,6 +109,7 @@ const UpdateSettings = ({
 
   // 处理切换更新到测试版
   const handleToggleUpdateToBeta = async (enabled: boolean) => {
+    updateService.reset();
     setLocalUpdateToBetaEnabled(enabled);
     try {
       await setUpdateToBeta(enabled);
@@ -153,7 +154,7 @@ const UpdateSettings = ({
     showMessage(t('settings.updateCheckCancelled'), 'info');
   };
 
-  // Android 优先安装已缓存的 APK。
+  // 优先使用已缓存的更新包。
   const handleUpdateButtonPress = async () => {
     if (isDownloading || !availableUpdate) {
       return;
@@ -161,11 +162,14 @@ const UpdateSettings = ({
 
     try {
       const { latestVersion, assets } = availableUpdate;
-      const installed = await updateService.installCachedUpdate(latestVersion, assets);
-      if (!installed) {
-        showUpdateDialog(availableUpdate);
+      const cached = await updateService.installCachedUpdate(latestVersion, assets);
+      if (cached !== true) {
+        showUpdateDialog(availableUpdate, cached || undefined);
       }
     } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') {
+        return;
+      }
       showMessage(error instanceof Error ? error.message : t('common.operationFailed'), 'error');
     }
   };

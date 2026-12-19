@@ -6,15 +6,12 @@ import type { ReleaseAssetInfo } from '@/utils/update';
 import { parseVersion, compareVersions } from '@/utils/update';
 import i18n from '@/i18n';
 
-/** APK 沿用原有缓存路径，IPA 按渠道隔离同名文件。 */
-function getUpdateCachePath(version: string, fileName: string, source?: UpdateSource): File {
+/** APK 和 IPA 均按版本及文件名缓存。 */
+function getUpdateCachePath(version: string, fileName: string): File {
   if (/[\\/]/.test(fileName)) {
     throw new Error(i18n.t('home.fileDownloadFailed'));
   }
   const directory = new Directory(Paths.cache, 'temp_files', 'updates', `v${version}`);
-  if (fileName.toLowerCase().endsWith('.ipa') && source) {
-    return new File(directory, source, fileName);
-  }
   return new File(directory, fileName);
 }
 
@@ -183,18 +180,11 @@ async function verifyPackage(
 export async function checkUpdateCache(
   version: string,
   asset: ReleaseAssetInfo,
-  source?: UpdateSource,
   signal?: AbortSignal
 ): Promise<string | null> {
   throwIfAborted(signal);
-  const file = getUpdateCachePath(version, asset.name, source);
+  const file = getUpdateCachePath(version, asset.name);
   if (!file.exists) {
-    return null;
-  }
-
-  // 同一标签可能重新发布同名 IPA，没有摘要时无法判定缓存是否仍是当前附件。
-  if (!asset.sha256 && asset.name.toLowerCase().endsWith('.ipa')) {
-    file.delete();
     return null;
   }
 
@@ -215,7 +205,7 @@ export async function checkUpdateCache(
 export async function downloadUpdatePackage(options: UpdateDownloadOptions): Promise<string> {
   const { asset, source, version, onProgress, signal } = options;
   const url = source === 'github' ? asset.githubDownloadUrl : asset.giteeDownloadUrl;
-  const destFile = getUpdateCachePath(version, asset.name, source);
+  const destFile = getUpdateCachePath(version, asset.name);
   destFile.parentDirectory.create({ intermediates: true, idempotent: true });
   if (destFile.exists) {
     destFile.delete();

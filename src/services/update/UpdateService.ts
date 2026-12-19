@@ -130,11 +130,8 @@ export class UpdateService {
       );
       this.throwIfCancelled(abortController, this.checkAbortController);
 
-      // iOS 允许每次手动检查时重新查询发行版。
-      if (platform === 'android') {
-        const cacheUpdate = result.hasUpdate && !result.isFallback;
-        this.setState({ availableUpdate: cacheUpdate ? result : null });
-      }
+      const cacheUpdate = result.hasUpdate && !result.isFallback;
+      this.setState({ availableUpdate: cacheUpdate ? result : null });
       this.dependencies.cleanCache(APP_VERSION);
       return result;
     } catch (error) {
@@ -155,29 +152,18 @@ export class UpdateService {
     this.setState({ isChecking: false });
   }
 
-  /** 若目标版本已有有效缓存则直接安装，返回是否命中缓存。 */
-  async installCachedUpdate(version: string, assets: ReleaseAssetInfo[]): Promise<boolean> {
-    if (this.dependencies.platform !== 'android') {
-      return false;
-    }
-
-    const asset = this.selectAsset(assets);
-    if (!asset) return false;
-
-    const cached = await this.dependencies.checkCache(version, asset);
-    if (!cached) return false;
-
-    await this.dependencies.install(cached);
-    this.setState({ availableUpdate: null });
-    return true;
+  /** 仅使用已有缓存，未命中时由界面确认是否下载。 */
+  async installCachedUpdate(version: string, assets: ReleaseAssetInfo[]) {
+    const result = await this.downloadUpdate('cacheOnly', version, assets);
+    return result ?? true;
   }
 
   /** 共享下载、缓存与取消逻辑。iOS 将文件交给界面等待分享，Android 直接启动安装器。 */
   async downloadUpdate(
-    source: UpdateSource,
+    source: UpdateSource | 'cacheOnly',
     version: string,
     assets: ReleaseAssetInfo[]
-  ): Promise<{ uri: string; name: string } | undefined> {
+  ): Promise<{ uri: string; name: string } | false | undefined> {
     const { platform } = this.dependencies;
     if (platform !== 'ios' && platform !== 'android') {
       throw new Error(i18n.t('settings.updateNotSupportedMessage'));
@@ -201,16 +187,13 @@ export class UpdateService {
     this.setState({ isDownloading: true, downloadProgress: 0 });
 
     try {
-      const cached = await this.dependencies.checkCache(
-        version,
-        asset,
-        source,
-        abortController.signal
-      );
+      let fileUri = await this.dependencies.checkCache(version, asset, abortController.signal);
       this.throwIfCancelled(abortController, this.downloadAbortController);
-      const fileUri =
-        cached ??
-        (await this.dependencies.download({
+      if (!fileUri) {
+        if (source === 'cacheOnly') {
+          return false;
+        }
+        fileUri = await this.dependencies.download({
           asset,
           source,
           version,
@@ -220,14 +203,17 @@ export class UpdateService {
               this.setState({ downloadProgress: info.progress });
             }
           },
-        }));
+        });
+      }
       this.throwIfCancelled(abortController, this.downloadAbortController);
 
+      if (platform === 'android') {
+        await this.dependencies.install(fileUri);
+      }
+      this.setState({ availableUpdate: null });
       if (platform === 'ios') {
         return { uri: fileUri, name: asset.name };
       }
-      await this.dependencies.install(fileUri);
-      this.setState({ availableUpdate: null });
     } finally {
       if (this.downloadAbortController === abortController) {
         this.downloadAbortController = null;

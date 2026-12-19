@@ -14,7 +14,7 @@ export function useUpdateDialog(showMessage: ShowMessage) {
   const { t } = useTranslation();
 
   const showUpdateDialog = useCallback(
-    (result: UpdateCheckResult) => {
+    (result: UpdateCheckResult, cached?: { uri: string; name: string }) => {
       const { channel, latestVersion, releaseNotes, assets } = result;
       const message = releaseNotes
         ? 'settings.newVersionMessageWithChannel'
@@ -28,7 +28,8 @@ export function useUpdateDialog(showMessage: ShowMessage) {
 
       const openUpdate = async () => {
         try {
-          const file = await updateService.downloadUpdate(channel, latestVersion, assets);
+          const file =
+            cached ?? (await updateService.downloadUpdate(channel, latestVersion, assets));
           if (file) {
             Alert.alert(t('quickTile.fileDownloaded'), file.name, [
               { text: t('common.cancel'), style: 'cancel' },
@@ -52,6 +53,11 @@ export function useUpdateDialog(showMessage: ShowMessage) {
           );
         }
       };
+
+      if (cached) {
+        void openUpdate();
+        return;
+      }
 
       Alert.alert(t('settings.newVersionTitle'), body, [
         { text: t('common.later'), style: 'cancel' },
