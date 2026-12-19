@@ -174,14 +174,30 @@ const darkBase = {
 /** 明暗模式共用的基础样式，主题单独设置操作按钮和记录强调色。 */
 export const baseColors = { light: lightBase, dark: darkBase };
 
-/** 默认蓝色沿用 ios-dev 原有的系统色，首页同步操作使用卡片底色和主色描边。 */
+/** 按 RGB 通道混色，保留六位格式以便控件追加透明度。 */
+export function mix(from: string, to: string, ratio: number) {
+  let result = '#';
+  for (const index of [1, 3, 5]) {
+    const a = parseInt(from.slice(index, index + 2), 16);
+    const b = parseInt(to.slice(index, index + 2), 16);
+    result += Math.round(a + (b - a) * ratio)
+      .toString(16)
+      .padStart(2, '0');
+  }
+  return result;
+}
+
+/** 蓝色模板保留首页现有的浅底按钮，描边按钮独立使用卡片底色。 */
 function classicBlue(base: typeof lightBase) {
   const { primary } = base;
   return {
     ...base,
+    primaryMuted: mix(base.textSecondary, primary, 0.28),
     localActionFill: primary,
-    remoteActionFill: base.surface,
-    remoteActionText: primary,
+    remoteActionFill: base.recordTagFill,
+    remoteActionText: base.recordTag,
+    outlineActionFill: base.surface,
+    outlineActionText: primary,
     recordInk: base.text,
     recordLine: base.divider,
     recordAction: primary,
@@ -198,11 +214,11 @@ export const lightColors = classicBlue(lightBase);
 export const darkColors = classicBlue(darkBase);
 export type ColorScheme = typeof lightColors;
 
-/** 次要按钮与卡片同色时使用文字色描边，预览与实际按钮共用。 */
-export function secondaryButtonStyle(colors: ColorScheme) {
-  const backgroundColor = colors.remoteActionFill;
-  if (backgroundColor.toUpperCase() === colors.surface.toUpperCase()) {
-    return { backgroundColor, borderWidth: 1, borderColor: colors.remoteActionText };
-  }
-  return { backgroundColor };
+/** 描边按钮的边框始终跟随文字颜色。 */
+export function outlineButtonStyle(colors: ColorScheme) {
+  return {
+    backgroundColor: colors.outlineActionFill,
+    borderWidth: 1,
+    borderColor: colors.outlineActionText,
+  };
 }

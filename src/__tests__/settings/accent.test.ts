@@ -1,6 +1,6 @@
 import { hexToHsv, hsvToHex } from '@/theme/colorPicker';
 import { createTheme, darkColors, lightColors } from '@/theme';
-import { accents, accentSeeds, isAccent, readAccentSettings } from '@/theme/accent';
+import { accents, accentSeeds, isAccent, readAccentSettings, readOverrides } from '@/theme/accent';
 
 function luminance(color: string) {
   const channels = [1, 3, 5].map((offset) => {
@@ -26,8 +26,10 @@ it.each([
     tabBarActive: primary,
     localActionFill: primary,
     localActionText: '#FFFFFF',
-    remoteActionFill: colors.surface,
-    remoteActionText: primary,
+    remoteActionFill: colors.recordTagFill,
+    remoteActionText: colors.recordTag,
+    outlineActionFill: colors.surface,
+    outlineActionText: primary,
     recordText: primary,
     recordLink: primary,
     recordFile: primary,
@@ -39,6 +41,29 @@ it.each([
   expect(generated.remoteActionFill).not.toBe(colors.surface);
   expect(generated.recordImage).not.toBe(generated.recordLink);
 });
+it('复制蓝色模板后修改标签和按钮互不影响，主题色保持只读', () => {
+  const overrides = readOverrides({
+    light: {
+      primary: '#000000',
+      primaryMuted: '#000000',
+      recordTagFill: '#102030',
+      outlineActionText: '#334455',
+      remoteActionFill: '#FFFFFF',
+    },
+  });
+  expect(overrides.light).toEqual({
+    recordTagFill: '#102030',
+    outlineActionText: '#334455',
+    remoteActionFill: '#FFFFFF',
+  });
+  const c = createTheme('light', 'light', 'blue', overrides).colors;
+  expect(c.primaryMuted).toBe(lightColors.primaryMuted);
+  expect(c.remoteActionFill).toBe('#FFFFFF');
+  expect(c.recordTagFill).toBe('#102030');
+  expect(c.outlineActionText).toBe('#334455');
+  expect(c.localActionFill).toBe(c.primary);
+});
+
 it('忽略无效的主题色', () => {
   expect(isAccent(null)).toBe(false);
   expect(isAccent('constructor')).toBe(false);
@@ -105,7 +130,7 @@ it.each([...custom, ...Object.values(accentSeeds)])(
   }
 );
 
-it('次要按钮和浅色标签的文字在对比度足够时直接使用基色', () => {
+it('浅底按钮和浅色标签的文字在对比度足够时直接使用基色', () => {
   const seed = '#123456';
   const light = createTheme('auto', 'light', seed).colors;
   const dark = createTheme('auto', 'dark', seed).colors;

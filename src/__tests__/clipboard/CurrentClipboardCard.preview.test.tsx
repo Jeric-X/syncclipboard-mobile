@@ -198,7 +198,7 @@ it('远程图片下载完成后主按钮分享当前文件，通用复制仍调�
   );
   const screen = await render(card());
   const button = (name: string) => screen.getByRole('button', { name });
-  const primary = { backgroundColor: lightColors.recordTagFill };
+  const primary = { backgroundColor: lightColors.remoteActionFill };
   expect(button('clipboard.download')).toHaveStyle(primary);
   const uri = 'file:///sample.png';
   await screen.rerender(card(uri));
@@ -296,7 +296,7 @@ it.each([
     );
     const button = screen.getByRole('button', { name: 'common.cancel' });
     expect(button).toHaveStyle({
-      backgroundColor: lightColors.recordTagFill,
+      backgroundColor: lightColors.remoteActionFill,
       height: 43,
       borderRadius: 22,
       overflow: 'hidden',
@@ -384,7 +384,7 @@ it('文件组解压总量未知时不绘制负宽度，进度可计算后显示�
 it.each([lightColors, darkColors])(
   '内置蓝色在首页突出复制和传输操作，展示标题和标签 %#',
   async (colors) => {
-    mockColors = colors;
+    mockColors = { ...colors, recordTagFill: '#FFFFFF', recordTag: '#000000' };
     const text = 'https://example.com';
     const clipboard = { type: 'Text' as const, text, hasData: false };
     const record = createHistoryItem({
@@ -405,12 +405,13 @@ it.each([lightColors, darkColors])(
     const screen = await render(<CurrentClipboardCard {...props} />);
     const button = (name: string) => screen.getByRole('button', { name });
     const capsule = { height: 43, borderRadius: 22 };
-    const primary = { ...capsule, backgroundColor: colors.recordTagFill };
+    const primary = { ...capsule, backgroundColor: colors.remoteActionFill };
     try {
+      expect(screen.getByRole('header')).toHaveStyle({ color: colors.primaryMuted });
       expect(screen.getByText('设计资料')).toBeOnTheScreen();
       expect(screen.getByText('设计')).toBeOnTheScreen();
       expect(button('clipboard.upload')).toHaveStyle(primary);
-      expect(screen.getByText('clipboard.upload')).toHaveStyle({ color: colors.recordTag });
+      expect(screen.getByText('clipboard.upload')).toHaveStyle({ color: colors.remoteActionText });
       expect(screen.getByText('clipboard.openLink')).toHaveStyle({ color: colors.textSecondary });
       await screen.rerender(<CurrentClipboardCard {...props} isRemote />);
       expect(button('common.copy')).toHaveStyle(primary);

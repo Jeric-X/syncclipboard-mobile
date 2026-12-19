@@ -22,7 +22,6 @@ import { useTheme } from '@/hooks/useTheme';
 import { MoreHorizontal, Smartphone } from 'react-native-feather';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useClipboardTime } from '@/hooks/useClipboardTime';
-import { secondaryButtonStyle, type ColorScheme } from '@/theme/colors';
 import { useTranslation } from 'react-i18next';
 import { ClipboardBadge } from './ClipboardBadge';
 import { StarIcon } from './StarIcon';
@@ -74,16 +73,9 @@ function CardAction({
 }) {
   const {
     theme: { colors },
-    selectedTemplate,
   } = useTheme();
-  const classic = selectedTemplate.id === 'blue';
   const { t } = useTranslation();
-  let background;
-  let color = colors.textSecondary;
-  if (primary) {
-    background = classic ? { backgroundColor: colors.recordTagFill } : secondaryButtonStyle(colors);
-    color = classic ? colors.recordTag : colors.remoteActionText;
-  }
+  const color = primary ? colors.remoteActionText : colors.textSecondary;
   return (
     <TouchableOpacity
       accessibilityRole="button"
@@ -96,7 +88,7 @@ function CardAction({
         // 参与折叠的按钮按文字原宽测量，不能先压缩到剩余宽度。
         !onLayout && styles.constrainedAction,
         primary && styles.primaryAction,
-        background,
+        primary && { backgroundColor: colors.remoteActionFill },
         disabled && styles.actionButtonDisabled,
       ]}
       onPress={onPress}
@@ -229,16 +221,6 @@ function ClipboardThumbnail({ uri, hash }: { uri: string; hash?: string }) {
   );
 }
 
-/** 沿用主题中关联色的 28% 混色比例，保留次要文字在明暗背景上的对比度。 */
-function sourceHeadingColor({ textSecondary, primary }: ColorScheme) {
-  const channels = [1, 3, 5].map((i) => {
-    const base = parseInt(textSecondary.slice(i, i + 2), 16);
-    const accent = parseInt(primary.slice(i, i + 2), 16);
-    return Math.round(base * 0.72 + accent * 0.28);
-  });
-  return `rgb(${channels.join(', ')})`;
-}
-
 const typeLabels = {
   Text: 'common.typeText',
   Image: 'common.typeImage',
@@ -335,7 +317,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
         ? t('history.characters', { count: clipboard.fileSize })
         : formatSizeWithType(clipboard.fileSize, clipboard.type);
   }
-  const sourceColor = sourceHeadingColor(theme.colors);
+  const sourceColor = theme.colors.primaryMuted;
   const heading = (
     <View style={styles.header}>
       <View style={styles.source}>

@@ -98,6 +98,9 @@ it('主题色预览跟随输入和明暗切换，右上角保存最新色值并�
   const expected = (mode: 'dark' | 'light') => {
     const c = createTheme('auto', mode, '#6BB2FF').colors;
     for (const value of [
+      c.primaryMuted,
+      c.outlineActionFill,
+      c.outlineActionText,
       c.localActionFill,
       c.localActionText,
       c.remoteActionFill,
@@ -150,8 +153,12 @@ it('单击色值按用途编辑，能恢复主题值，最后统一保存', asyn
   await open('settings.accentPreview.follow');
   await dismiss();
   expect(screen.queryByText('#C100FF')).toBeNull();
-  await open('settings.accentPreview.primaryButton · settings.accentPreview.label');
+  await open('settings.accentPreview.buttonStyle1 · settings.accentPreview.label');
   await apply('#F5F6F7');
+  await open('settings.accentPreview.buttonStyle2 · settings.accentPreview.background');
+  await apply('#CADDEE');
+  await open('settings.accentPreview.buttonStyle3 · settings.accentPreview.label');
+  await apply('#123456');
   await fireEvent.press(screen.getByText('settings.accentPreview.dark'));
   await open('common.typeImage');
   await apply('012345');
@@ -166,7 +173,11 @@ it('单击色值按用途编辑，能恢复主题值，最后统一保存', asyn
       id: 'new-id',
       base: 'blue',
       overrides: {
-        light: { localActionText: '#F5F6F7' },
+        light: {
+          localActionText: '#F5F6F7',
+          remoteActionFill: '#CADDEE',
+          outlineActionText: '#123456',
+        },
         dark: { recordImage: '#012345', recordLens: '#11AA3344' },
       },
     }),

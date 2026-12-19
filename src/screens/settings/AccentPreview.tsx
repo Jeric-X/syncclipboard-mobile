@@ -7,7 +7,7 @@ import { ClipboardTypeBadge } from '@/components/ClipboardBadge';
 import { StarIcon } from '@/components/StarIcon';
 import { useTheme } from '@/hooks/useTheme';
 import { createTheme } from '@/theme';
-import { secondaryButtonStyle } from '@/theme/colors';
+import { outlineButtonStyle } from '@/theme/colors';
 import type { Accent, AccentRole, AccentMode, AccentOverrides } from '@/theme/accent';
 
 export type AccentTarget = { mode: AccentMode; role: AccentRole; label: string; value: string };
@@ -57,7 +57,7 @@ export function AccentPreview({
   );
   const pair = (label: string, fill: AccentRole, ink: AccentRole, compact = false) => {
     const buttonStyle =
-      fill === 'remoteActionFill' ? secondaryButtonStyle(c) : { backgroundColor: c[fill] };
+      fill === 'outlineActionFill' ? outlineButtonStyle(c) : { backgroundColor: c[fill] };
     const background = t('settings.accentPreview.background');
     const text = t('settings.accentPreview.label');
     const part = (role: AccentRole, name: string) => {
@@ -92,6 +92,14 @@ export function AccentPreview({
       </View>
     );
   };
+  const themeColors = [
+    [t('settings.accentPreview.themeColor1'), t('settings.accentPreview.base'), c.primary],
+    [
+      t('settings.accentPreview.themeColor2'),
+      t('settings.accentPreview.clipboard'),
+      c.primaryMuted,
+    ],
+  ] as const;
   const types = [
     ['Text', t('common.typeText'), 'recordText'],
     ['Link', t('history.tabLink'), 'recordLink'],
@@ -128,8 +136,21 @@ export function AccentPreview({
         </View>
       </View>
       <View style={[styles.card, { backgroundColor: c.surface }]}>
-        {pair(t('settings.accentPreview.primaryButton'), 'localActionFill', 'localActionText')}
-        {pair(t('settings.accentPreview.secondaryButton'), 'remoteActionFill', 'remoteActionText')}
+        {themeColors.map(([name, usage, value]) => (
+          <View key={name} style={[styles.row, styles.readOnly, { borderBottomColor: c.divider }]}>
+            <View style={[styles.swatch, { backgroundColor: value, borderColor: c.border }]} />
+            <View style={styles.description}>
+              <Text style={[styles.themeName, { color: c.recordInk }]}>{name}</Text>
+              <Text style={[styles.caption, { color: c.recordSecondary }]}>{usage}</Text>
+            </View>
+            <Text style={[styles.hex, { color: c.recordInk }]}>{value.toUpperCase()}</Text>
+          </View>
+        ))}
+      </View>
+      <View style={[styles.card, styles.buttons, { backgroundColor: c.surface }]}>
+        {pair(t('settings.accentPreview.buttonStyle1'), 'localActionFill', 'localActionText')}
+        {pair(t('settings.accentPreview.buttonStyle2'), 'remoteActionFill', 'remoteActionText')}
+        {pair(t('settings.accentPreview.buttonStyle3'), 'outlineActionFill', 'outlineActionText')}
         {row(
           t('settings.accentPreview.tab'),
           'tabBarActive',
@@ -192,6 +213,16 @@ const styles = StyleSheet.create({
     gap: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  readOnly: { minHeight: 44, paddingVertical: 8 },
+  swatch: { width: 20, height: 20, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth },
+  description: {
+    flex: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    columnGap: 8,
+  },
+  buttons: { marginTop: 16 },
   pair: { paddingVertical: 2 },
   part: { minHeight: 40, alignItems: 'flex-end', justifyContent: 'center' },
   example: { flex: 1, alignItems: 'flex-start' },
@@ -210,6 +241,7 @@ const styles = StyleSheet.create({
   hex: { fontSize: 13, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
   icon: { width: 32, alignItems: 'center' },
   name: { flex: 1, fontSize: 15 },
+  themeName: { fontSize: 15, flexShrink: 1 },
   switch: {
     width: 32,
     height: 19,
