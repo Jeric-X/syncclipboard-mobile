@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import ExpoModulesCore
 import Foundation
@@ -11,6 +12,9 @@ final class FileDownloadDelegate: FileTransferDelegate, URLSessionDataDelegate, 
   }()
 
   private let destination: URL
+  private let sha256Header: String?
+  private var expectedHash: String?
+  private var digest = SHA256()
   private let staging: URL
   private var staged = false
   private var output: FileHandle?
@@ -19,9 +23,10 @@ final class FileDownloadDelegate: FileTransferDelegate, URLSessionDataDelegate, 
   private var lastReported: Int64?
   private var nextProgressUpdate: TimeInterval = 0
 
-  init(destination: URL, progress: @escaping (Int64, Int64) -> Void,
+  init(destination: URL, sha256Header: String?, progress: @escaping (Int64, Int64) -> Void,
        finish: @escaping (Result<String, Exception>) -> Void) {
     self.destination = destination
+    self.sha256Header = sha256Header
     self.staging = Self.stagingDirectory.appendingPathComponent(UUID().uuidString)
     super.init(progress: progress, finish: finish)
   }
@@ -33,6 +38,13 @@ final class FileDownloadDelegate: FileTransferDelegate, URLSessionDataDelegate, 
       if (200..<300).contains(http.statusCode) {
         if http.statusCode == 206 && dataTask.originalRequest?.value(forHTTPHeaderField: "Range") == nil {
           throw URLError(.badServerResponse)
+        }
+        if let sha256Header, let value = http.value(forHTTPHeaderField: sha256Header) {
+          // URLSession 将重复的响应头合为逗号分隔的值，不能选取其中一个。
+          guard value.utf8.count == 64, value.allSatisfy(\.isHexDigit) else {
+            throw Exception(name: "InvalidHash", description: "Invalid SHA-256 header: \(sha256Header)", code: "INVALID_HASH")
+          }
+          expectedHash = value.uppercased()
         }
         try FileManager.default.createDirectory(at: Self.stagingDirectory, withIntermediateDirectories: true)
         try Data().write(to: staging, options: .withoutOverwriting)
@@ -60,6 +72,9 @@ final class FileDownloadDelegate: FileTransferDelegate, URLSessionDataDelegate, 
     }
     do {
       try output.write(contentsOf: data)
+      if expectedHash != nil {
+        digest.update(data: data)
+      }
       received += Int64(data.count)
       let now = ProcessInfo.processInfo.systemUptime
       if now >= nextProgressUpdate || received == total {
@@ -77,6 +92,12 @@ final class FileDownloadDelegate: FileTransferDelegate, URLSessionDataDelegate, 
     guard let output else { throw URLError(.badServerResponse) }
     try output.close()
     self.output = nil
+    if let expectedHash {
+      let actual = digest.finalize().map { String(format: "%02X", $0) }.joined()
+      guard actual == expectedHash else {
+        throw Exception(name: "HashMismatch", description: "Downloaded file SHA-256 hash mismatch", code: "HASH_MISMATCH")
+      }
+    }
     try publishFile()
     if lastReported != received { progress(received, total) }
   }

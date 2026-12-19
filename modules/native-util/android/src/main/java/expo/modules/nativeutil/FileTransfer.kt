@@ -5,6 +5,8 @@ import java.io.FileInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.security.DigestInputStream
+import java.security.MessageDigest
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody
 import okhttp3.Response
@@ -91,7 +93,21 @@ internal class FileTransfer(private val calls: AttachmentCalls) {
         }
     }
 
-    fun download(url: String, headers: Map<String, String>, fileUri: String, job: NativeJob): String {
+    private fun expectedHash(response: Response, header: String): String? {
+        val values = response.headers(header)
+        if (values.isEmpty()) {
+            return null
+        }
+        val value = values.singleOrNull()
+        if (value == null || !value.matches(Regex("[0-9A-Fa-f]{64}"))) {
+            throw IOException("Invalid SHA-256 header: $header")
+        }
+        return value
+    }
+
+    fun download(
+        url: String, headers: Map<String, String>, fileUri: String, sha256Header: String?, job: NativeJob
+    ): String {
         var staging: File? = null
         try {
             val path = resolveFilePath(fileUri)
@@ -107,12 +123,20 @@ internal class FileTransfer(private val calls: AttachmentCalls) {
             calls.execute(job.id, url, headers, "GET", null, job.cancelFlag).use { response ->
                 requireSuccess(response)
                 val body = checkNotNull(response.body)
-                val input = body.byteStream()
+                val expected = sha256Header?.let { expectedHash(response, it) }
+                val digest = expected?.let { MessageDigest.getInstance("SHA-256") }
+                val input = if (digest == null) body.byteStream() else DigestInputStream(body.byteStream(), digest)
                 job.checkCancelled()
                 temporary.outputStream().use { output ->
                     val total = body.contentLength()
                     val read = stream(input, output, total, job)
                     output.flush()
+                    if (digest != null) {
+                        val actual = digest.digest().joinToString("") { "%02X".format(it) }
+                        if (!actual.equals(expected, ignoreCase = true)) {
+                            throw IOException("Downloaded file SHA-256 hash mismatch")
+                        }
+                    }
                     job.report(if (total > 0) 1.0 else -1.0, read, total)
                 }
             }

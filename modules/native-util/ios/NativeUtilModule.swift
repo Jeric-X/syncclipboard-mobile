@@ -234,8 +234,8 @@ public final class NativeUtilModule: Module {
       self.startTransfer(.upload(file), url: url, headers: headers)
     }
 
-    Function("startDownloadFile") { (url: URL, headers: [String: String], file: URL) -> String in
-      self.startTransfer(.download(file), url: url, headers: headers)
+    Function("startDownloadFile") { (url: URL, headers: [String: String], file: URL, sha256Header: String?) -> String in
+      self.startTransfer(.download(file, sha256Header), url: url, headers: headers)
     }
 
     Function("startUploadMultipart") { (url: URL, headers: [String: String], fields: [String: String], file: URL?) -> String in

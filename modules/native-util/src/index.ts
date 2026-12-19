@@ -123,7 +123,12 @@ export interface NativeUtilModuleType {
   cancelJob(jobId: string): Promise<void>;
   startCopyFile(srcUri: string, destUri: string): string;
   startUploadFile(url: string, headers: Record<string, string>, fileUri: string): string;
-  startDownloadFile(url: string, headers: Record<string, string>, fileUri: string): string;
+  startDownloadFile(
+    url: string,
+    headers: Record<string, string>,
+    fileUri: string,
+    sha256Header: string | null
+  ): string;
   startUploadMultipart(
     url: string,
     headers: Record<string, string>,
@@ -779,12 +784,14 @@ export async function nativeUploadMultipart(
   }
 }
 
+/** 指定响应头时，原生下载流在替换目标前校验该头提供的 SHA-256。 */
 export async function nativeDownloadFile(
   url: string,
   headers: Record<string, string>,
   fileUri: string,
   signal?: AbortSignal,
-  onProgress?: (info: ProgressInfo) => void
+  onProgress?: (info: ProgressInfo) => void,
+  sha256Header: string | null = null
 ): Promise<void> {
   const nativeModule = getNativeUtilModule();
 
@@ -810,7 +817,7 @@ export async function nativeDownloadFile(
     if (resolvedJobId) void nativeModule.cancelJob(resolvedJobId).catch(() => undefined);
   };
   try {
-    resolvedJobId = nativeModule.startDownloadFile(url, headers, fileUri);
+    resolvedJobId = nativeModule.startDownloadFile(url, headers, fileUri, sha256Header);
     signal?.addEventListener('abort', abortHandler);
     await nativeModule.waitForJob(resolvedJobId);
   } catch (error) {
