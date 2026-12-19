@@ -336,7 +336,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   enableNotifications: true,
   syncInBackground: false,
   syncOnStartup: true,
-  autoSync: false,
+  autoSync: true,
   autoCopyTextOnly: false,
   autoDownloadMaxSize: 5 * 1024 * 1024, // 5MB
   debugMode: false,
@@ -347,7 +347,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   lastUpdateCheckDate: '',
   updateToBeta: false,
   updateChannel: 'github',
-  enableHistorySync: false, // 默认关闭历史记录同步
+  enableHistorySync: true,
   logLevel: 'info', // 默认 info 级别
   remotePollingInterval: 3000, // 默认 3 秒
   localPollingInterval: 1000, // 默认 1 秒
