@@ -341,9 +341,9 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
     <View style={styles.header}>
       <View style={styles.source}>
         {isRemote ? (
-          <Ionicons name="cloud-outline" size={18} color={sourceColor} />
+          <Ionicons name="cloud-outline" size={16} color={sourceColor} />
         ) : (
-          <Smartphone width={18} height={18} stroke={sourceColor} />
+          <Smartphone width={16} height={16} stroke={sourceColor} />
         )}
         <Text accessibilityRole="header" style={[styles.heading, { color: sourceColor }]}>
           {t(isRemote ? 'home.remoteClipboard' : 'home.localClipboard')}
@@ -780,8 +780,8 @@ const styles = StyleSheet.create({
     maxWidth: '100%',
   },
   heading: {
-    fontSize: 18,
-    fontWeight: '400',
+    fontSize: 16,
+    fontWeight: '500',
     flexShrink: 1,
   },
   metadata: {
