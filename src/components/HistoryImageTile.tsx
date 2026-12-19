@@ -8,7 +8,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { Image, PixelRatio, Platform, StyleSheet, View } from 'react-native';
+import { Image, PixelRatio, StyleSheet, View } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
 import { File } from 'expo-file-system';
 import { Image as ExpoImage } from 'expo-image';
@@ -225,8 +225,8 @@ export function HistoryImage({
     setFailedItem(item);
     onError?.(item);
   };
-  // iOS 的 RN Image 按 EXIF 旋转前的宽高计算覆盖比例。超限图片直接限定解码长边。
-  if (Platform.OS === 'ios' && typeof decodeSize === 'number') {
+  // 用长边限定超限图片，避免 iOS 按 EXIF 旋转前的宽高计算覆盖比例、Android 再降到 2048。
+  if (typeof decodeSize === 'number') {
     return (
       <ExpoImage
         key={item.fileUri}

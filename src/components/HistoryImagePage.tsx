@@ -1,6 +1,6 @@
 import { hashKey } from '@/utils/clipboard/profileId';
 import { useEffect, useState } from 'react';
-import { Image, I18nManager, PixelRatio, StyleSheet, View } from 'react-native';
+import { I18nManager, PixelRatio, StyleSheet, View } from 'react-native';
 import {
   GestureDetector,
   GestureStateManager,
@@ -32,6 +32,7 @@ import {
 import { pageCoordinate } from './historyImagePagination';
 import { DOUBLE_TAP_SCALE, fitRotatedImage } from './historyImageRotation';
 import { HistoryImage } from './HistoryImageTile';
+import { boundedPreviewSize, measurePreview, type PreviewSize } from './historyImagePreviewSize';
 import type { ImagePageGestures } from './useHistoryImagePager';
 import type { PreviewSource } from './historyImagePreviewSource';
 import type { HistoryItem } from '@/types/clipboard';
@@ -40,9 +41,6 @@ const DISMISS_DISTANCE = 64;
 const PAGE_TURN_WIDTH_FRACTION = 3 / 16;
 const PAGE_FLICK_MIN_DISTANCE = 9;
 const PAGE_FLICK_MIN_VELOCITY = 450;
-// 相邻页也会挂载。单张预览按 RGBA 约 48 MiB 预算，另限超长图的边长。
-const MAX_PREVIEW_PIXELS = 12 * 1024 * 1024;
-const MAX_PREVIEW_EDGE = 10240;
 
 type ZoomAnchor = { scale: number; x: number; y: number };
 
@@ -89,11 +87,7 @@ export function HistoryImagePage({
   onToggleControls,
 }: ImagePageProps) {
   const uri = item.fileUri;
-  type Measurement = {
-    uri: string;
-    size: { width: number; height: number } | null;
-    fromLoad?: boolean;
-  };
+  type Measurement = { uri: string; size: PreviewSize | null };
   const [measurement, setMeasurement] = useState<Measurement>();
   const pixels = measurement?.uri === uri ? measurement?.size : undefined;
   useEffect(() => {
@@ -101,12 +95,12 @@ export function HistoryImagePage({
       return;
     }
     let active = true;
-    const setSize = (size: { width: number; height: number } | null) => {
+    const setSize = (size: PreviewSize | null) => {
       if (active) {
         setMeasurement({ uri, size });
       }
     };
-    Image.getSize(uri).then(setSize, () => setSize(null));
+    measurePreview(uri).then(setSize, () => setSize(null));
     return () => {
       active = false;
     };
@@ -122,23 +116,9 @@ export function HistoryImagePage({
   const coasting = useSharedValue(false);
   // 按原图和解码预算设置底层视图，首屏适配、旋转和缩放只更新变换矩阵。
   const hasSize = !!pixels && pixels.width > 0 && pixels.height > 0;
-  const downsample = hasSize
-    ? Math.max(
-        1,
-        Math.max(pixels.width, pixels.height) / MAX_PREVIEW_EDGE,
-        Math.sqrt((pixels.width * pixels.height) / MAX_PREVIEW_PIXELS)
-      )
-    : 1;
-  const pixelsPerPoint = PixelRatio.get() * downsample;
+  const pixelsPerPoint = PixelRatio.get();
   const imageWidth = hasSize ? pixels.width / pixelsPerPoint : width;
   const imageHeight = hasSize ? pixels.height / pixelsPerPoint : height;
-  // 加载回调可能返回已降采样的尺寸，只有原始尺寸已知且在预算内时才允许关闭降采样。
-  const decodeSize =
-    !hasSize || measurement?.fromLoad
-      ? undefined
-      : downsample === 1
-        ? 'original'
-        : Math.floor(Math.max(pixels.width, pixels.height) / downsample);
   const fitted = useDerivedValue(() => {
     if (!imageWidth || !imageHeight || !width || !height) {
       return { width, height, scale: 1, doubleTapScale: DOUBLE_TAP_SCALE };
@@ -501,11 +481,11 @@ export function HistoryImagePage({
             {height > 0 && (!uri || pixels !== undefined) && (
               <HistoryImage
                 item={item}
-                decodeSize={decodeSize}
+                decodeSize={pixels?.decodeSize}
                 onError={onError}
                 measureBeforeDisplay={
-                  uri && !hasSize && !measurement?.fromLoad
-                    ? (size) => setMeasurement({ uri, size, fromLoad: true })
+                  uri && !pixels
+                    ? (size) => setMeasurement({ uri, size: boundedPreviewSize(size) })
                     : undefined
                 }
               />
