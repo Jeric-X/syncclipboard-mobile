@@ -3,7 +3,7 @@
     "name": "SyncClipboard",
     "slug": "syncclipboard-mobile",
     "scheme": "syncclipboard",
-    "version": "1.1.8",
+    "version": "1.1.9",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -14,7 +14,7 @@
     "ios": {
       "icon": "./assets/SyncClipboard.icon",
       "bundleIdentifier": "com.jericx.syncclipboardmobile",
-      "buildNumber": "1",
+      "buildNumber": "163",
       "deploymentTarget": "16.4",
       "supportsTablet": true,
       "privacyManifests": {
@@ -44,7 +44,7 @@
       }
     },
     "android": {
-      "versionCode": 162,
+      "versionCode": 163,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#ffffff"
