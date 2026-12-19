@@ -231,7 +231,7 @@ function ClipboardThumbnail({ uri, hash }: { uri: string; hash?: string }) {
 }
 
 /** 沿用主题中关联色的 28% 混色比例，保留次要文字在明暗背景上的对比度。 */
-function localHeadingColor({ textSecondary, primary }: ColorScheme) {
+function sourceHeadingColor({ textSecondary, primary }: ColorScheme) {
   const channels = [1, 3, 5].map((i) => {
     const base = parseInt(textSecondary.slice(i, i + 2), 16);
     const accent = parseInt(primary.slice(i, i + 2), 16);
@@ -336,7 +336,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
         ? t('history.characters', { count: clipboard.fileSize })
         : formatSizeWithType(clipboard.fileSize, clipboard.type);
   }
-  const sourceColor = isRemote ? theme.colors.recordInk : localHeadingColor(theme.colors);
+  const sourceColor = sourceHeadingColor(theme.colors);
   const heading = (
     <View style={styles.header}>
       <View style={styles.source}>
