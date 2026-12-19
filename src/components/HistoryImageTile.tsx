@@ -203,10 +203,12 @@ export function hasImageAttachment(item: HistoryItem): boolean {
 /** 全屏预览使用原始附件，独立于缩略图解码预算。 */
 export function HistoryImage({
   item,
+  fullResolution,
   measureBeforeDisplay,
   onError,
 }: {
   item: HistoryItem;
+  fullResolution?: boolean;
   measureBeforeDisplay?: (size: { width: number; height: number }) => void;
   onError?: (item: HistoryItem) => void;
 }) {
@@ -230,7 +232,7 @@ export function HistoryImage({
         (({ nativeEvent: { source } }) =>
           measureBeforeDisplay({ width: source.width, height: source.height }))
       }
-      resizeMethod="resize"
+      resizeMethod={fullResolution ? 'none' : 'resize'}
       resizeMode="contain"
       onError={() => {
         setFailedItem(item);

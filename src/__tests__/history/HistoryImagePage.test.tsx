@@ -480,6 +480,30 @@ test.each([
   expect(commands.at(-1)?.[2]).toBe(expected);
 });
 
+test.each([
+  [1206, 8248, 1206, 8248],
+  [30000, 900, 10240, 307.2],
+  [8192, 6144, 4096, 3072],
+])('预览 %i × %i 时保留预算内的细节且首帧仍完整贴屏', async (w, h, targetW, targetH) => {
+  const probe = jest
+    .spyOn(Image, 'getSize')
+    .mockImplementation(async () => ({ width: w, height: h }));
+  const page = await mountPager(['a'], 'a', 'file:///a.jpg');
+  try {
+    const frame = hostNodes(page.view, 'AnimatedView').at(-1)!;
+    const layout = StyleSheet.flatten(frame.props.style);
+    expect(layout.width * PixelRatio.get()).toBeCloseTo(targetW);
+    expect(layout.height * PixelRatio.get()).toBeCloseTo(targetH);
+    const transform = jest.mocked(useAnimatedStyle).mock.lastCall![0]().transform;
+    const fit = Math.min(400 / layout.width, 800 / layout.height);
+    expect(transform).toContainEqual({ scale: expect.closeTo(fit, 6) });
+    expect(hostNode(page.view, 'Image').props.resizeMethod).toBe(w === targetW ? 'none' : 'resize');
+  } finally {
+    probe.mockRestore();
+    await page.unmount();
+  }
+});
+
 test.each(['android', 'ios'] as const)(
   '%s 从加载回调测量小图时，首个可见帧使用原图尺寸',
   async (os) => {
@@ -504,9 +528,8 @@ test.each(['android', 'ios'] as const)(
         height: size.height / PixelRatio.get(),
       });
       expect(StyleSheet.flatten(image().props.style).opacity ?? 1).toBe(1);
-      if (os === 'android') {
-        expect(probe).not.toHaveBeenCalled();
-      }
+      // 回调可能给出已降采样的尺寸，不能据此解除原图解码限制。
+      expect(image().props.resizeMethod).toBe('resize');
     } finally {
       if (view) {
         await view.unmount();

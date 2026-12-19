@@ -1,6 +1,6 @@
 import { hashKey } from '@/utils/clipboard/profileId';
 import { useEffect, useState } from 'react';
-import { Image, I18nManager, PixelRatio, Platform, StyleSheet, View } from 'react-native';
+import { Image, I18nManager, PixelRatio, StyleSheet, View } from 'react-native';
 import {
   GestureDetector,
   GestureStateManager,
@@ -40,6 +40,9 @@ const DISMISS_DISTANCE = 64;
 const PAGE_TURN_WIDTH_FRACTION = 3 / 16;
 const PAGE_FLICK_MIN_DISTANCE = 9;
 const PAGE_FLICK_MIN_VELOCITY = 450;
+// 相邻页也会挂载。单张预览按 RGBA 约 48 MiB 预算，另限超长图的边长。
+const MAX_PREVIEW_PIXELS = 12 * 1024 * 1024;
+const MAX_PREVIEW_EDGE = 10240;
 
 type ZoomAnchor = { scale: number; x: number; y: number };
 
@@ -86,11 +89,15 @@ export function HistoryImagePage({
   onToggleControls,
 }: ImagePageProps) {
   const uri = item.fileUri;
-  type Measurement = { uri: string; size: { width: number; height: number } | null };
+  type Measurement = {
+    uri: string;
+    size: { width: number; height: number } | null;
+    fromLoad?: boolean;
+  };
   const [measurement, setMeasurement] = useState<Measurement>();
   const pixels = measurement?.uri === uri ? measurement?.size : undefined;
   useEffect(() => {
-    if (!uri || Platform.OS === 'android') {
+    if (!uri) {
       return;
     }
     let active = true;
@@ -113,24 +120,20 @@ export function HistoryImagePage({
   const dragTarget = useSharedValue<ReturnType<typeof getImageDragTarget> | null>(null);
   const dismissStart = useSharedValue(0);
   const coasting = useSharedValue(false);
-  // 图片视图的布局大小在旋转期间保持固定，只更新变换矩阵。
-  const longSide = Math.max(width, height);
-  // 一个原图像素对应一个屏幕像素。限制底层视图的长边，避免为大图创建超大视图。
-  const hasSize = pixels && pixels.width > 0 && pixels.height > 0;
-  const screenDensity = PixelRatio.get();
-  const pixelsPerPoint = hasSize
-    ? Math.max(screenDensity, Math.max(pixels.width, pixels.height) / longSide)
-    : screenDensity;
-  const imageWidth = hasSize
-    ? pixels.width / pixelsPerPoint
-    : Platform.OS === 'android'
-      ? longSide
-      : width;
-  const imageHeight = hasSize
-    ? pixels.height / pixelsPerPoint
-    : Platform.OS === 'android'
-      ? longSide
-      : height;
+  // 按原图和解码预算设置底层视图，首屏适配、旋转和缩放只更新变换矩阵。
+  const hasSize = !!pixels && pixels.width > 0 && pixels.height > 0;
+  const downsample = hasSize
+    ? Math.max(
+        1,
+        Math.max(pixels.width, pixels.height) / MAX_PREVIEW_EDGE,
+        Math.sqrt((pixels.width * pixels.height) / MAX_PREVIEW_PIXELS)
+      )
+    : 1;
+  const pixelsPerPoint = PixelRatio.get() * downsample;
+  const imageWidth = hasSize ? pixels.width / pixelsPerPoint : width;
+  const imageHeight = hasSize ? pixels.height / pixelsPerPoint : height;
+  // 加载回调可能返回已降采样的尺寸，只有原始尺寸已知且在预算内时才允许关闭降采样。
+  const fullResolution = hasSize && !measurement?.fromLoad && downsample === 1;
   const fitted = useDerivedValue(() => {
     if (!imageWidth || !imageHeight || !width || !height) {
       return { width, height, scale: 1, doubleTapScale: DOUBLE_TAP_SCALE };
@@ -490,12 +493,15 @@ export function HistoryImagePage({
           <Animated.View
             style={[styles.image, { width: imageWidth, height: imageHeight }, imageStyle]}
           >
-            {height > 0 && (!uri || pixels !== undefined || Platform.OS === 'android') && (
+            {height > 0 && (!uri || pixels !== undefined) && (
               <HistoryImage
                 item={item}
+                fullResolution={fullResolution}
                 onError={onError}
                 measureBeforeDisplay={
-                  uri && !pixels ? (size) => setMeasurement({ uri, size }) : undefined
+                  uri && !hasSize && !measurement?.fromLoad
+                    ? (size) => setMeasurement({ uri, size, fromLoad: true })
+                    : undefined
                 }
               />
             )}
