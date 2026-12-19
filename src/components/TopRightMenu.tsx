@@ -16,6 +16,7 @@ export interface MenuItemConfig {
   destructive?: boolean;
   disabled?: boolean;
   submenu?: MenuItemConfig[];
+  displayInline?: boolean;
 }
 
 interface TopRightMenuProps {
@@ -36,6 +37,7 @@ function toAction(item: MenuItemConfig): MenuAction {
   }
   if (item.submenu) {
     action.subactions = item.submenu.map(toAction);
+    action.displayInline = item.displayInline;
   }
   return action;
 }
