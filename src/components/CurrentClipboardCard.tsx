@@ -748,7 +748,7 @@ const styles = StyleSheet.create({
   emptyDescription: {
     fontSize: 14,
   },
-  recordTitle: { fontSize: 20, lineHeight: 26, fontWeight: '800', marginBottom: 8 },
+  recordTitle: { fontSize: 20, lineHeight: 26, fontWeight: '600', marginBottom: 8 },
   tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 14 },
   tag: {
     borderRadius: Platform.OS === 'android' ? 5 : 8,
@@ -772,8 +772,8 @@ const styles = StyleSheet.create({
     maxWidth: '100%',
   },
   heading: {
-    fontSize: 20,
-    fontWeight: '600',
+    fontSize: 18,
+    fontWeight: '400',
     flexShrink: 1,
   },
   metadata: {
