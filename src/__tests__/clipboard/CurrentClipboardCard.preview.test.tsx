@@ -279,7 +279,9 @@ it.each([
     } else {
       expect(widths).not.toContain('-100%');
     }
-    await fireEvent.press(screen.getByText(label, { normalizer: (text) => text }));
+    expect(button).toHaveAccessibilityValue({ text: label });
+    const caption = progress >= 0 ? '50%' : 'common.cancel';
+    await fireEvent.press(screen.getByText(caption));
     expect(onCancelAction).toHaveBeenCalledTimes(1);
   }
 );

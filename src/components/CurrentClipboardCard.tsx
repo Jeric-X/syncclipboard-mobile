@@ -65,13 +65,13 @@ function CardAction({
   starred,
   primary = false,
   disabled = false,
-  cancelLabel,
+  download,
   progress,
 }: {
   label: string;
   onPress?: () => void;
   onLayout?: (event: LayoutChangeEvent) => void;
-  cancelLabel?: string;
+  download?: { cancelLabel: string; details: string };
   icon: React.ComponentProps<typeof Ionicons>['name'] | 'favorite';
   starred?: boolean;
   primary?: boolean;
@@ -88,7 +88,9 @@ function CardAction({
   if (primary) {
     background = classic ? { backgroundColor: colors.recordTagFill } : secondaryButtonStyle(colors);
     color = classic ? colors.recordTag : colors.remoteActionText;
-  } else if (!classic) {
+  } else if (classic) {
+    background = { borderWidth: 1, borderColor: colors.borderLight };
+  } else {
     background = { backgroundColor: colors.localActionFill };
     color = colors.localActionText;
   }
@@ -96,15 +98,14 @@ function CardAction({
     <TouchableOpacity
       accessibilityRole="button"
       onLayout={onLayout}
-      accessibilityLabel={cancelLabel ?? label}
+      accessibilityLabel={download?.cancelLabel ?? label}
       accessibilityState={icon === 'favorite' ? { selected: starred } : undefined}
-      accessibilityValue={cancelLabel ? { text: label } : undefined}
+      accessibilityValue={download ? { text: download.details } : undefined}
       style={[
         styles.actionButton,
         // 参与折叠的按钮按文字原宽测量，不能先压缩到剩余宽度。
         !onLayout && styles.constrainedAction,
         primary && styles.primaryAction,
-        background && styles.filledAction,
         background,
         disabled && styles.actionButtonDisabled,
       ]}
@@ -112,13 +113,14 @@ function CardAction({
       disabled={disabled}
     >
       {progress !== undefined && (
-        <View
-          pointerEvents="none"
-          style={[
-            styles.progressFill,
-            { backgroundColor: color, width: `${Math.min(progress * 100, 100)}%` },
-          ]}
-        />
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <View
+            style={[
+              styles.progressFill,
+              { backgroundColor: color, width: `${Math.min(progress * 100, 100)}%` },
+            ]}
+          />
+        </View>
       )}
       {icon === 'favorite' ? (
         <StarIcon
@@ -129,15 +131,31 @@ function CardAction({
       ) : (
         <Ionicons name={icon} size={18} color={color} />
       )}
-      <Text style={[styles.actionButtonText, { color }]} numberOfLines={1} adjustsFontSizeToFit>
-        {label}
-      </Text>
+      {download ? (
+        <View style={styles.downloadLabel}>
+          {/* 保留原下载文案的宽度，进度变化不挤动其他按钮。 */}
+          <Text style={[styles.actionButtonText, styles.placeholder]} numberOfLines={1}>
+            {label}
+          </Text>
+          <Text
+            style={[styles.actionButtonText, styles.downloadValue, { color }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
+            {progress === undefined ? download.cancelLabel : `${Math.round(progress * 100)}%`}
+          </Text>
+        </View>
+      ) : (
+        <Text style={[styles.actionButtonText, { color }]} numberOfLines={1} adjustsFontSizeToFit>
+          {label}
+        </Text>
+      )}
     </TouchableOpacity>
   );
 }
 
-const actionGap = 14;
-const moreWidth = 24;
+const actionGap = 8;
+const moreWidth = 43;
 
 /** 收藏和右侧主按钮先占位，只把剩余宽度放不下的尾部操作收进文字菜单。 */
 function ContentActions({ actions }: { actions: ReturnType<typeof historyContentActions> }) {
@@ -182,9 +200,13 @@ function ContentActions({ actions }: { actions: ReturnType<typeof historyContent
         <TopRightMenu
           items={actions.slice(visible)}
           keepIconMounted
+          horizontalHitSlop={4}
           icon={
-            <View style={styles.moreButton} pointerEvents="none">
-              <MoreHorizontal width={moreWidth} height={23} stroke={theme.colors.textSecondary} />
+            <View
+              style={[styles.moreButton, { borderColor: theme.colors.borderLight }]}
+              pointerEvents="none"
+            >
+              <MoreHorizontal width={21} height={21} stroke={theme.colors.textSecondary} />
             </View>
           }
         />
@@ -291,18 +313,32 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
     }
   };
 
+  let sizeLabel = '';
+  if (clipboard?.fileSize) {
+    sizeLabel =
+      clipboard.type === 'Text'
+        ? t('history.characters', { count: clipboard.fileSize })
+        : formatSizeWithType(clipboard.fileSize, clipboard.type);
+  }
   const heading = (
     <View style={styles.header}>
-      {isRemote ? (
-        <Ionicons name="cloud-outline" size={20} color={theme.colors.recordInk} />
-      ) : (
-        <Smartphone width={20} height={20} stroke={theme.colors.recordInk} />
-      )}
-      <Text accessibilityRole="header" style={[styles.heading, { color: theme.colors.recordInk }]}>
-        {t(isRemote ? 'home.remoteClipboard' : 'home.localClipboard')}
-      </Text>
+      <View style={styles.source}>
+        {isRemote ? (
+          <Ionicons name="cloud-outline" size={20} color={theme.colors.recordInk} />
+        ) : (
+          <Smartphone width={20} height={20} stroke={theme.colors.recordInk} />
+        )}
+        <Text
+          accessibilityRole="header"
+          style={[styles.heading, { color: theme.colors.recordInk }]}
+        >
+          {t(isRemote ? 'home.remoteClipboard' : 'home.localClipboard')}
+        </Text>
+      </View>
       {clipboard && !loading && (
-        <Text style={[styles.timestamp, { color: theme.colors.recordSecondary }]}>{stamp}</Text>
+        <Text style={[styles.metadata, { color: theme.colors.recordSecondary }]}>
+          {[sizeLabel, stamp].filter(Boolean).join(' · ')}
+        </Text>
       )}
     </View>
   );
@@ -349,6 +385,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   };
 
   const previewText = getPreviewText();
+  const groupNames = clipboard.type === 'Group' ? previewText.split(/\r?\n/).filter(Boolean) : null;
   const isLongText = clipboard.hasData || previewText.length > 200;
 
   // 判断是否需要下载额外文件
@@ -387,10 +424,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
     actionProgress != null &&
     actionProgress.progress >= 0 &&
     actionProgress.totalBytes > 0;
-  const getActionLabel = () => {
-    if (!acting) {
-      return isRemote ? t('clipboard.download') : t('clipboard.upload');
-    }
+  const getTransferDetails = () => {
     if (showActionProgress) {
       const percent = (actionProgress.progress * 100).toFixed(0);
       return `${percent}%  ${formatFileSize(actionProgress.bytesTransferred)} / ${formatFileSize(
@@ -538,18 +572,18 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
         </Text>
       )}
       {/* 内容预览 */}
-      <View style={styles.content}>
+      <View
+        style={[
+          styles.content,
+          { backgroundColor: theme.colors.recordGlass, borderColor: theme.colors.recordLine },
+        ]}
+      >
         {clipboard.type === 'Text' && (
           <Text
             style={[styles.previewText, { color: theme.colors.text }]}
             numberOfLines={isLongText ? 8 : undefined}
           >
             {previewText}
-          </Text>
-        )}
-        {clipboard.type === 'Text' && !!clipboard.fileSize && (
-          <Text style={[styles.sizeLabel, { color: theme.colors.recordSecondary }]}>
-            {t('history.characters', { count: clipboard.fileSize })}
           </Text>
         )}
 
@@ -578,17 +612,32 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
           </Pressable>
         )}
 
-        {clipboard.type !== 'Text' && (
+        {groupNames && (
+          <View style={styles.groupPreview}>
+            {groupNames.slice(0, 3).map((name, index) => (
+              <Text
+                key={index}
+                style={[styles.fileName, { color: theme.colors.text }]}
+                numberOfLines={1}
+                ellipsizeMode="middle"
+              >
+                {name}
+              </Text>
+            ))}
+            {groupNames.length > 3 && (
+              <Text style={{ color: theme.colors.recordSecondary }}>+{groupNames.length - 3}</Text>
+            )}
+          </View>
+        )}
+        {(clipboard.type === 'Image' || clipboard.type === 'File') && (
           <View style={styles.mediaPreview}>
             {!imageUri && <ClipboardBadge item={clipboard} compact />}
-            <Text style={[styles.mediaLabel, { color: theme.colors.text }]} numberOfLines={3}>
+            <Text
+              style={[styles.fileName, styles.mediaLabel, { color: theme.colors.text }]}
+              numberOfLines={3}
+            >
               {previewText}
             </Text>
-            {!!clipboard.fileSize && (
-              <Text style={[styles.sizeLabel, { color: theme.colors.recordSecondary }]}>
-                {formatSizeWithType(clipboard.fileSize, clipboard.type)}
-              </Text>
-            )}
           </View>
         )}
       </View>
@@ -605,7 +654,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
       {acting && !isRemote && (
         <TransferIndicator
           inline
-          labelOverride={getActionLabel()}
+          labelOverride={getTransferDetails()}
           task={{
             type: 'upload',
             status: 'running',
@@ -658,11 +707,15 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
                   ? 'cloud-download-outline'
                   : 'cloud-upload-outline'
             }
-            label={getActionLabel()}
+            label={isRemote ? t('clipboard.download') : t('clipboard.upload')}
             progress={downloading && showActionProgress ? actionProgress.progress : undefined}
             onPress={downloading ? onCancelAction : onAction}
             disabled={downloading && !onCancelAction}
-            cancelLabel={downloading && onCancelAction ? t('common.cancel') : undefined}
+            download={
+              downloading
+                ? { cancelLabel: t('common.cancel'), details: getTransferDetails() }
+                : undefined
+            }
           />
         )}
       </View>
@@ -706,24 +759,34 @@ const styles = StyleSheet.create({
   tagName: { fontSize: 13, fontWeight: '500' },
   header: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    columnGap: 9,
+    rowGap: 4,
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  source: {
+    flexDirection: 'row',
     gap: 9,
     alignItems: 'center',
-    marginBottom: 16,
+    maxWidth: '100%',
   },
   heading: {
     fontSize: 20,
     fontWeight: '600',
-    flex: 1,
+    flexShrink: 1,
   },
-  timestamp: {
+  metadata: {
     fontSize: 13,
-    maxWidth: '42%',
-  },
-  sizeLabel: {
-    fontSize: 13,
-    fontWeight: '500',
+    marginLeft: 'auto',
+    textAlign: 'right',
+    maxWidth: '100%',
   },
   content: {
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
     marginBottom: 12,
   },
   actionButtons: {
@@ -741,10 +804,18 @@ const styles = StyleSheet.create({
     gap: actionGap,
     overflow: 'hidden',
   },
-  moreButton: { width: moreWidth, height: 43, justifyContent: 'center' },
+  moreButton: {
+    width: moreWidth,
+    height: 43,
+    borderRadius: 22,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   actionButton: {
     flexDirection: 'row',
-    gap: 6,
+    gap: 4,
+    paddingHorizontal: 9,
     minWidth: 44,
     height: 43,
     borderRadius: 22,
@@ -753,8 +824,10 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   constrainedAction: { maxWidth: '100%' },
-  primaryAction: { marginLeft: 'auto', minWidth: 82 },
-  filledAction: { paddingHorizontal: 14 },
+  primaryAction: { marginLeft: 'auto', minWidth: 82, paddingHorizontal: 12 },
+  downloadLabel: { flexShrink: 1, justifyContent: 'center' },
+  placeholder: { opacity: 0 },
+  downloadValue: { position: 'absolute', left: -4, right: -4, textAlign: 'center' },
   actionButtonDisabled: {
     opacity: 0.7,
   },
@@ -764,8 +837,8 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   previewText: {
-    fontSize: 17,
-    lineHeight: 26,
+    fontSize: 16,
+    lineHeight: 24,
   },
   mediaPreview: {
     flexDirection: 'row',
@@ -787,9 +860,11 @@ const styles = StyleSheet.create({
     maxHeight: 210,
     borderRadius: 14,
   },
-  mediaLabel: {
-    flex: 1,
-    fontSize: 16,
+  groupPreview: { gap: 6 },
+  mediaLabel: { flex: 1 },
+  fileName: {
+    fontSize: 15,
+    lineHeight: 21,
     fontWeight: '500',
   },
   footer: {
@@ -801,10 +876,7 @@ const styles = StyleSheet.create({
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
   },
   progressFill: {
-    position: 'absolute',
-    left: 0,
-    top: 0,
-    bottom: 0,
+    height: '100%',
     opacity: 0.15,
   },
 });
