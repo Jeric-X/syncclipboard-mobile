@@ -181,6 +181,32 @@ it('链接操作随行宽收起和恢复，收藏和复制始终在菜单外', a
   expect(hostNodes(screen, 'Menu')).toHaveLength(0);
 });
 
+it('远程图片下载完成后主按钮分享当前文件，通用复制仍调用原回调', async () => {
+  const onCopy = jest.fn();
+  const image = { type: 'Image' as const, fileName: 'sample.png', text: '', hasData: true };
+  const card = (fileUri?: string) => (
+    <CurrentClipboardCard
+      isRemote
+      clipboard={{ ...image, fileUri }}
+      onAction={jest.fn()}
+      onCopy={onCopy}
+      onPreviewImage={jest.fn()}
+    />
+  );
+  const screen = await render(card());
+  const button = (name: string) => screen.getByRole('button', { name });
+  const primary = { backgroundColor: lightColors.recordTagFill };
+  expect(button('clipboard.download')).toHaveStyle(primary);
+  const uri = 'file:///sample.png';
+  await screen.rerender(card(uri));
+  expect(button('clipboard.share')).toHaveStyle(primary);
+  await fireEvent.press(button('clipboard.share'));
+  expect(shareAsync).toHaveBeenCalledWith(uri, expect.anything());
+  expect(onCopy).not.toHaveBeenCalled();
+  await fireEvent.press(button('common.copy'));
+  expect(onCopy).toHaveBeenCalledWith({ ...image, fileUri: uri });
+});
+
 it('长文本摘要的链接在下载后从完整附件打开', async () => {
   const text = 'https://example.com/part';
   const content = { type: 'Text' as const, text, hasData: true, fileName: 'long.txt' };
@@ -218,6 +244,7 @@ it('远程长文本下载后才可分享，清理残留分享状态后仍发送�
   await screen.rerender(card('file:///long.txt'));
   jest
     .mocked(shareAsync)
+    .mockClear()
     .mockRejectedValueOnce(new Error('Another share request is being processed'));
   jest.mocked(resetSharingState).mockReturnValueOnce(true);
   await fireEvent.press(screen.getByText('clipboard.share'));

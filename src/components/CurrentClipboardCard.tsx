@@ -229,6 +229,13 @@ function ClipboardThumbnail({ uri, hash }: { uri: string; hash?: string }) {
   );
 }
 
+const typeLabels = {
+  Text: 'common.typeText',
+  Image: 'common.typeImage',
+  File: 'common.typeFile',
+  Group: 'common.typeFileGroup',
+} as const;
+
 interface CurrentClipboardCardProps {
   loading?: boolean;
   record?: HistoryItem;
@@ -332,9 +339,20 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
         >
           {t(isRemote ? 'home.remoteClipboard' : 'home.localClipboard')}
         </Text>
+        {clipboard && !loading && (
+          <View style={[styles.typeBadge, { backgroundColor: theme.colors.recordGlass }]}>
+            <Text style={[styles.typeLabel, { color: theme.colors.recordSecondary }]}>
+              {t(typeLabels[clipboard.type])}
+            </Text>
+          </View>
+        )}
       </View>
       {clipboard && !loading && (
-        <Text style={[styles.metadata, { color: theme.colors.recordSecondary }]}>
+        <Text
+          style={[styles.metadata, { color: theme.colors.recordSecondary }]}
+          adjustsFontSizeToFit
+          numberOfLines={1}
+        >
           {[sizeLabel, stamp].filter(Boolean).join(' · ')}
         </Text>
       )}
@@ -427,8 +445,8 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   };
 
   const canCopyText = clipboard.type === 'Text' && !needsDownload;
-  const canCopyImage = clipboard.type === 'Image' && !!clipboard.fileUri;
-  const canCopy = isRemote && (canCopyText || canCopyImage);
+  const imageUri = clipboard.type === 'Image' ? clipboard.fileUri : undefined;
+  const remoteImage = isRemote && !!imageUri;
 
   const handleFavorite = async (item: HistoryItem) => {
     try {
@@ -528,19 +546,23 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
     }
   };
 
-  // 左侧操作沿用历史详情的顺序和可用条件，复制与传输仍使用首页右侧按钮。
+  // 远程图片把分享提到右侧，复制留在通用操作中。
   const emptyText = clipboard.type === 'Text' && !clipboard.hasData && !clipboard.text;
   const actions = emptyText
     ? []
     : historyContentActions(t, clipboardContentToItem(clipboard), {
         onWordPick,
+        onCopy: remoteImage && onCopy ? () => onCopy(clipboard) : undefined,
         onOpenLink: clipboard.hasData && !clipboard.fileUri ? undefined : handleOpenLink,
         onShare: () => handleShare(clipboard),
         onOpen: handleOpenFile,
         onSave: () => handleSaveFile(clipboard),
       });
-  const imageUri = clipboard.type === 'Image' ? clipboard.fileUri : undefined;
-  const inlineActions = isSaving ? actions.filter(({ id }) => id !== 'save') : actions;
+  const primaryShare =
+    remoteImage && !acting ? actions.find(({ id }) => id === 'share') : undefined;
+  const inlineActions = actions.filter(
+    (action) => action !== primaryShare && !(isSaving && action.id === 'save')
+  );
   // 即使两份内容的操作相同，也不能让旧菜单作用于新的剪贴板。
   const actionKey = [
     clipboard.type,
@@ -592,7 +614,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
                   thumbnail: thumbnailRef.current,
                   onSave: handleSaveFile,
                   onShare: handleShare,
-                  onCopy: canCopy ? onCopy : undefined,
+                  onCopy: remoteImage ? onCopy : undefined,
                 });
               }
             }}
@@ -665,7 +687,15 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
             disabled={!canCancelSave}
           />
         )}
-        {canCopy && onCopy && (
+        {primaryShare && (
+          <CardAction
+            primary
+            icon={primaryShare.icon}
+            label={primaryShare.label}
+            onPress={primaryShare.onPress}
+          />
+        )}
+        {isRemote && canCopyText && onCopy && (
           <CardAction
             primary
             icon="copy-outline"
@@ -755,9 +785,16 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     flexShrink: 1,
   },
+  typeBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  typeLabel: { fontSize: 12, fontWeight: '500' },
   metadata: {
     fontSize: 13,
-    marginLeft: 'auto',
+    flexBasis: 136,
+    flexGrow: 1,
     textAlign: 'right',
     maxWidth: '100%',
   },

@@ -238,6 +238,7 @@ export function HomeScreen() {
   }, [isLoaded, showUpdateDialog]);
 
   const activeServer = getActiveServer();
+  const bottomSpace = activeServer ? menuHeight : 0;
 
   // 复制远程内容到本地剪贴板
   const copyRemoteToLocal = async (content: ClipboardContent, logPrefix: string = '') => {
@@ -496,10 +497,7 @@ export function HomeScreen() {
           ref={scrollView}
           contentInsetAdjustmentBehavior="never"
           style={styles.scrollView}
-          contentContainerStyle={[
-            styles.scrollContent,
-            activeServer && { paddingBottom: menuHeight + 12 },
-          ]}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomSpace + 12 }]}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -652,7 +650,9 @@ export function HomeScreen() {
           )}
         </HistoryImageViewer>
       ) : (
-        <MessageToast message={message} onMessageShown={clearMessage} />
+        <View pointerEvents="none" style={[styles.toast, { bottom: bottomSpace }]}>
+          <MessageToast message={message} onMessageShown={clearMessage} />
+        </View>
       )}
 
       {fileUploadPayload && (
@@ -715,7 +715,6 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: 20,
     paddingTop: 18,
-    paddingBottom: 12,
   },
   section: {
     paddingBottom: 18,
@@ -730,6 +729,7 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
   },
   uploadSafeArea: { flex: 0 },
+  toast: { position: 'absolute', left: 0, right: 0 },
   uploadTarget: {
     width: 48,
     height: 48,
