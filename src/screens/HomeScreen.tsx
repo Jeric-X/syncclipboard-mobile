@@ -4,7 +4,14 @@
  */
 
 import { runManualSync } from '@/services/sync/autoSyncPause';
-import React, { useState, useRef, useMemo, useCallback, useEffect } from 'react';
+import React, {
+  useState,
+  useRef,
+  useMemo,
+  useCallback,
+  useEffect,
+  useSyncExternalStore,
+} from 'react';
 import {
   View,
   type ViewInstance,
@@ -22,6 +29,7 @@ import { BlurTargetView } from 'expo-blur';
 import { GlassPanel, type GlassTarget } from '@/components/GlassChrome';
 import { SafeAreaView } from 'react-native-screens/experimental';
 import { contentExtendsUnderTabBar } from '@/navigation/TabBarSafeArea';
+import { clipboardMonitor } from '@/services/clipboard/ClipboardMonitor';
 import { localClipboard } from '@/services/clipboard/LocalClipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import { pickClipboardImage } from '@/screens/pickClipboardImage';
@@ -106,7 +114,9 @@ const uploadLabels = {
   upload: 'home.uploadingFile',
 } as const;
 
-/** 附件不能仅凭同名同大小或相同的长文本预览隐藏上传入口。 */
+const subscribeLocalReads = (notify: () => void) => clipboardMonitor.reads.subscribe(notify);
+
+/** 附件不能仅凭同名同大小或相同的长文本预览隐藏上传和复制入口。 */
 function matchesRemoteClipboard(local: ClipboardContent | null, remote: ClipboardContent | null) {
   if (!local || !remote) {
     return false;
@@ -220,8 +230,13 @@ export function HomeScreen() {
   const syncError = useClipboardSyncServiceStore((s) => s.syncError);
 
   const { currentContent } = useLocalClipboardStore();
-  const hideUpload =
-    !syncError && !uploadingClipboard && matchesRemoteClipboard(currentContent, remoteContent);
+  // 系统清空剪贴板或读取失败时，本地卡片仍保留上次内容，不能据此隐藏复制。
+  const missingLocalContent = useSyncExternalStore(
+    subscribeLocalReads,
+    () => clipboardMonitor.reads.lastReadMissingContent
+  );
+  const sameContent = matchesRemoteClipboard(currentContent, remoteContent);
+  const hideUpload = sameContent && !syncError && !uploadingClipboard;
   const remoteRecord = useClipboardRecord(remoteContent);
   const localRecord = useClipboardRecord(currentContent);
   const [editing, setEditing] = useState<HistoryItem>();
@@ -534,6 +549,7 @@ export function HomeScreen() {
                   acting={downloadingRemote}
                   actionProgress={downloadProgress}
                   onCancelAction={handleCancelDownload}
+                  hideCopy={sameContent && !missingLocalContent}
                   onCopy={async (content) => {
                     try {
                       await copyRemoteToLocal(content, 'Manual copy: ');

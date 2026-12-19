@@ -133,7 +133,7 @@ it('收藏按对应记录和当前选中状态写入，记录已移除时提示�
   expect(mockShowMessage).toHaveBeenCalledWith('history.changed', 'error');
 });
 
-it('链接操作随行宽收起和恢复，收藏和复制始终在菜单外', async () => {
+it('远程文本的复制与链接操作随行宽收起和恢复，收藏始终在菜单外', async () => {
   const clipboard = {
     type: 'Text' as const,
     profileHash: 'link',
@@ -156,22 +156,26 @@ it('链接操作随行宽收起和恢复，收藏和复制始终在菜单外', a
   const layout = (width: number) => ({ nativeEvent: { layout: { width } } });
   const menuIds = () =>
     hostNode(screen, 'Menu').props.items.map((action: { id: string }) => action.id);
-  await fireEvent(row, 'layout', layout(136));
+  await fireEvent(row, 'layout', layout(192));
+  await fireEvent(button('common.copy'), 'layout', layout(52));
   await fireEvent(button('clipboard.openLink'), 'layout', layout(80));
   await fireEvent(button('clipboard.share'), 'layout', layout(52));
   await fireEvent(button('clipboard.wordPick'), 'layout', layout(52));
   expect(button('clipboard.openLink')).toBeOnTheScreen();
   expect(menuIds()).toEqual(['share', 'wordPick']);
-  await fireEvent(row, 'layout', layout(184));
+  await fireEvent(row, 'layout', layout(240));
   expect(button('clipboard.share')).toBeOnTheScreen();
   expect(menuIds()).toEqual(['wordPick']);
   expect(button('history.tabStarred')).toBeOnTheScreen();
   expect(button('common.copy')).toBeOnTheScreen();
-  await fireEvent(row, 'layout', layout(212));
+  await fireEvent(row, 'layout', layout(268));
   expect(hostNodes(screen, 'Menu')).toHaveLength(0);
   expect(button('clipboard.share')).toBeOnTheScreen();
   await fireEvent(row, 'layout', layout(126));
   expect(menuIds()).toEqual(['openLink', 'share', 'wordPick']);
+  await fireEvent(row, 'layout', layout(96));
+  expect(menuIds()).toEqual(['copy', 'openLink', 'share', 'wordPick']);
+  expect(button('history.tabStarred')).toBeOnTheScreen();
   await screen.rerender(
     <CurrentClipboardCard
       isRemote
@@ -184,12 +188,13 @@ it('链接操作随行宽收起和恢复，收藏和复制始终在菜单外', a
   expect(hostNodes(screen, 'Menu')).toHaveLength(0);
 });
 
-it('远程图片下载完成后主按钮分享当前文件，通用复制仍调用原回调', async () => {
+it('远程图片下载完成后以普通按钮分享和复制当前文件', async () => {
   const onCopy = jest.fn();
   const image = { type: 'Image' as const, fileName: 'sample.png', text: '', hasData: true };
-  const card = (fileUri?: string) => (
+  const card = (fileUri?: string, hideCopy = false) => (
     <CurrentClipboardCard
       isRemote
+      hideCopy={hideCopy}
       clipboard={{ ...image, fileUri }}
       onAction={jest.fn()}
       onCopy={onCopy}
@@ -202,12 +207,16 @@ it('远程图片下载完成后主按钮分享当前文件，通用复制仍调�
   expect(button('clipboard.download')).toHaveStyle(primary);
   const uri = 'file:///sample.png';
   await screen.rerender(card(uri));
-  expect(button('clipboard.share')).toHaveStyle(primary);
+  expect(StyleSheet.flatten(button('clipboard.share').props.style).backgroundColor).toBeUndefined();
+  expect(screen.getByText('clipboard.share')).toHaveStyle({ color: lightColors.textSecondary });
   await fireEvent.press(button('clipboard.share'));
   expect(shareAsync).toHaveBeenCalledWith(uri, expect.anything());
   expect(onCopy).not.toHaveBeenCalled();
   await fireEvent.press(button('common.copy'));
   expect(onCopy).toHaveBeenCalledWith({ ...image, fileUri: uri });
+  await screen.rerender(card(uri, true));
+  expect(screen.queryByText('common.copy')).toBeNull();
+  expect(button('clipboard.share')).toBeOnTheScreen();
 });
 
 it('长文本摘要的链接在下载后从完整附件打开', async () => {
@@ -382,7 +391,7 @@ it('文件组解压总量未知时不绘制负宽度，进度可计算后显示�
 });
 
 it.each([lightColors, darkColors])(
-  '内置蓝色在首页突出复制和传输操作，展示标题和标签 %#',
+  '内置蓝色在首页仅突出传输操作，展示标题和标签 %#',
   async (colors) => {
     mockColors = { ...colors, recordTagFill: '#FFFFFF', recordTag: '#000000' };
     const text = 'https://example.com';
@@ -414,7 +423,10 @@ it.each([lightColors, darkColors])(
       expect(screen.getByText('clipboard.upload')).toHaveStyle({ color: colors.remoteActionText });
       expect(screen.getByText('clipboard.openLink')).toHaveStyle({ color: colors.textSecondary });
       await screen.rerender(<CurrentClipboardCard {...props} isRemote />);
-      expect(button('common.copy')).toHaveStyle(primary);
+      expect(StyleSheet.flatten(button('common.copy').props.style).backgroundColor).toBeUndefined();
+      expect(screen.getByText('common.copy')).toHaveStyle({ color: colors.textSecondary });
+      await fireEvent.press(button('common.copy'));
+      expect(props.onCopy).toHaveBeenCalledWith(clipboard);
       expect(screen.getByText('clipboard.wordPick')).toHaveStyle({ color: colors.textSecondary });
       await screen.rerender(
         <CurrentClipboardCard

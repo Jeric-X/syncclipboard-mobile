@@ -4,6 +4,7 @@ import type { ClipboardSyncState } from '@/serviceState/ClipboardSyncState';
 import { nativeCalculateFileHash, nativeCopyFile } from 'native-util';
 import type { QuickLoadingPageProps } from '@/components/QuickLoadingPage';
 import { createHistoryItem } from '@/types/clipboard';
+import { clipboardMonitor } from '@/services/clipboard/ClipboardMonitor';
 import { useLocalClipboardStore } from '@/stores/localClipboardStore';
 import { HomeScreen } from '@/screens/HomeScreen';
 import { setRemoteClipboard } from '@/services/sync/ClipboardSyncActions';
@@ -61,9 +62,8 @@ jest.mock('@/screens/pickClipboardImage', () => ({
     asset: { uri: 'file:///a.png', fileName: 'a.png', mimeType: 'image/png' },
   }),
 }));
-jest.mock('@/services/clipboard/LocalClipboard', () => ({}));
-jest.mock('@/services/clipboard/ClipboardMonitor', () => ({
-  clipboardMonitor: { addCallback: jest.fn() },
+jest.mock('@/services/clipboard/LocalClipboard', () => ({
+  localClipboard: { registerCopyLifecycleCallbacks: jest.fn() },
 }));
 jest.mock('@/utils/fileActions', () => ({ getExistingFile: (uri?: string) => uri && { uri } }));
 jest.mock('@/utils/fileStorage', () => ({
@@ -104,6 +104,7 @@ const addLocalContent = historyService.addLocalContent.bind(historyService);
 let database: HistoryDatabase;
 let sqlite: Awaited<ReturnType<typeof createHistorySqlite>>;
 let root: RenderResult;
+const remoteCard = () => hostNodes(root, 'Card').find((card) => card.props.isRemote)!.props;
 const page = () => hostNode(root, 'LoadingPage').props as QuickLoadingPageProps;
 const copy = jest.mocked(nativeCopyFile);
 const hash = jest.mocked(nativeCalculateFileHash);
@@ -158,7 +159,7 @@ it('首页取同一批通知中最后一个匹配的记录，忽略其他剪贴�
   }
 });
 
-it('上传期间远程内容已更新时保留取消入口，结束后只隐藏相同内容的上传', async () => {
+it('上传期间内容一致时保留取消并隐藏远程复制，缺少附件摘要时恢复复制和上传', async () => {
   mockActiveServer.mockReturnValue({ id: 'test' });
   jest.spyOn(historyService, 'getItem').mockResolvedValue(null);
   const local = {
@@ -169,7 +170,7 @@ it('上传期间远程内容已更新时保留取消入口，结束后只隐藏�
     hasData: true,
     profileHash: 'abc',
   };
-  const remote = { ...local, profileHash: 'ABC' };
+  const remote = { ...local, profileHash: 'ABC', fileUri: 'file:///photo.png' };
   const localCard = () => hostNodes(root, 'Card').find((card) => !card.props.isRemote)!.props;
   try {
     mockSyncState = { remoteContent: remote, uploadingClipboard: true };
@@ -179,17 +180,46 @@ it('上传期间远程内容已更新时保留取消入口，结束后只隐藏�
       onAction: expect.any(Function),
       onCancelAction: expect.any(Function),
     });
+    expect(remoteCard().hideCopy).toBe(true);
     mockSyncState.uploadingClipboard = false;
     await root.rerender(<HomeScreen />);
     expect(localCard().onAction).toBeUndefined();
+    expect(remoteCard().hideCopy).toBe(true);
     expect(hostNode(root, 'Menu')).toBeDefined();
     mockSyncState.syncError = { title: '服务器连接断开' };
     await root.rerender(<HomeScreen />);
     expect(localCard().onAction).toEqual(expect.any(Function));
+    expect(remoteCard().hideCopy).toBe(true);
     mockSyncState.syncError = null;
     mockSyncState.remoteContent = { ...remote, profileHash: undefined };
     await root.rerender(<HomeScreen />);
     expect(localCard().onAction).toEqual(expect.any(Function));
+    expect(remoteCard().hideCopy).toBe(false);
+  } finally {
+    await act(async () => useLocalClipboardStore.setState({ currentContent: null }));
+  }
+});
+
+it('无摘要的短文本在本地变化后恢复远程复制，内容再次一致时收起', async () => {
+  mockActiveServer.mockReturnValue({ id: 'test' });
+  const remote = { type: 'Text' as const, text: 'hello', hasData: false };
+  mockSyncState = { remoteContent: remote };
+  const setLocal = (text: string) =>
+    act(async () =>
+      useLocalClipboardStore.getState().setCurrentContentDisplay({ ...remote, text })
+    );
+  try {
+    await setLocal('hello');
+    expect(remoteCard().hideCopy).toBe(true);
+    // 清空和重新复制相同文本都不会触发监听器的内容变化回调。
+    await act(async () => clipboardMonitor.reads.publish(null));
+    expect(remoteCard().hideCopy).toBe(false);
+    await act(async () => clipboardMonitor.reads.publish(remote));
+    expect(remoteCard().hideCopy).toBe(true);
+    await setLocal('other');
+    expect(remoteCard().hideCopy).toBe(false);
+    await setLocal('hello');
+    expect(remoteCard().hideCopy).toBe(true);
   } finally {
     await act(async () => useLocalClipboardStore.setState({ currentContent: null }));
   }

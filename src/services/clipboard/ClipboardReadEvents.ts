@@ -7,6 +7,13 @@ export class ClipboardReadEvents {
   private readonly listeners = new Set<ReadListener>();
   private controller = new AbortController();
 
+  private missingContent = false;
+
+  /** 最近一次读取没有返回内容，可能为空或读取失败。 */
+  get lastReadMissingContent() {
+    return this.missingContent;
+  }
+
   get signal() {
     return this.controller.signal;
   }
@@ -23,6 +30,7 @@ export class ClipboardReadEvents {
   }
 
   publish(content: ClipboardContent | null) {
+    this.missingContent = content === null;
     this.listeners.forEach((listener) => listener(content));
   }
 }
