@@ -22,7 +22,7 @@ import { useTheme } from '@/hooks/useTheme';
 import { MoreHorizontal, Smartphone } from 'react-native-feather';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useClipboardTime } from '@/hooks/useClipboardTime';
-import { secondaryButtonStyle } from '@/theme/colors';
+import { secondaryButtonStyle, type ColorScheme } from '@/theme/colors';
 import { useTranslation } from 'react-i18next';
 import { ClipboardBadge } from './ClipboardBadge';
 import { StarIcon } from './StarIcon';
@@ -230,6 +230,16 @@ function ClipboardThumbnail({ uri, hash }: { uri: string; hash?: string }) {
   );
 }
 
+/** 沿用主题中关联色的 28% 混色比例，保留次要文字在明暗背景上的对比度。 */
+function localHeadingColor({ textSecondary, primary }: ColorScheme) {
+  const channels = [1, 3, 5].map((i) => {
+    const base = parseInt(textSecondary.slice(i, i + 2), 16);
+    const accent = parseInt(primary.slice(i, i + 2), 16);
+    return Math.round(base * 0.72 + accent * 0.28);
+  });
+  return `rgb(${channels.join(', ')})`;
+}
+
 const typeLabels = {
   Text: 'common.typeText',
   Image: 'common.typeImage',
@@ -326,18 +336,16 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
         ? t('history.characters', { count: clipboard.fileSize })
         : formatSizeWithType(clipboard.fileSize, clipboard.type);
   }
+  const sourceColor = isRemote ? theme.colors.recordInk : localHeadingColor(theme.colors);
   const heading = (
     <View style={styles.header}>
       <View style={styles.source}>
         {isRemote ? (
-          <Ionicons name="cloud-outline" size={20} color={theme.colors.recordInk} />
+          <Ionicons name="cloud-outline" size={20} color={sourceColor} />
         ) : (
-          <Smartphone width={20} height={20} stroke={theme.colors.recordInk} />
+          <Smartphone width={20} height={20} stroke={sourceColor} />
         )}
-        <Text
-          accessibilityRole="header"
-          style={[styles.heading, { color: theme.colors.recordInk }]}
-        >
+        <Text accessibilityRole="header" style={[styles.heading, { color: sourceColor }]}>
           {t(isRemote ? 'home.remoteClipboard' : 'home.localClipboard')}
         </Text>
       </View>
