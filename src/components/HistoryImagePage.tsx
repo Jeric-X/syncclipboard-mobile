@@ -216,7 +216,8 @@ export function HistoryImagePage({
     },
     onUpdate: (event) => {
       const start = pinchStart.value;
-      if (!start) {
+      // 抬起一指后焦点会跳到剩余手指。触控板捏合可能上报零个触点。
+      if (!start || event.numberOfPointers === 1) {
         return;
       }
       const maxScale = Math.max(5, fitted.value.doubleTapScale, start.scale);

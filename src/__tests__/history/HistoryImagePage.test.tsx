@@ -325,6 +325,27 @@ test.each([false, true])('双击动画期间开始的拖动和捏合整次忽略
   }
 });
 
+test('捏合后抬起一指，焦点移到剩余手指时保留最后的双指画面', async () => {
+  const page = await mountZoomPage(200, 400);
+  try {
+    const pinch = createGestureController(page.movement()[0]);
+    const center = { focalX: 200, focalY: 400, numberOfPointers: 2 };
+    pinch.begin();
+    pinch.activate(center);
+    pinch.update({ ...center, scale: 3 });
+    const before = page.transform();
+    expect(before).toContainEqual({ scale: 3 });
+    const remaining = { numberOfPointers: 1, focalX: 260, focalY: 550 };
+    pinch.update({ ...remaining, scale: 3 });
+    expect(page.transform()).toEqual(before);
+    pinch.update({ ...remaining, focalY: 560, scale: 2.8 });
+    pinch.end();
+    expect(page.transform()).toEqual(before);
+  } finally {
+    await page.unmount();
+  }
+});
+
 test('没有落指事件的捏合也不能中断双击动画', async () => {
   const page = await mountZoomPage(340, 590);
   try {
