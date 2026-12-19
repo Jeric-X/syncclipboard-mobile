@@ -282,9 +282,13 @@ function RoleEditor({
             accessibilityRole="button"
             disabled={!draft.valid}
             onPress={apply}
-            style={[styles.save, { backgroundColor: c.primary }, !draft.valid && styles.disabled]}
+            style={[
+              styles.save,
+              { backgroundColor: c.localActionFill },
+              !draft.valid && styles.disabled,
+            ]}
           >
-            <Text style={[styles.saveLabel, { color: c.onPrimary }]}>
+            <Text style={[styles.saveLabel, { color: c.localActionText }]}>
               {t('settings.accentPreview.apply')}
             </Text>
           </Pressable>
@@ -554,9 +558,9 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   swatch: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
     borderWidth: StyleSheet.hairlineWidth,
     marginRight: 6,
   },

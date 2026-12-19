@@ -1,4 +1,4 @@
-import { lightColors, darkColors, baseColors, type ColorScheme } from './colors';
+import { mix, lightColors, darkColors, baseColors, type ColorScheme } from './colors';
 
 /** 内置模板的基色，用于编辑器初始化。 */
 export const accentSeeds = {
@@ -28,6 +28,8 @@ const editableColors = [
   'localActionText',
   'remoteActionFill',
   'remoteActionText',
+  'outlineActionFill',
+  'outlineActionText',
   'tabBarActive',
   'recordFavorite',
   'controlAccent',
@@ -118,19 +120,6 @@ export function readAccentSettings(saved: string | null): {
   return { accent: 'blue', overrides: {} };
 }
 
-/** 按 RGB 通道混色，保留六位格式以便控件追加透明度。 */
-function mix(from: string, to: string, ratio: number) {
-  let result = '#';
-  for (const index of [1, 3, 5]) {
-    const a = parseInt(from.slice(index, index + 2), 16);
-    const b = parseInt(to.slice(index, index + 2), 16);
-    result += Math.round(a + (b - a) * ratio)
-      .toString(16)
-      .padStart(2, '0');
-  }
-  return result;
-}
-
 function luminance(hex: string) {
   const [r, g, b] = [1, 3, 5].map((offset) => {
     const v = parseInt(hex.slice(offset, offset + 2), 16) / 255;
@@ -149,7 +138,7 @@ function foregroundOn(fill: string, preferred: string, minContrast = 4.5) {
   return bg / 0.05 >= 4.5 ? '#000000' : '#FFFFFF';
 }
 
-/** 主色和强调色沿用所选色值，单独生成次要按钮、标签和类型图标等配色。 */
+/** 主色和强调色沿用所选色值，单独生成浅底按钮、标签和类型图标等配色。 */
 function derivePalette(seed: CustomAccent, dark: boolean): ColorScheme {
   const base = dark ? baseColors.dark : baseColors.light;
   const tint = (ratio: number) => mix(seed, '#FFFFFF', ratio);
@@ -161,6 +150,7 @@ function derivePalette(seed: CustomAccent, dark: boolean): ColorScheme {
   return {
     ...base,
     primary: seed,
+    primaryMuted: related(base.textSecondary),
     controlAccent: seed,
     onPrimary: buttonText,
     primaryDark: seed,
@@ -179,6 +169,8 @@ function derivePalette(seed: CustomAccent, dark: boolean): ColorScheme {
     localActionText: buttonText,
     remoteActionFill,
     remoteActionText: foregroundOn(remoteActionFill, seed),
+    outlineActionFill: base.surface,
+    outlineActionText: seed,
     recordTag: foregroundOn(recordTagFill, dark ? tint(0.66) : seed),
     recordTagFill,
     recordLens: seed + (dark ? '29' : '17'),
@@ -214,6 +206,9 @@ export function accentPalette(
   }
   if (overrides.remoteActionFill && !overrides.remoteActionText) {
     result.remoteActionText = foregroundOn(result.remoteActionFill, base.remoteActionText);
+  }
+  if (overrides.outlineActionFill && !overrides.outlineActionText) {
+    result.outlineActionText = foregroundOn(result.outlineActionFill, base.outlineActionText, 4);
   }
   if (overrides.recordTagFill && !overrides.recordTag) {
     result.recordTag = foregroundOn(result.recordTagFill, base.recordTag);

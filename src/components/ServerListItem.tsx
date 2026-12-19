@@ -138,13 +138,13 @@ export const ServerListItem: React.FC<ServerListItemProps> = ({
       {/* 操作按钮 */}
       <View style={styles.actions}>
         <TouchableOpacity
-          style={[styles.actionButton, { backgroundColor: theme.colors.primary + '10' }]}
+          style={[styles.actionButton, { backgroundColor: theme.colors.remoteActionFill }]}
           onPress={(e) => {
             e.stopPropagation();
             onEdit();
           }}
         >
-          <Text style={[styles.actionButtonText, { color: theme.colors.primary }]}>
+          <Text style={[styles.actionButtonText, { color: theme.colors.remoteActionText }]}>
             {t('common.edit')}
           </Text>
         </TouchableOpacity>
