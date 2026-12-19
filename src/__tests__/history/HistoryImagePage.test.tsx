@@ -18,6 +18,17 @@ import { HistoryImagePage } from '@/components/HistoryImagePage';
 import { useHistoryImagePager, type ImagePageGestures } from '@/components/useHistoryImagePager';
 import type { HistoryItem } from '@/types/clipboard';
 
+const mockReadHeader = jest.fn(async () => new Uint8Array(8));
+const mockCloseHeader = jest.fn();
+jest.mock('expo-file-system', () => ({
+  FileMode: { ReadOnly: 'r' },
+  File: class {
+    open() {
+      return { readBytes: mockReadHeader, close: mockCloseHeader };
+    }
+  },
+}));
+
 // 保留手势库的注册和组合逻辑，通过替身读取实际传给检测器的手势。
 jest.mock('react-native-gesture-handler', () => {
   const actual = jest.requireActual('react-native-gesture-handler');
@@ -325,6 +336,27 @@ test.each([false, true])('双击动画期间开始的拖动和捏合整次忽略
   }
 });
 
+test('捏合后抬起一指，焦点移到剩余手指时保留最后的双指画面', async () => {
+  const page = await mountZoomPage(200, 400);
+  try {
+    const pinch = createGestureController(page.movement()[0]);
+    const center = { focalX: 200, focalY: 400, numberOfPointers: 2 };
+    pinch.begin();
+    pinch.activate(center);
+    pinch.update({ ...center, scale: 3 });
+    const before = page.transform();
+    expect(before).toContainEqual({ scale: 3 });
+    const remaining = { numberOfPointers: 1, focalX: 260, focalY: 550 };
+    pinch.update({ ...remaining, scale: 3 });
+    expect(page.transform()).toEqual(before);
+    pinch.update({ ...remaining, focalY: 560, scale: 2.8 });
+    pinch.end();
+    expect(page.transform()).toEqual(before);
+  } finally {
+    await page.unmount();
+  }
+});
+
 test('没有落指事件的捏合也不能中断双击动画', async () => {
   const page = await mountZoomPage(340, 590);
   try {
@@ -459,9 +491,95 @@ test.each([
   expect(commands.at(-1)?.[2]).toBe(expected);
 });
 
-test.each(['android', 'ios'] as const)(
-  '%s 从加载回调测量小图时，首个可见帧使用原图尺寸',
-  async (os) => {
+test.each([
+  [1206, 8248, 1206, 8248],
+  [30000, 900, 10240, 307.2],
+  [8192, 6144, 4096, 3072],
+])('预览 %i × %i 时保留预算内的细节且首帧仍完整贴屏', async (w, h, targetW, targetH) => {
+  const probe = jest
+    .spyOn(Image, 'getSize')
+    .mockImplementation(async () => ({ width: w, height: h }));
+  const page = await mountPager(['a'], 'a', 'file:///a.jpg');
+  try {
+    const frame = hostNodes(page.view, 'AnimatedView').at(-1)!;
+    const layout = StyleSheet.flatten(frame.props.style);
+    expect(layout.width * PixelRatio.get()).toBeCloseTo(targetW);
+    expect(layout.height * PixelRatio.get()).toBeCloseTo(targetH);
+    const transform = jest.mocked(useAnimatedStyle).mock.lastCall![0]().transform;
+    const fit = Math.min(400 / layout.width, 800 / layout.height);
+    expect(transform).toContainEqual({ scale: expect.closeTo(fit, 6) });
+    if (w === targetW) {
+      expect(hostNode(page.view, 'Image').props.resizeMethod).toBe('none');
+    }
+  } finally {
+    probe.mockRestore();
+    await page.unmount();
+  }
+});
+
+test.each([
+  ['ios', 4000, 6000, 4344],
+  ['ios', 6000, 4000, 4344],
+  ['android', 4096, 3073, 4095],
+] as const)('%s 超限图片按长边等比解码（%i × %i）', async (os, w, h, edge) => {
+  const oldPlatform = Platform.OS;
+  Platform.OS = os;
+  const probe = jest
+    .spyOn(Image, 'getSize')
+    .mockImplementation(async () => ({ width: w, height: h }));
+  try {
+    if (os === 'android') {
+      mockReadHeader.mockResolvedValueOnce(Uint8Array.of(0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0));
+    }
+    const page = await mountPager(['a'], 'a', 'file:///a.jpg');
+    const image = hostNode(page.view, 'ExpoImage');
+    expect(image.props.enforceEarlyResizing).toBe(true);
+    expect(image.props.source).toMatchObject({ width: edge, height: edge });
+    expect(image.props.contentFit).toBe('contain');
+    await page.unmount();
+  } finally {
+    probe.mockRestore();
+    Platform.OS = oldPlatform;
+  }
+});
+
+test.each([
+  ['49444154', 'ExpoImage'],
+  ['6163544c', 'Image'],
+  ['69545874', 'Image'],
+])('Android 超限 PNG 仅在确定为静态图后按长边解码（%s）', async (chunk, loader) => {
+  const oldPlatform = Platform.OS;
+  Platform.OS = 'android';
+  const probe = jest
+    .spyOn(Image, 'getSize')
+    .mockImplementation(async () => ({ width: 4096, height: 3073 }));
+  const header = '89504e470d0a1a0a0000000d49484452' + '00'.repeat(17) + '00000008' + chunk;
+  mockReadHeader.mockResolvedValueOnce(Uint8Array.from(Buffer.from(header, 'hex')));
+  mockCloseHeader.mockClear();
+  try {
+    const page = await mountPager(['a'], 'a', 'file:///a.png');
+    const image = hostNode(page.view, loader);
+    if (loader === 'ExpoImage') {
+      expect(image.props.source.width).toBe(4095);
+    } else {
+      expect(image.props.resizeMethod).toBe('resize');
+    }
+    expect(mockCloseHeader).toHaveBeenCalledTimes(1);
+    await page.unmount();
+  } finally {
+    probe.mockRestore();
+    Platform.OS = oldPlatform;
+  }
+});
+
+test.each([
+  ['android', 180, 90, 180],
+  ['ios', 180, 90, 180],
+  ['android', 30000, 900, 10240],
+  ['ios', 8192, 6144, 4096],
+] as const)(
+  '%s 仅从加载回调测量时，首个可见帧保持比例且遵守尺寸上限（%i × %i）',
+  async (os, w, h, targetWidth) => {
     const oldPlatform = Platform.OS;
     Platform.OS = os;
     const probe = jest
@@ -475,17 +593,15 @@ test.each(['android', 'ios'] as const)(
       });
       const image = () => hostNode(view, 'Image');
       expect(StyleSheet.flatten(image().props.style).opacity).toBe(0);
-      const size = { width: 180, height: 90 };
+      const size = { width: w, height: h };
       await act(() => image().props.onLoad({ nativeEvent: { source: size } }));
       const frame = hostNodes(view, 'AnimatedView').at(-1)!;
-      expect(StyleSheet.flatten(frame.props.style)).toMatchObject({
-        width: size.width / PixelRatio.get(),
-        height: size.height / PixelRatio.get(),
-      });
+      const layout = StyleSheet.flatten(frame.props.style);
+      expect(layout.width * PixelRatio.get()).toBeCloseTo(targetWidth);
+      expect(layout.height * PixelRatio.get()).toBeCloseTo((targetWidth * h) / w);
       expect(StyleSheet.flatten(image().props.style).opacity ?? 1).toBe(1);
-      if (os === 'android') {
-        expect(probe).not.toHaveBeenCalled();
-      }
+      // 回调可能给出已降采样的尺寸，不能据此解除原图解码限制。
+      expect(image().props.resizeMethod).toBe('resize');
     } finally {
       if (view) {
         await view.unmount();

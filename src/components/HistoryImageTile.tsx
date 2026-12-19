@@ -203,10 +203,12 @@ export function hasImageAttachment(item: HistoryItem): boolean {
 /** 全屏预览使用原始附件，独立于缩略图解码预算。 */
 export function HistoryImage({
   item,
+  decodeSize,
   measureBeforeDisplay,
   onError,
 }: {
   item: HistoryItem;
+  decodeSize?: 'original' | number;
   measureBeforeDisplay?: (size: { width: number; height: number }) => void;
   onError?: (item: HistoryItem) => void;
 }) {
@@ -218,11 +220,32 @@ export function HistoryImage({
   if (!item.fileUri || item === failedItem) {
     return <Ionicons name="image-outline" size={40} color={colors.textTertiary} />;
   }
+  const accessibilityLabel = item.dataName || item.text || t('common.typeImage');
+  const handleError = () => {
+    setFailedItem(item);
+    onError?.(item);
+  };
+  // 用长边限定超限图片，避免 iOS 按 EXIF 旋转前的宽高计算覆盖比例、Android 再降到 2048。
+  if (typeof decodeSize === 'number') {
+    return (
+      <ExpoImage
+        key={item.fileUri}
+        accessible
+        accessibilityLabel={accessibilityLabel}
+        style={StyleSheet.absoluteFill}
+        source={{ uri: item.fileUri, width: decodeSize, height: decodeSize }}
+        contentFit="contain"
+        enforceEarlyResizing
+        cachePolicy="none"
+        onError={handleError}
+      />
+    );
+  }
   return (
     <Image
       key={item.fileUri}
       accessible
-      accessibilityLabel={item.dataName || item.text || t('common.typeImage')}
+      accessibilityLabel={accessibilityLabel}
       style={[StyleSheet.absoluteFill, measureBeforeDisplay && styles.measuring]}
       source={{ uri: item.fileUri }}
       onLoad={
@@ -230,12 +253,9 @@ export function HistoryImage({
         (({ nativeEvent: { source } }) =>
           measureBeforeDisplay({ width: source.width, height: source.height }))
       }
-      resizeMethod="resize"
+      resizeMethod={decodeSize === 'original' ? 'none' : 'resize'}
       resizeMode="contain"
-      onError={() => {
-        setFailedItem(item);
-        onError?.(item);
-      }}
+      onError={handleError}
     />
   );
 }

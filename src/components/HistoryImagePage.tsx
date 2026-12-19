@@ -1,6 +1,6 @@
 import { hashKey } from '@/utils/clipboard/profileId';
 import { useEffect, useState } from 'react';
-import { Image, I18nManager, PixelRatio, Platform, StyleSheet, View } from 'react-native';
+import { I18nManager, PixelRatio, StyleSheet, View } from 'react-native';
 import {
   GestureDetector,
   GestureStateManager,
@@ -32,6 +32,7 @@ import {
 import { pageCoordinate } from './historyImagePagination';
 import { DOUBLE_TAP_SCALE, fitRotatedImage } from './historyImageRotation';
 import { HistoryImage } from './HistoryImageTile';
+import { boundedPreviewSize, measurePreview, type PreviewSize } from './historyImagePreviewSize';
 import type { ImagePageGestures } from './useHistoryImagePager';
 import type { PreviewSource } from './historyImagePreviewSource';
 import type { HistoryItem } from '@/types/clipboard';
@@ -86,20 +87,20 @@ export function HistoryImagePage({
   onToggleControls,
 }: ImagePageProps) {
   const uri = item.fileUri;
-  type Measurement = { uri: string; size: { width: number; height: number } | null };
+  type Measurement = { uri: string; size: PreviewSize | null };
   const [measurement, setMeasurement] = useState<Measurement>();
   const pixels = measurement?.uri === uri ? measurement?.size : undefined;
   useEffect(() => {
-    if (!uri || Platform.OS === 'android') {
+    if (!uri) {
       return;
     }
     let active = true;
-    const setSize = (size: { width: number; height: number } | null) => {
+    const setSize = (size: PreviewSize | null) => {
       if (active) {
         setMeasurement({ uri, size });
       }
     };
-    Image.getSize(uri).then(setSize, () => setSize(null));
+    measurePreview(uri).then(setSize, () => setSize(null));
     return () => {
       active = false;
     };
@@ -113,24 +114,11 @@ export function HistoryImagePage({
   const dragTarget = useSharedValue<ReturnType<typeof getImageDragTarget> | null>(null);
   const dismissStart = useSharedValue(0);
   const coasting = useSharedValue(false);
-  // 图片视图的布局大小在旋转期间保持固定，只更新变换矩阵。
-  const longSide = Math.max(width, height);
-  // 一个原图像素对应一个屏幕像素。限制底层视图的长边，避免为大图创建超大视图。
-  const hasSize = pixels && pixels.width > 0 && pixels.height > 0;
-  const screenDensity = PixelRatio.get();
-  const pixelsPerPoint = hasSize
-    ? Math.max(screenDensity, Math.max(pixels.width, pixels.height) / longSide)
-    : screenDensity;
-  const imageWidth = hasSize
-    ? pixels.width / pixelsPerPoint
-    : Platform.OS === 'android'
-      ? longSide
-      : width;
-  const imageHeight = hasSize
-    ? pixels.height / pixelsPerPoint
-    : Platform.OS === 'android'
-      ? longSide
-      : height;
+  // 按原图和解码预算设置底层视图，首屏适配、旋转和缩放只更新变换矩阵。
+  const hasSize = !!pixels && pixels.width > 0 && pixels.height > 0;
+  const pixelsPerPoint = PixelRatio.get();
+  const imageWidth = hasSize ? pixels.width / pixelsPerPoint : width;
+  const imageHeight = hasSize ? pixels.height / pixelsPerPoint : height;
   const fitted = useDerivedValue(() => {
     if (!imageWidth || !imageHeight || !width || !height) {
       return { width, height, scale: 1, doubleTapScale: DOUBLE_TAP_SCALE };
@@ -216,7 +204,8 @@ export function HistoryImagePage({
     },
     onUpdate: (event) => {
       const start = pinchStart.value;
-      if (!start) {
+      // 抬起一指后焦点会跳到剩余手指。触控板捏合可能上报零个触点。
+      if (!start || event.numberOfPointers === 1) {
         return;
       }
       const maxScale = Math.max(5, fitted.value.doubleTapScale, start.scale);
@@ -489,12 +478,15 @@ export function HistoryImagePage({
           <Animated.View
             style={[styles.image, { width: imageWidth, height: imageHeight }, imageStyle]}
           >
-            {height > 0 && (!uri || pixels !== undefined || Platform.OS === 'android') && (
+            {height > 0 && (!uri || pixels !== undefined) && (
               <HistoryImage
                 item={item}
+                decodeSize={pixels?.decodeSize}
                 onError={onError}
                 measureBeforeDisplay={
-                  uri && !pixels ? (size) => setMeasurement({ uri, size }) : undefined
+                  uri && !pixels
+                    ? (size) => setMeasurement({ uri, size: boundedPreviewSize(size) })
+                    : undefined
                 }
               />
             )}
