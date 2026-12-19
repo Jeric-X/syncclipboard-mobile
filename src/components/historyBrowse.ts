@@ -83,7 +83,10 @@ export function browseHistory(items: HistoryItem[], f: BrowseFilter) {
   const pages: Record<string, HistoryItem[]> = { all, Text: [], Link: [], Image: [], File: [] };
   for (const item of all) {
     if (item.type === 'Text') {
-      pages[isLink(item) ? 'Link' : 'Text'].push(item);
+      pages.Text.push(item);
+      if (isLink(item)) {
+        pages.Link.push(item);
+      }
     } else if (item.type === 'Image') {
       pages.Image.push(item);
     } else {

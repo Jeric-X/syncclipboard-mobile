@@ -2621,6 +2621,32 @@ describe('历史页自定义分类', () => {
     await restored.unmount();
   });
 
+  it('文本分类包含链接，合选文本和链接时按原顺序各显示一次', async () => {
+    const saved = [
+      { id: 'custom:text', rules: { types: ['Text'], tags: ['old'] } },
+      { id: 'custom:both', rules: { types: ['Text', 'Link'], tags: [] } },
+    ];
+    jest
+      .mocked(AsyncStorage.getItem)
+      .mockImplementation(async (key) =>
+        key === '@syncclipboard:history:categories' ? JSON.stringify(saved) : null
+      );
+    const link = { ...batchRecord('a'), text: 'https://example.org' };
+    const text = { ...batchRecord('b'), tags: [] };
+    mockHistory.items = [link, text];
+    const screen = await render(page());
+    const pager = hostNode(screen, 'CategoryPager').props;
+    const [tagged, both] = pager.navigationState.routes.slice(-2);
+    expect(pager.renderScene({ route: tagged, active: true }).props.children.props.data).toEqual([
+      link,
+    ]);
+    expect(pager.renderScene({ route: both, active: true }).props.children.props.data).toEqual([
+      link,
+      text,
+    ]);
+    await screen.unmount();
+  });
+
   it('类型先取并集，标签再求交集，切换两组关系时保留名称、顺序和 ID', async () => {
     const image = { ...batchRecord('a'), type: 'Image' };
     const link = { ...batchRecord('b'), text: 'https://example.org', tags: ['old', 'new'] };
