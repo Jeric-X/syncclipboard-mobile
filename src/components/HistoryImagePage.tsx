@@ -133,7 +133,12 @@ export function HistoryImagePage({
   const imageWidth = hasSize ? pixels.width / pixelsPerPoint : width;
   const imageHeight = hasSize ? pixels.height / pixelsPerPoint : height;
   // 加载回调可能返回已降采样的尺寸，只有原始尺寸已知且在预算内时才允许关闭降采样。
-  const fullResolution = hasSize && !measurement?.fromLoad && downsample === 1;
+  const decodeSize =
+    !hasSize || measurement?.fromLoad
+      ? undefined
+      : downsample === 1
+        ? 'original'
+        : Math.floor(Math.max(pixels.width, pixels.height) / downsample);
   const fitted = useDerivedValue(() => {
     if (!imageWidth || !imageHeight || !width || !height) {
       return { width, height, scale: 1, doubleTapScale: DOUBLE_TAP_SCALE };
@@ -496,7 +501,7 @@ export function HistoryImagePage({
             {height > 0 && (!uri || pixels !== undefined) && (
               <HistoryImage
                 item={item}
-                fullResolution={fullResolution}
+                decodeSize={decodeSize}
                 onError={onError}
                 measureBeforeDisplay={
                   uri && !hasSize && !measurement?.fromLoad

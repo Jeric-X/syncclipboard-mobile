@@ -497,7 +497,28 @@ test.each([
     const transform = jest.mocked(useAnimatedStyle).mock.lastCall![0]().transform;
     const fit = Math.min(400 / layout.width, 800 / layout.height);
     expect(transform).toContainEqual({ scale: expect.closeTo(fit, 6) });
-    expect(hostNode(page.view, 'Image').props.resizeMethod).toBe(w === targetW ? 'none' : 'resize');
+    if (w === targetW) {
+      expect(hostNode(page.view, 'Image').props.resizeMethod).toBe('none');
+    }
+  } finally {
+    probe.mockRestore();
+    await page.unmount();
+  }
+});
+
+test.each([
+  [4000, 6000],
+  [6000, 4000],
+])('iOS 超限照片按长边解码，不受 EXIF 旋转后宽高互换影响（%i × %i）', async (w, h) => {
+  const probe = jest
+    .spyOn(Image, 'getSize')
+    .mockImplementation(async () => ({ width: w, height: h }));
+  const page = await mountPager(['a'], 'a', 'file:///rotated.jpg');
+  try {
+    const image = hostNode(page.view, 'ExpoImage');
+    expect(image.props.enforceEarlyResizing).toBe(true);
+    expect(image.props.source).toMatchObject({ width: 4344, height: 4344 });
+    expect(image.props.contentFit).toBe('contain');
   } finally {
     probe.mockRestore();
     await page.unmount();
