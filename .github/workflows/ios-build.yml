@@ -42,7 +42,7 @@ jobs:
           path: ${{ runner.temp }}/SyncClipboard.xcarchive/dSYMs/
           if-no-files-found: error
 
-      - name: Package app and share extension
+      - name: Ad hoc sign and package app and extensions
         working-directory: ${{ runner.temp }}
         run: |
           app=Payload/SyncClipboard.app
@@ -50,6 +50,14 @@ jobs:
           ditto SyncClipboard.xcarchive/Products/Applications/SyncClipboard.app "$app"
           test -s "$app/main.jsbundle"
           test -x "$app/PlugIns/expo-sharing-extension.appex/expo-sharing-extension"
+
+          # Keep the App Groups entitlements available to IPA re-signing tools.
+          ios="$GITHUB_WORKSPACE/ios"
+          codesign --sign - --entitlements "$ios/expo-sharing-extension/expo-sharing-extension.entitlements" \
+            "$app/PlugIns/expo-sharing-extension.appex"
+          codesign --sign - --entitlements "$ios/QuickWidgets.entitlements" "$app/PlugIns/QuickWidgets.appex"
+          codesign --sign - --entitlements "$ios/SyncClipboard/SyncClipboard.entitlements" "$app"
+
           ditto -c -k --norsrc --keepParent Payload SyncClipboard.ipa
 
       - uses: actions/upload-artifact@v7
