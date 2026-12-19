@@ -147,7 +147,7 @@ function CardAction({
   );
 }
 
-const actionGap = 8;
+const actionGap = 4;
 const moreWidth = 43;
 const textActionOrder: HistoryActionId[] = ['openLink', 'share', 'wordPick'];
 
@@ -341,9 +341,9 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
     <View style={styles.header}>
       <View style={styles.source}>
         {isRemote ? (
-          <Ionicons name="cloud-outline" size={20} color={sourceColor} />
+          <Ionicons name="cloud-outline" size={18} color={sourceColor} />
         ) : (
-          <Smartphone width={20} height={20} stroke={sourceColor} />
+          <Smartphone width={18} height={18} stroke={sourceColor} />
         )}
         <Text accessibilityRole="header" style={[styles.heading, { color: sourceColor }]}>
           {t(isRemote ? 'home.remoteClipboard' : 'home.localClipboard')}
@@ -389,9 +389,6 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   const getPreviewText = (): string => {
     if (clipboard.type === 'Text') {
       return clipboard.text;
-    }
-    if (clipboard.type === 'Image') {
-      return clipboard.fileName || t('clipboard.imageFallback');
     }
     if (clipboard.type === 'File') {
       return clipboard.fileName || t('clipboard.fileFallback');
@@ -611,46 +608,49 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
           <ClipboardThumbnail uri={imageUri} hash={clipboard.localClipboardHash} />
         </Pressable>
       )}
-      {/* 内容预览 */}
-      <View style={[styles.content, { backgroundColor: theme.colors.recordGlass }]}>
-        {clipboard.type === 'Text' && (
-          <Text
-            style={[styles.previewText, { color: theme.colors.text }]}
-            numberOfLines={isLongText ? 8 : undefined}
-          >
-            {previewText}
-          </Text>
-        )}
-
-        {groupNames && (
-          <View style={styles.groupPreview}>
-            {groupNames.slice(0, 3).map((name, index) => (
-              <Text
-                key={index}
-                style={[styles.fileName, { color: theme.colors.text }]}
-                numberOfLines={1}
-                ellipsizeMode="middle"
-              >
-                {name}
-              </Text>
-            ))}
-            {groupNames.length > 3 && (
-              <Text style={{ color: theme.colors.recordSecondary }}>+{groupNames.length - 3}</Text>
-            )}
-          </View>
-        )}
-        {(clipboard.type === 'Image' || clipboard.type === 'File') && (
-          <View style={styles.mediaPreview}>
-            {!imageUri && <ClipboardBadge item={clipboard} compact />}
+      {clipboard.type !== 'Image' && (
+        <View style={[styles.content, { backgroundColor: theme.colors.recordGlass }]}>
+          {clipboard.type === 'Text' && (
             <Text
-              style={[styles.fileName, styles.mediaLabel, { color: theme.colors.text }]}
-              numberOfLines={3}
+              style={[styles.previewText, { color: theme.colors.text }]}
+              numberOfLines={isLongText ? 8 : undefined}
             >
               {previewText}
             </Text>
-          </View>
-        )}
-      </View>
+          )}
+
+          {groupNames && (
+            <View style={styles.groupPreview}>
+              {groupNames.slice(0, 3).map((name, index) => (
+                <Text
+                  key={index}
+                  style={[styles.fileName, { color: theme.colors.text }]}
+                  numberOfLines={1}
+                  ellipsizeMode="middle"
+                >
+                  {name}
+                </Text>
+              ))}
+              {groupNames.length > 3 && (
+                <Text style={{ color: theme.colors.recordSecondary }}>
+                  +{groupNames.length - 3}
+                </Text>
+              )}
+            </View>
+          )}
+          {clipboard.type === 'File' && (
+            <View style={styles.mediaPreview}>
+              <ClipboardBadge item={clipboard} compact />
+              <Text
+                style={[styles.fileName, styles.mediaLabel, { color: theme.colors.text }]}
+                numberOfLines={3}
+              >
+                {previewText}
+              </Text>
+            </View>
+          )}
+        </View>
+      )}
 
       {!!record?.tags?.length && (
         <View style={styles.tags}>
@@ -756,7 +756,7 @@ const styles = StyleSheet.create({
   emptyDescription: {
     fontSize: 14,
   },
-  recordTitle: { fontSize: 20, lineHeight: 26, fontWeight: '600', marginBottom: 8 },
+  recordTitle: { fontSize: 20, lineHeight: 26, fontWeight: '500', marginBottom: 8 },
   tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 14 },
   tag: {
     borderRadius: Platform.OS === 'android' ? 5 : 8,

@@ -162,7 +162,7 @@ it('链接操作随行宽收起和恢复，收藏和复制始终在菜单外', a
   await fireEvent(button('clipboard.wordPick'), 'layout', layout(52));
   expect(button('clipboard.openLink')).toBeOnTheScreen();
   expect(menuIds()).toEqual(['share', 'wordPick']);
-  await fireEvent(row, 'layout', layout(192));
+  await fireEvent(row, 'layout', layout(184));
   expect(button('clipboard.share')).toBeOnTheScreen();
   expect(menuIds()).toEqual(['wordPick']);
   expect(button('history.tabStarred')).toBeOnTheScreen();
@@ -170,7 +170,7 @@ it('链接操作随行宽收起和恢复，收藏和复制始终在菜单外', a
   await fireEvent(row, 'layout', layout(212));
   expect(hostNodes(screen, 'Menu')).toHaveLength(0);
   expect(button('clipboard.share')).toBeOnTheScreen();
-  await fireEvent(row, 'layout', layout(128));
+  await fireEvent(row, 'layout', layout(126));
   expect(menuIds()).toEqual(['openLink', 'share', 'wordPick']);
   await screen.rerender(
     <CurrentClipboardCard
