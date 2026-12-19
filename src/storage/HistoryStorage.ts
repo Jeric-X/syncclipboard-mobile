@@ -13,6 +13,7 @@ import {
 } from '../services/history/historyMetadata';
 import { nativeSleep } from 'native-timer';
 import { getExistingFile } from '@/utils/fileActions';
+import { attachmentByteSize, recordedAttachmentUri } from './historyAttachment';
 import { withAttachmentWrite } from './historyAttachmentWrite';
 import { abortError, AsyncSemaphore, throwIfAborted } from '../utils/async';
 import { HistoryItem, HistorySyncStatus, isLocalFileReady } from '../types/clipboard';
@@ -33,6 +34,8 @@ import { configService } from '../services/ConfigService';
 import { HistoryDatabase } from './HistoryDatabase';
 import { File, Directory } from 'expo-file-system';
 
+export { recordedAttachmentUri };
+
 /**
  * 历史记录变更事件类型
  */
@@ -52,17 +55,6 @@ type RemoteHistoryItem = Omit<HistoryItem, RemoteFlags> & Partial<Pick<HistoryIt
 
 const HISTORY_BATCH_SIZE = 128;
 const DIRECTORY_DELETE_BATCH_SIZE = 16;
-
-/** 只复用同类型历史记录中已登记且仍存在的附件。 */
-export function recordedAttachmentUri(
-  existing: HistoryItem | undefined | null,
-  type: HistoryItem['type']
-): string | undefined {
-  if (existing?.type !== type || !existing.fileUri) {
-    return undefined;
-  }
-  return getExistingFile(existing.fileUri)?.uri;
-}
 
 function matchesSyncSnapshot(current: HistoryItem, sent: HistoryItem): boolean {
   return (
@@ -476,7 +468,8 @@ export class HistoryStorage {
         profileId,
         async () => {
           const existing = await this.getItem(pending.profileHash, signal);
-          const attachment = recordedAttachmentUri(existing, pending.type) ?? (await prepare());
+          const attachment =
+            recordedAttachmentUri(existing, pending.type, pending.size) ?? (await prepare());
           if (typeof attachment === 'string') {
             pending.fileUri = attachment;
             return await this.addItem(pending, signal);
@@ -536,7 +529,11 @@ export class HistoryStorage {
       const processedItem = { ...item };
       const existingIndex = this.findHistoryIndex(item.profileHash, signal);
       if (item.hasData && item.fileUri && item.dataName) {
-        const recordedUri = recordedAttachmentUri(this.history[existingIndex], item.type);
+        const recordedUri = recordedAttachmentUri(
+          this.history[existingIndex],
+          item.type,
+          item.size
+        );
         if (recordedUri) {
           processedItem.fileUri = recordedUri;
         } else {
@@ -578,6 +575,7 @@ export class HistoryStorage {
           ...existing,
           text,
           fileUri: processedItem.fileUri ?? existing.fileUri,
+          size: attachmentByteSize(processedItem.type, processedItem.size) ?? existing.size,
           localClipboardHash: processedItem.localClipboardHash ?? existing.localClipboardHash,
           isDeleted: false,
           lastModified: Date.now(),
@@ -720,7 +718,7 @@ export class HistoryStorage {
           if (item.type !== attachmentType || !item.dataName) {
             return false;
           }
-          return !!getExistingFile(item.fileUri);
+          return !!recordedAttachmentUri(item, attachmentType);
         }) || null
       );
     }, signal);

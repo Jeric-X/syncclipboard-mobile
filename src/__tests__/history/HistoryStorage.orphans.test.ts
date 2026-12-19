@@ -1,22 +1,49 @@
 import { posix } from 'node:path';
 import { Directory, File, Paths } from 'expo-file-system';
 import { nativeCopyFile } from 'native-util';
+import { downloadRemoteClipboard } from '@/services/sync/ClipboardSyncActions';
+import { clipboardSyncState } from '@/services/sync/SyncState';
+import { configService } from '@/services/ConfigService';
+import { DEFAULT_APP_CONFIG } from '@/types/storage';
 import { downloadForStorage } from '@/services/client/StorageClient';
 import { getAPIClient } from '@/services/ClientFactory';
 import * as hashUtils from '@/utils/hash';
 import { HistoryDatabase } from '@/storage/HistoryDatabase';
 import { HistoryStorage, historyStorage } from '@/storage/HistoryStorage';
-import { HistoryTransferQueue } from '@/services/history/HistoryTransferQueue';
+import { SyncClipboardClient } from '@/api/clients/SyncClipboardClient';
+import {
+  getHistorySyncService,
+  resetHistorySyncService,
+} from '@/services/history/HistorySyncService';
+import {
+  HistoryTransferQueue,
+  resetHistoryTransferQueue,
+} from '@/services/history/HistoryTransferQueue';
 import type { IHistoryAPI } from '@/api/history';
 import { historyService } from '@/services/history/HistoryService';
 import { createHistoryItem } from '@/types/clipboard';
 import { HISTORY_BASE_DIR, prepareHistoryFileUri } from '@/utils/fileStorage';
 import { createHistorySqlite } from '../helpers/historySqlite';
 
-jest.mock('@/services/ClientFactory', () => ({ getAPIClient: jest.fn() }));
+jest.mock('@/services/ClientFactory', () => ({
+  getAPIClient: jest.fn(),
+  subscribeActiveClientChange: () => () => {},
+}));
+jest.mock('@/services/NetworkAutoSwitchService', () => ({
+  networkAutoSwitchService: { ensureCurrentServer: jest.fn(async () => {}) },
+}));
+jest.mock('@/services/sync/RemoteClipboardMonitor', () => ({
+  remoteClipboardMonitor: { addCallback: jest.fn() },
+}));
+jest.mock('@/services/clipboard/ClipboardMonitor', () => ({
+  clipboardMonitor: { addCallback: jest.fn() },
+}));
+jest.mock('@/services/clipboard/LocalClipboard', () => ({}));
+jest.mock('expo-crypto', () => ({ randomUUID: () => 'unique' }));
 jest.mock('@/storage', () => jest.requireActual('@/storage/HistoryStorage'));
 jest.mock('@/storage/ConfigStorage', () => ({ configStorage: { getConfig: async () => ({}) } }));
 jest.mock('@/utils/fileStorage', () => ({
+  getFileExtension: () => '.tmp',
   HISTORY_BASE_DIR: {
     uri: 'file:///data/user/0/My%20App/files/clipboards/history/',
     exists: true,
@@ -60,6 +87,9 @@ function mockAttachmentFiles(bytes: Map<string, string>) {
       uri,
       get exists() {
         return bytes.has(uri);
+      },
+      get size() {
+        return bytes.get(uri)?.length;
       },
       move(target: File) {
         if (bytes.has(target.uri)) {
@@ -576,4 +606,154 @@ test.each(['local', 'download'] as const)('附件入库仅复用当前记录登�
   } finally {
     raw.close();
   }
+});
+
+test.each([
+  ['webdav', 'File', false],
+  ['s3', 'Image', false],
+  ['syncclipboard', 'File', false],
+  ['syncclipboard', 'Image', true],
+] as const)('%s 重下截断的 %s，历史同步=%s', async (server, type, enableHistorySync) => {
+  const { raw, connection } = await createHistorySqlite();
+  const storage = new HistoryStorage(
+    new HistoryDatabase(
+      async () => connection,
+      async () => []
+    )
+  );
+  jest.mocked(HISTORY_BASE_DIR.list).mockReturnValue([]);
+  jest.spyOn(HistoryStorage, 'getInstance').mockReturnValue(storage);
+  jest.spyOn(historyStorage, 'getItem').mockImplementation(storage.getItem.bind(storage));
+  jest.spyOn(historyStorage, 'addItem').mockImplementation(storage.addItem.bind(storage));
+  jest
+    .spyOn(configService, 'getActiveServer')
+    .mockResolvedValue({ type: server, url: 'https://example.org' });
+  jest
+    .spyOn(configService, 'getConfig')
+    .mockResolvedValue({ ...DEFAULT_APP_CONFIG, enableHistorySync });
+  const hash = 'a'.repeat(64);
+  const name = type === 'File' ? 'data.pdf' : 'photo.png';
+  const uri = HISTORY_BASE_DIR.uri + type + '-' + hash + '/' + name;
+  const bytes = new Map([[uri, 'complete']]);
+  mockAttachmentFiles(bytes);
+  const content = {
+    type,
+    profileHash: hash,
+    text: name,
+    hasData: true,
+    fileName: name,
+    // 推送以 0 表示缺失时，仍应使用历史记录里的已知字节数。
+    fileSize: server === 'webdav' ? 0 : 8,
+  };
+  const download = jest.fn(async (_name: string, dest: string) => {
+    bytes.set(dest, 'complete');
+    return dest;
+  });
+  const client = Object.assign(new SyncClipboardClient({ baseURL: 'https://example.org' }), {
+    downloadFile: download,
+    downloadData: download,
+    subscribeRemoteHistoryChanged: () => () => {},
+  });
+  jest.mocked(getAPIClient).mockResolvedValue(client);
+  const digest = jest.spyOn(hashUtils, 'calculateFileHash').mockResolvedValue('good');
+  try {
+    await storage.addItem(
+      createHistoryItem({ ...content, dataName: name, timestamp: 1, fileUri: uri, size: 8 })
+    );
+    bytes.set(uri, 'cut');
+    expect((await historyService.addRemoteContent(content)).fileUri).toBeUndefined();
+    if (enableHistorySync) {
+      await getHistorySyncService().ensureInitialized();
+    } else {
+      download.mockImplementationOnce(async (_, dest) => {
+        bytes.set(dest, 'short');
+        return dest;
+      });
+      await expect(downloadRemoteClipboard(content)).rejects.toThrow(/size mismatch/);
+      expect(bytes).toEqual(new Map([[uri, 'cut']]));
+      await expect(
+        downloadRemoteClipboard({ ...content, transferDataHash: 'bad' })
+      ).rejects.toThrow(/hash mismatch/);
+      expect(bytes).toEqual(new Map([[uri, 'cut']]));
+      download.mockClear();
+      digest.mockClear();
+    }
+    const remote = { ...content, transferDataHash: 'good' };
+    const result = await downloadRemoteClipboard(remote);
+    expect(download.mock.calls.map(([id]) => id)).toEqual([
+      enableHistorySync ? type + '-' + hash : name,
+    ]);
+    expect(result?.fileUri).toBe(uri);
+    expect(bytes.get(uri)).toBe('complete');
+    expect((await storage.getItem(hash))?.fileUri).toBe(uri);
+    await downloadRemoteClipboard(remote);
+    if (!enableHistorySync) {
+      await downloadForStorage(remote);
+    }
+    expect(download).toHaveBeenCalledTimes(1);
+    expect(digest).toHaveBeenCalledTimes(1);
+  } finally {
+    clipboardSyncState.setRemoteContent(null);
+    await resetHistorySyncService();
+    resetHistoryTransferQueue();
+    raw.close();
+  }
+});
+
+test.each(['Text', 'Group'] as const)('%s 的协议大小与附件字节数不同仍可复用', async (type) => {
+  const fileUri = 'file:///history/attachment';
+  mockAttachmentFiles(new Map([[fileUri, 'encoded bytes']]));
+  const item = createHistoryItem({
+    type,
+    profileHash: 'a'.repeat(64),
+    timestamp: 1,
+    text: '',
+    hasData: true,
+    dataName: 'attachment',
+    fileUri,
+    size: 2,
+  });
+  jest.spyOn(historyService, 'getItem').mockResolvedValue(item);
+  const download = jest.spyOn(configService, 'getActiveServer');
+  try {
+    const result = await downloadRemoteClipboard({
+      ...item,
+      fileUri: undefined,
+      fileName: item.dataName,
+      fileSize: item.size,
+    });
+    expect(result?.fileUri).toBe(fileUri);
+    expect(download).not.toHaveBeenCalled();
+  } finally {
+    clipboardSyncState.setRemoteContent(null);
+  }
+});
+
+test.each(['', 'complete'])('大小字段为 0 时兼容空文件和旧记录，内容为 "%s"', async (data) => {
+  const bytes = new Map<string, string>();
+  mockAttachmentFiles(bytes);
+  const item = createHistoryItem({
+    type: 'File',
+    profileHash: 'a'.repeat(64),
+    timestamp: 1,
+    text: 'doc',
+    hasData: true,
+    dataName: 'doc',
+    size: 0,
+  });
+  const downloadFile = jest.fn(async (_name: string, dest: string) => {
+    bytes.set(dest, data);
+    return dest;
+  });
+  jest
+    .mocked(getAPIClient)
+    .mockResolvedValue({ downloadFile } as unknown as Awaited<ReturnType<typeof getAPIClient>>);
+  jest.spyOn(historyService, 'getItem').mockResolvedValue(item);
+  jest.spyOn(historyService, 'addItem').mockImplementation(async (saved) => saved);
+  const content = { ...item, fileName: item.dataName, fileSize: 0 };
+  const result = await downloadForStorage(content);
+  expect(bytes.get(result.fileUri!)).toBe(data);
+  item.fileUri = result.fileUri;
+  expect((await downloadForStorage(content)).fileUri).toBe(result.fileUri);
+  expect(downloadFile).toHaveBeenCalledTimes(1);
 });

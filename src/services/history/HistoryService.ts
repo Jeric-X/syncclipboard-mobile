@@ -6,6 +6,7 @@
 
 import type { HistoryItem, ClipboardContent } from '@/types/clipboard';
 import type { HistoryFilter, HistorySort } from '@/types/storage';
+import { recordedAttachmentUri } from '@/storage/historyAttachment';
 import type { HistoryChangeCallback } from '@/storage/HistoryStorage';
 import { HistorySyncStatus } from '@/types/clipboard';
 import { clipboardContentToItem } from '@/utils/clipboard/convert';
@@ -57,12 +58,17 @@ export class HistoryService {
     return historyStorage.withPendingAttachment(item, use, item.fileUri);
   }
 
-  addRemoteContent(content: ClipboardContent): Promise<HistoryItem> {
+  async addRemoteContent(content: ClipboardContent): Promise<HistoryItem> {
     const historyItem = clipboardContentToItem(content, {
       syncStatus: HistorySyncStatus.Synced,
     });
 
-    return historyStorage.addItem(historyItem);
+    const saved = await historyStorage.addItem(historyItem);
+    // 远端卡片不能直接使用旧路径。保留库内登记，等新附件校验成功再替换。
+    if (saved.fileUri && content.hasData) {
+      return { ...saved, fileUri: recordedAttachmentUri(saved, content.type, content.fileSize) };
+    }
+    return saved;
   }
 
   async addLocalContent(
