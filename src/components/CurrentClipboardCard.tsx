@@ -139,7 +139,8 @@ function CardAction({
 const actionGap = 4;
 // 标题和标签稍向内收，补偿预览框圆角的视觉偏移。
 const recordInset = 4;
-const moreWidth = 43;
+export const clipboardActionHeight = 43;
+const moreWidth = clipboardActionHeight;
 const textActionOrder: HistoryActionId[] = ['copy', 'openLink', 'share', 'wordPick'];
 
 /** 收藏和右侧主按钮先占位，只把剩余宽度放不下的尾部操作收进文字菜单。 */
@@ -561,7 +562,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
     ...inlineActions.map(({ label }) => label),
   ].join('|');
   return (
-    <View>
+    <View style={styles.card}>
       {heading}
       {!!record?.title && (
         <Text style={[styles.recordTitle, { color: theme.colors.text }]} numberOfLines={2}>
@@ -718,6 +719,9 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
 };
 
 const styles = StyleSheet.create({
+  card: {
+    flexGrow: 1,
+  },
   emptyContent: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -787,6 +791,7 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   actionButtons: {
+    marginTop: 'auto',
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
@@ -803,7 +808,7 @@ const styles = StyleSheet.create({
   },
   moreButton: {
     width: moreWidth,
-    height: 43,
+    height: clipboardActionHeight,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -812,7 +817,7 @@ const styles = StyleSheet.create({
     gap: 4,
     paddingHorizontal: 10,
     minWidth: 44,
-    height: 43,
+    height: clipboardActionHeight,
     borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',

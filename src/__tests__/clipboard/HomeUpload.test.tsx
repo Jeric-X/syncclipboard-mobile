@@ -32,7 +32,10 @@ jest.mock('@/serviceState/ClipboardSyncState', () => ({
   useClipboardSyncServiceStore: (select: (state: Partial<ClipboardSyncState>) => unknown) =>
     select(mockSyncState),
 }));
-jest.mock('@/components/CurrentClipboardCard', () => ({ CurrentClipboardCard: 'Card' }));
+jest.mock('@/components/CurrentClipboardCard', () => ({
+  CurrentClipboardCard: 'Card',
+  clipboardActionHeight: 43,
+}));
 jest.mock('@/components/HistoryImageViewer', () => ({}));
 jest.mock('@/components/MetadataEditor', () => ({ MetadataEditor: 'MetadataEditor' }));
 jest.mock('@/components/historyImagePreviewSource', () => ({}));
