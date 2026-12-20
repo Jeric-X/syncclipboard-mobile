@@ -139,8 +139,7 @@ function CardAction({
 const actionGap = 4;
 // 标题和标签稍向内收，补偿预览框圆角的视觉偏移。
 const recordInset = 4;
-export const clipboardActionHeight = 43;
-const moreWidth = clipboardActionHeight;
+const moreWidth = 43;
 const textActionOrder: HistoryActionId[] = ['copy', 'openLink', 'share', 'wordPick'];
 
 /** 收藏和右侧主按钮先占位，只把剩余宽度放不下的尾部操作收进文字菜单。 */
@@ -822,7 +821,7 @@ const styles = StyleSheet.create({
   },
   moreButton: {
     width: moreWidth,
-    height: clipboardActionHeight,
+    height: 43,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -831,7 +830,7 @@ const styles = StyleSheet.create({
     gap: 4,
     paddingHorizontal: 10,
     minWidth: 44,
-    height: clipboardActionHeight,
+    height: 43,
     borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',

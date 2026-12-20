@@ -46,7 +46,6 @@ import { HistoryImageViewer } from '@/components/HistoryImageViewer';
 import { measurePreviewSource } from '@/components/historyImagePreviewSource';
 import { clipboardContentToItem, historyItemToContent } from '@/utils/clipboard/convert';
 import {
-  clipboardActionHeight,
   CurrentClipboardCard,
   type ClipboardImagePreview,
 } from '@/components/CurrentClipboardCard';
@@ -248,7 +247,7 @@ export function HomeScreen() {
   const previewRecord = [remoteRecord, localRecord].find((record) =>
     compareHash(record?.profileHash, imagePreview?.initialHash)
   );
-  const { isLoaded, getActiveServer, config } = useSettingsStore();
+  const { isLoaded, getActiveServer } = useSettingsStore();
   const { showUpdateDialog } = useUpdateDialog(showMessage);
 
   // 首页首次挂载后自动检查更新（默认每天一次）。
@@ -273,10 +272,6 @@ export function HomeScreen() {
   const activeServer = getActiveServer();
   const bottomSpace = activeServer ? menuHeight : 0;
   const scrollBottomPadding = bottomSpace + 12;
-  const toastBottom = currentContent ? scrollBottomPadding + clipboardActionHeight : bottomSpace;
-  const showErrorCard = activeServer && error;
-  const showDebugFooter = config?.debugMode && currentContent?.profileHash;
-  const toastAtTop = showErrorCard || showDebugFooter;
   // 默认各占半屏。本地放不下时只让出远程的留白，内容本身仍可撑开滚动区域。
   const midpoint = (viewportHeight - bottomSpace) / 2;
   const localSpace = sectionTopInset + localSectionHeight + scrollBottomPadding;
@@ -677,14 +672,6 @@ export function HomeScreen() {
             </>
           )}
         </ScrollView>
-        {!imagePreview && (
-          <View
-            pointerEvents="none"
-            style={[styles.toast, toastAtTop ? styles.toastTop : { bottom: toastBottom }]}
-          >
-            <MessageToast message={message} onMessageShown={clearMessage} />
-          </View>
-        )}
       </BlurTargetView>
       {activeServer && (
         <View
@@ -696,7 +683,8 @@ export function HomeScreen() {
         </View>
       )}
 
-      {imagePreview && (
+      {/* 消息提示 */}
+      {imagePreview ? (
         <HistoryImageViewer
           key={imagePreview.session}
           {...imagePreview}
@@ -711,6 +699,10 @@ export function HomeScreen() {
             />
           )}
         </HistoryImageViewer>
+      ) : (
+        <View pointerEvents="none" style={[styles.toast, { bottom: bottomSpace }]}>
+          <MessageToast message={message} onMessageShown={clearMessage} />
+        </View>
       )}
 
       {fileUploadPayload && (
@@ -792,7 +784,6 @@ const styles = StyleSheet.create({
   },
   uploadSafeArea: { flex: 0 },
   toast: { position: 'absolute', left: 0, right: 0 },
-  toastTop: { top: 12 },
   uploadTarget: {
     width: 48,
     height: 48,
