@@ -7,6 +7,7 @@ import type { QuickLoadingPageProps } from '@/components/QuickLoadingPage';
 import { createHistoryItem } from '@/types/clipboard';
 import { clipboardMonitor } from '@/services/clipboard/ClipboardMonitor';
 import { useLocalClipboardStore } from '@/stores/localClipboardStore';
+import { useErrorStore } from '@/stores/errorStore';
 import { HomeScreen } from '@/screens/HomeScreen';
 import { setRemoteClipboard } from '@/services/sync/ClipboardSyncActions';
 import { historyService } from '@/services/history/HistoryService';
@@ -165,6 +166,23 @@ it.each([false, true])(
     }
   }
 );
+
+it('上传失败时提示条避开底部错误详情，关闭详情后恢复到底部', async () => {
+  mockActiveServer.mockReturnValue({ id: 'test' });
+  const toast = () => StyleSheet.flatten(hostNode(root, 'Toast').parent!.props.style);
+  try {
+    await act(async () =>
+      useErrorStore.getState().setError({ title: '上传失败', message: '超时' })
+    );
+    expect(root.getByText('超时')).toBeOnTheScreen();
+    expect(toast().top).toBeDefined();
+    expect(toast().bottom).toBeUndefined();
+  } finally {
+    await act(async () => useErrorStore.getState().clearError());
+  }
+  expect(toast().bottom).toBeDefined();
+  expect(toast().top).toBeUndefined();
+});
 
 it('首页取同一批通知中最后一个匹配的记录，忽略其他剪贴板内容', async () => {
   const content = {

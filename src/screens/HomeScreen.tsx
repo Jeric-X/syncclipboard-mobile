@@ -279,6 +279,7 @@ export function HomeScreen() {
   const bottomSpace = activeServer ? menuHeight : 0;
   const scrollBottomPadding = bottomSpace + 12;
   const toastBottom = currentContent ? scrollBottomPadding + localActionsHeight : bottomSpace;
+  const showErrorCard = activeServer && error;
   // 默认各占半屏。本地放不下时只让出远程的留白，内容本身仍可撑开滚动区域。
   const midpoint = (viewportHeight - bottomSpace) / 2;
   const localSpace = sectionTopInset + localSectionHeight + scrollBottomPadding;
@@ -681,6 +682,14 @@ export function HomeScreen() {
             </>
           )}
         </ScrollView>
+        {!imagePreview && (
+          <View
+            pointerEvents="none"
+            style={[styles.toast, showErrorCard ? styles.toastTop : { bottom: toastBottom }]}
+          >
+            <MessageToast message={message} onMessageShown={clearMessage} />
+          </View>
+        )}
       </BlurTargetView>
       {activeServer && (
         <View
@@ -692,8 +701,7 @@ export function HomeScreen() {
         </View>
       )}
 
-      {/* 消息提示 */}
-      {imagePreview ? (
+      {imagePreview && (
         <HistoryImageViewer
           key={imagePreview.session}
           {...imagePreview}
@@ -708,10 +716,6 @@ export function HomeScreen() {
             />
           )}
         </HistoryImageViewer>
-      ) : (
-        <View pointerEvents="none" style={[styles.toast, { bottom: toastBottom }]}>
-          <MessageToast message={message} onMessageShown={clearMessage} />
-        </View>
       )}
 
       {fileUploadPayload && (
@@ -793,6 +797,7 @@ const styles = StyleSheet.create({
   },
   uploadSafeArea: { flex: 0 },
   toast: { position: 'absolute', left: 0, right: 0 },
+  toastTop: { top: 12 },
   uploadTarget: {
     width: 48,
     height: 48,
