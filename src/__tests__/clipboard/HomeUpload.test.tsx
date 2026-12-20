@@ -142,31 +142,6 @@ afterEach(async () => {
   sqlite.raw.close();
 });
 
-it.each([false, true])(
-  '本地操作栏换行和恢复单行时提示条跟随避让（已配置服务器 %s）',
-  async (configured) => {
-    mockActiveServer.mockReturnValue(configured ? { id: 'test' } : null);
-    const content = { type: 'Text' as const, text: '示例', hasData: false };
-    const bottom = () => StyleSheet.flatten(hostNode(root, 'Toast').parent!.props.style).bottom;
-    const layout = (height: number) =>
-      act(async () => {
-        const local = hostNodes(root, 'Card').find((card) => !card.props.isRemote)!;
-        local.props.onActionsLayout({ nativeEvent: { layout: { height } } });
-      });
-    try {
-      await act(async () => useLocalClipboardStore.getState().setCurrentContentDisplay(content));
-      await layout(43);
-      const single = bottom();
-      await layout(92);
-      expect(bottom()).toBe(single + 49);
-      await layout(43);
-      expect(bottom()).toBe(single);
-    } finally {
-      await act(async () => useLocalClipboardStore.setState({ currentContent: null }));
-    }
-  }
-);
-
 it('上传失败时提示条避开底部错误详情，关闭详情后恢复到底部', async () => {
   mockActiveServer.mockReturnValue({ id: 'test' });
   const toast = () => StyleSheet.flatten(hostNode(root, 'Toast').parent!.props.style);

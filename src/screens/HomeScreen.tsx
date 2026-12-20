@@ -14,7 +14,6 @@ import React, {
 } from 'react';
 import {
   View,
-  type LayoutChangeEvent,
   type ViewInstance,
   Text,
   StyleSheet,
@@ -193,10 +192,6 @@ export function HomeScreen() {
   const glassSource = useRef<ViewInstance>(null);
   const [viewportHeight, setViewportHeight] = useState(0);
   const [localSectionHeight, setLocalSectionHeight] = useState(0);
-  const [localActionsHeight, setLocalActionsHeight] = useState(clipboardActionHeight);
-  const handleLocalActionsLayout = useCallback(({ nativeEvent }: LayoutChangeEvent) => {
-    setLocalActionsHeight(nativeEvent.layout.height);
-  }, []);
   const [menuHeight, setMenuHeight] = useState(60);
   const previewSession = useRef(0);
   const [imagePreview, setImagePreview] = useState<
@@ -253,7 +248,7 @@ export function HomeScreen() {
   const previewRecord = [remoteRecord, localRecord].find((record) =>
     compareHash(record?.profileHash, imagePreview?.initialHash)
   );
-  const { isLoaded, getActiveServer } = useSettingsStore();
+  const { isLoaded, getActiveServer, config } = useSettingsStore();
   const { showUpdateDialog } = useUpdateDialog(showMessage);
 
   // 首页首次挂载后自动检查更新（默认每天一次）。
@@ -278,8 +273,10 @@ export function HomeScreen() {
   const activeServer = getActiveServer();
   const bottomSpace = activeServer ? menuHeight : 0;
   const scrollBottomPadding = bottomSpace + 12;
-  const toastBottom = currentContent ? scrollBottomPadding + localActionsHeight : bottomSpace;
+  const toastBottom = currentContent ? scrollBottomPadding + clipboardActionHeight : bottomSpace;
   const showErrorCard = activeServer && error;
+  const showDebugFooter = config?.debugMode && currentContent?.profileHash;
+  const toastAtTop = showErrorCard || showDebugFooter;
   // 默认各占半屏。本地放不下时只让出远程的留白，内容本身仍可撑开滚动区域。
   const midpoint = (viewportHeight - bottomSpace) / 2;
   const localSpace = sectionTopInset + localSectionHeight + scrollBottomPadding;
@@ -608,7 +605,6 @@ export function HomeScreen() {
                   clipboard={currentContent}
                   record={localRecord}
                   isRemote={false}
-                  onActionsLayout={handleLocalActionsLayout}
                   onAction={hideUpload ? undefined : handleUpload}
                   acting={uploadingClipboard}
                   actionProgress={uploadProgress}
@@ -675,7 +671,6 @@ export function HomeScreen() {
                 clipboard={currentContent}
                 record={localRecord}
                 isRemote={false}
-                onActionsLayout={handleLocalActionsLayout}
                 onPreviewImage={openImagePreview}
                 onWordPick={setWordPickerText}
               />
@@ -685,7 +680,7 @@ export function HomeScreen() {
         {!imagePreview && (
           <View
             pointerEvents="none"
-            style={[styles.toast, showErrorCard ? styles.toastTop : { bottom: toastBottom }]}
+            style={[styles.toast, toastAtTop ? styles.toastTop : { bottom: toastBottom }]}
           >
             <MessageToast message={message} onMessageShown={clearMessage} />
           </View>
