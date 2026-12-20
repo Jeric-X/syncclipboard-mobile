@@ -2,14 +2,16 @@
  * App Navigation
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import {
   NavigationContainer,
   DefaultTheme,
   DarkTheme,
   StackActions,
+  useNavigationContainerRef,
 } from '@react-navigation/native';
+import { addTileLongPressListener } from 'shortcut';
 import {
   createNativeBottomTabNavigator,
   type NativeBottomTabIcon,
@@ -218,6 +220,17 @@ function NativeTabs() {
 }
 
 export const AppNavigator = () => {
+  const navigation = useNavigationContainerRef<Tabs>();
+  useEffect(() => {
+    // 冷启动默认显示首页。复用主窗口时只切换标签，保留设置页的编辑状态。
+    const subscription = addTileLongPressListener(() => {
+      if (navigation.isReady() && navigation.getCurrentRoute()?.name !== 'Home') {
+        navigation.navigate('Home');
+      }
+    });
+    return () => subscription?.remove();
+  }, [navigation]);
+
   const { theme } = useTheme();
   const baseTheme = theme.isDark ? DarkTheme : DefaultTheme;
   const navigationTheme = {
@@ -233,7 +246,7 @@ export const AppNavigator = () => {
   };
 
   return (
-    <NavigationContainer theme={navigationTheme}>
+    <NavigationContainer ref={navigation} theme={navigationTheme}>
       <NativeTabs />
     </NavigationContainer>
   );

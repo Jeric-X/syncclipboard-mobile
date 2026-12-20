@@ -5,6 +5,8 @@ import {
   createRunOncePlugin,
 } from 'expo/config-plugins';
 
+const TILE_PREFERENCES = 'android.service.quicksettings.action.QS_TILE_PREFERENCES';
+
 interface ServiceConfig {
   $: {
     'android:name': string;
@@ -77,6 +79,18 @@ function addQuickSettingsTileService(
     } else {
       application.service.push(service as unknown as ManifestService);
     }
+  }
+
+  const mainActivity = AndroidConfig.Manifest.getMainActivityOrThrow(androidManifest);
+  const filters = (mainActivity['intent-filter'] ??= []);
+  const handlesLongPress = filters.some((filter) =>
+    filter.action?.some((action) => action.$['android:name'] === TILE_PREFERENCES)
+  );
+  if (!handlesLongPress) {
+    filters.push({
+      action: [{ $: { 'android:name': TILE_PREFERENCES } }],
+      category: [{ $: { 'android:name': 'android.intent.category.DEFAULT' } }],
+    });
   }
 
   return androidManifest;
