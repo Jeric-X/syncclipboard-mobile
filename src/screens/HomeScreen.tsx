@@ -275,7 +275,9 @@ export function HomeScreen() {
   // 默认各占半屏。本地放不下时只让出远程的留白，内容本身仍可撑开滚动区域。
   const midpoint = (viewportHeight - bottomSpace) / 2;
   const localSpace = sectionTopInset + localSectionHeight + scrollBottomPadding;
-  const dividerPosition = Math.min(midpoint, viewportHeight - localSpace);
+  // 分割线上移时让本地区域按内容测量，内容变短后才能回到中点。允许布局取整误差。
+  const localFitsHalf = localSpace <= viewportHeight - midpoint + 1;
+  const dividerPosition = localFitsHalf ? midpoint : viewportHeight - localSpace;
   const remoteMinHeight = Math.max(0, dividerPosition - sectionTopInset);
 
   // 复制远程内容到本地剪贴板
@@ -591,6 +593,7 @@ export function HomeScreen() {
 
               {/* 本地剪贴板 */}
               <View
+                style={localFitsHalf && styles.localSection}
                 onLayout={({ nativeEvent }) => setLocalSectionHeight(nativeEvent.layout.height)}
               >
                 <CurrentClipboardCard
@@ -760,8 +763,12 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
+    flexGrow: 1,
     paddingHorizontal: 20,
     paddingTop: sectionTopInset,
+  },
+  localSection: {
+    flexGrow: 1,
   },
   section: {
     paddingBottom: 18,
