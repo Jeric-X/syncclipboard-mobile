@@ -320,9 +320,9 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
         : formatSizeWithType(clipboard.fileSize, clipboard.type);
   }
   const sourceColor = theme.colors.primaryMuted;
-  const showTextPreview = clipboard?.type === 'Text' && !loading;
+  const hasContent = !!clipboard && !loading;
   const heading = (
-    <View style={[styles.header, showTextPreview && styles.textHeader]}>
+    <View style={[styles.header, hasContent && styles.headerWithContent]}>
       <View style={styles.source}>
         {isRemote ? (
           <Ionicons name="cloud-outline" size={16} color={sourceColor} />
@@ -333,7 +333,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
           {t(isRemote ? 'home.remoteClipboard' : 'home.localClipboard')}
         </Text>
       </View>
-      {clipboard && !loading && (
+      {hasContent && (
         <Text
           style={[styles.metadata, { color: theme.colors.recordSecondary }]}
           adjustsFontSizeToFit
@@ -344,7 +344,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
       )}
     </View>
   );
-  if (!clipboard || loading) {
+  if (!hasContent) {
     return (
       <>
         {heading}
@@ -383,6 +383,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
     return '';
   };
 
+  const showTextPreview = clipboard.type === 'Text';
   const previewText = getPreviewText();
   const groupNames = clipboard.type === 'Group' ? previewText.split(/\r?\n/).filter(Boolean) : null;
   const isLongText = clipboard.hasData || previewText.length > 200;
@@ -772,7 +773,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingBottom: 12,
   },
-  textHeader: {
+  headerWithContent: {
     // 与操作栏的自动上边距平分剩余空间，标题、正文和标签一起居中。
     marginBottom: 'auto',
   },
