@@ -297,7 +297,7 @@ export function HistoryDock({
               {t(`history.${filter.scope}`)}
             </Text>
           </MenuView>
-          <View style={[styles.divider, { backgroundColor: c.searchDivider }]} />
+          <View style={[styles.divider, { backgroundColor: c.recordLine }]} />
           <TextInput
             ref={input}
             autoFocus

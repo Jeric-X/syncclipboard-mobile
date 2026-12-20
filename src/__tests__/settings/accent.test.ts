@@ -64,20 +64,15 @@ it('复制蓝色模板后修改标签和按钮互不影响，主题色保持只�
   expect(c.localActionFill).toBe(c.primary);
 });
 
-it.each(accents)('恢复 %s 模板的分割线时只覆盖指定模式的首页和历史页', (accent) => {
+it.each([...accents, '#226655'] as const)('模板 %s 的分割线只覆盖指定模式的记录区域', (accent) => {
   const overrides = readOverrides({ dark: { recordLine: '#AABBCC' } });
   const light = createTheme('auto', 'light', accent, overrides).colors;
-  expect(light.homeDivider).toBe(light.divider);
-  expect(light.searchDivider).toBe(light.border);
-  expect(light.recordLine).toBe(createTheme('auto', 'light', accent).colors.recordLine);
+  expect(light.recordLine).toBe(light.divider);
 
+  const base = createTheme('auto', 'dark', accent).colors;
+  expect(base.recordLine).toBe(base.divider);
   const dark = createTheme('auto', 'dark', accent, overrides).colors;
-  expect(dark).toEqual({
-    ...createTheme('auto', 'dark', accent).colors,
-    recordLine: '#AABBCC',
-    homeDivider: '#AABBCC',
-    searchDivider: '#AABBCC',
-  });
+  expect(dark).toEqual({ ...base, recordLine: '#AABBCC' });
 });
 
 it('忽略无效的主题色', () => {

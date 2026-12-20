@@ -234,9 +234,7 @@ function RoleEditor({
       Alert.alert(t('settings.templates.invalidColor'));
       return;
     }
-    // 各处默认分割线可能不同，直接确认预览色也表示统一使用该颜色。
-    const applyDivider = target.role === 'recordLine' && !customized;
-    if (changed || applyDivider) {
+    if (changed) {
       onChange(draft.value);
     }
     close();

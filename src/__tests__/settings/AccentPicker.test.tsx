@@ -189,29 +189,6 @@ it('单击色值按用途编辑，能恢复主题值，最后统一保存', asyn
   });
 });
 
-it('分割线可直接确认预览色以统一不同默认色，关闭或恢复跟随主题时不覆盖', async () => {
-  mockParams = { kind: 'copy', id: 'teal' };
-  const screen = await render(<AccentPickerScreen />);
-  const press = async (name: string) =>
-    fireEvent.press(screen.getByRole('button', { name: 'settings.accentPreview.' + name }));
-  const dismiss = async () => act(async () => hostNodes(screen, 'Overlay')[0].props.onDismiss());
-
-  await press('divider');
-  await act(async () => hostNodes(screen, 'Overlay')[0].props.onRequestClose());
-  await dismiss();
-  expect(mockPreventRemove).toBeUndefined();
-
-  await press('divider');
-  await press('apply');
-  await dismiss();
-  expect(mockPreventRemove).toBeDefined();
-
-  await press('divider');
-  await press('follow');
-  await dismiss();
-  expect(mockPreventRemove).toBeUndefined();
-});
-
 it('从用户模板复制会保留两套单项值，空名称和重复名称不能覆盖来源', async () => {
   mockParams = { kind: 'copy', id: 'source' };
   const screen = await render(<AccentPickerScreen />);
