@@ -5,7 +5,11 @@ gradle.projectsLoaded {
     def androidDir = root.projectDir.canonicalFile.toPath()
     def localProjects = root.subprojects.findAll { project ->
         def directory = project.projectDir.canonicalFile.toPath()
-        directory.startsWith(modulesDir) || directory.startsWith(androidDir)
+        if (!directory.startsWith(modulesDir) && !directory.startsWith(androidDir)) {
+            return false
+        }
+        // 无测试的模块也会编译依赖，尤其是 app 会触发 React Native 打包。
+        project.file('src/test').isDirectory() || project.file('src/testRelease').isDirectory()
     }
 
     // AGP 9 默认只为测试构建类型（通常为 debug）创建单测任务。

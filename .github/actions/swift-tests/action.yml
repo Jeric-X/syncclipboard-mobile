@@ -1,0 +1,9 @@
+name: Swift Unit Tests
+description: Run NativeUtil tests with Swift Package Manager
+
+runs:
+  using: composite
+  steps:
+    - name: Run NativeUtil unit tests
+      shell: bash
+      run: swift test --package-path modules/native-util --scratch-path "$RUNNER_TEMP/native-util-tests"

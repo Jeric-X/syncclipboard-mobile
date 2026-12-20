@@ -20,7 +20,7 @@ jobs:
           cache: npm
 
       - name: Run NativeUtil unit tests
-        run: swift test --package-path modules/native-util --scratch-path "$RUNNER_TEMP/native-util-tests"
+        uses: ./.github/actions/swift-tests
 
       - name: Install dependencies (Node ${{ steps.node.outputs.node-version }})
         run: npm ci
