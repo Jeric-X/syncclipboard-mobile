@@ -88,8 +88,18 @@ const SettingsStackNavigator = () => {
         component={SettingsScreen}
         options={({ route }) => ({ title: t(`settings.${route.params.section}`) })}
       />
+      <SettingsStack.Screen
+        name="WidgetStyle"
+        component={WidgetStyleScreen}
+        options={{ title: t('settings.widgetStyle') }}
+      />
       <SettingsStack.Group
-        screenLayout={({ children }) => <TabBarSafeArea right>{children}</TabBarSafeArea>}
+        screenLayout={({ children, route }) => (
+          // 滚动页由系统调整内容边距，只有服务器编辑页的固定操作栏需要整体避让。
+          <TabBarSafeArea right bottom={route.name === 'ServerEditor'}>
+            {children}
+          </TabBarSafeArea>
+        )}
       >
         <SettingsStack.Screen
           name="NetworkAutoSwitch"
@@ -112,11 +122,6 @@ const SettingsStackNavigator = () => {
           name="ColorThemes"
           component={ColorThemesScreen}
           options={{ title: t('settings.accent') }}
-        />
-        <SettingsStack.Screen
-          name="WidgetStyle"
-          component={WidgetStyleScreen}
-          options={{ title: t('settings.widgetStyle') }}
         />
         <SettingsStack.Screen
           name="CustomAccent"

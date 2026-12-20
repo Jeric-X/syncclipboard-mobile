@@ -2,6 +2,7 @@ import { MessageToast } from '@/components/MessageToast';
 import { SettingItem } from '@/components/settings';
 import { useMessageToast } from '@/hooks/useMessageToast';
 import { useTheme } from '@/hooks/useTheme';
+import { TabBarSafeArea } from '@/navigation/TabBarSafeArea';
 import { getWidgetAppearance, setWidgetStyle, type WidgetAppearance } from 'native-util';
 import { Image, useImage } from 'expo-image';
 import { useState } from 'react';
@@ -131,7 +132,7 @@ export function WidgetStyleScreen() {
   };
 
   return (
-    <>
+    <TabBarSafeArea right bottom={!!message}>
       <FlatList
         style={layout.list}
         contentInsetAdjustmentBehavior="automatic"
@@ -182,7 +183,7 @@ export function WidgetStyleScreen() {
         }}
       />
       <MessageToast message={message} onMessageShown={handleMessageShown} />
-    </>
+    </TabBarSafeArea>
   );
 }
 
