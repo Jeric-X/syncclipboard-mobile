@@ -34,4 +34,4 @@ runs:
 
     - name: Run Kotlin unit tests
       shell: bash
-      run: cd android && ./gradlew -I ../.github/gradle/local-unit-tests.gradle testLocalReleaseUnitTest --console=plain
+      run: cd android && ./gradlew -I ../tools/gradle/local-unit-tests.gradle testLocalReleaseUnitTest --console=plain
