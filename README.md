@@ -9,15 +9,11 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/zh-dark-home.webp">
-    <img src="docs/screenshots/zh-light-home.webp" width="31%" alt="首页的远程和本地剪贴板">
+    <img src="docs/screenshots/zh-light-home.webp" width="38%" alt="首页的远程和本地剪贴板">
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/zh-dark-history.webp">
-    <img src="docs/screenshots/zh-light-history.webp" width="31%" alt="剪贴板历史记录">
-  </picture>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/zh-dark-settings.webp">
-    <img src="docs/screenshots/zh-light-settings.webp" width="31%" alt="设置与服务器配置">
+    <img src="docs/screenshots/zh-light-history.webp" width="38%" alt="剪贴板历史记录">
   </picture>
 </p>
 

@@ -9,15 +9,11 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en-dark-home.webp">
-    <img src="docs/screenshots/en-light-home.webp" width="31%" alt="Remote and local clipboards">
+    <img src="docs/screenshots/en-light-home.webp" width="38%" alt="Remote and local clipboards">
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en-dark-history.webp">
-    <img src="docs/screenshots/en-light-history.webp" width="31%" alt="Clipboard history">
-  </picture>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en-dark-settings.webp">
-    <img src="docs/screenshots/en-light-settings.webp" width="31%" alt="Settings and server configuration">
+    <img src="docs/screenshots/en-light-history.webp" width="38%" alt="Clipboard history">
   </picture>
 </p>
 
