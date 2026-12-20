@@ -816,8 +816,12 @@ const styles = StyleSheet.create({
     minHeight: 56,
     justifyContent: 'center',
   },
-  // Android 的单像素底边框会跨行绘制，改用占据布局高度的色条。
-  divider: { marginTop: 12, height: StyleSheet.hairlineWidth },
+  // FlashList 相邻行取整后可能重叠一个像素，分割线向内留出这一像素。
+  divider: {
+    marginTop: 12 - StyleSheet.hairlineWidth,
+    height: StyleSheet.hairlineWidth,
+    marginBottom: StyleSheet.hairlineWidth,
+  },
   photoContent: { minHeight: 54, justifyContent: 'center' },
   tags: {
     marginTop: 8,
