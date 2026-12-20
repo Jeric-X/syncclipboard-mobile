@@ -49,7 +49,7 @@ export interface ClipboardImagePreview {
   onCopy?: (content: ClipboardContent) => void;
 }
 
-/** 仅上传和下载使用主题底色，传输中保留原按钮位置。 */
+/** 主按钮使用主题底色，传输中保留原按钮位置。 */
 function CardAction({
   label,
   onPress,
@@ -415,7 +415,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   };
 
   const needsDownload = needsFileDownload();
-  const showActionButton = !isRemote || needsDownload || acting;
+  const showTransferButton = !isRemote || needsDownload || acting;
   const getTransferDetails = () => {
     if (fraction !== undefined) {
       return `${Math.round(fraction * 100)}%  ${sizeLabel}`;
@@ -536,13 +536,20 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
     onOpen: handleOpenFile,
     onSave: () => handleSaveFile(clipboard),
   });
+  const primaryCopy =
+    clipboard.type === 'Text' && !showTransferButton
+      ? actions.find(({ id }) => id === 'copy')
+      : undefined;
   const inlineActions = actions.filter(
-    ({ id }) => !(emptyText && id === 'share') && !(isSaving && id === 'save')
+    (action) =>
+      action !== primaryCopy &&
+      !(emptyText && action.id === 'share') &&
+      !(isSaving && action.id === 'save')
   );
   if (clipboard.type === 'Text') {
     inlineActions.sort((a, b) => textActionOrder.indexOf(a.id) - textActionOrder.indexOf(b.id));
   }
-  // 即使两份内容的操作相同，也不能让旧菜单作用于新的剪贴板。
+  // 内容切换时重建菜单和主复制按钮，避免旧菜单或未松开的按压作用于新内容。
   const actionKey = [
     clipboard.type,
     clipboard.profileHash ||
@@ -663,7 +670,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
             disabled={!canCancelSave}
           />
         )}
-        {showActionButton && onAction && (
+        {showTransferButton && onAction && (
           <CardAction
             primary
             icon={
@@ -685,6 +692,15 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
                   }
                 : undefined
             }
+          />
+        )}
+        {primaryCopy && (
+          <CardAction
+            key={`copy:${actionKey}`}
+            primary
+            icon={primaryCopy.icon}
+            label={primaryCopy.label}
+            onPress={primaryCopy.onPress}
           />
         )}
       </View>
