@@ -655,74 +655,77 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
           ))}
         </View>
       )}
-      <View style={styles.actionButtons} onLayout={onActionsLayout}>
-        {record && (
-          <CardAction
-            icon="favorite"
-            starred={record.starred}
-            label={t('history.tabStarred')}
-            onPress={() => handleFavorite(record)}
-          />
-        )}
-        {inlineActions.length > 0 && <ContentActions key={actionKey} actions={inlineActions} />}
-        {isSaving && (
-          <CardAction
-            icon={canCancelSave ? 'close-outline' : 'download-outline'}
-            label={
-              showSaveProgress
-                ? `${(saveProgress.progress * 100).toFixed(0)}% ${formatFileSize(
-                    saveProgress.bytesTransferred
-                  )} / ${formatFileSize(saveProgress.totalBytes)}`
-                : t('clipboard.saving')
-            }
-            progress={showSaveProgress ? saveProgress.progress : undefined}
-            onPress={canCancelSave ? handleCancelSave : undefined}
-            disabled={!canCancelSave}
-          />
-        )}
-        {showTransferButton && onAction && (
-          <CardAction
-            primary
-            icon={
-              acting
-                ? 'close-outline'
-                : isRemote
-                  ? 'cloud-download-outline'
-                  : 'cloud-upload-outline'
-            }
-            label={isRemote ? t('clipboard.download') : t('clipboard.upload')}
-            progress={fraction}
-            onPress={acting ? onCancelAction : onAction}
-            disabled={acting && !onCancelAction}
-            transfer={
-              acting
-                ? {
-                    cancelLabel: t(isRemote ? 'common.cancel' : 'history.cancelUpload'),
-                    details: getTransferDetails(),
-                  }
-                : undefined
-            }
-          />
-        )}
-        {primaryCopy && (
-          <CardAction
-            key={`copy:${actionKey}`}
-            primary
-            icon={primaryCopy.icon}
-            label={primaryCopy.label}
-            onPress={primaryCopy.onPress}
-          />
+      {/* 调试信息也占据操作栏下方的空间，提示条需要一起避让。 */}
+      <View style={styles.actionArea} onLayout={onActionsLayout}>
+        <View style={styles.actionButtons}>
+          {record && (
+            <CardAction
+              icon="favorite"
+              starred={record.starred}
+              label={t('history.tabStarred')}
+              onPress={() => handleFavorite(record)}
+            />
+          )}
+          {inlineActions.length > 0 && <ContentActions key={actionKey} actions={inlineActions} />}
+          {isSaving && (
+            <CardAction
+              icon={canCancelSave ? 'close-outline' : 'download-outline'}
+              label={
+                showSaveProgress
+                  ? `${(saveProgress.progress * 100).toFixed(0)}% ${formatFileSize(
+                      saveProgress.bytesTransferred
+                    )} / ${formatFileSize(saveProgress.totalBytes)}`
+                  : t('clipboard.saving')
+              }
+              progress={showSaveProgress ? saveProgress.progress : undefined}
+              onPress={canCancelSave ? handleCancelSave : undefined}
+              disabled={!canCancelSave}
+            />
+          )}
+          {showTransferButton && onAction && (
+            <CardAction
+              primary
+              icon={
+                acting
+                  ? 'close-outline'
+                  : isRemote
+                    ? 'cloud-download-outline'
+                    : 'cloud-upload-outline'
+              }
+              label={isRemote ? t('clipboard.download') : t('clipboard.upload')}
+              progress={fraction}
+              onPress={acting ? onCancelAction : onAction}
+              disabled={acting && !onCancelAction}
+              transfer={
+                acting
+                  ? {
+                      cancelLabel: t(isRemote ? 'common.cancel' : 'history.cancelUpload'),
+                      details: getTransferDetails(),
+                    }
+                  : undefined
+              }
+            />
+          )}
+          {primaryCopy && (
+            <CardAction
+              key={`copy:${actionKey}`}
+              primary
+              icon={primaryCopy.icon}
+              label={primaryCopy.label}
+              onPress={primaryCopy.onPress}
+            />
+          )}
+        </View>
+
+        {/* Hash 信息 */}
+        {isDebugMode && clipboard.profileHash && (
+          <View style={[styles.footer, { borderTopColor: theme.colors.recordLine }]}>
+            <Text style={[styles.hashLabel, { color: theme.colors.textTertiary }]}>
+              Hash: {clipboard.profileHash.substring(0, 16)}...
+            </Text>
+          </View>
         )}
       </View>
-
-      {/* Hash 信息 */}
-      {isDebugMode && clipboard.profileHash && (
-        <View style={[styles.footer, { borderTopColor: theme.colors.recordLine }]}>
-          <Text style={[styles.hashLabel, { color: theme.colors.textTertiary }]}>
-            Hash: {clipboard.profileHash.substring(0, 16)}...
-          </Text>
-        </View>
-      )}
     </View>
   );
 };
@@ -806,8 +809,10 @@ const styles = StyleSheet.create({
   textContent: {
     paddingVertical: 17,
   },
-  actionButtons: {
+  actionArea: {
     marginTop: 'auto',
+  },
+  actionButtons: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
