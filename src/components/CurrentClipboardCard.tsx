@@ -235,6 +235,7 @@ interface CurrentClipboardCardProps {
   onPreviewImage: (preview: ClipboardImagePreview) => void;
   clipboard: ClipboardContent | null;
   isRemote?: boolean;
+  onActionsLayout?: (event: LayoutChangeEvent) => void;
   onAction?: () => void;
   acting?: boolean;
   actionProgress?: ProgressDetail | null;
@@ -249,6 +250,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   clipboard,
   record,
   isRemote = false,
+  onActionsLayout,
   onAction,
   acting = false,
   actionProgress,
@@ -653,7 +655,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
           ))}
         </View>
       )}
-      <View style={styles.actionButtons}>
+      <View style={styles.actionButtons} onLayout={onActionsLayout}>
         {record && (
           <CardAction
             icon="favorite"
