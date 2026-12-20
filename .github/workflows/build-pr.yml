@@ -4,14 +4,19 @@ on:
   pull_request:
 
 jobs:
-  code-style:
-    uses: ./.github/workflows/code-style.yml
-
   unit-tests:
     uses: ./.github/workflows/test.yml
 
-  android-build:
-    uses: ./.github/workflows/android-build.yml
+  kotlin-tests:
+    name: Kotlin Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/kotlin-tests
 
-  ios-build:
-    uses: ./.github/workflows/ios-build.yml
+  swift-tests:
+    name: Swift Unit Tests
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/swift-tests

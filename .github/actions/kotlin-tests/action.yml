@@ -1,0 +1,37 @@
+name: Kotlin Unit Tests
+description: Prepare the Android project and run unit tests for local modules
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Node.js
+      id: node
+      uses: actions/setup-node@v6
+      with:
+        node-version: '26.x'
+        check-latest: true
+
+    - name: Setup Java
+      uses: actions/setup-java@v5
+      with:
+        distribution: 'temurin'
+        java-version: '17'
+
+    - name: Setup Gradle
+      uses: gradle/actions/setup-gradle@v6
+
+    - name: Install dependencies (Node ${{ steps.node.outputs.node-version }})
+      shell: bash
+      run: npm ci
+
+    - name: Expo prebuild
+      shell: bash
+      run: npm run prebuild:android -- --no-install
+
+    - name: Grant execute permission for gradlew
+      shell: bash
+      run: chmod +x android/gradlew
+
+    - name: Run Kotlin unit tests
+      shell: bash
+      run: cd android && ./gradlew -I ../.github/gradle/local-unit-tests.gradle testLocalReleaseUnitTest --console=plain
