@@ -673,7 +673,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
           {image && imageAvailable && !large ? picture : <ClipboardBadge item={item} />}
         </Pressable>
         <View style={styles.line}>
-          <View style={[styles.entry, { borderColor: c.recordLine }]}>
+          <View style={styles.entry}>
             <Pressable onPress={open} onLongPress={hold} style={image && styles.photoContent}>
               {large && picture}
               <View style={item.starred && styles.starred}>
@@ -723,6 +723,7 @@ export const HistoryListItem = forwardRef<object, HistoryListItemProps>(
               </View>
             </Pressable>
             {renderTags()}
+            <View style={[styles.divider, { backgroundColor: c.recordLine }]} />
           </View>
           <View style={[styles.action, styles.trailing]}>{quick()}</View>
         </View>
@@ -811,12 +812,12 @@ const styles = StyleSheet.create({
   preview: { fontSize: 14, lineHeight: 20, marginTop: 3 },
   entry: {
     flex: 1,
-    borderBottomWidth: StyleSheet.hairlineWidth,
     paddingTop: 12,
-    paddingBottom: 12,
     minHeight: 56,
     justifyContent: 'center',
   },
+  // Android 的单像素底边框会跨行绘制，改用占据布局高度的色条。
+  divider: { marginTop: 12, height: StyleSheet.hairlineWidth },
   photoContent: { minHeight: 54, justifyContent: 'center' },
   tags: {
     marginTop: 8,
