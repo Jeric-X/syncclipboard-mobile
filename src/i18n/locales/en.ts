@@ -510,6 +510,7 @@ const en: DeepString<typeof zh> = {
       tab: 'Selected tab',
       category: 'Category filter',
       primary: 'Switches and progress bars',
+      divider: 'Dividers',
       icons: 'Record icons',
     },
     accentColors: {

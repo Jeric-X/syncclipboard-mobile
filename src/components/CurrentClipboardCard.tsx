@@ -707,7 +707,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
 
       {/* Hash 信息 */}
       {isDebugMode && clipboard.profileHash && (
-        <View style={[styles.footer, { borderTopColor: theme.colors.divider }]}>
+        <View style={[styles.footer, { borderTopColor: theme.colors.recordLine }]}>
           <Text style={[styles.hashLabel, { color: theme.colors.textTertiary }]}>
             Hash: {clipboard.profileHash.substring(0, 16)}...
           </Text>

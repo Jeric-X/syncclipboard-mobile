@@ -106,6 +106,7 @@ it('主题色预览跟随输入和明暗切换，右上角保存最新色值并�
       c.remoteActionFill,
       c.remoteActionText,
       c.tabBarActive,
+      c.recordLine,
       c.recordTag,
       c.recordLens,
       c.recordImage,
@@ -159,7 +160,10 @@ it('单击色值按用途编辑，能恢复主题值，最后统一保存', asyn
   await apply('#CADDEE');
   await open('settings.accentPreview.buttonStyle3 · settings.accentPreview.label');
   await apply('#123456');
+  await open('settings.accentPreview.divider');
+  await apply('#ABCD12');
   await fireEvent.press(screen.getByText('settings.accentPreview.dark'));
+  expect(screen.queryByText('#ABCD12')).toBeNull();
   await open('common.typeImage');
   await apply('012345');
   await open('settings.accentPreview.category · settings.accentPreview.background');
@@ -177,6 +181,7 @@ it('单击色值按用途编辑，能恢复主题值，最后统一保存', asyn
           localActionText: '#F5F6F7',
           remoteActionFill: '#CADDEE',
           outlineActionText: '#123456',
+          recordLine: '#ABCD12',
         },
         dark: { recordImage: '#012345', recordLens: '#11AA3344' },
       },
