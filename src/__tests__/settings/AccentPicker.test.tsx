@@ -106,6 +106,7 @@ it('主题色预览跟随输入和明暗切换，右上角保存最新色值并�
       c.remoteActionFill,
       c.remoteActionText,
       c.tabBarActive,
+      c.recordLine,
       c.recordTag,
       c.recordLens,
       c.recordImage,
@@ -159,7 +160,10 @@ it('单击色值按用途编辑，能恢复主题值，最后统一保存', asyn
   await apply('#CADDEE');
   await open('settings.accentPreview.buttonStyle3 · settings.accentPreview.label');
   await apply('#123456');
+  await open('settings.accentPreview.divider');
+  await apply('#ABCD12');
   await fireEvent.press(screen.getByText('settings.accentPreview.dark'));
+  expect(screen.queryByText('#ABCD12')).toBeNull();
   await open('common.typeImage');
   await apply('012345');
   await open('settings.accentPreview.category · settings.accentPreview.background');
@@ -177,11 +181,35 @@ it('单击色值按用途编辑，能恢复主题值，最后统一保存', asyn
           localActionText: '#F5F6F7',
           remoteActionFill: '#CADDEE',
           outlineActionText: '#123456',
+          recordLine: '#ABCD12',
         },
         dark: { recordImage: '#012345', recordLens: '#11AA3344' },
       },
     }),
   });
+});
+
+it('分割线可直接确认预览色以统一不同默认色，关闭或恢复跟随主题时不覆盖', async () => {
+  mockParams = { kind: 'copy', id: 'teal' };
+  const screen = await render(<AccentPickerScreen />);
+  const press = async (name: string) =>
+    fireEvent.press(screen.getByRole('button', { name: 'settings.accentPreview.' + name }));
+  const dismiss = async () => act(async () => hostNodes(screen, 'Overlay')[0].props.onDismiss());
+
+  await press('divider');
+  await act(async () => hostNodes(screen, 'Overlay')[0].props.onRequestClose());
+  await dismiss();
+  expect(mockPreventRemove).toBeUndefined();
+
+  await press('divider');
+  await press('apply');
+  await dismiss();
+  expect(mockPreventRemove).toBeDefined();
+
+  await press('divider');
+  await press('follow');
+  await dismiss();
+  expect(mockPreventRemove).toBeUndefined();
 });
 
 it('从用户模板复制会保留两套单项值，空名称和重复名称不能覆盖来源', async () => {

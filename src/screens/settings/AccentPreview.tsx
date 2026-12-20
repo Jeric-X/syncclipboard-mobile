@@ -48,7 +48,7 @@ export function AccentPreview({
       accessibilityLabel={label}
       accessibilityValue={{ text: c[role] }}
       onPress={() => open(role, label)}
-      style={[styles.row, { borderBottomColor: c.divider }]}
+      style={[styles.row, { borderBottomColor: c.recordLine }]}
     >
       <View style={styles.icon}>{icon}</View>
       <Text style={[styles.name, { color: c.recordInk }]}>{label}</Text>
@@ -75,7 +75,7 @@ export function AccentPreview({
       );
     };
     return (
-      <View style={[styles.row, styles.pair, { borderBottomColor: c.divider }]}>
+      <View style={[styles.row, styles.pair, { borderBottomColor: c.recordLine }]}>
         <Pressable
           accessible={false}
           onPress={() => open(fill, label + ' · ' + background)}
@@ -133,7 +133,10 @@ export function AccentPreview({
       </View>
       <View style={[styles.card, { backgroundColor: c.surface }]}>
         {themeColors.map(([name, value]) => (
-          <View key={name} style={[styles.row, styles.readOnly, { borderBottomColor: c.divider }]}>
+          <View
+            key={name}
+            style={[styles.row, styles.readOnly, { borderBottomColor: c.recordLine }]}
+          >
             <View style={[styles.swatch, { backgroundColor: value, borderColor: c.border }]} />
             <Text style={[styles.name, { color: c.recordInk }]}>{name}</Text>
             <Text style={[styles.hex, { color: c.recordInk }]}>{value.toUpperCase()}</Text>
@@ -160,6 +163,11 @@ export function AccentPreview({
           <View style={[styles.switch, { backgroundColor: c.controlAccent }]}>
             <View style={[styles.thumb, { backgroundColor: c.surface }]} />
           </View>
+        )}
+        {row(
+          t('settings.accentPreview.divider'),
+          'recordLine',
+          <View style={[styles.divider, { backgroundColor: c.recordLine }]} />
         )}
         {pair(t('history.tags'), 'recordTagFill', 'recordTag', true)}
         {pair(t('settings.accentPreview.category'), 'recordLens', 'recordCategoryText', true)}
@@ -226,6 +234,7 @@ const styles = StyleSheet.create({
   dot: { width: 14, height: 14, borderRadius: 4, borderWidth: StyleSheet.hairlineWidth },
   hex: { fontSize: 13, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
   icon: { width: 32, alignItems: 'center' },
+  divider: { width: 28, height: 2 },
   name: { flex: 1, fontSize: 15 },
   switch: {
     width: 32,

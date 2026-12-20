@@ -491,6 +491,7 @@ const zh = {
       tab: '导航选中项',
       category: '分类筛选',
       primary: '开关与进度条',
+      divider: '分割线',
       icons: '记录类型图标',
     },
     accentColors: {

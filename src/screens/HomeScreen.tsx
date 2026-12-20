@@ -552,7 +552,7 @@ export function HomeScreen() {
               <View
                 style={[
                   styles.section,
-                  { minHeight: remoteMinHeight, borderBottomColor: theme.colors.divider },
+                  { minHeight: remoteMinHeight, borderBottomColor: theme.colors.homeDivider },
                 ]}
               >
                 <CurrentClipboardCard
@@ -649,7 +649,7 @@ export function HomeScreen() {
                 style={[
                   styles.section,
                   styles.emptyState,
-                  { borderBottomColor: theme.colors.divider },
+                  { borderBottomColor: theme.colors.homeDivider },
                 ]}
               >
                 <Text style={[styles.emptyStateTitle, { color: theme.colors.text }]}>

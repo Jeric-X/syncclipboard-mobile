@@ -33,6 +33,7 @@ const editableColors = [
   'tabBarActive',
   'recordFavorite',
   'controlAccent',
+  'recordLine',
   'recordTagFill',
   'recordTag',
   'recordLens',
@@ -161,6 +162,8 @@ function derivePalette(seed: CustomAccent, dark: boolean): ColorScheme {
     info: secondary,
     active: seed,
     tabBarActive: seed,
+    homeDivider: base.divider,
+    searchDivider: base.border,
     recordAction: seed,
     recordFavorite: seed,
     recordImageFavorite: base.white,
@@ -215,6 +218,11 @@ export function accentPalette(
   }
   if (overrides.recordFavorite) {
     result.recordImageFavorite = overrides.recordFavorite;
+  }
+  // 自定义时统一两页的分割线，跟随主题时保留各处原有的颜色。
+  if (overrides.recordLine) {
+    result.homeDivider = overrides.recordLine;
+    result.searchDivider = overrides.recordLine;
   }
   return result;
 }

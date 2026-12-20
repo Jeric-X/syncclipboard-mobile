@@ -198,6 +198,8 @@ function classicBlue(base: typeof lightBase) {
     outlineActionText: primary,
     recordInk: base.text,
     recordLine: base.divider,
+    homeDivider: base.divider,
+    searchDivider: base.border,
     recordAction: primary,
     recordFavorite: primary,
     recordCategoryText: primary,
