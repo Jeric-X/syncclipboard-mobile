@@ -321,8 +321,9 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
         : formatSizeWithType(clipboard.fileSize, clipboard.type);
   }
   const sourceColor = theme.colors.primaryMuted;
+  const showTextPreview = clipboard?.type === 'Text' && !loading;
   const heading = (
-    <View style={styles.header}>
+    <View style={[styles.header, showTextPreview && styles.textHeader]}>
       <View style={styles.source}>
         {isRemote ? (
           <Ionicons name="cloud-outline" size={16} color={sourceColor} />
@@ -594,8 +595,14 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
         </Pressable>
       )}
       {clipboard.type !== 'Image' && (
-        <View style={[styles.content, { backgroundColor: theme.colors.recordGlass }]}>
-          {clipboard.type === 'Text' && (
+        <View
+          style={[
+            styles.content,
+            showTextPreview && styles.textContent,
+            { backgroundColor: theme.colors.recordGlass },
+          ]}
+        >
+          {showTextPreview && (
             <Text
               style={[styles.previewText, { color: theme.colors.text }]}
               numberOfLines={isLongText ? 8 : undefined}
@@ -764,7 +771,11 @@ const styles = StyleSheet.create({
     columnGap: 9,
     rowGap: 4,
     alignItems: 'center',
-    marginBottom: 12,
+    paddingBottom: 12,
+  },
+  textHeader: {
+    // 与操作栏的自动上边距平分剩余空间，标题、正文和标签一起居中。
+    marginBottom: 'auto',
   },
   source: {
     flexDirection: 'row',
@@ -789,6 +800,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 12,
     marginBottom: 12,
+  },
+  textContent: {
+    paddingVertical: 17,
   },
   actionButtons: {
     marginTop: 'auto',
