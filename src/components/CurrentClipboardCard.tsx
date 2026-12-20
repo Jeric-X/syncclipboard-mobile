@@ -549,7 +549,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
   if (clipboard.type === 'Text') {
     inlineActions.sort((a, b) => textActionOrder.indexOf(a.id) - textActionOrder.indexOf(b.id));
   }
-  // 即使两份内容的操作相同，也不能让旧菜单作用于新的剪贴板。
+  // 内容切换时重建菜单和主复制按钮，避免旧菜单或未松开的按压作用于新内容。
   const actionKey = [
     clipboard.type,
     clipboard.profileHash ||
@@ -696,6 +696,7 @@ export const CurrentClipboardCard: React.FC<CurrentClipboardCardProps> = ({
         )}
         {primaryCopy && (
           <CardAction
+            key={`copy:${actionKey}`}
             primary
             icon={primaryCopy.icon}
             label={primaryCopy.label}

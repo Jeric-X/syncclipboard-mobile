@@ -175,6 +175,7 @@ it('远程文本的复制固定在最右侧，行宽不足时只折叠链接、�
   expect(menuIds()).toEqual(['openLink', 'share', 'wordPick']);
   expect(button('common.copy')).toBeOnTheScreen();
   expect(button('history.tabStarred')).toBeOnTheScreen();
+  const previousCopy = button('common.copy');
   await screen.rerender(
     <CurrentClipboardCard
       isRemote
@@ -185,6 +186,7 @@ it('远程文本的复制固定在最右侧，行宽不足时只折叠链接、�
     />
   );
   expect(hostNodes(screen, 'Menu')).toHaveLength(0);
+  expect(button('common.copy')).not.toBe(previousCopy);
 });
 
 it('远程图片下载完成后以普通按钮分享和复制当前文件', async () => {
