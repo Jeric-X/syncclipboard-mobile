@@ -5,6 +5,7 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ConfigurationError } from '@/errors';
+import { buildBasicAuthHeader } from '../../modules/signalr-client/src/basicAuth';
 
 const STORAGE_KEY = '@syncclipboard:credentials';
 
@@ -52,10 +53,7 @@ export class AuthService {
 
     const { username, password } = this.credentials;
 
-    // 使用 btoa 进行 Base64 编码
-    // 注意：在 React Native 中，btoa 可能需要 polyfill
-    const encoded = btoa(`${username}:${password}`);
-    return `Basic ${encoded}`;
+    return buildBasicAuthHeader(username, password);
   }
 
   /**

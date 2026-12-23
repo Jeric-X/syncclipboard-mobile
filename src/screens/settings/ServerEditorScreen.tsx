@@ -154,6 +154,10 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
   const [forcePathStyle, setForcePathStyle] = useState(initialConfig?.forcePathStyle ?? false);
 
   const supportsCleanup = type === 'webdav' || type === 's3';
+  const credentials =
+    type === 's3'
+      ? { username: username.trim(), password: password.trim() }
+      : { username, password };
 
   const fields = [
     type,
@@ -352,8 +356,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
       const testConfig: ServerConfig = {
         type,
         url: url.trim(),
-        username: username.trim(),
-        password: password.trim(),
+        ...credentials,
         ...(type === 's3' && {
           region: region.trim() || 'us-east-1',
           bucketName: bucketName.trim(),
@@ -397,8 +400,7 @@ export const ServerEditorScreen = ({ navigation, route }: Props) => {
       type,
       name: serverName.trim() || undefined,
       url: url.trim(),
-      username: username.trim(),
-      password: password.trim(),
+      ...credentials,
       ...(supportsCleanup && { deletePreviousFilesOnPush }),
       ...(type === 's3' && {
         region: region.trim() || 'us-east-1',
