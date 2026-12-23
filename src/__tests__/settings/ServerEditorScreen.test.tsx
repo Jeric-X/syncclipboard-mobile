@@ -31,8 +31,9 @@ jest.mock('@/services/ConfigService', () => ({
   },
 }));
 const mockTestConnection = jest.fn();
+const mockCreateClient = jest.fn((_config: unknown) => ({ testConnection: mockTestConnection }));
 jest.mock('@/services', () => ({
-  createClientFromConfig: () => ({ testConnection: mockTestConnection }),
+  createClientFromConfig: (config: unknown) => mockCreateClient(config),
 }));
 jest.mock('@/stores', () => ({ useSettingsStore: { getState: () => mockStore } }));
 jest.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: { colors: {} } }) }));
@@ -140,6 +141,23 @@ it('返回时选择保存写入最新草稿，成功后提示已更新', async (
   expect(navigation.popTo).toHaveBeenCalledWith('SettingsMain', { serverSaved: 'updated' });
   expect(navigation.dispatch).not.toHaveBeenCalled();
   expect(attemptExit()).toBe(false);
+});
+
+it('测试连接和保存时均保留 Basic 凭据的首尾空格', async () => {
+  await mountEditor(true);
+  const credentials = { username: ' 用户 ', password: ' e\u0301:🔑 ' };
+  await fireEvent.changeText(
+    within(root.getByText('server.username').parent!).getByDisplayValue(''),
+    credentials.username
+  );
+  await fireEvent.changeText(
+    within(root.getByText('server.password').parent!).getByDisplayValue(''),
+    credentials.password
+  );
+  await fireEvent.press(root.getByText('server.testConnection'));
+  await saveOnExit();
+  expect(mockCreateClient).toHaveBeenCalledWith(expect.objectContaining(credentials));
+  expect(mockService.updateServer).toHaveBeenCalledWith(0, expect.objectContaining(credentials));
 });
 
 it('新建服务器返回时选择保存也要校验，校验失败保留草稿', async () => {

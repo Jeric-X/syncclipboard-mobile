@@ -9,6 +9,7 @@
 import { Platform } from 'react-native';
 import { requireNativeModule, type SharedObject } from 'expo-modules-core';
 import * as SignalR from '@microsoft/signalr';
+import { buildBasicAuthHeader } from './basicAuth';
 
 // ========== Types (self-contained, no cross-module imports) ==========
 
@@ -252,8 +253,7 @@ class JSSignalRClient {
       const hubUrl = serverConfig.url.replace(/\/$/, '') + '/SyncClipboardHub';
       const headers: Record<string, string> = {};
       if (serverConfig.username && serverConfig.password) {
-        const credentials = `${serverConfig.username}:${serverConfig.password}`;
-        headers.Authorization = `Basic ${btoa(credentials)}`;
+        headers.Authorization = buildBasicAuthHeader(serverConfig.username, serverConfig.password);
       }
 
       this.connection = new SignalR.HubConnectionBuilder()
