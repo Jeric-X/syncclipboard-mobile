@@ -7,7 +7,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { View, ActivityIndicator, Text, StyleSheet, BackHandler } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { useIncomingShare, clearSharedPayloads, getSharedPayloads } from 'expo-sharing';
+import {
+  useIncomingShare,
+  clearSharedPayloads,
+  getSharedPayloads,
+  type SharePayload,
+} from 'expo-sharing';
 import { useTheme } from '@/hooks/useTheme';
 import {
   createContentFromFile,
@@ -23,6 +28,11 @@ function log(...args: unknown[]) {
   if (DEBUG) {
     console.log('[ShareReceiveScreen]', ...args);
   }
+}
+
+function summarizePayload({ shareType, value }: SharePayload) {
+  const isText = shareType === 'text' || shareType === 'url';
+  return { shareType, textLength: isText ? value.length : undefined };
 }
 
 interface ShareReceiveScreenProps {
@@ -49,7 +59,7 @@ export const ShareReceiveScreen: React.FC<ShareReceiveScreenProps> = ({ onComple
   // 挂载时同步读取原始 payload，避免 hook 异步初始化导致误判"没有内容"
   const [hasShareContent] = useState(() => {
     const payloads = getSharedPayloads();
-    log('Initial getSharedPayloads():', payloads);
+    log('Initial getSharedPayloads():', payloads.map(summarizePayload));
     return payloads.length > 0;
   });
   const [loadingText, setLoadingText] = useState(() => t('shareReceive.processingFile'));
@@ -59,9 +69,9 @@ export const ShareReceiveScreen: React.FC<ShareReceiveScreenProps> = ({ onComple
 
   // Debug: Log resolved payloads
   useEffect(() => {
-    log('resolvedSharedPayloads:', resolvedSharedPayloads);
+    log('resolvedSharedPayloads:', resolvedSharedPayloads.map(summarizePayload));
     log('isResolving:', isResolving);
-    log('resolveError:', resolveError);
+    log('resolveError:', resolveError?.name);
   }, [resolvedSharedPayloads, isResolving, resolveError]);
 
   // 挂载时若根本没有分享内容，直接返回

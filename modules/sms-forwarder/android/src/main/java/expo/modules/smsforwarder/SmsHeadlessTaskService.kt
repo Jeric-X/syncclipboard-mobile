@@ -64,7 +64,7 @@ class SmsHeadlessTaskService : HeadlessJsTaskService() {
         }
 
         fun startCountdown(code: String) {
-            NativeLogger.d(TAG, "startCountdown called with code=$code")
+            NativeLogger.d(TAG, "startCountdown called with codeLength=${code.length}")
             pendingSuccessCode = code
             instance?.let { service ->
                 if (!service.isSuccessPosted) {
@@ -223,7 +223,7 @@ class SmsHeadlessTaskService : HeadlessJsTaskService() {
     }
 
     private fun postSuccessNotification(code: String) {
-        NativeLogger.d(TAG, "Posting success notification for code=$code, stopping service")
+        NativeLogger.d(TAG, "Posting success notification for codeLength=${code.length}, stopping service")
         isSuccessPosted = true
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         ensureNotificationChannel(this, nm)
