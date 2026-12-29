@@ -58,7 +58,6 @@ class ShareActivity : ReactActivity() {
                     
                     // Parse share intent and pass directly to JS
                     val shareData = parseShareIntent(intent)
-                    logIntentDetails(intent, shareData)
                     
                     return Bundle().apply {
                         putBoolean("shareMode", true)
@@ -80,7 +79,10 @@ class ShareActivity : ReactActivity() {
         val type = intent.type
         val action = intent.action
         
-        NativeLogger.d(TAG, "Parsing intent: action=$action, type=$type")
+        NativeLogger.d(
+            TAG,
+            "Parsing intent: action=$action, type=$type, flags=${intent.flags}, extrasCount=${intent.extras?.size() ?: 0}"
+        )
         
         return when (action) {
             Intent.ACTION_SEND -> parseSendAction(intent, type)
@@ -95,7 +97,7 @@ class ShareActivity : ReactActivity() {
         // Check if it's a text share
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)
         if (text != null) {
-            NativeLogger.d(TAG, "Text share: $text")
+            NativeLogger.d(TAG, "Text share: textLength=${text.length}")
             bundle.putString("type", "text")
             bundle.putString("text", text)
             bundle.putString("mimeType", type ?: "text/plain")
@@ -271,31 +273,5 @@ class ShareActivity : ReactActivity() {
                 if (parts.size == 2) ".${parts[1]}" else ""
             }
         }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun logIntentDetails(intent: Intent?, shareData: Bundle) {
-        if (intent == null) return
-        
-        NativeLogger.d(TAG, "=== Share Intent Details ===")
-        NativeLogger.d(TAG, "Action: ${intent.action}")
-        NativeLogger.d(TAG, "Type: ${intent.type}")
-        NativeLogger.d(TAG, "Flags: ${intent.flags}")
-        
-        // Log extras
-        val extras = intent.extras
-        if (extras != null) {
-            NativeLogger.d(TAG, "Extras count: ${extras.size()}")
-            for (key in extras.keySet()) {
-                val value = extras.get(key)
-                NativeLogger.d(TAG, "Extra[$key]: $value (type: ${value?.javaClass?.simpleName})")
-            }
-        } else {
-            NativeLogger.d(TAG, "No extras")
-        }
-        
-        // Log parsed data
-        NativeLogger.d(TAG, "Parsed share data: $shareData")
-        NativeLogger.d(TAG, "===========================")
     }
 }

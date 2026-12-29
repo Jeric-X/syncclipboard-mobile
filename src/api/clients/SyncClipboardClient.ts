@@ -137,10 +137,12 @@ export class SyncClipboardClient extends APIClient implements ISyncClipboardAPI,
     try {
       this.validateProfile(profile);
 
-      console.log(
-        '[SyncClipboardClient] putClipboard - Profile to upload:',
-        JSON.stringify(profile, null, 2)
-      );
+      console.log('[SyncClipboardClient] putClipboard - Profile to upload:', {
+        type: profile.type,
+        textLength: profile.text.length,
+        hasData: profile.hasData,
+        size: profile.size,
+      });
 
       await this.put(
         SyncClipboardClient.PROFILE_ENDPOINT,

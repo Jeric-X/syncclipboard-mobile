@@ -484,7 +484,7 @@ export class HistoryTransferQueue {
     const { hash, item, signal } = await this.loadTransferItem(task);
 
     console.log(`[HistoryTransferQueue] Item type: ${item.type}`);
-    console.log(`[HistoryTransferQueue] Item text (fileName): ${item.text}`);
+    console.log(`[HistoryTransferQueue] Item text length: ${item.text.length}`);
     console.log(`[HistoryTransferQueue] Item isLocalFileReady: ${isLocalFileReady(item)}`);
 
     const historyDir = getHistoryFileDir(item.type, hash);
